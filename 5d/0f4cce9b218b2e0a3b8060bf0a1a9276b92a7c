@@ -1,0 +1,1 @@
+The immediate transaction shares the planning snapshot with the deletion and freezes each source cursor. A legacy re-derive seeds its missing identity from the earliest retained event. Failure injection, duplicate references, and full-text index integrity passed under the race detector.
