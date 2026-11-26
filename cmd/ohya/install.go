@@ -6,6 +6,7 @@ import (
 	"io"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/nibzard/ohya/internal/buildinfo"
@@ -65,29 +66,60 @@ func parseInstallArgs(args []string, defaultDir string) (dir, version string, dr
 	dir = defaultDir
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		switch {
-		case arg == "--bin-dir" || arg == "--version":
-			if i+1 >= len(args) {
-				return "", "", false, nil, usageError{cmd: "ohya install", msg: arg + " needs a value"}
+		if arg == "--" {
+			setupArgs = append(setupArgs, args[i:]...)
+			break
+		}
+		name, value, hasValue, ok := parseFlagToken(arg)
+		if !ok {
+			setupArgs = append(setupArgs, arg)
+			continue
+		}
+		switch name {
+		case "bin-dir", "version":
+			if !hasValue {
+				if i+1 >= len(args) {
+					return "", "", false, nil, usageError{cmd: "ohya install", msg: arg + " needs a value"}
+				}
+				i++
+				value = args[i]
 			}
-			i++
-			if arg == "--bin-dir" {
-				dir = args[i]
+			if name == "bin-dir" {
+				dir = value
 			} else {
-				version = args[i]
+				version = value
 			}
-		case strings.HasPrefix(arg, "--bin-dir="):
-			dir = strings.TrimPrefix(arg, "--bin-dir=")
-		case strings.HasPrefix(arg, "--version="):
-			version = strings.TrimPrefix(arg, "--version=")
-		default:
-			if arg == "--dry-run" || arg == "--dry-run=true" || arg == "--dry-run=1" {
+		case "dry-run":
+			if !hasValue {
 				dry = true
-			} else if arg == "--dry-run=false" || arg == "--dry-run=0" {
-				dry = false
+			} else {
+				b, parseErr := strconv.ParseBool(value)
+				if parseErr != nil {
+					return "", "", false, nil, usageError{cmd: "ohya install", msg: fmt.Sprintf("invalid boolean value %q for %s", value, arg)}
+				}
+				dry = b
 			}
+			setupArgs = append(setupArgs, arg)
+		default:
 			setupArgs = append(setupArgs, arg)
 		}
 	}
 	return dir, version, dry, setupArgs, nil
+}
+
+func parseFlagToken(arg string) (name, value string, hasValue, ok bool) {
+	if len(arg) < 2 || arg[0] != '-' || arg == "--" {
+		return "", "", false, false
+	}
+	trimmed := arg[1:]
+	if strings.HasPrefix(trimmed, "-") {
+		trimmed = trimmed[1:]
+	}
+	if trimmed == "" || strings.HasPrefix(trimmed, "-") {
+		return "", "", false, false
+	}
+	if k, v, found := strings.Cut(trimmed, "="); found {
+		return k, v, true, true
+	}
+	return trimmed, "", false, true
 }

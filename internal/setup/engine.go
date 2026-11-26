@@ -514,7 +514,10 @@ func appliedSchemaVersion(ctx context.Context, database string) (int, bool) {
 	if err != nil {
 		return 0, false
 	}
-	return version, found
+	if !found {
+		return 0, true
+	}
+	return version, true
 }
 
 func recoveryProgress(o Options) func(done, total int64) {
