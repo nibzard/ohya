@@ -1,0 +1,1 @@
+Install and setup share flag definitions. An isolated binary smoke test verified that -dry-run leaves the target binary and state directory untouched. Setup removes a failed new unit or restores the previous unit. Committed database migrations keep their recovery point.
