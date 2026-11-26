@@ -1,0 +1,23 @@
+# Design: Sum per-agent watch gauges and transition-only missing events
+
+## Problem
+In multi-agent processes (`ohya join` and `ohya ingest`), four per-agent
+watchers shared one `observe.Recorder` and called `Set` on un-agent-labeled
+gauges (`watch_sources{state=...}`, `watch_partial_tail_bytes`,
+`watch_pending_complete_bytes`), so whichever agent polled last (`antigravity`)
+overwrote active, missing, blocked, and stopped counts. Meanwhile `Watcher.Poll`
+incremented `watch_source_events{watch_event=missing}` on every 2s pass for
+already-missing files, and `joinDiscover` omitted `discovery_*` metrics.
+
+## Approach
+- Added `observe.GaugeGroup` to sum per-watcher gauges across agent slots while
+  preserving `SnapshotFormatVersion = 1` series keys and single-watcher callers.
+- Tracked `w.missing` in `Watcher` so `watch_source_events{watch_event=missing}`
+  counts disappearance transitions symmetrically with `returned`, while
+  `watch_sources{state=missing}` remains the current gauge.
+- Added `observe.RecordDiscoveryScan` using the recorder's monotonic clock and
+  wired it into both `ingest` and `join`.
+
+## Key Trade-offs
+- Keeping `watch_sources{state=...}` un-agent-labeled preserves wire/JSON
+  compatibility with `ohya status`, `ohya diagnose`, and `OhyaMenuBar`.
