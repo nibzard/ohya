@@ -1,0 +1,3 @@
+Context: 10s snapshot ticker jitter caused wall-clock history gating (now-last < 60s) to slip ~45% of minute samples to 70s (56 samples/hour instead of 60), while metrics window slicing excluded the pre-window anchor sample and terminated ephemeral mcp runs polluted 5m windows.
+Decision: Schedule Publisher history writes against a monotonic deadline with quarter-tick tolerance, write a final history sample on Close when elapsed, anchor metrics windows with the nearest pre-window sample within 70s plus the live snapshot, and omit terminated ephemeral/superseded instances unless --all or --instance is set.
+Consequences: Healthy running daemons produce 60 samples/hour and pass 1m, 5m, and 1h metrics completeness checks without false window_partial degradation.
