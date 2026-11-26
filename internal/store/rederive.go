@@ -225,6 +225,26 @@ func rederiveAgent(ctx context.Context, tx *sql.Tx, p ParserDeriver, states map[
 			}
 
 			for _, e := range chunk {
+				if native == "" && e.offset > 0 {
+					var fallback sql.NullString
+					if err := tx.QueryRowContext(ctx,
+						`SELECT s.native_id FROM events e
+						 JOIN sessions s ON s.id = e.session_id
+						 WHERE e.source_id = ?
+						 ORDER BY e.source_offset LIMIT 1`,
+						src.id).Scan(&fallback); err != nil && !errors.Is(err, sql.ErrNoRows) {
+						return 0, fmt.Errorf("store: re-derive source %s: read first native ID: %w", src.id, err)
+					}
+					if fallback.Valid && fallback.String != "" {
+						native = fallback.String
+						if _, err := tx.ExecContext(ctx,
+							`UPDATE sources SET first_native_id = ? WHERE id = ?`,
+							native, src.id); err != nil {
+							return 0, fmt.Errorf("store: re-derive source %s: update first native ID: %w", src.id, err)
+						}
+						src.firstNative = native
+					}
+				}
 				ev, err := p.Derive(DeriveInput{
 					Agent: p.Agent, SourceID: src.id, SourcePath: src.path, SourceOffset: e.offset,
 					RawJSON: e.raw, FirstNativeID: native,

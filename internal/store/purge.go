@@ -301,42 +301,13 @@ func checkSourceSessionsSelected(ctx context.Context, q purgeQuerier, sourceID s
 	return rows.Err()
 }
 
-func (d *DB) ApplyPurge(ctx context.Context, sel PurgeSelector) (PurgePlan, PurgeResult, error) {
+func (d *DB) ApplyPurge(ctx context.Context, sel PurgeSelector) (plan PurgePlan, result PurgeResult, err error) {
 	if sel.Empty() {
 		return PurgePlan{}, PurgeResult{}, fmt.Errorf("store: purge needs at least one selector: %w", ErrBatchRejected)
 	}
-	plan, err := d.PlanPurge(ctx, sel)
-	if err != nil {
+	if err := sel.validate(); err != nil {
 		return PurgePlan{}, PurgeResult{}, err
 	}
-	selected := make(map[string]bool, len(plan.Sessions))
-	for _, s := range plan.Sessions {
-		selected[s.ID] = true
-	}
-	result := PurgeResult{Plan: plan, PurgedAtMS: time.Now().UnixMilli()}
-	for i, src := range plan.Sources {
-		committedCursor, err := d.purgeOneSource(ctx, src, selected, sel.Scope(), result.PurgedAtMS)
-		if err != nil {
-			return plan, result, err
-		}
-		if committedCursor >= 0 {
-			plan.Bytes += committedCursor - plan.Sources[i].Cursor
-			plan.Sources[i].Cursor = committedCursor
-		}
-	}
-	result.Plan = plan
-	if err := d.dropEmptySelectedSessions(ctx, plan); err != nil {
-		return plan, result, err
-	}
-	return plan, result, nil
-}
-
-type PurgeResult struct {
-	Plan       PurgePlan
-	PurgedAtMS int64
-}
-
-func (d *DB) purgeOneSource(ctx context.Context, src PurgeSource, selected map[string]bool, scope string, nowMS int64) (committedCursor int64, err error) {
 	txStart := time.Now()
 	defer func() {
 		d.observer.Observe("sqlite_transaction_duration", time.Since(txStart))
@@ -346,17 +317,52 @@ func (d *DB) purgeOneSource(ctx context.Context, src PurgeSource, selected map[s
 	}()
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return -1, fmt.Errorf("store: purge source %s: begin: %w", src.ID, err)
+		return PurgePlan{}, PurgeResult{}, fmt.Errorf("store: purge: begin: %w", err)
 	}
 	defer tx.Rollback()
 
+	plan, err = d.planPurge(ctx, tx, sel)
+	if err != nil {
+		return PurgePlan{}, PurgeResult{}, err
+	}
+	selected := make(map[string]bool, len(plan.Sessions))
+	for _, s := range plan.Sessions {
+		selected[s.ID] = true
+	}
+	result = PurgeResult{Plan: plan, PurgedAtMS: time.Now().UnixMilli()}
+	for i, src := range plan.Sources {
+		committedCursor, err := purgeOneSourceTx(ctx, tx, src, selected, sel.Scope(), result.PurgedAtMS)
+		if err != nil {
+			return plan, result, err
+		}
+		if committedCursor >= 0 {
+			plan.Bytes += committedCursor - plan.Sources[i].Cursor
+			plan.Sources[i].Cursor = committedCursor
+		}
+	}
+	result.Plan = plan
+	if err := dropEmptySelectedSessionsTx(ctx, tx, plan); err != nil {
+		return plan, result, err
+	}
+	if err := tx.Commit(); err != nil {
+		return plan, result, fmt.Errorf("store: purge: commit: %w", err)
+	}
+	return plan, result, nil
+}
+
+type PurgeResult struct {
+	Plan       PurgePlan
+	PurgedAtMS int64
+}
+
+func purgeOneSourceTx(ctx context.Context, tx *sql.Tx, src PurgeSource, selected map[string]bool, scope string, nowMS int64) (int64, error) {
 	var (
 		deviceID, agent, path string
 		cursorBytes           int64
 		firstNative           sql.NullString
 		workspace             sql.NullString
 	)
-	err = tx.QueryRowContext(ctx,
+	err := tx.QueryRowContext(ctx,
 		`SELECT device_id, agent, path, cursor_bytes, first_native_id, workspace_path
 		 FROM sources WHERE id = ?`, src.ID).
 		Scan(&deviceID, &agent, &path, &cursorBytes, &firstNative, &workspace)
@@ -445,9 +451,6 @@ func (d *DB) purgeOneSource(ctx context.Context, src PurgeSource, selected map[s
 		src.ID, deviceID, agent, path, cursorBytes, native, first, workspace, scope, nowMS); err != nil {
 		return -1, fmt.Errorf("store: purge source %s: record tombstone: %w", src.ID, err)
 	}
-	if err := tx.Commit(); err != nil {
-		return -1, fmt.Errorf("store: purge source %s: commit: %w", src.ID, err)
-	}
 	return cursorBytes, nil
 }
 
@@ -490,22 +493,11 @@ func dropSessionIfEmpty(ctx context.Context, tx *sql.Tx, sid string) error {
 	return nil
 }
 
-func (d *DB) dropEmptySelectedSessions(ctx context.Context, plan PurgePlan) error {
-	if len(plan.Sessions) == 0 {
-		return nil
-	}
-	tx, err := d.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("store: purge: begin: %w", err)
-	}
-	defer tx.Rollback()
+func dropEmptySelectedSessionsTx(ctx context.Context, tx *sql.Tx, plan PurgePlan) error {
 	for _, ps := range plan.Sessions {
 		if err := dropSessionIfEmpty(ctx, tx, ps.ID); err != nil {
 			return fmt.Errorf("store: purge: %w", err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("store: purge: commit: %w", err)
 	}
 	return nil
 }
