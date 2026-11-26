@@ -1,0 +1,1 @@
+Local polls recheck tombstones and reconcile the source cursor. Uploaders preserve the checkpoint and re-probe on reconnect, file change, or after 30 seconds. The updated two-source liveness model passed 163,216 states under fair retries. Go regression tests cover live re-admission and cursor recovery.
