@@ -1,0 +1,1 @@
+Closing cancels a lock-bound open before waiting. The phase guards tool dispatch, and one caller releases the backend. Opening regression tests passed under the race detector.
