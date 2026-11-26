@@ -1,0 +1,1 @@
+Schema 11 exposed a test fixture that opened the current database and removed only migration 010. The fixture now applies the immutable migration files up to schema 9 and records their exact checksums. The three setup upgrade and rollback tests passed under the race detector.
