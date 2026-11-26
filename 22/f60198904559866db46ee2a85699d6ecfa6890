@@ -1,0 +1,1 @@
+Cancel in-flight Tailcat operations and release their client after the last dial returns. A failed remote retry drops its connection, and each round trip clears its deadline after cancellation settles. Targeted race tests passed.
