@@ -1,0 +1,1 @@
+Verified the published v0.8.4 install on the live Linux hub, including schema 11, the recovery point, both service binaries, and ohya doctor. The record documents the initial write-lock timeout and successful retry.
