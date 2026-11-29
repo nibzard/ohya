@@ -508,6 +508,26 @@ How to use this file:
   study lists candidate actions (FTS upgrade, digest recipes in DB.md,
   drift-aware handoff prompt, OpenCode source, annotate/egress scanning).
 
+- TLA+ tooling — everystate (verified 2026-11-29): mattzcarey/everystate is
+  a TLA+ model checker in Rust with the command line, text output, and exit
+  codes of TLC (MIT, created 2026-11-12, 0.4.1, one maintainer, no Java).
+  Built 0.4.1 from crates.io and ran both checkers on the five models with
+  the `tla/run-tlc.sh` command line under a 6 GB cap. SyncFailures,
+  SyncConcurrent, SyncLiveness, and Auth give the same verdict, generated,
+  distinct, and depth. The 17 README mutations agree: 16 violate the same
+  invariant with the same last action, and the control passes with equal
+  counts. Wall time: the three Sync models take 49 s against 8 s; Auth
+  takes 4 min 06 s against 3 min 14 s at a peak of 5,848 MB (TLC 2,522 MB).
+  AuthWide (51,982,533 states) was killed at the cap after 110 s because
+  everystate keeps all states in memory; TLC needs 11 min 55 s and 3,435 MB.
+  Version 0.4.1 gives a wrong result on four small specs (upstream issues
+  #18, #10, #15, #3; reproduced), so it cannot be the only gate.
+  Recommendation: no change to `make tla`. Open for the owner: `make tla`
+  is the last step of the CI `check` job and takes 21 to 80 minutes of each
+  push (AuthWide is 59 of 75 minutes on the 3-core image), so the Go and
+  Swift results show late; a smaller AuthWide constant set is untested.
+  Full study: /notes/2026-11-29-everystate-vs-tlc.md.
+
 - Plan 006 progress (2026-11-27): R1 digest and handoff recipes (T154) and
   C1 content policy (T155, ADR 0019) landed. C1d measured 161 events with
   "ignore previous instructions" in about 110 sessions, so injection
