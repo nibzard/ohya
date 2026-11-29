@@ -52,6 +52,20 @@ schema 10 (2.9 million events), migrations 011 and 012 together took
 14 min 47 s with 19 MB resident memory, and the database file did not
 grow. Plan for about 10 minutes of that for migration 012 and keep the
 usual recovery point free space (about 20 GB).
+
+[013_cjk_search.sql](internal/store/migrations/013_cjk_search.sql) adds CJK
+search ([ADR 0020](docs/adr/0020-cjk-search.md)). `event_cjk` holds one row
+for each event whose text contains a Chinese, Japanese kana, or ideograph
+run: the overlapping two-character strings of each run, separated by `zz`
+between runs. `events_cjk_fts` is an external-content FTS5 index over it.
+The SQL function `cjk_bigrams(text)` derives the strings. The store
+registers it on every connection it opens, so a database must be written
+through ohya. Triggers on `events` keep `event_cjk` in step on insert and
+delete, and `ReDerive` rebuilds it. Hangul stays on `events_fts`, because
+Korean has spaces. The migration scans every event once to backfill. On a
+copy of the 18.4 GB hub (2.9 million events) it took 5 min 50 s with 21 MB
+resident memory, while the machine was under load, and the file did not
+grow.
 Do not duplicate the DDL here.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
@@ -139,6 +153,7 @@ attempt, so an open that is stopped during the wait returns up to one busy timeo
 | `session_token_usage` | Token counts of one API response, keyed by session and message ID |
 | `event_annotations` | Agent-written JSON values keyed by event, namespace, key and writer |
 | `events_fts` | Porter-stemmed search index over event text, maintained transactionally |
+| `event_cjk`, `events_cjk_fts` | Bigram strings of Chinese and Japanese runs, and their search index |
 | `events_settled` | View over `events` holding only records of sessions idle at least 10 minutes |
 | `workspaces` | Write-once repository observation for one session working directory on one device |
 | `purged_sources` | Tombstone of one owner-purged source; refuses the write path until the owner re-admits it |
@@ -715,6 +730,19 @@ SELECT s.id, s.agent, s.device_id, s.branch, s.cwd, s.started_at_ms, s.last_even
   (SELECT min(e.id) FROM events e WHERE e.session_id = s.id) AS first_event_id,
   (SELECT max(e.id) FROM events e WHERE e.session_id = s.id) AS last_event_id
 FROM sessions s WHERE s.id = 'claude-code:dev1:s-digest';
+```
+
+**CJK search.** `events_fts` cannot match a word inside a Chinese or
+Japanese run, because the run has no spaces. `events_cjk_fts` can.
+`cjk_bigrams()` turns the word into the same two-character strings, and
+the phrase match needs them in sequence. A one-character word matches only
+where it stands alone. English text stays on `events_fts`.
+
+```sql
+SELECT e.id, e.session_id, substr(e.text, 1, 300) AS excerpt
+FROM events_cjk_fts f JOIN events_settled e ON e.id = f.rowid
+WHERE events_cjk_fts MATCH '"' || cjk_bigrams('認証処理') || '"'
+ORDER BY f.rank LIMIT 10;
 ```
 
 **Filter by model.** `sessions.model` keeps the first non-empty model the

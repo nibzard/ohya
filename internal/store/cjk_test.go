@@ -1,0 +1,103 @@
+package store
+
+import (
+	"context"
+	"testing"
+
+	"github.com/nibzard/ohya/internal/claudecode"
+)
+
+func TestCJKBigrams(t *testing.T) {
+	cases := map[string]string{
+		"認証":                   "認証",
+		"認証処理":                 "認証 証処 処理",
+		"a認証b":                 "認証",
+		"認 x 証":                "認 zz 証",
+		"認証 テスト":               "認証 zz テス スト",
+		"hello world":          "",
+		"데이터베이스":               "",
+		"":                     "",
+		"\U00020000\U00020001": "\U00020000\U00020001",
+	}
+	for in, want := range cases {
+		if got := CJKBigrams(in); got != want {
+			t.Errorf("CJKBigrams(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func cjkMatch(t *testing.T, hub *DB, word string) []int64 {
+	t.Helper()
+	rows, err := hub.Writer().Query(
+		`SELECT rowid FROM events_cjk_fts WHERE events_cjk_fts MATCH '"' || cjk_bigrams(?) || '"' ORDER BY rowid`, word)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+func TestCJKIndexFollowsEventInsertAndDelete(t *testing.T) {
+	db := setup(t)
+	for i, text := range []string{"認証トークンの更新処理を修正しました", "refresh the token", "认证 令牌", "認 証"} {
+		if _, err := db.Exec(`INSERT INTO events(id,session_id,source_id,source_offset,kind,raw_json,text) VALUES(?,'s','f',?,'message','{}',?)`, 10+i, 10+i, text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hub := &DB{writer: db}
+	if got := cjkMatch(t, hub, "認証"); len(got) != 1 || got[0] != 10 {
+		t.Fatalf("two-character word matched %v, want [10]", got)
+	}
+	if got := cjkMatch(t, hub, "更新処理"); len(got) != 1 || got[0] != 10 {
+		t.Fatalf("four-character phrase matched %v, want [10]", got)
+	}
+	if got := cjkMatch(t, hub, "令牌"); len(got) != 1 || got[0] != 12 {
+		t.Fatalf("Chinese word matched %v, want [12]", got)
+	}
+	if got := cjkMatch(t, hub, "認証処"); len(got) != 0 {
+		t.Fatalf("a phrase that crosses runs matched %v, want none", got)
+	}
+	var n int
+	if err := db.QueryRow(`SELECT count(*) FROM event_cjk WHERE event_id = 11`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("English-only event has %d CJK rows, %v", n, err)
+	}
+	if _, err := db.Exec(`DELETE FROM events WHERE id = 10`); err != nil {
+		t.Fatal(err)
+	}
+	if got := cjkMatch(t, hub, "認証"); len(got) != 0 {
+		t.Fatalf("deleted event still matches: %v", got)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM event_cjk WHERE event_id = 10`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("deleted event keeps %d CJK rows, %v", n, err)
+	}
+}
+
+func TestReDeriveRebuildsCJKIndex(t *testing.T) {
+	hub, _ := ingestFixtureHub(t)
+	if got := cjkMatch(t, hub, "認証"); len(got) != 0 {
+		t.Fatalf("precondition: fixture matched %v", got)
+	}
+	_, err := hub.ReDerive(context.Background(), []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, func(ev *Event) {
+		if ev.Text != "" {
+			ev.Text += " 認証処理"
+		}
+	})})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var withText int
+	if err := hub.Writer().QueryRow(`SELECT count(*) FROM events WHERE text LIKE '%認証処理'`).Scan(&withText); err != nil || withText == 0 {
+		t.Fatalf("rewritten events = %d, %v", withText, err)
+	}
+	if got := cjkMatch(t, hub, "処理"); len(got) != withText {
+		t.Fatalf("CJK index holds %d events, want %d", len(got), withText)
+	}
+}

@@ -1,6 +1,7 @@
 # 0020: CJK search
 
-Status: proposed, 2026-11-27 (T157). Waits for the owner to adopt it.
+Status: accepted, 2026-11-29 (T157). The owner accepted the recommendation;
+migration 013 implements it.
 
 ## Context
 
@@ -28,28 +29,31 @@ English too. It also drops stemming and cannot answer two-character
 Japanese and Chinese words, which are the common length. The bigram table
 holds only CJK runs, so its size follows the CJK content.
 
-## Decision (recommended)
+## Decision
 
-Adopt a bigram side table, `events_cjk_fts`, only if the owner searches
-CJK history. Do not adopt trigram.
+Adopt a bigram side table. Do not adopt trigram.
 
-- **Index:** external-content FTS5 table over a derived column of
-  space-separated CJK bigrams, `unicode61` tokenizer.
-- **Query:** the agent converts a CJK word to bigrams and runs a phrase
-  `MATCH` on `events_cjk_fts`. A recipe in `DB.md` and the skill shows
-  this. English search stays on `events_fts`.
-- **Maintenance cost:** SQLite triggers cannot compute bigrams. The
-  writer must derive them in Go at insert time and in the migration's
-  backfill, which scans every event. This is the main cost: one more
-  derived value to keep in step with `events.text`, plus re-derive support
-  in `store.ReDerive`.
+- **Index:** `event_cjk` stores the bigram string of each event that has a
+  CJK run. `events_cjk_fts` is an external-content FTS5 table over it with
+  the `unicode61` tokenizer. Runs are separated by the token `zz`, so a
+  phrase query never crosses two runs. Hangul is excluded; it has spaces
+  and `events_fts` already matches it.
+- **Derivation:** the Go function `store.CJKBigrams` is registered as the
+  SQL function `cjk_bigrams` on every connection the store opens, so the
+  insert trigger, the migration backfill, `ReDerive`, and the agent's query
+  all call one definition.
+- **Query:** `MATCH '"' || cjk_bigrams('word') || '"'`, as in the recipe in
+  `DB.md` and the skill. English search stays on `events_fts`.
+- **Maintenance cost:** a database must be written through ohya, because
+  the insert trigger calls the registered function. The delete trigger and
+  the doctor snapshot use plain SQL. `ReDerive` rebuilds the table.
 
 ## Consequences
 
-- Adoption needs migration 013, an insert-path change, a re-derive change,
-  a recipe, and a bench run. Plan 006 item F2c.
-- Not adopting leaves CJK search matching only space-separated text.
-- The corpus evidence of demand is unmeasured. `unicode61` stores CJK runs
-  as single tokens, so a count over `events_fts` cannot size the CJK
-  content. The owner decides.
+- Migration 013 scans every event once. The measured time is in `DB.md`.
+- The `doctor --deep` snapshot also runs the FTS5 integrity check on
+  `events_cjk_fts`.
+- A single character inside a longer run is not searchable. Unigrams would
+  fix that and enlarge the index.
+- The corpus evidence of demand is unmeasured. The owner decided without it.
 - No sync or authorization state changes.

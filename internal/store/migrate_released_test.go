@@ -117,7 +117,7 @@ func seedReleasedDatabase(t *testing.T, db *sql.DB, schema int) {
 	must(`INSERT INTO sources(id,device_id,agent,path,cursor_bytes,updated_at_ms)
 		VALUES('relsrc-b', ?, 'codex', '/released/rollout.jsonl', ?, ?)`, deviceHex, releasedCodexCursor(), releasedSeedMs)
 	res, err := tx.Exec(`INSERT INTO events(session_id,source_id,source_offset,kind,role,text,raw_json,parser_version)
-		VALUES(?, 'relsrc-a', 0, 'user', 'user', 'released schema fixture ohyarelupgrade', ?, 1)`,
+		VALUES(?, 'relsrc-a', 0, 'user', 'user', 'released schema fixture ohyarelupgrade 認証処理', ?, 1)`,
 		releasedClaudeSession, releasedClaudeRaw)
 	if err != nil {
 		t.Fatal(err)
@@ -215,6 +215,11 @@ func assertReleasedRowsSurviveUpgrade(t *testing.T, db *sql.DB, fromSchema, toSc
 	if err := db.QueryRow(`SELECT rowid FROM events_fts WHERE events_fts MATCH 'ohyarelupgrade'`).
 		Scan(&ftsID); err != nil || ftsID != claudeEventID {
 		t.Fatalf("FTS lookup after upgrade matched event %d, want the released event %d: %v", ftsID, claudeEventID, err)
+	}
+	var cjkID int
+	if err := db.QueryRow(`SELECT rowid FROM events_cjk_fts WHERE events_cjk_fts MATCH '"' || cjk_bigrams('証処') || '"'`).
+		Scan(&cjkID); err != nil || cjkID != claudeEventID {
+		t.Fatalf("CJK lookup after upgrade matched event %d, want the released event %d: %v", cjkID, claudeEventID, err)
 	}
 	var stemmedID int
 	if err := db.QueryRow(`SELECT rowid FROM events_fts WHERE events_fts MATCH 'ohyarelupgrading'`).

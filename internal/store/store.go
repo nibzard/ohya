@@ -53,7 +53,7 @@ func Open(ctx context.Context, path string, opts ...OpenOption) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve %s: %w", path, err)
 	}
-	writer, err := sql.Open("sqlite3", writerDSN(abs))
+	writer, err := sql.Open(driverName, writerDSN(abs))
 	if err != nil {
 		return nil, fmt.Errorf("store: open writer %s: %w", abs, err)
 	}
@@ -166,7 +166,7 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve %s: %w", path, err)
 	}
-	readers, err := sql.Open("sqlite3", readerDSN(abs))
+	readers, err := sql.Open(driverName, readerDSN(abs))
 	if err != nil {
 		return nil, fmt.Errorf("store: open reader %s: %w", abs, err)
 	}
@@ -180,7 +180,7 @@ func OpenReadOnly(path string) (*DB, error) {
 func (d *DB) Writer() *sql.DB { return d.writer }
 
 func (d *DB) Reader() (*sql.DB, error) {
-	readers, err := sql.Open("sqlite3", readerDSN(d.path))
+	readers, err := sql.Open(driverName, readerDSN(d.path))
 	if err != nil {
 		return nil, fmt.Errorf("store: open reader %s: %w", d.path, err)
 	}

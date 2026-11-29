@@ -167,6 +167,12 @@ FROM sessions s WHERE s.id = 'claude-code:dev1:s-digest';
 
 After the handoff row, check drift with read-only git in the session's cwd: git log --since=<started_at> --until=<last_event_at plus 2h> shows whether the work landed, and git status plus git log since last_event_at shows what changed after. Do not trust the final reply over the repository.
 
+CJK search (Chinese and Japanese runs have no word breaks, so events_fts cannot match a word inside them; events_cjk_fts matches bigrams; cjk_bigrams() converts your word; English stays on events_fts):
+SELECT e.id, e.session_id, substr(e.text, 1, 300) AS excerpt
+FROM events_cjk_fts f JOIN events_settled e ON e.id = f.rowid
+WHERE events_cjk_fts MATCH '"' || cjk_bigrams('認証処理') || '"'
+ORDER BY f.rank LIMIT 10;
+
 Session token totals:
 SELECT s.id, sum(u.input_tokens) AS input_tokens, sum(u.output_tokens) AS output_tokens
 FROM sessions s LEFT JOIN session_token_usage u ON u.session_id = s.id

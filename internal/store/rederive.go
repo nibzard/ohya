@@ -132,6 +132,16 @@ func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveRes
 		`INSERT INTO events_fts(rowid, text) SELECT id, text FROM events WHERE text IS NOT NULL AND length(text) > 0`); err != nil {
 		return ReDeriveResult{}, fmt.Errorf("store: re-derive: rebuild events_fts: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM event_cjk`); err != nil {
+		return ReDeriveResult{}, fmt.Errorf("store: re-derive: clear event_cjk: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO event_cjk(event_id, bigrams)
+		 SELECT id, b FROM (
+		   SELECT id, cjk_bigrams(text) AS b FROM events WHERE text IS NOT NULL AND length(text) > 0)
+		 WHERE b <> ''`); err != nil {
+		return ReDeriveResult{}, fmt.Errorf("store: re-derive: rebuild event_cjk: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return ReDeriveResult{}, fmt.Errorf("store: re-derive: commit: %w", err)
 	}

@@ -15,7 +15,7 @@ import (
 const (
 	toolDescriptionSQLBlockCount = 11
 	garbageGuideSQLBlockCount    = 8
-	analyticsGuideSQLBlockCount  = 7
+	analyticsGuideSQLBlockCount  = 8
 )
 
 var sqlBlockOpeners = []string{"SELECT ", "WITH ", "PRAGMA ", "EXPLAIN ", "VALUES "}
@@ -100,8 +100,9 @@ func openPublishedRecipesHub(t *testing.T) *Engine {
 		 (62,'claude-code:dev1:s-digest','src-3',1200,%d,'user','user',NULL,'ls output','{"blocks":[{"type":"tool_result"}]}','{}'),
 		 (63,'claude-code:dev1:s-digest','src-3',1300,%d,'assistant','assistant',NULL,'digest added','{}','{}'),
 		 (64,'claude-code:dev1:s-digest','src-3',1400,%d,'user','user',NULL,'now ship it','{"blocks":[{"type":"text"}]}','{}'),
-		 (65,'claude-code:dev1:s-digest','src-3',1500,%d,'assistant','assistant',NULL,'shipped','{}','{}')`,
-			digestAt, digestAt+1000, digestAt+2000, digestAt+3000, digestAt+4000, digestAt+5000),
+		 (65,'claude-code:dev1:s-digest','src-3',1500,%d,'assistant','assistant',NULL,'shipped','{}','{}'),
+		 (66,'claude-code:dev1:s-digest','src-3',1600,%d,'message','user',NULL,'認証処理を修正しました','{}','{}')`,
+			digestAt, digestAt+1000, digestAt+2000, digestAt+3000, digestAt+4000, digestAt+5000, digestAt+5500),
 		fmt.Sprintf(`INSERT INTO workspaces(device_id,path,repo,observed_at_ms) VALUES('dev1','/gone',NULL,%d)`, old),
 		`INSERT INTO session_token_usage VALUES('claude-code:dev1:s1','msg-1',110,20,30,40)`,
 		`INSERT INTO event_annotations VALUES(100,'security','review','{"status":"reviewed"}','dev1',1,1)`,
@@ -187,9 +188,13 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 	if digest.Rows[0][1] != int64(60) || digest.Rows[0][3] != int64(63) || digest.Rows[1][1] != int64(64) || digest.Rows[1][3] != int64(65) {
 		t.Fatalf("digest = %v, want user 60 with reply 63 and user 64 with reply 65", digest.Rows)
 	}
+	cjk := find("events_cjk_fts MATCH")
+	if cjk.RowCount != 1 || cjk.Rows[0][0] != int64(66) {
+		t.Fatalf("CJK recipe = %v, want event 66", cjk.Rows)
+	}
 	handoff := find("AS last_user_prompt")
-	if row := handoff.Rows[0]; row[3] != "feature/digest" || row[8] != "now ship it" || row[9] != "shipped" || row[10] != int64(60) || row[11] != int64(65) {
-		t.Fatalf("handoff = %v, want branch feature/digest, last prompt, final reply, ids 60 to 65", row)
+	if row := handoff.Rows[0]; row[3] != "feature/digest" || row[8] != "now ship it" || row[9] != "shipped" || row[10] != int64(60) || row[11] != int64(66) {
+		t.Fatalf("handoff = %v, want branch feature/digest, last prompt, final reply, ids 60 to 66", row)
 	}
 
 	dateBounded := eventIDs(find("AND ev.time_ms >="))
