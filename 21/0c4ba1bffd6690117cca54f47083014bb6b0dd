@@ -1,0 +1,24 @@
+# Context
+
+## Background
+The owner asked whether mattzcarey/everystate, a TLA+ model checker in
+Rust, can help the projects. everystate 0.4.1 was built from crates.io
+and compared with the vendored TLC on the five ohya models and the 17
+README mutations. Each run was under a 6 GB memory cap.
+
+## Why This Way
+Both checkers agree on every model that everystate could complete, but
+AuthWide was killed at the cap because the tool keeps all states in
+memory. Version 0.4.1 also gives a wrong result on four small specs
+(upstream issues #18, #10, #15, #3), reproduced here. TLC stays the
+gate, so no script and no Makefile target changed.
+
+## Gotchas
+- everystate prints a liveness violation as "Temporal properties were
+  violated." and does not name the property.
+- everystate prints time stamps in UTC; TLC prints local time.
+- Unknown command-line flags are ignored without a message.
+
+## Related
+- /notes/2026-11-29-everystate-vs-tlc.md
+- tla/run-tlc.sh, tla/README.md
