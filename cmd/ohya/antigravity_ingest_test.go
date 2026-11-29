@@ -74,7 +74,7 @@ func TestAntigravityIngestEndToEndAndSearch(t *testing.T) {
 		"--claude-root", "",
 		"--codex-root", "",
 		"--pi-root", "",
-		"--antigravity-root", brain,
+		"--antigravity-root", brain, "--opencode-db", "",
 	}, &stdout, &stderr)
 	if code != 0 || stderr.Len() > 0 {
 		t.Fatalf("ingest exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())

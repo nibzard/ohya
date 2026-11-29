@@ -297,7 +297,7 @@ func (g *gate) seedAndVerify(ctx context.Context) error {
 	defer logFile.Close()
 	cmd := exec.CommandContext(ctx, g.ohya, "ingest", "--once",
 		"--db", g.dbPath, "--state", g.stateDir,
-		"--claude-root", g.claudeRoot, "--codex-root", g.codexRoot, "--pi-root", "", "--antigravity-root", "")
+		"--claude-root", g.claudeRoot, "--codex-root", g.codexRoot, "--pi-root", "", "--antigravity-root", "", "--opencode-db", "")
 	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + g.claudeHome, "CODEX_HOME=" + seedCodexHome}
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	cmd.WaitDelay = 30 * time.Second

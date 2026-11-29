@@ -267,7 +267,7 @@ func TestJoinDiscoverRecordsScanMetrics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	discover, _ := joinDiscover([]agentDir{{dir: dir}}, claudecode.AgentName, nil, false, rec, io.Discard)
+	discover, _ := joinDiscover(context.Background(), nil, []agentDir{{dir: dir}}, claudecode.AgentName, nil, false, rec, io.Discard)
 	candidates, err := discover()
 	if err != nil {
 		t.Fatal(err)

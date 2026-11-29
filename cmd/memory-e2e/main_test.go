@@ -446,7 +446,7 @@ func TestSeedIsolation(t *testing.T) {
 	ingest := func(t *testing.T, g *gate, codexHome string) {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), ohya, "ingest", "--once", "--db", g.dbPath, "--state", g.stateDir,
-			"--claude-root", g.claudeRoot, "--codex-root", g.codexRoot, "--pi-root", "", "--antigravity-root", "")
+			"--claude-root", g.claudeRoot, "--codex-root", g.codexRoot, "--pi-root", "", "--antigravity-root", "", "--opencode-db", "")
 		cmd.Env = append(os.Environ(), "CODEX_HOME="+codexHome)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("ingest fixture: %v\n%s", err, out)

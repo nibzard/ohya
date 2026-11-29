@@ -4,18 +4,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/nibzard/ohya/internal/antigravity"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
+	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/store"
 )
 
-var Agents = []string{claudecode.AgentName, codex.AgentName, pi.AgentName, antigravity.AgentName}
+var Agents = []string{claudecode.AgentName, codex.AgentName, pi.AgentName, antigravity.AgentName, opencode.AgentName}
 
 func Supported(agent string) bool {
-	return agent == claudecode.AgentName || agent == codex.AgentName || agent == pi.AgentName || agent == antigravity.AgentName
+	return slices.Contains(Agents, agent)
 }
 
 type Options struct {
@@ -73,6 +75,14 @@ func Parse(agent string, data []byte, base int64, o Options) (Parsed, error) {
 			SourceScope: o.SourceScope, SourcePath: o.SourcePath, Native: o.FirstNative, MaxRecordBytes: o.MaxRecordBytes})
 		out := Parsed{Events: FromAntigravityRecords(res.Records), Cursor: res.Cursor}
 		var perr *antigravity.ParseError
+		if errors.As(err, &perr) {
+			return out, &StopError{Offset: perr.Offset, Err: err, RecordTooLarge: perr.RecordTooLarge}
+		}
+		return out, err
+	case opencode.AgentName:
+		res, err := opencode.Parse(data, base, opencode.Options{MaxRecordBytes: o.MaxRecordBytes})
+		out := Parsed{Events: FromOpenCodeRecords(res.Records), Cursor: res.Cursor}
+		var perr *opencode.ParseError
 		if errors.As(err, &perr) {
 			return out, &StopError{Offset: perr.Offset, Err: err, RecordTooLarge: perr.RecordTooLarge}
 		}
@@ -274,6 +284,50 @@ func FromAntigravityRecords(records []antigravity.Record) []store.Event {
 	events := make([]store.Event, len(records))
 	for i, r := range records {
 		events[i] = FromAntigravity(r)
+	}
+	return events
+}
+
+type openCodeUsage struct {
+	Input     int64 `json:"input"`
+	Output    int64 `json:"output"`
+	Reasoning int64 `json:"reasoning"`
+	Cache     struct {
+		Read  int64 `json:"read"`
+		Write int64 `json:"write"`
+	} `json:"cache"`
+}
+
+func FromOpenCode(r opencode.Record) store.Event {
+	e := store.Event{
+		Offset: r.Offset, End: r.End, NativeID: r.Native,
+		Kind: r.Kind, Role: r.Role, Text: r.Text,
+		RawJSON: r.Raw, Metadata: r.Metadata,
+		HasTime: r.HasTime, TimeMS: r.TimeMS,
+		Cwd: r.Cwd, Model: r.Model,
+		MessageID: r.MessageID, Prompt: r.Prompt,
+		ParserVersion: opencode.OutputVersion,
+	}
+	if len(r.Usage) > 0 && string(r.Usage) != "null" && r.MessageID != "" {
+		var u openCodeUsage
+		if err := json.Unmarshal(r.Usage, &u); err == nil &&
+			u.Input >= 0 && u.Output >= 0 && u.Cache.Read >= 0 && u.Cache.Write >= 0 {
+			e.Usage = store.Usage{
+				InputTokens:              u.Input,
+				CacheReadInputTokens:     u.Cache.Read,
+				CacheCreationInputTokens: u.Cache.Write,
+				OutputTokens:             u.Output,
+			}
+			e.HasUsage = true
+		}
+	}
+	return e
+}
+
+func FromOpenCodeRecords(records []opencode.Record) []store.Event {
+	events := make([]store.Event, len(records))
+	for i, r := range records {
+		events[i] = FromOpenCode(r)
 	}
 	return events
 }

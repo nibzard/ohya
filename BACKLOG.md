@@ -26,7 +26,6 @@ These are dependencies and acceptance criteria, not a promise of parallel work.
    in SQLite (`opencode.db`), so a byte cursor does not apply. Design a
    poll-based source cursor before committing to implementation.
    Spike done 2026-11-27 (`/notes/2026-11-27-opencode-source-spike.md`):
-   one Source per session at `<db>#<session_id>`, `cursor_bytes` holds the
-   last committed `session_message.seq`, and the cursor advances only past
-   complete messages. Implementation (plan 006 O1b–O1d) waits for owner
-   acceptance of that design.
+   a per-session sequence cursor. Implemented 2026-11-29 as an append-only
+   mirror instead, because the store contract is byte-oriented
+   ([ADR 0021](docs/adr/0021-opencode-source-mirror.md)).

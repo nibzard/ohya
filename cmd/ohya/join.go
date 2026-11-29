@@ -178,6 +178,16 @@ func runJoin(ctx context.Context, o joinOptions) error {
 	if o.pairOnly {
 		return nil
 	}
+	roots, err := bindOpenCode(o.roots, o.stateDir, o.excludes, o.stderr)
+	if err != nil {
+		return err
+	}
+	o.roots = roots
+	for _, root := range o.roots {
+		if root.refresh != nil {
+			root.refresh(ctx)
+		}
+	}
 	if len(o.excludes) > 0 {
 		fmt.Fprintf(o.stderr, "ohya: excluding session files matching: %s\n", strings.Join(o.excludes, ", "))
 	}
@@ -203,7 +213,7 @@ func runJoin(ctx context.Context, o joinOptions) error {
 		}
 		dirs := root.dirs
 		agent := root.agent
-		discover, excluded := joinDiscover(dirs, agent, o.excludes, o.allowEmpty, agentObserver, o.stderr)
+		discover, excluded := joinDiscover(ctx, root.refresh, dirs, agent, o.excludes, o.allowEmpty, agentObserver, o.stderr)
 		var sourceWorkspace func(string) (string, bool)
 		if root.agent == antigravity.AgentName {
 			sourceWorkspace = antigravitySourceWorkspace(root.dirs[0].dir, o.stderr)
@@ -325,11 +335,14 @@ func reportJoinTransport(ctx context.Context, node *address.Device, hubAddr stri
 	}
 }
 
-func joinDiscover(dirs []agentDir, agent string, excludes excludeGlobs, allowEmpty bool, observer observe.Observer, stderr io.Writer) (func() ([]string, error), func(string) bool) {
+func joinDiscover(ctx context.Context, refresh func(context.Context), dirs []agentDir, agent string, excludes excludeGlobs, allowEmpty bool, observer observe.Observer, stderr io.Writer) (func() ([]string, error), func(string) bool) {
 	excludedPaths := map[string]bool{}
 	lastExcluded := -1
 	cache := newDiscoveryCache()
 	discover := func() ([]string, error) {
+		if refresh != nil {
+			refresh(ctx)
+		}
 		discoveryStart := time.Now()
 		candidates, excluded, err := discoverAgentSessionFilesCached(cache, agent, dirs, excludes, allowEmpty)
 		if err != nil {

@@ -15,7 +15,7 @@ func startAntigravityJoinChild(t *testing.T, devState, brain, code string) (*exe
 	args := []string{
 		"child-join",
 		"--state", devState,
-		"--claude-root", "", "--codex-root", "", "--pi-root", "", "--antigravity-root", brain,
+		"--claude-root", "", "--codex-root", "", "--pi-root", "", "--antigravity-root", brain, "--opencode-db", "",
 		"--interval", "500ms",
 		code,
 	}

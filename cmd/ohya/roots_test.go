@@ -16,7 +16,7 @@ func TestAgentRootFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	roots := f.roots(fs)
-	if len(roots) != 3 {
+	if len(roots) != 4 {
 		t.Fatalf("roots = %+v", roots)
 	}
 	if roots[0].dirs[0].dir != "/sessions" || roots[0].dirs[0].optional {
@@ -27,6 +27,9 @@ func TestAgentRootFlags(t *testing.T) {
 	}
 	if roots[2].agent != "antigravity" || !roots[2].dirs[0].optional {
 		t.Fatalf("default antigravity root = %+v", roots[2])
+	}
+	if roots[3].agent != "opencode" || !roots[3].dirs[0].optional || roots[3].database != roots[3].dirs[0].dir {
+		t.Fatalf("default opencode root = %+v", roots[3])
 	}
 }
 

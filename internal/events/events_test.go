@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nibzard/ohya/internal/codex"
+	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -53,10 +54,10 @@ func TestFromCodexUsage(t *testing.T) {
 }
 
 func TestParseDispatch(t *testing.T) {
-	if !Supported("claude-code") || !Supported("codex") || !Supported("pi") || Supported("opencode") {
+	if !Supported("claude-code") || !Supported("codex") || !Supported("pi") || !Supported("opencode") || Supported("nonesuch") {
 		t.Fatal("Supported does not match the parsers")
 	}
-	if _, err := Parse("opencode", []byte("{}\n"), 0, Options{SourceScope: "s"}); err == nil {
+	if _, err := Parse("nonesuch", []byte("{}\n"), 0, Options{SourceScope: "s"}); err == nil {
 		t.Fatal("unknown agent parsed")
 	}
 	data := codexFixture(t, "malformed-line.jsonl")
@@ -100,6 +101,11 @@ func TestParseMaxRecordBytesAndStopClassification(t *testing.T) {
 		strings.Repeat("x", 64) + `"}}` + "\n"
 
 	for _, agent := range Agents {
+		small, big := small, big
+		if agent == opencode.AgentName {
+			small = `{"type":"user","sessionID":"s1","data":{"text":"hi"}}` + "\n"
+			big = `{"type":"user","sessionID":"s1","data":{"text":"` + strings.Repeat("x", 160) + `"}}` + "\n"
+		}
 		data := []byte(small + big)
 		res, err := Parse(agent, data, 0, Options{SourceScope: "s", MaxRecordBytes: 128})
 		var stop *StopError

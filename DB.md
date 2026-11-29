@@ -424,7 +424,7 @@ version. It versions the parser behavior that derived a row's normalized fields 
 `text`, `kind`, `role`, `tool_name`, `time_ms`, `metadata`, `ordinal` and the
 session assignment — not the shape of the tables. Each parser owns an
 `OutputVersion` constant (`internal/claudecode`, `internal/codex`,
-`internal/pi`, `internal/antigravity`); ingestion
+`internal/pi`, `internal/antigravity`, `internal/opencode`); ingestion
 stamps it per row and refuses records that name no version. Bump the constant
 whenever a parser derives different fields from the same bytes — before the
 change lands, in the same commit.
@@ -444,6 +444,7 @@ Output version history:
 | `pi` | 2 | Adds `Record.EntryID`, the usage-row key when a provider emits no `responseId` (verified 2026-11-14: `openai-completions` records never carry one) |
 | `pi` | 3 | Ignores `"usage": null`, guards against signed `int64` token-sum overflow, and avoids HTML escaping in compact JSON tool payloads |
 | `antigravity` | 1 | Initial append-only `transcript_full.jsonl` parser (`USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`, `SYSTEM_MESSAGE`; additive token usage keyed by `step-<step_index>`) |
+| `opencode` | 1 | Initial parser of the mirror lines (`session`, `user`, `assistant`, `idle`) that `internal/opencode` writes from `session_v2` and `session_message` ([ADR 0021](docs/adr/0021-opencode-source-mirror.md)); token usage keyed by the message ID |
 
 Add a row in the same commit that bumps a constant.
 

@@ -1,0 +1,179 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"fmt"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/nibzard/ohya/internal/opencode"
+	"github.com/nibzard/ohya/internal/store"
+)
+
+type openCodeFixture struct {
+	t     *testing.T
+	db    *sql.DB
+	path  string
+	state string
+	hub   string
+}
+
+func newOpenCodeFixture(t *testing.T) *openCodeFixture {
+	t.Helper()
+	dir := t.TempDir()
+	f := &openCodeFixture{t: t, path: filepath.Join(dir, "opencode.db"), state: filepath.Join(dir, "state"), hub: filepath.Join(dir, "hub.db")}
+	db, err := sql.Open("sqlite3", "file:"+f.path+"?_journal_mode=WAL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	f.db = db
+	f.exec(`CREATE TABLE session_v2 (id text PRIMARY KEY, project_id text NOT NULL, directory text NOT NULL, time_created integer NOT NULL)`)
+	f.exec(`CREATE TABLE session_message (id text PRIMARY KEY, session_id text NOT NULL, type text NOT NULL, seq integer NOT NULL, time_created integer NOT NULL, time_updated integer NOT NULL, data text NOT NULL)`)
+	f.exec(`INSERT INTO session_v2 VALUES('ses_a', 'prj', '/work/app', 900)`)
+	return f
+}
+
+func (f *openCodeFixture) exec(q string, args ...any) {
+	f.t.Helper()
+	if _, err := f.db.Exec(q, args...); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+func (f *openCodeFixture) message(seq int64, typ, data string) {
+	f.exec(`INSERT INTO session_message VALUES(?, 'ses_a', ?, ?, ?, ?, ?)`, fmt.Sprintf("msg_%d", seq), typ, seq, 1000+seq, 1000+seq, data)
+}
+
+func (f *openCodeFixture) ingest() string {
+	f.t.Helper()
+	var stdout, stderr bytes.Buffer
+	err := runIngest(context.Background(), ingestOptions{
+		dbPath: f.hub, stateDir: f.state,
+		roots:    []agentRoot{{agent: opencode.AgentName, flag: "opencode-db", dirs: []agentDir{{dir: f.path, optional: true}}, database: f.path}},
+		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+		stdout: &stdout, stderr: &stderr,
+	})
+	if err != nil {
+		f.t.Fatalf("ingest: %v (stderr %q)", err, stderr.String())
+	}
+	return stdout.String()
+}
+
+func (f *openCodeFixture) query(q string, dest ...any) {
+	f.t.Helper()
+	hub, err := store.OpenReadOnly(f.hub)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer hub.Close()
+	readers, err := hub.Reader()
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer readers.Close()
+	if err := readers.QueryRow(q).Scan(dest...); err != nil {
+		f.t.Fatalf("%s: %v", q, err)
+	}
+}
+
+const (
+	ocUser      = `{"time":{"created":1001},"text":"add the exporter","files":[]}`
+	ocRunning   = `{"time":{"created":1002},"agent":"build","model":{"id":"m1","providerID":"p1"},"content":[]}`
+	ocCompleted = `{"time":{"created":1002,"completed":1010},"agent":"build","model":{"id":"m1","providerID":"p1"},"content":[{"type":"text","text":"exporter added"}],"finish":"stop","tokens":{"input":34,"output":3,"reasoning":15,"cache":{"read":6976,"write":2}}}`
+)
+
+func TestIngestOpenCodeIsIncrementalAndIdempotent(t *testing.T) {
+	f := newOpenCodeFixture(t)
+	f.message(0, "user", ocUser)
+	f.message(1, "assistant", ocRunning)
+
+	if got, want := f.ingest(), "ohya: imported 2 events from 1 sources\n"; got != want {
+		t.Fatalf("first ingest = %q, want %q", got, want)
+	}
+	if got, want := f.ingest(), "ohya: imported 0 events from 1 sources\n"; got != want {
+		t.Fatalf("replay ingest = %q, want %q", got, want)
+	}
+
+	f.exec(`UPDATE session_message SET data = ? WHERE seq = 1`, ocCompleted)
+	if got, want := f.ingest(), "ohya: imported 1 events from 1 sources\n"; got != want {
+		t.Fatalf("completion ingest = %q, want %q", got, want)
+	}
+
+	var agent, cwd, firstPrompt, model string
+	var events, output, cacheCreation int
+	f.query(`SELECT agent, cwd, first_prompt, model, event_count FROM sessions`, &agent, &cwd, &firstPrompt, &model, &events)
+	if agent != "opencode" || cwd != "/work/app" || firstPrompt != "add the exporter" || model != "m1" || events != 3 {
+		t.Fatalf("session = %s %s %q %s %d events", agent, cwd, firstPrompt, model, events)
+	}
+	f.query(`SELECT output_tokens, cache_creation_input_tokens FROM session_token_usage`, &output, &cacheCreation)
+	if output != 3 || cacheCreation != 2 {
+		t.Fatalf("usage = output %d, cache write %d", output, cacheCreation)
+	}
+	var found int
+	f.query(`SELECT count(*) FROM events_fts WHERE events_fts MATCH 'exporter'`, &found)
+	if found != 2 {
+		t.Fatalf("search matched %d events, want the prompt and the reply", found)
+	}
+}
+
+func TestIngestOpenCodeSurvivesStateLossWithoutDuplicates(t *testing.T) {
+	f := newOpenCodeFixture(t)
+	f.message(0, "user", ocUser)
+	f.message(1, "assistant", ocCompleted)
+	f.ingest()
+	if err := os.RemoveAll(filepath.Join(f.state, "opencode")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(f.state, "watch")); err != nil {
+		t.Fatal(err)
+	}
+	f.message(2, "idle", `{"time":{"created":1011},"outcome":"completed"}`)
+	f.ingest()
+	var events int
+	f.query(`SELECT count(*) FROM events`, &events)
+	if events != 4 {
+		t.Fatalf("hub holds %d events after a rebuilt mirror, want header plus 3 messages", events)
+	}
+}
+
+func TestIngestOpenCodeReportsUnsupportedDatabaseAndKeepsGoing(t *testing.T) {
+	f := newOpenCodeFixture(t)
+	f.exec(`DROP TABLE session_message`)
+	var stdout, stderr bytes.Buffer
+	err := runIngest(context.Background(), ingestOptions{
+		dbPath: f.hub, stateDir: f.state,
+		roots:    []agentRoot{{agent: opencode.AgentName, flag: "opencode-db", dirs: []agentDir{{dir: f.path, optional: true}}, database: f.path}},
+		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+		stdout: &stdout, stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("ingest: %v", err)
+	}
+	if !bytes.Contains(stderr.Bytes(), []byte("session_message")) {
+		t.Fatalf("stderr = %q, want the unsupported table named", stderr.String())
+	}
+}
+
+func TestIngestOpenCodeHonorsExclude(t *testing.T) {
+	f := newOpenCodeFixture(t)
+	f.message(0, "user", ocUser)
+	var stdout, stderr bytes.Buffer
+	err := runIngest(context.Background(), ingestOptions{
+		dbPath: f.hub, stateDir: f.state,
+		roots:    []agentRoot{{agent: opencode.AgentName, flag: "opencode-db", dirs: []agentDir{{dir: f.path, optional: true}}, database: f.path}},
+		excludes: excludeGlobs{filepath.Join(filepath.Dir(f.path), "*.db")},
+		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+		stdout: &stdout, stderr: &stderr,
+	})
+	if err == nil {
+		t.Fatalf("ingest with only an excluded root succeeded; stdout %q", stdout.String())
+	}
+	if _, statErr := os.Stat(filepath.Join(f.state, "opencode")); statErr == nil {
+		t.Fatal("an excluded database was mirrored")
+	}
+}

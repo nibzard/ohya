@@ -113,7 +113,7 @@ func (m *childServiceManager) startIngestLocked() error {
 	log := &bytes.Buffer{}
 	cmd := exec.Command(os.Args[0], "child-run", "ingest", "--allow-empty",
 		"--db", m.db, "--state", m.state,
-		"--claude-root", m.claudeRoot, "--codex-root", "", "--pi-root", "", "--antigravity-root", "")
+		"--claude-root", m.claudeRoot, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "")
 	cmd.Env = os.Environ()
 	cmd.Stderr = log
 	cmd.Stdout = log
@@ -199,7 +199,7 @@ func TestHubSetupTwoStepFlow(t *testing.T) {
 
 	hubArgs := []string{"--hub", "--state", hubState, "--binary", wrapper,
 		"--no-agents", "--no-modify-path", "--claude-root", claudeRoot,
-		"--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--json"}
+		"--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "", "--json"}
 	var stdout, stderr bytes.Buffer
 	if err := runSetupCommandWith(hubArgs, &stdout, &stderr, rt); err != nil {
 		t.Fatalf("hub setup = %v %s %s", err, stdout.String(), stderr.String())
@@ -310,7 +310,7 @@ func TestHubSetupTwoStepFlow(t *testing.T) {
 	servePID := manager.servePID()
 	plainArgs := []string{"--state", hubState, "--binary", wrapper,
 		"--no-agents", "--no-modify-path", "--claude-root", claudeRoot,
-		"--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--json"}
+		"--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "", "--json"}
 	stdout.Reset()
 	stderr.Reset()
 	if err := runSetupCommandWith(plainArgs, &stdout, &stderr, rt); err != nil {

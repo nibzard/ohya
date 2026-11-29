@@ -24,7 +24,7 @@ func (p Preferences) Validate() error {
 			if value != "true" && value != "false" {
 				return fmt.Errorf("invalid saved flag %s", name)
 			}
-		case "claude-root", "codex-root", "pi-root", "antigravity-root":
+		case "claude-root", "codex-root", "pi-root", "antigravity-root", "opencode-db":
 			if value != "" && !filepath.IsAbs(value) {
 				return fmt.Errorf("saved %s must be absolute", name)
 			}

@@ -340,7 +340,7 @@ func TestIngestRootRules(t *testing.T) {
 	if err := run(e); err == nil {
 		t.Fatal("a run without roots succeeded")
 	}
-	if err := run(e, agentRoot{agent: "opencode", flag: "x", dirs: []agentDir{{dir: e.root}}}); err == nil {
+	if err := run(e, agentRoot{agent: "nonesuch", flag: "x", dirs: []agentDir{{dir: e.root}}}); err == nil {
 		t.Fatal("an agent without a parser was accepted")
 	}
 }

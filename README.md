@@ -9,7 +9,7 @@
 
 **One memory for all your coding agents. Everywhere.**
 
-Claude Code, Codex, Pi, and Antigravity (`agy`) sessions from every machine in
+Claude Code, Codex, Pi, Antigravity (`agy`), and OpenCode sessions from every machine in
 one searchable SQLite database, served back to any agent over MCP.
 One Go binary. No cloud account. No embeddings.
 

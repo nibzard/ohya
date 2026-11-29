@@ -230,7 +230,7 @@ func TestHubServicesWaitForALockedHubDatabase(t *testing.T) {
 	serve := startHubChild(t, serveCmd)
 	ingest := startHubChild(t, exec.Command(os.Args[0], "child-run", "ingest", "--allow-empty",
 		"--db", hubDB, "--state", devState,
-		"--claude-root", claudeRoot, "--codex-root", "", "--pi-root", "", "--antigravity-root", ""))
+		"--claude-root", claudeRoot, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""))
 
 	for _, child := range []*hubChild{serve, ingest} {
 		child.waitForOutput(t, lockWaitLine)

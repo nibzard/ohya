@@ -340,7 +340,7 @@ func TestIngestOnceJSONGolden(t *testing.T) {
 		return runCLI("ingest", "--once", "--json",
 			"--db", filepath.Join(dir, "hub.db"),
 			"--state", filepath.Join(dir, "state"),
-			"--claude-root", root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "")
+			"--claude-root", root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "")
 	}
 
 	t.Run("success", func(t *testing.T) {
@@ -421,7 +421,7 @@ func TestJSONSharedEnvelopeDecoder(t *testing.T) {
 		{"devices list", []string{"devices", "list", "--json", "--state", freshState}, "ohya devices list", false},
 		{"devices invite", []string{"devices", "invite", "--json", "--state", pairedState}, "ohya devices invite", false},
 		{"devices revoke", []string{"devices", "revoke", "--json", "--state", otherPaired, "0123456789abcdef0123456789abcdea"}, "ohya devices revoke", false},
-		{"ingest --once", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), "--claude-root", e.root, "--codex-root", "", "--pi-root", "", "--antigravity-root", ""}, "ohya ingest", false},
+		{"ingest --once", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), "--claude-root", e.root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""}, "ohya ingest", false},
 		{"doctor", []string{"doctor", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state")}, "ohya doctor", false},
 		{"sql", []string{"sql", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "SELECT count(*) FROM events"}, "ohya sql", false},
 		{"sql denied", []string{"sql", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "DELETE FROM events"}, "ohya sql", true},
@@ -429,7 +429,7 @@ func TestJSONSharedEnvelopeDecoder(t *testing.T) {
 		{"devices list failure", []string{"devices", "list", "--json", "--state", blocker}, "ohya devices list", true},
 		{"devices invite failure", []string{"devices", "invite", "--json", "--state", t.TempDir()}, "ohya devices invite", true},
 		{"devices revoke failure", []string{"devices", "revoke", "--json", "--state", freshState, "ffffffffffffffffffffffffffffffff"}, "ohya devices revoke", true},
-		{"ingest failure", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub2.db"), "--state", filepath.Join(ingestDir, "state2"), "--claude-root", filepath.Join(ingestDir, "absent"), "--codex-root", "", "--pi-root", "", "--antigravity-root", ""}, "ohya ingest", true},
+		{"ingest failure", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub2.db"), "--state", filepath.Join(ingestDir, "state2"), "--claude-root", filepath.Join(ingestDir, "absent"), "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""}, "ohya ingest", true},
 	}
 	codeRe := regexp.MustCompile(`^[a-z0-9_]+$`)
 	for _, s := range samples {

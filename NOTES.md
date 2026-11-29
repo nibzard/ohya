@@ -528,17 +528,19 @@ How to use this file:
   Swift results show late; a smaller AuthWide constant set is untested.
   Full study: /notes/2026-11-29-everystate-vs-tlc.md.
 
-- Plan 006 progress (2026-11-27): R1 digest and handoff recipes (T154) and
-  C1 content policy (T155, ADR 0019) landed. C1d measured 161 events with
-  "ignore previous instructions" in about 110 sessions, so injection
-  phrasing is flagged with `injection_flags`, not replaced. F1 porter FTS
-  (migration 012) is implemented; the schema 10 to 12 migration of the
-  18.4 GB hub copy took 14 min 47 s. Open: F1f recall-bench ohya-arm
-  before/after (needs model runs), D1. F2a/b CJK spike done: ADR 0020 proposes a CJK-only bigram side table
-  (1.5 MB vs trigram 24.1 MB on the spike corpus), awaiting owner adoption.
-  O1a spike done: the
-  design is in /notes/2026-11-27-opencode-source-spike.md and awaits owner
-  acceptance; check whether doctor assumes a file path for `<db>#<session>`.
+- Plan 006 progress (2026-11-29): R1 recipes (T154), C1 content policy
+  (T155, ADR 0019), F1 porter FTS (T156, migration 012), F2 CJK search
+  (T157, ADR 0020, migration 013), and the O1 OpenCode source (T158, ADR
+  0021) are implemented. C1d measured 161 events with "ignore previous
+  instructions" in about 110 sessions, so injection phrasing is flagged
+  with `injection_flags`, not replaced. The OpenCode source differs from the
+  spike: the store contract is byte-oriented, so ohya mirrors complete
+  messages of `session_v2`/`session_message` into append-only files under
+  `<state>/opencode/` and reuses the file pipeline. That settles the open
+  doctor and purge question for a non-file path. Open: F1f recall-bench
+  ohya-arm before/after (needs model runs); OpenCode legacy tables
+  (`session`, `message`, `part`) are not mirrored; a real-world first-poll
+  time on a large `opencode.db`; D1 README compare section.
 
 - Device-side exclude globs landed 2026-11-20 (T147): one repeatable
   `--exclude GLOB` flag on ingest, join, and setup; one enforcement point

@@ -229,7 +229,7 @@ func TestAntigravityIngestSetsTheWorkspace(t *testing.T) {
 		"--db", filepath.Join(root, "hub.db"),
 		"--state", filepath.Join(root, "state"),
 		"--claude-root", "", "--codex-root", "", "--pi-root", "",
-		"--antigravity-root", brain,
+		"--antigravity-root", brain, "--opencode-db", "",
 	}, &stdout, &stderr)
 	if code != 0 || stderr.Len() > 0 {
 		t.Fatalf("ingest exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
@@ -251,7 +251,7 @@ func TestAntigravityIngestWithoutIndexReportsOnce(t *testing.T) {
 		"--db", filepath.Join(root, "hub.db"),
 		"--state", filepath.Join(root, "state"),
 		"--claude-root", "", "--codex-root", "", "--pi-root", "",
-		"--antigravity-root", brain,
+		"--antigravity-root", brain, "--opencode-db", "",
 	}, &stdout, &stderr)
 	if code != 0 {
 		t.Fatalf("ingest exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())

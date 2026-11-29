@@ -111,7 +111,7 @@ func TestWorkloadImport(t *testing.T) {
 			"--claude-root", filepath.Join(importRoot, "claude-code"),
 			"--codex-root", filepath.Join(importRoot, "codex"),
 			"--pi-root", filepath.Join(importRoot, "pi"),
-			"--antigravity-root", "",
+			"--antigravity-root", "", "--opencode-db", "",
 			"--interval", "2s",
 		}
 		if code != "" {

@@ -818,7 +818,7 @@ func TestRegistrationLifecycle(t *testing.T) {
 		t.Fatalf("path = %q, %v; want /moved.jsonl", path, err)
 	}
 	d.register(Registration{DeviceID: deviceA, SourceID: "src-2",
-		Agent: "opencode", Path: "/c.jsonl"})
+		Agent: "nonesuch", Path: "/c.jsonl"})
 	d.wantError(CodeUnsupported, "no parser")
 	d.register(Registration{DeviceID: deviceA, SourceID: "src-3",
 		Agent: codex.AgentName, Path: "/rollout.jsonl"})

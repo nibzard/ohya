@@ -185,12 +185,18 @@ no working directory, so `ohya ingest` and `ohya join` read the workspace of
 a conversation from the index of Antigravity, `conversation_summaries.db`
 next to the brain root, and it becomes the working directory of the sessions
 of that conversation
-([ADR 0018](adr/0018-device-observed-source-workspace.md)). A missing or
+([ADR 0018](adr/0018-device-observed-source-workspace.md)). OpenCode keeps
+sessions in SQLite, not in files. `--opencode-db` names its database
+(`$XDG_DATA_HOME/opencode/opencode.db` or
+`~/.local/share/opencode/opencode.db`), and ohya mirrors the sessions of
+OpenCode 2.x into append-only files under `<state>/opencode/`
+([ADR 0021](adr/0021-opencode-source-mirror.md)). An `--exclude` glob that
+matches the database path skips OpenCode. A missing or
 unreadable index is reported once per process, and the sessions then stay
 without a working directory. A default directory that
 does not exist holds no sessions, so an agent you do not use costs nothing.
 A directory you pass must exist. An empty value (`--claude-root ''`,
-`--codex-root ''`, `--pi-root ''`, `--antigravity-root ''`) is the per-machine
+`--codex-root ''`, `--pi-root ''`, `--antigravity-root ''`, `--opencode-db ''`) is the per-machine
 opt-out: this machine watches and uploads none of that agent's sessions, while
 every other paired machine keeps its own. The choice is per machine and per
 agent, not per account, and it applies equally to `ohya ingest` and `ohya join`
@@ -301,7 +307,7 @@ the `ohya1.` format. Join dials the hub on its own (a fresh transport key
 per process; no shared node), pairs the device identity, checks the
 returned device ID, saves the hub address next to `credential.json` in the
 join state, and then watches the same agent roots as `ohya ingest` (same
-`--claude-root`, `--codex-root`, `--pi-root`, `--antigravity-root` flags;
+`--claude-root`, `--codex-root`, `--pi-root`, `--antigravity-root`, `--opencode-db` flags;
 `--state` defaults to `~/.ohya/join`). A device that already holds a credential
 sends its hello
 to the address in the new code first: when the hub accepts, the device

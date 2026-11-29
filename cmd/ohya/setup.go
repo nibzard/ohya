@@ -215,7 +215,7 @@ func runSetupCommandWith(args []string, stdout, stderr io.Writer, rt setupRuntim
 	for _, root := range []struct {
 		name string
 		dir  *string
-	}{{"claude-root", flags.roots.claude}, {"codex-root", flags.roots.codex}, {"pi-root", flags.roots.pi}, {"antigravity-root", flags.roots.antigravity}} {
+	}{{"claude-root", flags.roots.claude}, {"codex-root", flags.roots.codex}, {"pi-root", flags.roots.pi}, {"antigravity-root", flags.roots.antigravity}, {"opencode-db", flags.roots.opencode}} {
 		dir := *root.dir
 		if dir != "" {
 			dir, err = filepath.Abs(dir)

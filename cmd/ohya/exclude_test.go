@@ -231,7 +231,7 @@ func TestIngestOnceReportsExcludedFiles(t *testing.T) {
 	args := []string{"ingest", "--once",
 		"--db", filepath.Join(dir, "hub.db"),
 		"--state", filepath.Join(dir, "state"),
-		"--claude-root", e.root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "",
+		"--claude-root", e.root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "",
 		"--exclude", filepath.Join(e.root, "fixture-project", "main-session.jsonl")}
 
 	var stdout, stderr bytes.Buffer
@@ -282,7 +282,7 @@ func TestJoinDiscoverAccountsAndClassifies(t *testing.T) {
 	obs := observertest.New()
 	var stderr strings.Builder
 
-	discover, excluded := joinDiscover([]agentDir{{dir: codexRoot}}, "codex", excludes, false, obs, &stderr)
+	discover, excluded := joinDiscover(context.Background(), nil, []agentDir{{dir: codexRoot}}, "codex", excludes, false, obs, &stderr)
 	candidates, err := discover()
 	if err != nil {
 		t.Fatal(err)
@@ -319,7 +319,7 @@ func TestJoinDiscoverWithoutExcludesStaysSilent(t *testing.T) {
 	obs := observertest.New()
 	var stderr strings.Builder
 
-	discover, excluded := joinDiscover([]agentDir{{dir: root}}, "codex", nil, false, obs, &stderr)
+	discover, excluded := joinDiscover(context.Background(), nil, []agentDir{{dir: root}}, "codex", nil, false, obs, &stderr)
 	candidates, err := discover()
 	if err != nil {
 		t.Fatal(err)

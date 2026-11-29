@@ -240,6 +240,13 @@ func defaultPiRoot(home string) string {
 	return filepath.Join(home, ".pi", "agent", "sessions")
 }
 
+func defaultOpenCodeDatabase(home string) string {
+	if dir := os.Getenv("XDG_DATA_HOME"); dir != "" {
+		return filepath.Join(dir, "opencode", "opencode.db")
+	}
+	return filepath.Join(home, ".local", "share", "opencode", "opencode.db")
+}
+
 func defaultAntigravityRoot(home string) string {
 	if dir := os.Getenv("AGY_DATA_DIR"); dir != "" {
 		return filepath.Join(dir, "brain")

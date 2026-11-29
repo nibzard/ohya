@@ -25,9 +25,11 @@ import (
 const maxBatchBytes int64 = 8 << 20
 
 type agentRoot struct {
-	agent string
-	flag  string
-	dirs  []agentDir
+	agent    string
+	flag     string
+	dirs     []agentDir
+	database string
+	refresh  func(context.Context)
 }
 
 type agentDir struct {
@@ -59,6 +61,19 @@ func runIngest(ctx context.Context, o ingestOptions) error {
 	}
 	if len(o.roots) == 0 {
 		return errors.New("no agent session directory to watch")
+	}
+	roots, err := bindOpenCode(o.roots, o.stateDir, o.excludes, o.stderr)
+	if err != nil {
+		return err
+	}
+	o.roots = roots
+	if len(o.roots) == 0 {
+		return errors.New("no agent session directory to watch")
+	}
+	for _, root := range o.roots {
+		if root.refresh != nil {
+			root.refresh(ctx)
+		}
 	}
 	present := 0
 	for _, root := range o.roots {
@@ -147,6 +162,9 @@ func runIngest(ctx context.Context, o ingestOptions) error {
 		var stats passStats
 		passStart := time.Now()
 		for i, r := range runners {
+			if o.roots[i].refresh != nil {
+				o.roots[i].refresh(ctx)
+			}
 			s, err := r.poll(ctx, o.roots[i].dirs, o.allowEmpty)
 			if err != nil {
 				if ctx.Err() != nil {

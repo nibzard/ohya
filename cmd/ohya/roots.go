@@ -7,12 +7,13 @@ import (
 	"github.com/nibzard/ohya/internal/antigravity"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
+	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
 )
 
 type agentRootFlags struct {
-	claude, codex, pi, antigravity *string
-	codexArchived                  string
+	claude, codex, pi, antigravity, opencode *string
+	codexArchived                            string
 }
 
 func newAgentRootFlags(fs *flag.FlagSet, home string) agentRootFlags {
@@ -21,6 +22,7 @@ func newAgentRootFlags(fs *flag.FlagSet, home string) agentRootFlags {
 		codex:       fs.String("codex-root", defaultCodexRoot(home), "Codex sessions `directory` to watch; empty disables Codex; $CODEX_HOME/archived_sessions is watched in addition"),
 		pi:          fs.String("pi-root", defaultPiRoot(home), "Pi agent sessions `directory` to watch; empty disables Pi"),
 		antigravity: fs.String("antigravity-root", defaultAntigravityRoot(home), "Antigravity brain `directory` to watch; empty disables Antigravity"),
+		opencode:    fs.String("opencode-db", defaultOpenCodeDatabase(home), "OpenCode SQLite `file` to read; empty disables OpenCode; ohya mirrors its sessions under the state directory"),
 
 		codexArchived: defaultCodexArchivedRoot(home),
 	}
@@ -46,6 +48,8 @@ func (f agentRootFlags) roots(fs *flag.FlagSet) []agentRoot {
 			dirs: []agentDir{{dir: *f.pi, optional: !explicit["pi-root"]}}},
 		{agent: antigravity.AgentName, flag: "antigravity-root",
 			dirs: []agentDir{{dir: *f.antigravity, optional: !explicit["antigravity-root"]}}},
+		{agent: opencode.AgentName, flag: "opencode-db",
+			dirs: []agentDir{{dir: *f.opencode, optional: !explicit["opencode-db"]}}},
 	} {
 		if r.dirs[0].dir == "" {
 			continue
@@ -53,7 +57,11 @@ func (f agentRootFlags) roots(fs *flag.FlagSet) []agentRoot {
 		if len(r.dirs) > 1 && filepath.Clean(r.dirs[1].dir) == filepath.Clean(r.dirs[0].dir) {
 			r.dirs = r.dirs[:1]
 		}
-		roots = append(roots, agentRoot{agent: r.agent, flag: r.flag, dirs: r.dirs})
+		root := agentRoot{agent: r.agent, flag: r.flag, dirs: r.dirs}
+		if r.agent == opencode.AgentName {
+			root.database = r.dirs[0].dir
+		}
+		roots = append(roots, root)
 	}
 	return roots
 }

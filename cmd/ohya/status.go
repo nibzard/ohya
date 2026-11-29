@@ -23,6 +23,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
@@ -603,6 +604,7 @@ func statusCLIIdentity() statusIdentity {
 			codex.AgentName:       codex.OutputVersion,
 			pi.AgentName:          pi.OutputVersion,
 			antigravity.AgentName: antigravity.OutputVersion,
+			opencode.AgentName:    opencode.OutputVersion,
 		},
 	}
 }

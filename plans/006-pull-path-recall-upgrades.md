@@ -5,6 +5,12 @@ Provenance: competitive study `/notes/2026-11-27-sessions-vs-ohya.md`
 (nicknisi/sessions verified 2026-11-27). Every item improves the pull path
 only, per the owner decision recorded in NOTES.md 2026-11-26.
 
+## Status (2026-11-29)
+
+R1, C1, F1, F2, and O1 are implemented (T154–T158). Open: F1f, R1d, D1.
+O1 uses a mirror instead of a sequence cursor (ADR 0021). The tasks below
+stay as the original plan.
+
 ## Goal
 
 Close the four concrete gaps the sessions study exposed, without widening

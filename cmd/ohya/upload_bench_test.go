@@ -109,7 +109,7 @@ func runUploadBenchSide(t *testing.T, side *uploadBenchSide, dir string, index i
 		"--claude-root", filepath.Join(importRoot, "claude-code"),
 		"--codex-root", filepath.Join(importRoot, "codex"),
 		"--pi-root", filepath.Join(importRoot, "pi"),
-		"--antigravity-root", "",
+		"--antigravity-root", "", "--opencode-db", "",
 		"--interval", "500ms",
 		code,
 	}
