@@ -98,16 +98,17 @@ How to use this file:
   - Storage: the database grows 0.50 to 0.63 GiB a day (16.8 GiB on
     2026-11-24, 17.7 GiB on 2026-11-27, 19.7 GiB on 2026-11-30, and
     19.9 GiB (21.3 GB) in the snapshot of the same evening). The disk has
-    194 GB. Setup keeps two
-    recovery points (`recoveryPointsKept`), so the steady state is three
-    database sizes: 37 GB were free with two points (17.2 and 17.7 GiB).
-    The point of 2026-11-26 was removed on 2026-11-30, which leaves one
-    point and 55 GB free. Estimate with two points: at this rate
-    `ohya setup` refuses the next migration with `ErrInsufficientSpace`
-    after about 2026-12-14, because the free space falls and the required
-    space of 1.1 database sizes grows. The first copy of the database
-    outside the VM is under "Hub backup 2026-11-30". The storage level
-    below the VM was not checked.
+    194 GiB. Setup keeps two recovery points (`recoveryPointsKept`), so the
+    steady state is three database sizes: 37 GiB were free with two points
+    (17.2 and 17.7 GiB). The point of 2026-11-26 was removed on 2026-11-30,
+    which leaves one point and 54 GiB free (22:54). The next release needs
+    more space than that ("Claude Code request-log records" below). The
+    first copy of the database outside the VM is under "Hub backup
+    2026-11-30". The storage level below the VM was not checked. Estimate
+    with two points: at this rate `ohya setup` refuses the next migration
+    with `ErrInsufficientSpace` after about 2026-12-14 (with one point:
+    about 2026-12-28), because the free space falls and the required space
+    of 1.1 database sizes grows.
   - Adoption over 30 days: `sql` 874 calls in 55 sessions and `annotate` 3
     calls. Claude Code had the tool in 493 of the 1,696 real sessions of the
     last 30 days and called it in 50 (10%, as on 2026-11-24). 19 sessions
@@ -3282,15 +3283,24 @@ How to use this file:
   - Cost of the step, measured on 2026-11-30 on a clone of the hub backup
     on the MacBook (build `3867e57`, schema 13): migrations 012 and 013
     took 3 min 33 s. Then `ohya rederive` re-derived 3,225,768 events (all
-    Claude Code and Codex rows) in 7,887 sessions in 18 min 08 s. The step
-    used up to 38 GB of free space above the database: the write-ahead log
-    stopped at 21.28 GB (the size of the database file) and about 17 GB
-    more was released when the step ended (temporary files, inferred). The
-    file stayed at 21.3 GB and `PRAGMA integrity_check` returned ok. The
-    step holds the only writer connection of the hub for its full
-    duration, so run it in a quiet window and check the free space and the
-    temporary directory of the hub first. The hub has 55 GB free. The
-    duration on the hub was not measured.
+    Claude Code and Codex rows) in 7,887 sessions in 18 min 08 s. The free
+    space fell by up to 38 GiB: the write-ahead log for 19.8 GiB (21.28 GB,
+    about the size of the database file) and about 18 GiB more that was
+    released at the end (SQLite temporary files, inferred). The file stayed
+    at 19.9 GiB and `PRAGMA integrity_check` returned ok. The duration on
+    the hub was not measured.
+  - The step does not fit on the hub as it is (2026-11-30, 22:54): the hub
+    has 54 GiB free, and `TMPDIR` is unset there, so temporary files go to
+    `/var/tmp` on the same file system. `ohya setup` of the next release
+    adds a recovery point of 19.9 GiB and keeps the remaining one
+    (17.7 GiB, because `recoveryPointsKept` is 2), which leaves about
+    34 GiB for a step that needs about 38 GiB. `ohya rederive` has no
+    space check, so it would fail with a full disk and roll back (from
+    these numbers; not run on the hub). Options: remove the remaining
+    recovery point before the release (the backup of the same day is
+    newer), or enlarge the disk of the VM. The step holds the only writer
+    connection of the hub for its full duration, so run it in a quiet
+    window.
   - Open: a blob with role `system` (tool additions, injected system text; 20
     of 2,477 blobs in the sample) is in no transcript message. That text is
     now in `raw_json` only. The recall bench (plan 003 R5) must show if a
