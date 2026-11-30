@@ -425,6 +425,19 @@ space before you upgrade. Beyond that:
   stopped for 3 min 3 s. Rerunning the installer after the commit took
   9 s and restarted both services on v0.8.4. `ohya doctor` reported
   20 checks passed and one warning for older MCP processes.
+  On 2026-11-30 the released installer (`install.sh --json`) upgraded
+  the macOS arm64 joined device from v0.8.3 with exit 0: `service:
+  running`, `memory: ready`, and an `mcp-builds` warning for one older
+  `ohya mcp` process. The dry run of the extracted executable planned
+  no configuration change, and the rerun needed no join code. `ohya
+  doctor` reported 15 passed checks and only that warning. The v0.8.4
+  DMG was opened on that Mac: `Ohya.app` was copied to `/Applications`
+  with `ditto` and launched with `open`; its login item stayed enabled.
+  The menu bar icon was not checked, because the run came from a
+  terminal. `spctl` rejects the ad-hoc signed app. The download had no
+  quarantine attribute, because `curl` sets none, and the app launched
+  with no prompt. A download through a browser, which needs **Open
+  Anyway**, was not tested.
   First launch on a graphical Mac remains unmeasured.
   [Candidate run](https://github.com/nibzard/ohya/actions/runs/45914898304)
 - The installer refuses to replace an executable whose digest matches neither
