@@ -71,9 +71,20 @@ How to use this file:
   an opener that stops matching (for example a block rewritten to start
   with DELETE) trips the count pin instead.
 
+- `make check` is red on `main` since `cbd4f5f` (2026-11-29):
+  `TestIngestOpenCodeSurvivesStateLossWithoutDuplicates` in `cmd/ohya`
+  fails on a clean checkout (7 events, want 4). Cause: after the mirror and
+  the watch state are gone, the rebuilt mirror is a new file and
+  `watch.register` (`internal/watch/watch.go`) gives it a new random source
+  ID, so the store inserts the records that it holds under the first ID
+  again. The mirror records have no ordinal, so the `(session, ordinal)`
+  dedupe does not apply. ADR 0021 expects that this path needs no code.
+  Not fixed on 2026-11-30. The other tests of the package pass with
+  `-skip`.
 - Hub measurements 2026-11-30 (a second read-only pass over the hub and the
   MacBook, both on v0.8.4; "Hub measurements 2026-11-24" below has the
-  baseline; nothing in this bullet is fixed): about 7,260 real sessions,
+  baseline; the changes of the same evening are in the sub-bullets and
+  under "Hub backup 2026-11-30"): about 7,260 real sessions,
   3.20M events, 19.7 GiB on disk for 11.5 GiB ingested (1.7x), 235
   repositories, two devices. `ohya doctor` on the hub: 21 ok without
   `--deep`. Each of the 8 `ohya mcp` processes on the hub runs the installed
@@ -85,14 +96,18 @@ How to use this file:
     records, and 401 Codex rollouts of the MacBook (2025-08 to 2026-01) in
     an older format, where each row has kind `unknown`.
   - Storage: the database grows 0.50 to 0.63 GiB a day (16.8 GiB on
-    2026-11-24, 17.7 GiB on 2026-11-27, 19.7 GiB on 2026-11-30). The disk
-    has 194 GB with 37 GB free. Setup keeps two recovery points
-    (`recoveryPointsKept`; 17.2 and 17.7 GiB now), so the steady state is
-    three database sizes. Estimate: at this rate `ohya setup` refuses the
-    next migration with `ErrInsufficientSpace` after about 2026-12-14,
-    because the free space falls and the required space of 1.1 database
-    sizes grows. No backup of `hub.db` exists on the VM (no timer, tool, or
-    cron). The storage level below the VM was not checked.
+    2026-11-24, 17.7 GiB on 2026-11-27, 19.7 GiB on 2026-11-30, and
+    19.9 GiB (21.3 GB) in the snapshot of the same evening). The disk has
+    194 GB. Setup keeps two
+    recovery points (`recoveryPointsKept`), so the steady state is three
+    database sizes: 37 GB were free with two points (17.2 and 17.7 GiB).
+    The point of 2026-11-26 was removed on 2026-11-30, which leaves one
+    point and 55 GB free. Estimate with two points: at this rate
+    `ohya setup` refuses the next migration with `ErrInsufficientSpace`
+    after about 2026-12-14, because the free space falls and the required
+    space of 1.1 database sizes grows. The first copy of the database
+    outside the VM is under "Hub backup 2026-11-30". The storage level
+    below the VM was not checked.
   - Adoption over 30 days: `sql` 874 calls in 55 sessions and `annotate` 3
     calls. Claude Code had the tool in 493 of the 1,696 real sessions of the
     last 30 days and called it in 50 (10%, as on 2026-11-24). 19 sessions
@@ -102,14 +117,20 @@ How to use this file:
     78 calls hit the deadline (8.9%, from 13.5%) and 90 returned an error
     (10.3%, from 16.0%). 38% of the calls read `raw_json`. p50 is 99 ms and
     p95 is 5,016 ms. The CLI is still not counted (see 2026-11-24).
-  - Codex `first_prompt` is empty for 3,232 of 5,164 real sessions: each of
-    the 2,639 MacBook sessions and each hub session since 2026-09 (503). On
-    the hub the share with a prompt was 100% from 2026-02 to 2026-06, 89%
-    in 2026-07, and 68% in 2026-08. Rollouts now carry the prompt in
-    `event_msg` `item_completed` with `payload.item.type = "UserMessage"`
-    and a `content` array; there is no `user_message` record.
-    `internal/codex/parser.go:205` reads only `user_message`, also on
-    `main`. The guide queries of the MCP server list sessions by
+  - Codex `first_prompt` is empty for 3,232 of 5,164 real sessions (each of
+    the 2,639 MacBook sessions and 503 hub sessions). Cause, measured on
+    686 real sessions of 14 to 80 events: two record forms carry the prompt.
+    `event_msg/user_message` occurs only up to codex-cli 0.147.0;
+    `event_msg/item_completed` with `payload.item.type = "UserMessage"` is
+    the only form from 0.150.1 on and occurs on the MacBook also from 0.87.0
+    on. The parser read only `user_message` (`testdata/codex/README.md`).
+    Fixed on 2026-11-30 (codex output version 5): the stored rows get a
+    prompt only after `ohya rederive` runs on the hub and the MacBook, which
+    is the operator step under "Claude Code request-log records" below.
+    A rehearsal of that step on a clone of the hub backup gave a prompt to
+    2,395 more sessions: 4,327 of 5,167 real Codex sessions then have one
+    (2,433 of 2,528 on the hub, 1,894 of 2,639 on the MacBook) and 840 stay
+    without one. The guide queries of the MCP server list sessions by
     `first_prompt`.
   - Stale parser output: 844,109 Claude Code events are at parser version 2
     (768,360 hub, 75,749 MacBook). 5,778 of them hold text that a version 3
@@ -137,7 +158,7 @@ How to use this file:
   - One copy: Claude Code removes transcripts that are older than about 30
     days on each device (oldest file on the hub: 2026-10-29). 170 real
     Claude Code sessions (85,936 events; 118 hub, 52 MacBook) are now only
-    in `hub.db`. Codex and Pi files stay on disk.
+    in `hub.db` and in its backup. Codex and Pi files stay on disk.
   - Secrets: the latest count is the rescan of 2026-11-24 (5,185 matches in
     702 sessions; 427 plausible sessions, 61 of priority 1). A rescan on
     2026-11-30 (v0.8.4) did not finish, because the remote terminal session
@@ -146,10 +167,42 @@ How to use this file:
     2026-11-20), and the rotation state of the owner is not known.
   - The SSH host keys of the hub are new since the boot of 2026-11-28 14:02
     (a restart after a power failure), so the entry for `agent` in
-    `known_hosts` of the MacBook is stale. Rex reaches the hub.
+    `known_hosts` of the MacBook is stale. Rex reaches the hub. ssh also
+    works through `/Users/nikola/Backups/ohya/hub-ssh`, which pins the hub
+    key that Rex verified on 2026-11-30; `known_hosts` itself is not
+    changed.
   - Leftovers: the perf-capture cron `livehub` still runs every 15 min
-    (`captures.jsonl`, 82 MB). The MacBook keeps a recovery point of schema 6
-    (6.2 GiB, 2026-11-15) in `~/.ohya/setup/backups/recovery-2326700568/`.
+    (`captures.jsonl`, 82 MB).
+- Hub backup 2026-11-30 (an operator run on the live hub; the first copy of
+  the hub database outside the VM): a hot copy, because the hub stays on.
+  - Contents: consistent snapshots of `hub.db` (21,330,243,584 bytes,
+    schema 11, read transaction opened at 21:17:18 CET) and `registry.db`
+    through the SQLite backup API, plus `state.tar` of `control`,
+    `device.json`, `join`, `sources`, `tailcat-hub`, `tls`, and `setup`
+    without `setup/backups` and the lock. `observe/` and `perf/` are not in
+    it. `hub.db` is compressed with `zstd -12` in 8 parts (3.81 GiB, 19% of
+    the original).
+  - Where: `/Users/nikola/Backups/ohya/claude-code-vm/20261130T201718Z/` on
+    the MacBook (FileVault), mode 0600, with `SHA256SUMS`, the SHA-256 of
+    the uncompressed `hub.db`, `manifest.json`, and the logs. Verified on
+    the MacBook: each file hash, the content hash, and
+    `PRAGMA integrity_check` (ok, 87 s). The scripts are
+    `hub-hot-backup.py` (hub side) and `hub-backup-pull` (Mac side) in
+    `/Users/nikola/Backups/ohya/`.
+  - Lessons: an unthrottled copy during looper test jobs drove the hub load
+    to 41, and ssh and `ohya sql --remote` timed out. The hub has no
+    user-level I/O throttling (the cgroup `io` controller is not delegated
+    and the scheduler is `none`), so the copy paced itself from
+    `/proc/loadavg` (8 to 48 MB/s; 24 min for the snapshot). A stepped copy
+    restarts when the source changes between two steps, so it must hold one
+    read transaction on the source, as `internal/store/backup.go` does.
+    `store.Backup`, which `ohya setup` uses for a recovery point, yields
+    1 ms after each 128 pages and does not look at the load; its effect on
+    the hub was not measured.
+  - Open: no schedule, and one copy on one disk. `/Volumes/Backup` (the
+    family archive) permits a copy only with an approval for that copy and
+    wants secrets in an encrypted container; its `AGENTS.md` applies. A
+    backup below the VM (Proxmox) was not checked.
 - Hub measurements 2026-11-24 (a read-only pass over the live hub; aggregates
   only; the fixes are in the next two bullets): 7,031 real sessions, 2.88M
   events, 16.8 GiB on disk for 10.74 GB ingested (1.68x), 233 repositories,
@@ -754,7 +807,10 @@ How to use this file:
   (`codex.ErrNoNative`, reported, never guessed). Text comes from
   `response_item` only; `event_msg/user_message` sets `Prompt` (first_prompt)
   because Codex also sends AGENTS.md and `<environment_context>` blocks as
-  `user` messages. Replays dedupe on `(session, ordinal)` plus content in the
+  `user` messages. Since output version 5 (2026-11-30) an
+  `event_msg/item_completed` record with a `UserMessage` item sets `Prompt`
+  also (which form a version writes: `testdata/codex/README.md`). Replays
+  dedupe on `(session, ordinal)` plus content in the
   write path (migrations 003 and 005); `session_meta` never takes an ordinal,
   because a page's opening meta carries the ordinal one below its first
   record — an ordinal the original file already owns.
@@ -3220,8 +3276,21 @@ How to use this file:
   - Operator step, not done: `ohya rederive` on the live hub. It re-parses
     about 839k Claude Code rows (765k on the Linux device, 74k on the
     MacBook) and rebuilds `events_fts` across all agents in one transaction.
-    v0.8.0 is installed on the hub since 2026-11-25, 22:45Z, so the step
-    can run now.
+    v0.8.4 is installed on the hub and the MacBook since 2026-11-30, so
+    the step can run now. After the next release, one run on each device
+    also applies the Codex prompt fix ("Hub measurements 2026-11-30").
+  - Cost of the step, measured on 2026-11-30 on a clone of the hub backup
+    on the MacBook (build `3867e57`, schema 13): migrations 012 and 013
+    took 3 min 33 s. Then `ohya rederive` re-derived 3,225,768 events (all
+    Claude Code and Codex rows) in 7,887 sessions in 18 min 08 s. The step
+    used up to 38 GB of free space above the database: the write-ahead log
+    stopped at 21.28 GB (the size of the database file) and about 17 GB
+    more was released when the step ended (temporary files, inferred). The
+    file stayed at 21.3 GB and `PRAGMA integrity_check` returned ok. The
+    step holds the only writer connection of the hub for its full
+    duration, so run it in a quiet window and check the free space and the
+    temporary directory of the hub first. The hub has 55 GB free. The
+    duration on the hub was not measured.
   - Open: a blob with role `system` (tool additions, injected system text; 20
     of 2,477 blobs in the sample) is in no transcript message. That text is
     now in `raw_json` only. The recall bench (plan 003 R5) must show if a
