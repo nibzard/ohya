@@ -71,6 +71,85 @@ How to use this file:
   an opener that stops matching (for example a block rewritten to start
   with DELETE) trips the count pin instead.
 
+- Hub measurements 2026-11-30 (a second read-only pass over the hub and the
+  MacBook, both on v0.8.4; "Hub measurements 2026-11-24" below has the
+  baseline; nothing in this bullet is fixed): about 7,260 real sessions,
+  3.20M events, 19.7 GiB on disk for 11.5 GiB ingested (1.7x), 235
+  repositories, two devices. `ohya doctor` on the hub: 21 ok without
+  `--deep`. Each of the 8 `ohya mcp` processes on the hub runs the installed
+  build.
+  - 847 rows in `sessions` are synthetic (`native_id` starts with
+    `ohya-synthetic:`; 18k events; no cwd, prompt, or repo) and count as
+    sessions in each total: 446 Claude Code files that hold only `launched`,
+    `started`, `result`, `failed`, `file-history-*`, and `fork-context-ref`
+    records, and 401 Codex rollouts of the MacBook (2025-08 to 2026-01) in
+    an older format, where each row has kind `unknown`.
+  - Storage: the database grows 0.50 to 0.63 GiB a day (16.8 GiB on
+    2026-11-24, 17.7 GiB on 2026-11-27, 19.7 GiB on 2026-11-30). The disk
+    has 194 GB with 37 GB free. Setup keeps two recovery points
+    (`recoveryPointsKept`; 17.2 and 17.7 GiB now), so the steady state is
+    three database sizes. Estimate: at this rate `ohya setup` refuses the
+    next migration with `ErrInsufficientSpace` after about 2026-12-14,
+    because the free space falls and the required space of 1.1 database
+    sizes grows. No backup of `hub.db` exists on the VM (no timer, tool, or
+    cron). The storage level below the VM was not checked.
+  - Adoption over 30 days: `sql` 874 calls in 55 sessions and `annotate` 3
+    calls. Claude Code had the tool in 493 of the 1,696 real sessions of the
+    last 30 days and called it in 50 (10%, as on 2026-11-24). 19 sessions
+    made one call and the median is 3. Three sessions that were told to "use
+    ohya mcp" made 554 of the 877 calls (63%), and 676 calls (77%) were made
+    on three days (2026-11-24 to 2026-11-26); 14 of the 30 days had a call.
+    78 calls hit the deadline (8.9%, from 13.5%) and 90 returned an error
+    (10.3%, from 16.0%). 38% of the calls read `raw_json`. p50 is 99 ms and
+    p95 is 5,016 ms. The CLI is still not counted (see 2026-11-24).
+  - Codex `first_prompt` is empty for 3,232 of 5,164 real sessions: each of
+    the 2,639 MacBook sessions and each hub session since 2026-09 (503). On
+    the hub the share with a prompt was 100% from 2026-02 to 2026-06, 89%
+    in 2026-07, and 68% in 2026-08. Rollouts now carry the prompt in
+    `event_msg` `item_completed` with `payload.item.type = "UserMessage"`
+    and a `content` array; there is no `user_message` record.
+    `internal/codex/parser.go:205` reads only `user_message`, also on
+    `main`. The guide queries of the MCP server list sessions by
+    `first_prompt`.
+  - Stale parser output: 844,109 Claude Code events are at parser version 2
+    (768,360 hub, 75,749 MacBook). 5,778 of them hold text that a version 3
+    parse stores again on a sibling row (27.4 MB, about 3% of the text of
+    these rows) and 16,721 rows have kind `unknown` and no text. Thus the
+    cost of the delay is small. `ohya rederive` is not run (see "Claude Code
+    request-log records" below), and `ohya doctor` reports no row below the
+    parser version of the build.
+  - `sessions.repo` is NULL for 2,939 of 7,259 real sessions (40.5%; 41% on
+    2026-11-24): 1,308 Claude Code sessions (70%) and 1,478 Codex sessions
+    (29%). Of the 1,936 real sessions of the last 30 days, 1,274 (66%) have
+    no repo: 1,003 hub Claude Code sessions in
+    `~/.looper/<project>-<hash>/runtime/worktrees/` from 2026-11-02 to
+    2026-11-17, which were observed after their worktree was gone; 21
+    GraphRobust sessions (2026-11-28 to 2026-11-30) in a clone without an
+    `origin` remote; and sessions in a home directory (about 80 on the hub)
+    or in `/tmp` (26). On the MacBook 62 of 123 Claude Code sessions with a
+    cwd have no repo. The note of 2026-11-24 that each looper-worktree
+    session since 2026-11-18 resolves is true for `~/.looper/worktrees/`
+    only.
+  - Checkpoint writes: `watch.saveState` writes the file of one agent whole
+    (`<state>/sources/<agent>.json`, all sources of the agent). Hub ingest
+    wrote 25.1 GB in 24 h (11,449 saves of a 2.2 MiB file); the MacBook
+    writes 16.8 MB an hour (104 saves of 161 KB).
+  - One copy: Claude Code removes transcripts that are older than about 30
+    days on each device (oldest file on the hub: 2026-10-29). 170 real
+    Claude Code sessions (85,936 events; 118 hub, 52 MacBook) are now only
+    in `hub.db`. Codex and Pi files stay on disk.
+  - Secrets: the latest count is the rescan of 2026-11-24 (5,185 matches in
+    702 sessions; 427 plausible sessions, 61 of priority 1). A rescan on
+    2026-11-30 (v0.8.4) did not finish, because the remote terminal session
+    that held it was closed after about 35 minutes. Nothing is purged since
+    the triage list of 2026-11-24 (`purged_sources` has 6 rows, all of
+    2026-11-20), and the rotation state of the owner is not known.
+  - The SSH host keys of the hub are new since the boot of 2026-11-28 14:02
+    (a restart after a power failure), so the entry for `agent` in
+    `known_hosts` of the MacBook is stale. Rex reaches the hub.
+  - Leftovers: the perf-capture cron `livehub` still runs every 15 min
+    (`captures.jsonl`, 82 MB). The MacBook keeps a recovery point of schema 6
+    (6.2 GiB, 2026-11-15) in `~/.ohya/setup/backups/recovery-2326700568/`.
 - Hub measurements 2026-11-24 (a read-only pass over the live hub; aggregates
   only; the fixes are in the next two bullets): 7,031 real sessions, 2.88M
   events, 16.8 GiB on disk for 10.74 GB ingested (1.68x), 233 repositories,
@@ -648,6 +727,10 @@ How to use this file:
 
 - macOS distribution still needs native builds on both supported architectures and
   signing/notarization verification; the SQLite driver requires a C toolchain.
+  - v0.8.4 ships a macOS arm64 DMG with an ad-hoc signature (installed on the
+    MacBook 2026-11-30). The app runs and stays an enabled login item;
+    `spctl` rejects it, and a download with a browser is not tested
+    (`docs/release-operations.md`).
 
 - Claude Code parser normalization choices (2026-11-13, internal/claudecode; relevant to T006
   aggregates): searchable text per record concatenates block text in source order, and a
