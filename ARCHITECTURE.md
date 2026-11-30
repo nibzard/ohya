@@ -266,9 +266,10 @@ original is stored as its duplicate: retained for retry validation, without
 search text, and outside the aggregates — while a differing record at a
 known ordinal is a distinct record and an original of its own, so nothing
 the thread really wrote is suppressed. `event_msg` records mirror the
-transcript and add no search text; `event_msg/user_message` marks the human
-prompt for `sessions.first_prompt`, because Codex also sends injected
-context as `user` messages. `ohya ingest` runs one watcher and checkpoint
+transcript and add no search text; a `user_message` event or an
+`item_completed` event with a `UserMessage` item marks the human prompt for
+`sessions.first_prompt`, because Codex also sends injected context as `user`
+messages. `ohya ingest` runs one watcher and checkpoint
 file per agent; the Codex agent watches two default roots, `sessions/` and
 `archived_sessions/` under `$CODEX_HOME` (or `~/.codex`), through that one
 watcher, because Codex moves ended rollouts into `archived_sessions`. A

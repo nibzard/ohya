@@ -15,6 +15,7 @@ const (
 	mainThread     = "00000000-0000-7000-8000-0000000000c1"
 	subagentThread = "00000000-0000-7000-8000-0000000000d1"
 	mcpThread      = "00000000-0000-7000-8000-0000000000e1"
+	itemThread     = "00000000-0000-7000-8000-0000000000f1"
 )
 
 func fixture(t testing.TB, name string) []byte {
@@ -180,6 +181,56 @@ func TestParseMainSession(t *testing.T) {
 	}
 	if got := string(u2.Usage); got != `{"cache_write_input_tokens":0,"cached_input_tokens":1250,"input_tokens":1300,"output_tokens":30,"reasoning_output_tokens":0,"total_tokens":1330}` {
 		t.Errorf("second usage = %s", got)
+	}
+}
+
+func TestParseUserMessageItemSession(t *testing.T) {
+	data := fixture(t, "user-message-item.jsonl")
+	res, err := Parse(data, 0, Options{SourceScope: "src-item"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkInvariants(t, data, 0, res)
+	nov30 := func(h, m, s, milli int) int64 {
+		return time.Date(2026, time.November, 30, h, m, s, milli*int(time.Millisecond), time.UTC).UnixMilli()
+	}
+	checkTable(t, res, []want{
+		{0, 332, "session_meta", "", "", "", -1, nov30(9, 0, 0, 0)},
+		{332, 755, "event_msg", "", "", "", 1, nov30(9, 0, 1, 0)},
+		{755, 1062, "response_item", "developer", "", "<permissions instructions>\nSandbox is workspace-write. Approval policy is on-request.\n</permissions instructions>", 2, nov30(9, 0, 1, 100)},
+		{1062, 1414, "response_item", "user", "", "# AGENTS.md instructions\n\nFollow the repository rules.\n<environment_context>\n  <cwd>/home/dev/example</cwd>\n</environment_context>", 3, nov30(9, 0, 1, 200)},
+		{1414, 1816, "turn_context", "", "", "", 4, nov30(9, 0, 1, 300)},
+		{1816, 2237, "event_msg", "", "", "", 5, nov30(9, 0, 1, 400)},
+		{2237, 2458, "response_item", "user", "", "Add a Codex section to the README.", 6, nov30(9, 0, 1, 500)},
+		{2458, 2925, "event_msg", "", "", "", 7, nov30(9, 0, 1, 501)},
+		{2925, 3371, "event_msg", "", "", "", 8, nov30(9, 0, 1, 900)},
+		{3371, 3633, "response_item", "assistant", "", "I'll read the README first.", 9, nov30(9, 0, 2, 0)},
+		{3633, 4057, "event_msg", "", "", "", 10, nov30(9, 0, 11, 0)},
+		{4057, 4273, "response_item", "user", "", "Also mention the Pi section.", 11, nov30(9, 0, 11, 100)},
+		{4273, 4703, "event_msg", "", "", "", 12, nov30(9, 0, 11, 101)},
+		{4703, 5179, "event_msg", "", "", "", 13, nov30(9, 0, 12, 0)},
+		{5179, 5475, "response_item", "assistant", "", "Done. The README now has a Codex section and a Pi section.", 14, nov30(9, 0, 12, 100)},
+		{5475, 5866, "event_msg", "", "", "", 15, nov30(9, 0, 12, 200)},
+	})
+	if res.Cursor != 5866 || res.Native != itemThread {
+		t.Fatalf("cursor/native = %d/%q, want 5866/%q", res.Cursor, res.Native, itemThread)
+	}
+	prompts := map[int]string{7: "Add a Codex section to the README.", 12: "Also mention the Pi section."}
+	for i, r := range res.Records {
+		if r.Prompt != prompts[i] {
+			t.Errorf("record %d carries prompt %q, want %q", i, r.Prompt, prompts[i])
+		}
+	}
+	for _, i := range []int{7, 8, 12, 13} {
+		if md := metadataOf(t, res.Records[i]); md["payloadType"] != "item_completed" {
+			t.Errorf("record %d metadata = %v, want payloadType item_completed", i, md)
+		}
+	}
+	if md := metadataOf(t, res.Records[0]); md["cli_version"] != "0.172.0" || md["source"] != "vscode" || md["embedded"] != nil {
+		t.Errorf("meta metadata = %v", md)
+	}
+	if tc := res.Records[4]; tc.Model != "gpt-5-codex" || tc.Cwd != "/home/dev/example" {
+		t.Errorf("turn_context model/cwd = %q/%q", tc.Model, tc.Cwd)
 	}
 }
 
@@ -448,6 +499,18 @@ func TestParseRecordNormalization(t *testing.T) {
 			"event_msg", "", "", "", "", map[string]any{"payloadType": "agent_message"}},
 		{"user message marks the prompt", line("event_msg", `{"type":"user_message","message":"typed prompt"}`),
 			"event_msg", "", "", "", "typed prompt", map[string]any{"payloadType": "user_message"}},
+		{"user message item marks the prompt", line("event_msg", `{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"typed prompt","text_elements":[]}]}}`),
+			"event_msg", "", "", "", "typed prompt", map[string]any{"payloadType": "item_completed"}},
+		{"user message item joins its text blocks", line("event_msg", `{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"text","text":"first"},{"type":"input_image"},{"type":"text","text":"second"}]}}`),
+			"event_msg", "", "", "", "first\nsecond", map[string]any{"payloadType": "item_completed"}},
+		{"user message item without text", line("event_msg", `{"type":"item_completed","item":{"type":"UserMessage","content":[{"type":"input_image"}]}}`),
+			"event_msg", "", "", "", "", map[string]any{"payloadType": "item_completed"}},
+		{"user message item without content", line("event_msg", `{"type":"item_completed","item":{"type":"UserMessage"}}`),
+			"event_msg", "", "", "", "", map[string]any{"payloadType": "item_completed"}},
+		{"agent message item has no text", line("event_msg", `{"type":"item_completed","item":{"type":"AgentMessage","content":[{"type":"text","text":"mirrored"}]}}`),
+			"event_msg", "", "", "", "", map[string]any{"payloadType": "item_completed"}},
+		{"item that is not an object", line("event_msg", `{"type":"item_completed","item":"UserMessage"}`),
+			"event_msg", "", "", "", "", map[string]any{"payloadType": "item_completed"}},
 		{"unknown top-level type", line("brand_new_kind", `{"a":1}`),
 			"unknown", "", "", "", "", map[string]any{"observedType": "brand_new_kind"}},
 		{"missing payload", `{"type":"response_item"}`,

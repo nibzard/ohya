@@ -17,7 +17,7 @@ const AgentName = "codex"
 
 const SyntheticNativeIDPrefix = "ohya-synthetic:"
 
-const OutputVersion = 4
+const OutputVersion = 5
 
 const DefaultMaxRecordBytes = 32 << 20
 
@@ -202,9 +202,7 @@ func parseRecord(line []byte, offset int64, native, scope string) (Record, error
 	case "response_item":
 		normalizeResponseItem(&rec, payload, md)
 	case "event_msg":
-		if pt, _ := stringValue(payload, "type"); pt == "user_message" {
-			rec.Prompt, _ = stringValue(payload, "message")
-		}
+		rec.Prompt = eventPrompt(payload)
 	case "turn_context":
 		rec.Cwd, _ = stringValue(payload, "cwd")
 		rec.Model, _ = stringValue(payload, "model")
@@ -298,6 +296,20 @@ func normalizeResponseItem(rec *Record, payload map[string]any, md map[string]an
 	if v, ok := stringValue(payload, "id"); ok {
 		md["itemId"] = v
 	}
+}
+
+func eventPrompt(payload map[string]any) string {
+	switch pt, _ := stringValue(payload, "type"); pt {
+	case "user_message":
+		prompt, _ := stringValue(payload, "message")
+		return prompt
+	case "item_completed":
+		item, _ := payload["item"].(map[string]any)
+		if itemType, _ := stringValue(item, "type"); itemType == "UserMessage" {
+			return blockText(item["content"])
+		}
+	}
+	return ""
 }
 
 func blockText(v any) string {

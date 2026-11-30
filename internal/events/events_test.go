@@ -18,6 +18,7 @@ const (
 	device     = "0123456789abcdef0123456789abcdef"
 	mainThread = "00000000-0000-7000-8000-0000000000c1"
 	subThread  = "00000000-0000-7000-8000-0000000000d1"
+	itemThread = "00000000-0000-7000-8000-0000000000f1"
 )
 
 func codexFixture(t *testing.T, name string) []byte {
@@ -180,6 +181,9 @@ func TestCodexFixturesThroughWritePath(t *testing.T) {
 		if r := ingestFile(t, hub, "src-sub", "subagent-session.jsonl", chunk); r.Inserted != 5 || r.Cursor != 2362 {
 			t.Fatalf("chunk %d: subagent = %+v", chunk, r)
 		}
+		if r := ingestFile(t, hub, "src-item", "user-message-item.jsonl", chunk); r.Inserted != 16 || r.Cursor != 5866 {
+			t.Fatalf("chunk %d: item = %+v", chunk, r)
+		}
 		db := hub.Writer()
 
 		type session struct {
@@ -203,6 +207,7 @@ func TestCodexFixturesThroughWritePath(t *testing.T) {
 		want := []session{
 			{mainThread, "/home/dev/example", "main", "gpt-5-codex", "Add a Codex section to the README.", 17},
 			{subThread, "/home/dev/example", "", "", "", 5},
+			{itemThread, "/home/dev/example", "main", "gpt-5-codex", "Add a Codex section to the README.", 16},
 		}
 		if len(got) != len(want) {
 			t.Fatalf("chunk %d: sessions = %+v", chunk, got)
@@ -220,8 +225,8 @@ func TestCodexFixturesThroughWritePath(t *testing.T) {
 			t.Fatalf("chunk %d: page duplicates = %d, %v; want 2", chunk, dups, err)
 		}
 		var originals int
-		if err := db.QueryRow(`SELECT count(*) FROM events WHERE duplicate_of IS NULL`).Scan(&originals); err != nil || originals != 22 {
-			t.Fatalf("chunk %d: original records = %d, %v; want 22", chunk, originals, err)
+		if err := db.QueryRow(`SELECT count(*) FROM events WHERE duplicate_of IS NULL`).Scan(&originals); err != nil || originals != 38 {
+			t.Fatalf("chunk %d: original records = %d, %v; want 38", chunk, originals, err)
 		}
 
 		var input, cached, output int64

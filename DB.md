@@ -440,6 +440,7 @@ Output version history:
 | `codex` | 2 | Adds `Record.Repo`, derived from `session_meta.git.repository_url` |
 | `codex` | 3 | `Record.Repo` uses `workspace.NormalizeRemote`: drops a port from a URL with a scheme, drops all user information up to the last `@`, and rejects an invalid host |
 | `codex` | 4 | Hardens `workspace.NormalizeRemote` (case-insensitive schemes, strict scheme/host/numeric-port/path checks, query/fragment stripping, SCP userinfo stripping before `:`, and `MaxRepoBytes` bound) and ignores `"usage": null` |
+| `codex` | 5 | Sets the prompt also from an `event_msg/item_completed` record with a `UserMessage` item, the form that codex-cli writes from 0.150.1 on; before this version such sessions had no `first_prompt` |
 | `pi` | 1 | Output when the marker was introduced |
 | `pi` | 2 | Adds `Record.EntryID`, the usage-row key when a provider emits no `responseId` (verified 2026-11-14: `openai-completions` records never carry one) |
 | `pi` | 3 | Ignores `"usage": null`, guards against signed `int64` token-sum overflow, and avoids HTML escaping in compact JSON tool payloads |

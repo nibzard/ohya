@@ -10,7 +10,9 @@ Re-verified corpus-wide on 2026-11-14 (T044) over 2,491 files written by
 0.104.0 through 0.169.0: the usage-field identities below and the resumed-page
 enumeration under [Native session identity](#native-session-identity). The
 MCP tool-call records were captured live from 0.169.0 on 2026-11-16 (T103,
-[mcp-tool-call.jsonl](#mcp-tool-calljsonl)).
+[mcp-tool-call.jsonl](#mcp-tool-calljsonl)). The message records of a turn
+were captured live from 0.172.0 on 2026-11-30
+([user-message-item.jsonl](#user-message-itemjsonl)).
 
 ## Verified format
 
@@ -71,17 +73,25 @@ Top-level `type` values observed:
   tool-search variants. 0.169 also writes `additional_tools`, a developer-role
   message listing the tool catalog (MCP tools appear as
   `mcp__<server>__<tool>`). Assistant messages carry `status`, `phase`
-  (`commentary` or `final`), and an `msg_…` id.
-- `event_msg` — UI events that mirror the transcript: `user_message` and
-  `agent_message` repeat text that also appears in `response_item` records,
-  so a parser must pick one stream (prefer `response_item`) or dedupe.
-  Others carry detail the transcript lacks: `token_count` (rate limits),
-  `exec_command_end` (aggregated output, exit code), `patch_apply_end`
-  (file changes), `item_completed`, `sub_agent_activity`, `task_started`,
-  `task_complete`, `agent_reasoning`, `context_compacted`,
-  `turn_aborted`, `thread_rolled_back`, `web_search_end`,
-  `mcp_tool_call_end`, `thread_settings_applied`, `image_generation_end`,
-  `thread_goal_updated`.
+  (`commentary` or `final_answer`), and an `msg_…` id.
+- `event_msg` — UI events that mirror the transcript, so a parser must pick
+  one stream (prefer `response_item`) or dedupe. Two forms carry the human
+  prompt: `user_message` holds it in `message`, and `item_completed` holds
+  it in an item of type `UserMessage` (`id`, `client_id` or `text_elements`,
+  and a `content` array of text blocks). `agent_message` and an
+  `AgentMessage` item repeat assistant text. Other events carry detail the
+  transcript lacks: `token_count` (rate limits), `exec_command_end`
+  (aggregated output, exit code), `patch_apply_end` (file changes),
+  `item_completed` (`CommandExecution`, `McpToolCall`, and message items),
+  `sub_agent_activity`, `task_started`, `task_complete`, `agent_reasoning`,
+  `context_compacted`, `turn_aborted`, `thread_rolled_back`,
+  `web_search_end`, `mcp_tool_call_end`, `thread_settings_applied`,
+  `image_generation_end`, `thread_goal_updated`.
+  Which form a rollout has was measured on the production hub on 2026-11-30
+  (686 real sessions of 14 to 80 events): `user_message` occurs only up to
+  codex-cli 0.147.0, the `UserMessage` item is the only form from 0.150.1 on
+  and occurs on one device also from 0.87.0 on, and no session has both
+  forms.
 - `turn_context` — per-turn settings: `turn_id`, `root_turn_id`, `cwd`,
   `approval_policy`, `sandbox_policy`, `model`, `effort`, `summary`.
 - `token_usage_record` — usage per API response (below).
@@ -217,9 +227,11 @@ the Codex home, and the "metadata only" claim does not hold for all of them:
   the name and its `arguments` or `input` string. Tool outputs contribute
   their string or block text, and a `web_search_call` its `action.query`.
   `call_id` and `id` go to metadata as `callId` and `itemId`.
-- `event_msg` contributes no text, because it mirrors the transcript.
-  `event_msg/user_message` sets the prompt from `payload.message`, because
-  `response_item` user messages also carry injected context.
+- `event_msg` contributes no text, because it mirrors the transcript. It
+  sets the prompt, because `response_item` user messages also carry injected
+  context: `user_message` from `payload.message`, and `item_completed` with a
+  `UserMessage` item from the `text` of its `content` blocks. Other events,
+  a `UserMessage` item without text, and other items set no prompt.
 - `turn_context` contributes `cwd`, `model`, and `turnId`.
 - `token_usage_record` contributes its `response_id` as the message ID, its
   per-response `usage` as written, and `turnId`.
@@ -355,6 +367,47 @@ JSON — this fixture pins that path end to end (parser fixture plus
 | 9 | [3086, 3615) | `response_item/custom_tool_call_output` | Echoes the tool result; ordinal 8 |
 | 10 | [3615, 3853) | `response_item/message` | Role `assistant`, phase `final_answer`; ordinal 9 |
 | 11 | [3853, 3986) | `event_msg/task_complete` | Ordinal 10; 3,986 bytes total |
+
+### user-message-item.jsonl
+
+Two turns of a session that carries the prompt as a message item. The record
+order and the key sets come from one turn of a live codex-cli 0.172.0 session
+(`source` `vscode`, 2026-11-30); the values are synthetic. A turn starts with
+`task_started`. `response_item` records then hold injected context as `user`
+messages (the project instructions and `<environment_context>`), followed by
+`turn_context` and `thread_settings_applied`. The human prompt then appears
+two times: as a `response_item` user message and as an
+`event_msg/item_completed` record whose item has type `UserMessage`. The
+parser takes the prompt from the item only. An `AgentMessage` item follows
+the reply of each turn and sets no prompt. The file has no `user_message`
+event. The thread id is `00000000-0000-7000-8000-0000000000f1`, ordinals
+1–15.
+
+A live turn also writes `additional_tools`, more `developer` messages, and
+`world_state` records before the prompt; they are omitted here. This fixture
+pins the session prompt through the write path (`internal/events`
+`TestCodexFixturesThroughWritePath`) and through a re-derive of rows that an
+earlier parser output stored without a prompt (`internal/store`
+`TestReDeriveFillsCodexPromptFromUserMessageItem`).
+
+| Line | Bytes | Kind | Notes |
+|---|---|---|---|
+| 1 | [0, 332) | `session_meta` | `originator` `codex-tui`, `source` `vscode`, `cli_version` `0.172.0` |
+| 2 | [332, 755) | `event_msg/task_started` | Ordinal 1 |
+| 3 | [755, 1062) | `response_item/message` | Role `developer`, permissions text; ordinal 2 |
+| 4 | [1062, 1414) | `response_item/message` | Role `user`, two injected-context blocks; ordinal 3 |
+| 5 | [1414, 1816) | `turn_context` | Ordinal 4 |
+| 6 | [1816, 2237) | `event_msg/thread_settings_applied` | Ordinal 5 |
+| 7 | [2237, 2458) | `response_item/message` | Role `user`, the prompt; ordinal 6 |
+| 8 | [2458, 2925) | `event_msg/item_completed` | Item `UserMessage` with `client_id`; the prompt; ordinal 7 |
+| 9 | [2925, 3371) | `event_msg/item_completed` | Item `AgentMessage`, phase `commentary`; ordinal 8 |
+| 10 | [3371, 3633) | `response_item/message` | Role `assistant`, phase `commentary`; ordinal 9 |
+| 11 | [3633, 4057) | `event_msg/task_started` | Second turn; ordinal 10 |
+| 12 | [4057, 4273) | `response_item/message` | Role `user`, the second prompt; ordinal 11 |
+| 13 | [4273, 4703) | `event_msg/item_completed` | Item `UserMessage` with `text_elements`; ordinal 12 |
+| 14 | [4703, 5179) | `event_msg/item_completed` | Item `AgentMessage`, phase `final_answer`; ordinal 13 |
+| 15 | [5179, 5475) | `response_item/message` | Role `assistant`, phase `final_answer`; ordinal 14 |
+| 16 | [5475, 5866) | `event_msg/task_complete` | Ordinal 15; 5,866 bytes total |
 
 ### incomplete-tail.jsonl
 

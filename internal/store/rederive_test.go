@@ -702,6 +702,19 @@ func TestWriterJournalSizeLimitAndReDeriveTruncatesWAL(t *testing.T) {
 	}
 }
 
+func codexEvent(r codex.Record, version int) Event {
+	return Event{
+		Offset: r.Offset, End: r.End, NativeID: r.Native,
+		Kind: r.Kind, Role: r.Role, ToolName: r.ToolName, Text: r.Text,
+		RawJSON: r.Raw, Metadata: r.Metadata,
+		HasTime: r.HasTime, TimeMS: r.TimeMS,
+		Cwd: r.Cwd, GitBranch: r.GitBranch, Repo: r.Repo, Model: r.Model,
+		MessageID: r.ResponseID, Prompt: r.Prompt,
+		HasOrdinal: r.HasOrdinal, Ordinal: r.Ordinal,
+		ParserVersion: version,
+	}
+}
+
 func codexDeriver(version int) ParserDeriver {
 	return ParserDeriver{
 		Agent:         "codex",
@@ -715,18 +728,66 @@ func codexDeriver(version int) ParserDeriver {
 			if len(res.Records) != 1 {
 				return Event{}, fmt.Errorf("record at offset %d re-parsed into %d records", in.SourceOffset, len(res.Records))
 			}
-			r := res.Records[0]
-			return Event{
-				Offset: r.Offset, End: r.End, NativeID: r.Native,
-				Kind: r.Kind, Role: r.Role, ToolName: r.ToolName, Text: r.Text,
-				RawJSON: r.Raw, Metadata: r.Metadata,
-				HasTime: r.HasTime, TimeMS: r.TimeMS,
-				Cwd: r.Cwd, GitBranch: r.GitBranch, Repo: r.Repo, Model: r.Model,
-				MessageID: r.ResponseID, Prompt: r.Prompt,
-				HasOrdinal: r.HasOrdinal, Ordinal: r.Ordinal,
-				ParserVersion: version,
-			}, nil
+			return codexEvent(res.Records[0], version), nil
 		},
+	}
+}
+
+func TestReDeriveFillsCodexPromptFromUserMessageItem(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	const source, thread = "src-codex-item", "00000000-0000-7000-8000-0000000000f1"
+	mustRegisterAs(t, hub, source, deviceHex, "codex", "/user-message-item.jsonl")
+
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "codex", "user-message-item.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := codex.Parse(data, 0, codex.Options{SourceScope: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored []Event
+	for _, r := range res.Records {
+		ev := codexEvent(r, codex.OutputVersion-1)
+		ev.Prompt = ""
+		stored = append(stored, ev)
+	}
+	mustIngest(t, hub, Batch{SourceID: source, Events: stored})
+
+	storedPrompt := func() sql.NullString {
+		t.Helper()
+		var p sql.NullString
+		if err := hub.Writer().QueryRowContext(ctx,
+			`SELECT first_prompt FROM sessions WHERE native_id = ?`, thread).Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	if p := storedPrompt(); p.Valid {
+		t.Fatalf("stored prompt before the re-derive = %q; the earlier parser output has none", p.String)
+	}
+
+	derived, err := hub.ReDerive(ctx, []ParserDeriver{codexDeriver(codex.OutputVersion)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if derived.Events != len(stored) || derived.Sessions != 1 {
+		t.Fatalf("ReDerive result = %+v, want %d events and 1 session", derived, len(stored))
+	}
+	if p := storedPrompt(); !p.Valid || p.String != "Add a Codex section to the README." {
+		t.Fatalf("stored prompt after the re-derive = %+v, want the text of the first UserMessage item", p)
+	}
+
+	again, err := hub.ReDerive(ctx, []ParserDeriver{codexDeriver(codex.OutputVersion)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Events != 0 || again.Sessions != 0 {
+		t.Fatalf("second ReDerive = %+v, want zero counts", again)
+	}
+	if err := hub.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("FTSIndexConsistent: %v", err)
 	}
 }
 
