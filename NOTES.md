@@ -2833,10 +2833,14 @@ How to use this file:
     unquoted value charset also stops at quotes, whitespace, `[`, `{`, `)`,
     `,`, `;` and refuses `$` as the first char (an env-var reference is not
     a secret).
-  - An anchor prefilter (strings.Contains over the literals every pattern
-    requires: AKIA, ASIA, ghp_, github_pat_, sk-, xox, AIza,
-    "PRIVATE KEY", =) keeps secret-free results nearly free; correctness
-    is pinned by the positive fixtures running through the same path.
+  - Each pattern has its own anchor prefilter (docs/adr/0015). The old
+    shared prefilter held `=`, so almost every record ran all nine
+    regexes. Per-pattern anchors, a `0xE2` byte scan instead of
+    `strings.ContainsAny` for invisible runes, and a word prefilter for
+    `InjectionFlags` made `Redact` 3.1x and `InjectionFlags` 9.4x faster
+    on the testdata corpus (`BenchmarkRedactCorpus`, 2026-12-01).
+    `FuzzAnchorsMatchUnfilteredScan` pins equality with an unfiltered
+    scan. Unmeasured: the speedup of `ohya secrets scan` on the live hub.
   - Count semantics are shared: `secrets.Count` runs the same sequential
     passes, so `ohya secrets scan` counts exactly what the engine would
     redact. The scan reads `raw_json` only (the derived `text` is a subset
