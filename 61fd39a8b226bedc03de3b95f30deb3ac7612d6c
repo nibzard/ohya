@@ -1,0 +1,1 @@
+Batch the re-derive pass so that its WAL stays bounded; today it is one transaction over the whole hub.
