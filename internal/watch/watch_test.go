@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -645,7 +646,7 @@ func TestFlushPersistsAllPendingAcknowledgmentsAtOnce(t *testing.T) {
 
 func fingerprintOf(t *testing.T, path string, from, to int64) string {
 	t.Helper()
-	sum, err := fingerprintFile(path, to, to-from)
+	sum, err := fingerprintFile(path, "", to, to-from)
 	if err != nil {
 		t.Fatalf("fingerprintFile: %v", err)
 	}
@@ -674,7 +675,7 @@ func writeSharedIdentityState(t *testing.T, dir string, paths []string, identity
 	var ids []string
 	for i, p := range paths {
 		norm := normalizePath(p)
-		sum, err := fingerprintFile(norm, cursor, cursor)
+		sum, err := fingerprintFile(norm, identity, cursor, cursor)
 		if err != nil {
 			t.Fatalf("fingerprint %s: %v", norm, err)
 		}
@@ -1125,10 +1126,114 @@ func TestInPlaceRewriteWithRestoredMtimeDetectedByCtime(t *testing.T) {
 	}
 }
 
-func TestTransientFingerprintReadErrorRetriesNextPoll(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root reads mode-0 files")
+func overwriteAt(t *testing.T, path string, offset int64, content string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
 	}
+	if _, err := f.WriteAt([]byte(content), offset); err != nil {
+		t.Fatalf("rewrite %s: %v", path, err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatalf("close %s: %v", path, err)
+	}
+}
+
+func skipForRoot(t *testing.T, why string) {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Skipf("root ignores file modes: %s", why)
+	}
+}
+
+func makeUnreadable(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Chmod(path, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
+}
+
+func stateDirOf(dir string) string {
+	return filepath.Dir(stateFilePath(dir))
+}
+
+func makeStateDirReadOnly(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.Chmod(stateDirOf(dir), 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(stateDirOf(dir), 0o700) })
+}
+
+func returnsBefore(t *testing.T, what string, fn func() error) error {
+	t.Helper()
+	done := make(chan error, 1)
+	go func() { done <- fn() }()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s did not return", what)
+		return nil
+	}
+}
+
+func TestPollKeepsReportingASourceItMayNotRead(t *testing.T) {
+	skipForRoot(t, "the source must stay unreadable")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "0123456789\n")
+
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	key := normalizePath(path)
+	before, stateBefore := w.state.Sources[key], readState(t, dir)
+
+	overwriteAt(t, path, 0, "X")
+	makeUnreadable(t, path)
+
+	reported := sole(t, poll(t, w, path))
+	if reported.Fresh || reported.Missing || reported.SourceID != first.SourceID ||
+		reported.Cursor != before.CursorBytes || reported.End != before.SizeBytes || reported.Reason != "" {
+		t.Fatalf("outcome = %+v, want the unreadable source reported as it was acknowledged", reported)
+	}
+	if got := w.state.Sources[key]; got != before {
+		t.Fatalf("checkpoint = %+v, want it untouched at %+v", got, before)
+	}
+	if got := readState(t, dir); got != stateBefore {
+		t.Fatalf("state file changed while the source was unreadable:\n%s", got)
+	}
+	if _, kept := w.lastPass[key]; kept {
+		t.Fatal("the poll kept a verified probe for a source it could not verify")
+	}
+	if data, err := w.ReadPending(reported); err == nil || !errors.Is(err, fs.ErrPermission) || data != nil {
+		t.Fatalf("ReadPending = %q, %v, want no bytes and the permission error", data, err)
+	}
+
+	if err := os.Chmod(path, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	after := sole(t, poll(t, w, path))
+	if !after.Fresh || after.SourceID == first.SourceID {
+		t.Fatalf("outcome = %+v, want a fresh source: the in-place rewrite waits behind the read error", after)
+	}
+	if !strings.Contains(after.Reason, "rewritten in place") {
+		t.Fatalf("reason = %q, want the rewrite explanation", after.Reason)
+	}
+	if after.ReplacedSourceID != first.SourceID || after.ReplacedCursor != before.CursorBytes {
+		t.Fatalf("outcome replaced %s@%d, want %s@%d",
+			after.ReplacedSourceID, after.ReplacedCursor, first.SourceID, before.CursorBytes)
+	}
+}
+
+func TestPollResumesASourceOnceItIsReadableAgain(t *testing.T) {
+	skipForRoot(t, "the source must stay unreadable")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")
 	writeFile(t, path, "0123456789\n")
@@ -1137,32 +1242,475 @@ func TestTransientFingerprintReadErrorRetriesNextPoll(t *testing.T) {
 	first := sole(t, poll(t, w, path))
 	ingestAll(t, w, []Outcome{first})
 
-	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
-	if err != nil {
-		t.Fatal(err)
+	appendFile(t, path, "more\n")
+	makeUnreadable(t, path)
+	grown := sole(t, poll(t, w, path))
+	if grown.Fresh || grown.Missing || grown.SourceID != first.SourceID || grown.Cursor != 11 || grown.End != 16 {
+		t.Fatalf("outcome = %+v, want source %s grown from 11 to 16", grown, first.SourceID)
 	}
-	if _, err := f.WriteAt([]byte("X"), 0); err != nil {
-		t.Fatal(err)
+	if data, err := w.ReadPending(grown); err == nil || !errors.Is(err, fs.ErrPermission) || data != nil {
+		t.Fatalf("ReadPending = %q, %v, want no bytes and the permission error", data, err)
 	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
-
-	during := sole(t, poll(t, w, path))
-	if during.Fresh || during.SourceID != first.SourceID {
-		t.Fatalf("during unreadable poll = %+v, want checkpoint kept", during)
+	if err := w.Acknowledge(path, first.SourceID, grown.End); err == nil {
+		t.Fatal("Acknowledge over an unreadable source succeeded, want an error")
 	}
 
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	after := sole(t, poll(t, w, path))
-	if !after.Fresh || after.SourceID == first.SourceID {
-		t.Fatalf("after readable poll = %+v, want rewrite caught on retry", after)
+	resumed := sole(t, poll(t, w, path))
+	if resumed.Fresh || resumed.Missing || resumed.SourceID != first.SourceID {
+		t.Fatalf("outcome = %+v, want source %s continued once the file is readable", resumed, first.SourceID)
+	}
+	if resumed.Cursor != 11 || resumed.End != 16 {
+		t.Fatalf("outcome spans [%d, %d), want [11, 16)", resumed.Cursor, resumed.End)
+	}
+	if got := mustReadPending(t, w, resumed); got != "more\n" {
+		t.Fatalf("pending = %q, want the appended bytes", got)
+	}
+}
+
+type readHook struct{ afterRead func() }
+
+func (h readHook) Add(name string, _ uint64, _ ...string) {
+	if name == "watch_read_bytes" {
+		h.afterRead()
+	}
+}
+
+func (readHook) Set(string, float64, ...string) {}
+
+func (readHook) Observe(string, time.Duration, ...string) {}
+
+func TestPollWithholdsASourceSwappedDuringThePoll(t *testing.T) {
+	dir := t.TempDir()
+	stable := filepath.Join(dir, "a.jsonl")
+	path := filepath.Join(dir, "b.jsonl")
+	kept := path + ".kept"
+	fifo := filepath.Join(dir, "fifo")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Skipf("FIFOs unavailable: %v", err)
+	}
+	writeFile(t, stable, "0123456789\n")
+	writeFile(t, path, "0123456789\n")
+
+	armed, swapped := false, false
+	w, err := New(dir, agent, Options{Observer: readHook{afterRead: func() {
+		if !armed || swapped {
+			return
+		}
+		swapped = true
+		if err := os.Rename(path, kept); err != nil {
+			t.Errorf("move the tracked file away: %v", err)
+			return
+		}
+		if err := os.Rename(fifo, path); err != nil {
+			t.Errorf("put the FIFO at the tracked path: %v", err)
+		}
+	}}})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	tracked := poll(t, w, stable, path)
+	ingestAll(t, w, tracked)
+	entry := w.state.Sources[normalizePath(path)]
+
+	later := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(stable, later, later); err != nil {
+		t.Fatal(err)
+	}
+	appendFile(t, path, "more\n")
+	writeFile(t, filepath.Join(dir, "c.jsonl"), "new\n")
+
+	armed = true
+	var outcomes []Outcome
+	if err := returnsBefore(t, "Poll", func() (err error) {
+		outcomes, err = w.Poll([]string{stable, path, filepath.Join(dir, "c.jsonl")})
+		return err
+	}); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if !swapped {
+		t.Fatal("the poll read no fingerprint, so the swap never ran")
+	}
+	var reported []string
+	for _, o := range outcomes {
+		reported = append(reported, filepath.Base(o.Path))
+	}
+	if got := strings.Join(reported, ","); got != "a.jsonl,c.jsonl" {
+		t.Fatalf("reported %s, want the source at the FIFO withheld and no outcome for it", got)
+	}
+	if got := w.state.Sources[normalizePath(path)]; got != entry {
+		t.Fatalf("checkpoint = %+v, want it untouched at %+v", got, entry)
+	}
+	if _, verified := w.lastPass[normalizePath(path)]; verified {
+		t.Fatal("the poll kept a verified probe for the source it could not verify")
+	}
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(kept, path); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range poll(t, w, stable, path, filepath.Join(dir, "c.jsonl")) {
+		if filepath.Base(o.Path) != "b.jsonl" {
+			continue
+		}
+		if o.Fresh || o.Missing || o.Cursor != 11 || o.End != 16 {
+			t.Fatalf("outcome = %+v, want the withheld source continued from 11 to 16", o)
+		}
+		if got := mustReadPending(t, w, o); got != "more\n" {
+			t.Fatalf("pending = %q, want the appended bytes", got)
+		}
+		return
+	}
+	t.Fatal("the withheld source was not reported again")
+}
+
+func TestReadPendingRefusesARewrittenAcknowledgedPrefix(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "first\nsecond\n")
+
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+
+	appendFile(t, path, "third\n")
+	grown := sole(t, poll(t, w, path))
+	overwriteAt(t, path, 0, "FIRST")
+
+	data, err := w.ReadPending(grown)
+	if err == nil || !strings.Contains(err.Error(), "content before the acknowledged cursor 13 changed") {
+		t.Fatalf("ReadPending error = %v, want the rewritten prefix refused", err)
+	}
+	if data != nil {
+		t.Fatalf("ReadPending returned %q from a file whose acknowledged prefix changed", data)
+	}
+	if err := w.Acknowledge(path, first.SourceID, grown.End); err == nil {
+		t.Fatal("Acknowledge over a rewritten prefix succeeded, want an error")
+	}
+}
+
+func TestAcknowledgeRefusesARewrittenAcknowledgedPrefix(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "first\nsecond\n")
+
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+	key := normalizePath(path)
+
+	appendFile(t, path, "third\n")
+	grown := sole(t, poll(t, w, path))
+	if got := mustReadPending(t, w, grown); got != "third\n" {
+		t.Fatalf("pending = %q, want the appended record", got)
+	}
+	before := w.state.Sources[key]
+
+	overwriteAt(t, path, 0, "FIRST")
+	err := w.Acknowledge(path, first.SourceID, grown.End)
+	if err == nil || !strings.Contains(err.Error(), "content before the acknowledged cursor 13 changed") {
+		t.Fatalf("Acknowledge error = %v, want the rewritten prefix refused", err)
+	}
+	if got := w.state.Sources[key]; got != before {
+		t.Fatalf("checkpoint = %+v, want it still at %+v", got, before)
+	}
+	if err := w.Rewind(path, first.SourceID, 6); err == nil {
+		t.Fatal("Rewind over a rewritten prefix succeeded, want an error")
+	}
+
+	future := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(path, future, future); err != nil {
+		t.Fatal(err)
+	}
+	outcome := sole(t, poll(t, w, path))
+	if !outcome.Fresh || outcome.SourceID == first.SourceID || !strings.Contains(outcome.Reason, "rewritten in place") {
+		t.Fatalf("outcome = %+v, want a fresh source for the rewrite", outcome)
+	}
+	if outcome.ReplacedSourceID != first.SourceID || outcome.ReplacedCursor != before.CursorBytes {
+		t.Fatalf("outcome replaced %s@%d, want %s@%d",
+			outcome.ReplacedSourceID, outcome.ReplacedCursor, first.SourceID, before.CursorBytes)
+	}
+}
+
+func TestVerifyAcknowledgedSeparatesReadErrorsFromRewrites(t *testing.T) {
+	const p = "/fake.jsonl"
+	intact, err := fingerprintReader(strings.NewReader("0123456789"), p, 10, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry := sourceCheckpoint{CursorBytes: 10, FingerprintWindow: 10, FingerprintSHA256: intact}
+
+	if err := verifyAcknowledged(strings.NewReader("0123456789"), p, entry); err != nil {
+		t.Fatalf("intact prefix: %v", err)
+	}
+	err = verifyAcknowledged(strings.NewReader("XXXXXXXXXX"), p, entry)
+	if err == nil || strings.Contains(err.Error(), "cannot be verified") {
+		t.Fatalf("rewritten prefix error = %v, want the rewrite refused", err)
+	}
+	err = verifyAcknowledged(stubReaderAt(func([]byte, int64) (int, error) { return 0, syscall.EIO }), p, entry)
+	if !errors.Is(err, syscall.EIO) || strings.Contains(err.Error(), "changed before checkpoint") {
+		t.Fatalf("read error = %v, want the cause wrapped and no rewrite reported", err)
+	}
+	err = verifyAcknowledged(stubReaderAt(func([]byte, int64) (int, error) { return 3, io.EOF }), p, entry)
+	if !errors.Is(err, errShortRead) {
+		t.Fatalf("short read = %v, want errShortRead wrapped", err)
+	}
+}
+
+func TestPollKeepsTransitionsWhenTheFlushFails(t *testing.T) {
+	skipForRoot(t, "the state directory must reject writes")
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.jsonl")
+	b := filepath.Join(dir, "b.jsonl")
+	writeFile(t, a, "record a\n")
+	writeFile(t, b, "record b\n")
+
+	w := mustNew(t, dir)
+	first := poll(t, w, a, b)
+	if len(first) != 2 {
+		t.Fatalf("outcomes = %+v, want two fresh sources", first)
+	}
+	ingestAll(t, w, first)
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	idA, idB := first[0].SourceID, first[1].SourceID
+	keyA, keyB := normalizePath(a), normalizePath(b)
+	entryA, entryB := w.state.Sources[keyA], w.state.Sources[keyB]
+	stateBefore := readState(t, dir)
+
+	moved := filepath.Join(dir, "a-moved.jsonl")
+	if err := os.Rename(a, moved); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	replaceFile(t, b, "imposter\n")
+
+	makeStateDirReadOnly(t, dir)
+	if outcomes, err := w.Poll([]string{moved, b}); err == nil {
+		t.Fatalf("outcomes = %+v, want the flush to fail", outcomes)
+	}
+	keyMoved := normalizePath(moved)
+	if _, kept := w.state.Sources[keyMoved]; kept {
+		t.Fatal("the failed poll kept the rename")
+	}
+	if got := w.state.Sources[keyA]; got != entryA {
+		t.Fatalf("checkpoint = %+v, want the rename undone: %+v", got, entryA)
+	}
+	if got := w.state.Sources[keyB]; got != entryB {
+		t.Fatalf("checkpoint = %+v, want the replacement undone: %+v", got, entryB)
+	}
+	if len(w.state.Sources) != 2 {
+		t.Fatalf("state tracks %d paths, want the 2 from before the failed poll", len(w.state.Sources))
+	}
+	if w.dirty {
+		t.Fatal("the rolled-back poll left the watcher dirty")
+	}
+	if got := readState(t, dir); got != stateBefore {
+		t.Fatalf("state file changed under a failed flush:\n%s", got)
+	}
+
+	if err := os.Chmod(stateDirOf(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outcomes := poll(t, w, moved, b)
+	if len(outcomes) != 2 {
+		t.Fatalf("outcomes = %+v, want two", outcomes)
+	}
+	var resumed, replaced Outcome
+	for _, o := range outcomes {
+		if o.Path == keyMoved {
+			resumed = o
+		} else {
+			replaced = o
+		}
+	}
+	if resumed.SourceID != idA || resumed.RenamedFrom != keyA || resumed.Fresh || resumed.Cursor != 9 {
+		t.Fatalf("moved outcome = %+v, want source %s renamed from %s", resumed, idA, keyA)
+	}
+	if !replaced.Fresh || replaced.SourceID == idB {
+		t.Fatalf("outcome = %+v, want a fresh source replacing %s", replaced, idB)
+	}
+	if replaced.ReplacedSourceID != idB || replaced.ReplacedCursor != entryB.CursorBytes {
+		t.Fatalf("outcome replaced %s@%d, want %s@%d",
+			replaced.ReplacedSourceID, replaced.ReplacedCursor, idB, entryB.CursorBytes)
+	}
+	state := readState(t, dir)
+	if strings.Contains(state, idB) || !strings.Contains(state, idA) || !strings.Contains(state, keyMoved) {
+		t.Fatalf("state does not hold the retried transitions:\n%s", state)
+	}
+}
+
+func TestPollKeepsARenameWhenTheFlushFails(t *testing.T) {
+	skipForRoot(t, "the state directory must reject writes")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "record one\n")
+
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	key := normalizePath(path)
+	entry := w.state.Sources[key]
+	stateBefore := readState(t, dir)
+
+	moved := filepath.Join(dir, "session-moved.jsonl")
+	if err := os.Rename(path, moved); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+
+	makeStateDirReadOnly(t, dir)
+	if outcomes, err := w.Poll([]string{moved}); err == nil {
+		t.Fatalf("outcomes = %+v, want the flush to fail", outcomes)
+	}
+	if got := w.state.Sources[key]; got != entry {
+		t.Fatalf("checkpoint = %+v, want the rename undone: %+v", got, entry)
+	}
+	if _, kept := w.state.Sources[normalizePath(moved)]; kept {
+		t.Fatal("the failed poll kept the renamed path")
+	}
+	if w.dirty || readState(t, dir) != stateBefore {
+		t.Fatalf("a rolled-back poll left dirty=%v and this state:\n%s", w.dirty, readState(t, dir))
+	}
+
+	if err := os.Chmod(stateDirOf(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outcome := sole(t, poll(t, w, moved))
+	if outcome.SourceID != first.SourceID || outcome.RenamedFrom != key || outcome.Fresh {
+		t.Fatalf("outcome = %+v, want source %s renamed from %s", outcome, first.SourceID, key)
+	}
+	state := readState(t, dir)
+	if strings.Contains(state, key) || !strings.Contains(state, normalizePath(moved)) {
+		t.Fatalf("state does not hold the retried rename:\n%s", state)
+	}
+}
+
+func TestPollKeepsEarlierAcknowledgmentsWhenTheFlushFails(t *testing.T) {
+	skipForRoot(t, "the state directory must reject writes")
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.jsonl")
+	writeFile(t, a, "record a\n")
+
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, a))
+	ingestAll(t, w, []Outcome{first})
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	keyA := normalizePath(a)
+
+	appendFile(t, a, "more\n")
+	grown := sole(t, poll(t, w, a))
+	if err := w.Acknowledge(a, first.SourceID, grown.End); err != nil {
+		t.Fatalf("Acknowledge: %v", err)
+	}
+	acknowledged := w.state.Sources[keyA]
+
+	fresh := filepath.Join(dir, "new.jsonl")
+	writeFile(t, fresh, "record new\n")
+	makeStateDirReadOnly(t, dir)
+	if _, err := w.Poll([]string{a, fresh}); err == nil {
+		t.Fatal("Poll succeeded against a read-only state directory, want a failed flush")
+	}
+	if got := w.state.Sources[keyA]; got != acknowledged {
+		t.Fatalf("checkpoint = %+v, want the unflushed acknowledgment kept at %+v", got, acknowledged)
+	}
+	if !w.dirty {
+		t.Fatal("the failed poll forgot the pending acknowledgment")
+	}
+	if _, kept := w.state.Sources[normalizePath(fresh)]; kept {
+		t.Fatal("the failed poll kept the new source")
+	}
+
+	if err := os.Chmod(stateDirOf(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	outcomes := poll(t, w, a, fresh)
+	if len(outcomes) != 2 {
+		t.Fatalf("outcomes = %+v, want two", outcomes)
+	}
+	state := readState(t, dir)
+	if !strings.Contains(state, `"cursor_bytes":14`) || !strings.Contains(state, outcomes[1].SourceID) {
+		t.Fatalf("state does not hold the acknowledged cursor and the retried registration:\n%s", state)
+	}
+}
+
+func TestFIFOAtTrackedPathNeverBlocks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "0123456789\n")
+
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+	current := sole(t, poll(t, w, path))
+	entry := w.state.Sources[normalizePath(path)]
+
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Mkfifo(path, 0o600); err != nil {
+		t.Skipf("FIFOs unavailable: %v", err)
+	}
+
+	var outcomes []Outcome
+	if err := returnsBefore(t, "Poll", func() (err error) { outcomes, err = w.Poll([]string{path}); return err }); err != nil {
+		t.Fatalf("Poll: %v", err)
+	}
+	if missing := sole(t, outcomes); !missing.Missing {
+		t.Fatalf("outcome = %+v, want the tracked path missing", missing)
+	}
+	err := returnsBefore(t, "ReadPending", func() error { _, err := w.ReadPending(current); return err })
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("ReadPending error = %v, want the FIFO refused", err)
+	}
+	err = returnsBefore(t, "Acknowledge", func() error { return w.Acknowledge(path, first.SourceID, 12) })
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("Acknowledge error = %v, want the FIFO refused", err)
+	}
+	err = returnsBefore(t, "Rewind", func() error { return w.Rewind(path, first.SourceID, 0) })
+	if err == nil {
+		t.Fatal("Rewind over a FIFO succeeded, want an error")
+	}
+	err = returnsBefore(t, "fingerprintFile", func() error {
+		_, err := fingerprintFile(path, entry.FileIdentity, entry.CursorBytes, entry.FingerprintWindow)
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
+		t.Fatalf("fingerprintFile error = %v, want the FIFO refused", err)
+	}
+	if _, _, state := w.verifyFingerprint(path, entry); state != prefixWithheld {
+		t.Fatal("verifyFingerprint trusted a FIFO at a tracked path")
+	}
+}
+
+func TestFingerprintReadRequiresTheTrackedIncarnation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	other := filepath.Join(dir, "other.jsonl")
+	writeFile(t, path, "0123456789\n")
+	writeFile(t, other, "0123456789\n")
+
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+	entry := w.state.Sources[normalizePath(path)]
+
+	if _, err := fingerprintFile(other, entry.FileIdentity, entry.CursorBytes, entry.FingerprintWindow); err == nil {
+		t.Fatal("fingerprintFile read a path that holds another file incarnation")
+	}
+	if _, _, state := w.verifyFingerprint(other, entry); state != prefixWithheld {
+		t.Fatal("verifyFingerprint trusted a path that holds another file incarnation")
+	}
+	if _, _, state := w.verifyFingerprint(path, entry); state != prefixIntact {
+		t.Fatal("verifyFingerprint did not verify the tracked incarnation")
 	}
 }
 

@@ -7,42 +7,82 @@ type remote struct {
 	url  string
 }
 
+func cutLine(s string) (line, rest string) {
+	if end := strings.IndexByte(s, '\n'); end >= 0 {
+		return strings.TrimSuffix(s[:end], "\r"), s[end+1:]
+	}
+	return strings.TrimSuffix(s, "\r"), ""
+}
+
+func continued(rest *string) string {
+	var b strings.Builder
+	for *rest != "" {
+		part, remainder := cutLine(*rest)
+		*rest = remainder
+		if !hasOddTrailingBackslashes(part) || *rest == "" {
+			b.WriteString(part)
+			break
+		}
+		b.WriteString(part[:len(part)-1])
+	}
+	return b.String()
+}
+
 func parseRemotes(config string) []remote {
 	var remotes []remote
-	index := map[string]int{}
-	section, subsection := "", ""
-	lines := strings.Split(config, "\n")
-	for i := 0; i < len(lines); i++ {
-		line := strings.TrimSpace(strings.TrimSuffix(lines[i], "\r"))
-		for hasOddTrailingBackslashes(line) && i+1 < len(lines) {
-			i++
-			line = line[:len(line)-1] + strings.TrimSuffix(lines[i], "\r")
+	seen := map[string]bool{}
+	eachSetting(config, func(section, subsection, key, value string) {
+		if section != "remote" || subsection == "" || key != "url" || value == "" || seen[subsection] {
+			return
 		}
+		seen[subsection] = true
+		remotes = append(remotes, remote{name: subsection, url: value})
+	})
+	return remotes
+}
+
+func configValue(config, section, key string) string {
+	var found string
+	eachSetting(config, func(s, subsection, k, value string) {
+		if found == "" && s == section && subsection == "" && k == key {
+			found = value
+		}
+	})
+	return found
+}
+
+func eachSetting(config string, setting func(section, subsection, key, value string)) {
+	section, subsection := "", ""
+	for rest := config; rest != ""; {
+		raw, remainder := cutLine(rest)
+		rest = remainder
+		line := strings.TrimSpace(raw)
 		if line == "" || line[0] == '#' || line[0] == ';' {
 			continue
 		}
+		if hasOddTrailingBackslashes(line) {
+			line = strings.TrimSpace(line[:len(line)-1] + continued(&rest))
+			if line == "" {
+				continue
+			}
+		}
 		if line[0] == '[' {
-			section, subsection = parseSection(line)
+			var inline string
+			section, subsection, inline = parseSection(line)
+			if inline == "" || inline[0] == '#' || inline[0] == ';' {
+				continue
+			}
+			line = inline
+		}
+		name, raw, ok := strings.Cut(line, "=")
+		if !ok {
 			continue
 		}
-		if section != "remote" || subsection == "" {
-			continue
+		key := strings.ToLower(strings.TrimSpace(name))
+		if key != "" {
+			setting(section, subsection, key, parseValue(raw))
 		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok || !strings.EqualFold(strings.TrimSpace(key), "url") {
-			continue
-		}
-		url := parseValue(value)
-		if url == "" {
-			continue
-		}
-		if _, seen := index[subsection]; seen {
-			continue
-		}
-		index[subsection] = len(remotes)
-		remotes = append(remotes, remote{name: subsection, url: url})
 	}
-	return remotes
 }
 
 func hasOddTrailingBackslashes(s string) bool {
@@ -53,7 +93,7 @@ func hasOddTrailingBackslashes(s string) bool {
 	return n%2 == 1
 }
 
-func parseSection(line string) (string, string) {
+func parseSection(line string) (string, string, string) {
 	end := -1
 	inQuote := false
 	for i := 1; i < len(line); i++ {
@@ -78,27 +118,28 @@ func parseSection(line string) (string, string) {
 		}
 	}
 	if end < 0 {
-		return "", ""
+		return "", "", ""
 	}
 	header := strings.TrimSpace(line[1:end])
+	rest := strings.TrimSpace(line[end+1:])
 	if sep := strings.IndexAny(header, " \t"); sep >= 0 {
 		name := header[:sep]
-		rest := strings.TrimSpace(header[sep+1:])
-		if len(rest) >= 2 && rest[0] == '"' && rest[len(rest)-1] == '"' {
-			return strings.ToLower(name), unescape(rest[1 : len(rest)-1])
+		quoted := strings.TrimSpace(header[sep+1:])
+		if len(quoted) >= 2 && quoted[0] == '"' && quoted[len(quoted)-1] == '"' {
+			return strings.ToLower(name), unescape(quoted[1 : len(quoted)-1]), rest
 		}
-		return "", ""
+		return "", "", ""
 	}
 	if name, sub, ok := strings.Cut(header, "."); ok {
-		return strings.ToLower(name), strings.ToLower(sub)
+		return strings.ToLower(name), strings.ToLower(sub), rest
 	}
-	return strings.ToLower(header), ""
+	return strings.ToLower(header), "", rest
 }
 
 func parseValue(raw string) string {
 	var b strings.Builder
 	quoted := false
-	pendingSpace := ""
+	pending := -1
 	for i := 0; i < len(raw); i++ {
 		c := raw[i]
 		switch {
@@ -107,24 +148,29 @@ func parseValue(raw string) string {
 		case !quoted && (c == '#' || c == ';'):
 			return strings.TrimSpace(b.String())
 		case c == '\\' && i+1 < len(raw):
+			flushPending(&b, raw, &pending, i)
 			i++
-			b.WriteString(pendingSpace)
-			pendingSpace = ""
 			b.WriteByte(escaped(raw[i]))
 			continue
 		case !quoted && (c == ' ' || c == '\t'):
-			if b.Len() > 0 {
-				pendingSpace += string(c)
+			if b.Len() > 0 && pending < 0 {
+				pending = i
 			}
 			continue
 		default:
-			b.WriteString(pendingSpace)
-			pendingSpace = ""
+			flushPending(&b, raw, &pending, i)
 			b.WriteByte(c)
 			continue
 		}
 	}
 	return b.String()
+}
+
+func flushPending(b *strings.Builder, raw string, pending *int, next int) {
+	if *pending >= 0 {
+		b.WriteString(raw[*pending:next])
+		*pending = -1
+	}
 }
 
 func unescape(s string) string {

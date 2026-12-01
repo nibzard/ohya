@@ -22,6 +22,12 @@ type Observation struct {
 	Repo string
 }
 
+type repository struct {
+	root   string
+	gitDir string
+	linked bool
+}
+
 func Resolve(path string) (Observation, error) {
 	none := Observation{Path: path}
 	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
@@ -33,13 +39,13 @@ func Resolve(path string) (Observation, error) {
 		}
 		return none, fmt.Errorf("workspace: %s: %w", path, err)
 	}
-	gitDir, err := findGitDir(filepath.Clean(path))
-	if err != nil || gitDir == "" {
+	repo, err := findGitDir(filepath.Clean(path))
+	if err != nil || repo == nil {
 		return none, err
 	}
-	config, err := readBounded(filepath.Join(commonDir(gitDir), "config"), maxConfigBytes)
+	config, err := readBounded(filepath.Join(repo.commonDir(), "config"), maxConfigBytes)
 	switch {
-	case gone(err) || errors.Is(err, errTooLarge) || errors.Is(err, errNotRegular):
+	case absent(err):
 		return none, nil
 	case err != nil:
 		return none, fmt.Errorf("workspace: %s: read git config: %w", path, err)
@@ -50,30 +56,34 @@ func Resolve(path string) (Observation, error) {
 	return none, nil
 }
 
-func findGitDir(dir string) (string, error) {
-	for {
+func findGitDir(start string) (*repository, error) {
+	for dir := start; ; {
 		dotGit := filepath.Join(dir, ".git")
 		info, err := os.Stat(dotGit)
 		switch {
 		case err == nil && info.IsDir():
-			return dotGit, nil
+			return &repository{root: dir, gitDir: dotGit}, nil
 		case err == nil && info.Mode().IsRegular():
-			return pointedGitDir(dir, dotGit)
+			gitDir, err := pointedGitDir(dir, dotGit)
+			if err != nil || gitDir == "" {
+				return nil, err
+			}
+			return &repository{root: dir, gitDir: gitDir, linked: true}, nil
 		case err != nil && !gone(err):
-			return "", fmt.Errorf("workspace: inspect %s: %w", dotGit, err)
+			return nil, fmt.Errorf("workspace: inspect %s: %w", dotGit, err)
 		}
 		parent := filepath.Dir(dir)
 		if parent == dir {
-			return "", nil
+			return nil, nil
 		}
 		dir = parent
 	}
 }
 
-func pointedGitDir(dir, dotGit string) (string, error) {
+func pointedGitDir(root, dotGit string) (string, error) {
 	data, err := readBounded(dotGit, maxPointerBytes)
 	switch {
-	case gone(err) || errors.Is(err, errTooLarge) || errors.Is(err, errNotRegular):
+	case absent(err):
 		return "", nil
 	case err != nil:
 		return "", fmt.Errorf("workspace: read %s: %w", dotGit, err)
@@ -84,21 +94,71 @@ func pointedGitDir(dir, dotGit string) (string, error) {
 		return "", nil
 	}
 	if !filepath.IsAbs(target) {
-		target = filepath.Join(dir, target)
+		target = filepath.Join(root, target)
 	}
-	return filepath.Clean(target), nil
+	gitDir := filepath.Clean(target)
+	if !within(root, gitDir) {
+		back, err := pointsBack(gitDir, dotGit)
+		if err != nil || !back {
+			return "", err
+		}
+	}
+	head := filepath.Join(gitDir, "HEAD")
+	_, err = readBounded(head, maxPointerBytes)
+	switch {
+	case absent(err):
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("workspace: read %s: %w", head, err)
+	}
+	return gitDir, nil
 }
 
-func commonDir(gitDir string) string {
-	data, err := readBounded(filepath.Join(gitDir, "commondir"), maxPointerBytes)
+func pointsBack(gitDir, dotGit string) (bool, error) {
+	worktree := filepath.Dir(dotGit)
+	back, err := readBounded(filepath.Join(gitDir, "gitdir"), maxPointerBytes)
+	switch {
+	case err == nil:
+		target := strings.TrimSpace(string(back))
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(gitDir, target)
+		}
+		return samePath(target, dotGit) || samePath(target, worktree), nil
+	case !absent(err):
+		return false, fmt.Errorf("workspace: read %s: %w", filepath.Join(gitDir, "gitdir"), err)
+	}
+	config, err := readBounded(filepath.Join(gitDir, "config"), maxConfigBytes)
+	switch {
+	case absent(err):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("workspace: read %s: %w", filepath.Join(gitDir, "config"), err)
+	}
+	target := configValue(string(config), "core", "worktree")
+	if target == "" {
+		return false, nil
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(gitDir, target)
+	}
+	return samePath(target, worktree), nil
+}
+
+func (r *repository) commonDir() string {
+	data, err := readBounded(filepath.Join(r.gitDir, "commondir"), maxPointerBytes)
 	common := strings.TrimSpace(string(data))
 	if err != nil || common == "" {
-		return gitDir
+		return r.gitDir
 	}
 	if !filepath.IsAbs(common) {
-		common = filepath.Join(gitDir, common)
+		common = filepath.Join(r.gitDir, common)
 	}
-	return filepath.Clean(common)
+	common = filepath.Clean(common)
+	worktrees := filepath.Join(common, "worktrees")
+	if within(r.root, common) || (r.linked && samePath(filepath.Dir(r.gitDir), worktrees)) {
+		return common
+	}
+	return r.gitDir
 }
 
 func remoteURL(remotes []remote) string {
@@ -126,8 +186,11 @@ var errTooLarge = errors.New("workspace: file exceeds its size bound")
 var errNotRegular = errors.New("workspace: path is not a regular file")
 
 func readBounded(path string, max int64) ([]byte, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK|syscall.O_NOFOLLOW, 0)
 	if err != nil {
+		if errors.Is(err, syscall.ELOOP) {
+			return nil, errNotRegular
+		}
 		return nil, err
 	}
 	defer f.Close()
@@ -150,4 +213,30 @@ func readBounded(path string, max int64) ([]byte, error) {
 
 func gone(err error) bool {
 	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, syscall.EISDIR)
+}
+
+func absent(err error) bool {
+	return gone(err) || errors.Is(err, errTooLarge) || errors.Is(err, errNotRegular)
+}
+
+func samePath(a, b string) bool {
+	x, err := filepath.EvalSymlinks(a)
+	if err != nil {
+		return false
+	}
+	y, err := filepath.EvalSymlinks(b)
+	return err == nil && x == y
+}
+
+func within(base, path string) bool {
+	realBase, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		return false
+	}
+	realPath, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(realBase, realPath)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }

@@ -25,12 +25,8 @@ func NormalizeRemote(u string) string {
 		}
 		host = withoutPort(withoutUserinfo(host))
 	} else {
-		head := u
-		if slash := strings.IndexByte(u, '/'); slash >= 0 {
-			head = u[:slash]
-		}
-		if at := strings.LastIndexByte(head, '@'); at >= 0 {
-			u = u[at+1:]
+		if at := userinfoEnd(u); at > 0 {
+			u = u[at:]
 		}
 		skip := 0
 		if strings.HasPrefix(u, "[") {
@@ -78,6 +74,18 @@ func schemeSeparator(u string) int {
 		return -1
 	}
 	return idx
+}
+
+func userinfoEnd(u string) int {
+	head := u
+	if slash := strings.IndexByte(u, '/'); slash >= 0 {
+		head = u[:slash]
+	}
+	authority := head
+	if colon := strings.LastIndexByte(head, ':'); colon >= 0 {
+		authority = head[:colon]
+	}
+	return strings.LastIndexByte(authority, '@') + 1
 }
 
 func withoutUserinfo(authority string) string {
