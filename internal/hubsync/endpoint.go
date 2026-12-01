@@ -713,9 +713,9 @@ func (e *Endpoint) normalize(b Batch, st store.SourceState) (prefix []store.Even
 	}()
 	e.observer.Add("parse_records", uint64(len(b.Records)), "attempted")
 	prefix = make([]store.Event, 0, len(b.Records))
+	var line []byte
 	for i, r := range b.Records {
-		line := make([]byte, 0, len(r.JSON)+1)
-		line = append(line, r.JSON...)
+		line = append(line[:0], r.JSON...)
 		line = append(line, '\n')
 		parseBytes += uint64(len(line))
 		res, perr := events.Parse(st.Agent, line, r.Offset, opts)

@@ -22,6 +22,7 @@ import (
 	"github.com/nibzard/ohya/internal/codex"
 	"github.com/nibzard/ohya/internal/events"
 	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/store"
@@ -1751,4 +1752,29 @@ func TestConnectionLimitIsReleasedWhenAConnectionCloses(t *testing.T) {
 	s.awaitDeviceSessions(deviceA, 0)
 	fresh := dial(t, s.addr)
 	mustRegisterVia(t, fresh, deviceA, "src-2", "/b.jsonl")
+}
+
+func TestNormalizeKeepsEachRecordIndependentOfTheNext(t *testing.T) {
+	records := []string{
+		`{"type":"user","sessionId":"s1","message":{"role":"user","content":"a longer first record with more bytes"}}`,
+		`{"type":"user","sessionId":"s1","message":{"role":"user","content":"short"}}`,
+		`{"type":"user","sessionId":"s1","message":{"role":"user","content":"a third record, longer than the second"}}`,
+	}
+	b := Batch{DeviceID: deviceA, SourceID: "src-normalize"}
+	off := int64(0)
+	for _, r := range records {
+		b.Records = append(b.Records, Record{Offset: off, JSON: []byte(r)})
+		off += int64(len(r)) + 1
+	}
+	b.Start, b.End = 0, off
+	e := &Endpoint{observer: observe.Disabled}
+	prefix, stop, err := e.normalize(b, store.SourceState{Agent: "claude-code"})
+	if err != nil || stop != nil || len(prefix) != len(records) {
+		t.Fatalf("normalize = %d events, stop %v, err %v", len(prefix), stop, err)
+	}
+	for i, ev := range prefix {
+		if ev.RawJSON != records[i] {
+			t.Fatalf("event %d raw JSON = %q; want %q", i, ev.RawJSON, records[i])
+		}
+	}
 }
