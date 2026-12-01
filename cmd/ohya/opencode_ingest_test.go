@@ -129,15 +129,57 @@ func TestIngestOpenCodeSurvivesStateLossWithoutDuplicates(t *testing.T) {
 	if err := os.RemoveAll(filepath.Join(f.state, "opencode")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(f.state, "watch")); err != nil {
+	if err := os.RemoveAll(filepath.Join(f.state, "sources")); err != nil {
 		t.Fatal(err)
 	}
 	f.message(2, "idle", `{"time":{"created":1011},"outcome":"completed"}`)
 	f.ingest()
-	var events int
-	f.query(`SELECT count(*) FROM events`, &events)
-	if events != 4 {
-		t.Fatalf("hub holds %d events after a rebuilt mirror, want header plus 3 messages", events)
+	var settled, sessionCount, hits int
+	f.query(`SELECT count(*) FROM events WHERE duplicate_of IS NULL`, &settled)
+	if settled != 4 {
+		t.Fatalf("hub holds %d non-duplicate events after state loss, want header plus 3 messages", settled)
+	}
+	f.query(`SELECT event_count FROM sessions WHERE native_id = 'ses_a'`, &sessionCount)
+	if sessionCount != 4 {
+		t.Fatalf("session event_count = %d after state loss, want 4", sessionCount)
+	}
+	f.query(`SELECT count(*) FROM events_fts WHERE events_fts MATCH 'exporter'`, &hits)
+	if hits != 2 {
+		t.Fatalf("FTS matches %d events after state loss, want 2", hits)
+	}
+	var output, cacheCreation int
+	f.query(`SELECT output_tokens, cache_creation_input_tokens FROM session_token_usage`, &output, &cacheCreation)
+	if output != 3 || cacheCreation != 2 {
+		t.Fatalf("usage = (%d, %d) after state loss, want (3, 2)", output, cacheCreation)
+	}
+}
+
+func TestIngestOpenCodeMirrorLossWithoutCheckpointLossHasNoDuplicates(t *testing.T) {
+	f := newOpenCodeFixture(t)
+	f.message(0, "user", ocUser)
+	f.message(1, "assistant", ocCompleted)
+	f.ingest()
+	if err := os.RemoveAll(filepath.Join(f.state, "opencode")); err != nil {
+		t.Fatal(err)
+	}
+	filler := filepath.Join(t.TempDir(), "filler")
+	if err := os.WriteFile(filler, []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f.message(2, "idle", `{"time":{"created":1011},"outcome":"completed"}`)
+	f.ingest()
+	var settled, sessionCount, hits int
+	f.query(`SELECT count(*) FROM events WHERE duplicate_of IS NULL`, &settled)
+	if settled != 4 {
+		t.Fatalf("hub holds %d non-duplicate events after mirror loss, want header plus 3 messages", settled)
+	}
+	f.query(`SELECT event_count FROM sessions WHERE native_id = 'ses_a'`, &sessionCount)
+	if sessionCount != 4 {
+		t.Fatalf("session event_count = %d after mirror loss, want 4", sessionCount)
+	}
+	f.query(`SELECT count(*) FROM events_fts WHERE events_fts MATCH 'exporter'`, &hits)
+	if hits != 2 {
+		t.Fatalf("FTS matches %d events after mirror loss, want 2", hits)
 	}
 }
 

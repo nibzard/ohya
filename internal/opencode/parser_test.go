@@ -44,6 +44,9 @@ func TestParseNormalizesMirror(t *testing.T) {
 		if r.Native != "ses_a" || r.Offset != prev || r.End != prev+int64(len(r.Raw))+1 {
 			t.Errorf("record %d identity or offsets wrong: %+v", i, r)
 		}
+		if !r.HasOrdinal || r.Ordinal != int64(i) {
+			t.Errorf("record %d ordinal = (%t, %d), want (true, %d)", i, r.HasOrdinal, r.Ordinal, i)
+		}
 		prev = r.End
 	}
 	if res.Records[0].Cwd != "/repo/app" {
@@ -62,6 +65,39 @@ func TestParseNormalizesMirror(t *testing.T) {
 	}
 	if res.Records[1].Prompt != "fix the parser <now>" {
 		t.Errorf("user prompt = %q", res.Records[1].Prompt)
+	}
+}
+
+func TestParseAssignsDeterministicOrdinals(t *testing.T) {
+	lines := strings.Join([]string{
+		`{"type":"session","sessionID":"s1","directory":"/work"}`,
+		`{"type":"user","sessionID":"s1","seq":0,"data":{"text":"first"}}`,
+		`{"type":"assistant","sessionID":"s1","seq":5,"data":{"content":[{"type":"text","text":"fifth"}]}}`,
+		`{"type":"user","sessionID":"s1","data":{"text":"no seq"}}`,
+		`{"type":"user","sessionID":"s1","seq":-1,"data":{"text":"negative seq"}}`,
+	}, "\n") + "\n"
+	res, err := Parse([]byte(lines), 0, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []struct {
+		has bool
+		ord int64
+	}{
+		{true, 0},
+		{true, 1},
+		{true, 6},
+		{false, 0},
+		{false, 0},
+	}
+	if len(res.Records) != len(want) {
+		t.Fatalf("records = %d, want %d", len(res.Records), len(want))
+	}
+	for i, tc := range want {
+		r := res.Records[i]
+		if r.HasOrdinal != tc.has || r.Ordinal != tc.ord {
+			t.Errorf("record %d ordinal = (%t, %d), want (%t, %d)", i, r.HasOrdinal, r.Ordinal, tc.has, tc.ord)
+		}
 	}
 }
 

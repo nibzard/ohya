@@ -702,3 +702,19 @@ func TestAntigravityParseIngestAndRederive(t *testing.T) {
 		t.Fatalf("ReDerive = %+v, want 6 events / 1 session", reRes)
 	}
 }
+
+func TestFromOpenCodePropagatesOrdinal(t *testing.T) {
+	ev := FromOpenCode(opencode.Record{
+		Offset: 0, End: 10, Raw: "{}", Native: "ses_1",
+		HasOrdinal: true, Ordinal: 6,
+	})
+	if !ev.HasOrdinal || ev.Ordinal != 6 {
+		t.Fatalf("FromOpenCode ordinal = (%t, %d), want (true, 6)", ev.HasOrdinal, ev.Ordinal)
+	}
+	noOrd := FromOpenCode(opencode.Record{
+		Offset: 0, End: 10, Raw: "{}", Native: "ses_1",
+	})
+	if noOrd.HasOrdinal || noOrd.Ordinal != 0 {
+		t.Fatalf("FromOpenCode without ordinal = (%t, %d), want (false, 0)", noOrd.HasOrdinal, noOrd.Ordinal)
+	}
+}

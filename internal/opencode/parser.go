@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"strings"
 	"unicode/utf8"
 )
@@ -24,21 +25,23 @@ type Options struct {
 }
 
 type Record struct {
-	Offset    int64
-	End       int64
-	Raw       string
-	Native    string
-	Kind      string
-	Role      string
-	Text      string
-	Prompt    string
-	HasTime   bool
-	TimeMS    int64
-	Cwd       string
-	Model     string
-	MessageID string
-	Usage     json.RawMessage
-	Metadata  string
+	Offset     int64
+	End        int64
+	Raw        string
+	Native     string
+	Kind       string
+	Role       string
+	Text       string
+	Prompt     string
+	HasTime    bool
+	TimeMS     int64
+	HasOrdinal bool
+	Ordinal    int64
+	Cwd        string
+	Model      string
+	MessageID  string
+	Usage      json.RawMessage
+	Metadata   string
 }
 
 type Result struct {
@@ -142,6 +145,13 @@ func parseRecord(line []byte, offset int64) (Record, error) {
 	if n, ok := obj["timeCreated"].(json.Number); ok {
 		if ms, err := n.Int64(); err == nil && ms >= 0 {
 			rec.TimeMS, rec.HasTime = ms, true
+		}
+	}
+	if rec.Kind == "session" {
+		rec.Ordinal, rec.HasOrdinal = 0, true
+	} else if n, ok := obj["seq"].(json.Number); ok {
+		if seq, err := n.Int64(); err == nil && seq >= 0 && seq < math.MaxInt64 {
+			rec.Ordinal, rec.HasOrdinal = seq+1, true
 		}
 	}
 	rec.MessageID, _ = stringValue(obj, "messageID")

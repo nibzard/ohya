@@ -304,6 +304,7 @@ func FromOpenCode(r opencode.Record) store.Event {
 		Kind: r.Kind, Role: r.Role, Text: r.Text,
 		RawJSON: r.Raw, Metadata: r.Metadata,
 		HasTime: r.HasTime, TimeMS: r.TimeMS,
+		HasOrdinal: r.HasOrdinal, Ordinal: r.Ordinal,
 		Cwd: r.Cwd, Model: r.Model,
 		MessageID: r.MessageID, Prompt: r.Prompt,
 		ParserVersion: opencode.OutputVersion,
