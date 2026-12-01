@@ -427,6 +427,19 @@ transaction, recomputing sessions and token totals and rebuilding the search
 index. Event IDs and annotations survive; an up-to-date hub is a no-op, so
 the command is safe to run any time.
 
+Before a pass with work to do, `ohya rederive` checks free space and refuses
+with `insufficient_disk_space` when it is short. The write-ahead log grows to
+about one database size next to the database. SQLite temporary files need
+about one database size in the directory that SQLite uses: `SQLITE_TMPDIR`,
+then `TMPDIR`, `/var/tmp`, `/usr/tmp`, and `/tmp`. Each part needs its size
+plus 10 percent and 64 MiB. When both parts are on one filesystem, that
+filesystem needs both. To use another filesystem for the temporary files, pass
+`--temp-dir`:
+
+```sh
+ohya rederive --temp-dir /mnt/scratch
+```
+
 `ohya mcp` serves the read-only `sql` tool to any MCP client over stdio
 (same `--db` and `--state` flags). The initialize result identifies the
 server as `ohya` with the same build version `ohya version` prints (the

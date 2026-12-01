@@ -151,6 +151,7 @@ func TestUsageErrorsExitTwoOnStderr(t *testing.T) {
 		{"show last not a number", []string{"show", "--last", "soon", "s"}, "invalid value", "ohya show"},
 		{"two device IDs", []string{"devices", "revoke", "a", "--state", "s", "b"}, "revoke needs exactly one device ID", "ohya devices revoke"},
 		{"unexpected argument", []string{"rederive", "extra"}, `unexpected argument "extra"`, "ohya rederive"},
+		{"rederive temp dir is absent", []string{"rederive", "--temp-dir", "/nonexistent-ohya-temp"}, "--temp-dir: stat /nonexistent-ohya-temp", "ohya rederive"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

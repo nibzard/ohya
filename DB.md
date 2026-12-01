@@ -512,7 +512,10 @@ text is stored once in `events.text`; the FTS index references it as external
 content, duplicates keep NULL text, and the aggregates recomputed in the same
 transaction are the only derived copies. A failed pass rolls back completely,
 and a hub with no stale rows commits nothing — running the command is always
-safe. Rows carrying a version above this build's parser are refused: upgrade
+safe. A pass with work to do first checks free space for a write-ahead log
+of about one database size and SQLite temporary files of about one database
+size (`store.MeasureReDeriveSpace`), and refuses with `ErrReDeriveSpace` before
+it changes a row. Rows carrying a version above this build's parser are refused: upgrade
 first, then re-derive.
 
 The walk reads one agent's sources in source ID order and each source's records in offset order, in

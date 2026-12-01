@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,8 +20,9 @@ var rederiveSpec = commandSpec{
 	synopsis:  "rebuild normalized rows and events_fts after a parser upgrade",
 	usageLine: "ohya rederive [flags]",
 	description: "Re-derives stale normalized event rows from the stored raw records — inside the hub, with no access to the original files — in one transaction, recomputing sessions and token totals and rebuilding the search index. " +
+		"The pass refuses to start without free space for a write-ahead log of about one database size next to the database and SQLite temporary files of about one database size in the temporary directory. " +
 		"Event IDs and annotations survive, and an up-to-date hub is a no-op, so the command is safe to run any time.",
-	examples: []string{"ohya rederive", "ohya rederive --db ~/.ohya/hub.db"},
+	examples: []string{"ohya rederive", "ohya rederive --db ~/.ohya/hub.db", "ohya rederive --temp-dir /mnt/scratch"},
 }
 
 func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
@@ -31,12 +33,19 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 	c := newCommandFlags(rederiveSpec)
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
 		"hub database `path`")
+	tempDir := c.fs.String("temp-dir", "",
+		"`directory` for SQLite temporary files (default: SQLITE_TMPDIR, TMPDIR, /var/tmp, /usr/tmp, then /tmp)")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
 	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
 	if c.fs.NArg() > 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	}
+	if *tempDir != "" {
+		if err := useSQLiteTempDir(*tempDir); err != nil {
+			return c.usageErrorf("--temp-dir: %v", err)
+		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -49,6 +58,9 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 	defer hub.Close()
 	start := time.Now()
 	res, err := hub.ReDerive(ctx, events.Derivers())
+	if errors.Is(err, store.ErrReDeriveSpace) {
+		err = classify(err, "insufficient_disk_space", "free space, or rerun with --temp-dir on a filesystem with more room")
+	}
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name, err)
 	}
@@ -71,4 +83,19 @@ type rederiveJSONData struct {
 	Events     int   `json:"events"`
 	Sessions   int   `json:"sessions"`
 	DurationMS int64 `json:"duration_ms"`
+}
+
+func useSQLiteTempDir(dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(abs)
+	if err != nil {
+		return err
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("%s is not a directory", abs)
+	}
+	return os.Setenv("SQLITE_TMPDIR", abs)
 }

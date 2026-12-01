@@ -91,6 +91,13 @@ func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveRes
 	if len(rebuild) == 0 {
 		return ReDeriveResult{}, nil
 	}
+	space, err := MeasureReDeriveSpace(d.path)
+	if err != nil {
+		return ReDeriveResult{}, fmt.Errorf("store: re-derive: measure free space: %w", err)
+	}
+	if err := space.Check(); err != nil {
+		return ReDeriveResult{}, fmt.Errorf("store: re-derive: %w", err)
+	}
 
 	for _, agent := range rebuild {
 		if err := clearDerived(ctx, tx, agent); err != nil {

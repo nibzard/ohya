@@ -61,6 +61,20 @@ func TestRederiveCommandIsNoOpWhenCurrent(t *testing.T) {
 	}
 }
 
+func TestRederiveCommandSendsSQLiteTempFilesToTempDir(t *testing.T) {
+	t.Setenv("SQLITE_TMPDIR", "")
+	dbPath := filepath.Join(t.TempDir(), "hub.db")
+	ingestFixtureOnce(t, dbPath)
+	scratch := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := runRederiveCommand([]string{"--db", dbPath, "--temp-dir", scratch}, &stdout, &stderr); err != nil {
+		t.Fatalf("rederive: %v (%s)", err, stderr.String())
+	}
+	if got := store.SQLiteTempDir(); got != scratch {
+		t.Fatalf("SQLite temp dir = %s, want %s", got, scratch)
+	}
+}
+
 func eventsClaudeVersion() int {
 	for _, p := range events.Derivers() {
 		if p.Agent == "claude-code" {
