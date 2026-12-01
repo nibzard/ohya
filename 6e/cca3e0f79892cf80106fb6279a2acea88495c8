@@ -1,0 +1,1 @@
+Expect degraded status for an unsupported OpenCode schema and let transport fixtures use the configured temporary filesystem.
