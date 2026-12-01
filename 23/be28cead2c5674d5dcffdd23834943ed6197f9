@@ -1,0 +1,1 @@
+Count exporter errors and skipped sessions as degraded ingestion. Publish the last refresh failure count for each capture service.
