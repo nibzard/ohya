@@ -225,7 +225,7 @@ final class AppModel {
                     bundleExecutableDir: (bundled as NSString).deletingLastPathComponent,
                     joinCodeVariable: nil
                 ),
-                timeout: 180,
+                timeout: nil,
                 acceptReportOnFailure: true
             )
             if response.data.isComplete {
@@ -270,7 +270,7 @@ final class AppModel {
             let response: CLIResponse<SetupReport> = try await runner.runJSON(
                 binaryPath: binary,
                 arguments: arguments,
-                timeout: 180,
+                timeout: nil,
                 environment: code.isEmpty ? [:] : [SetupCommand.joinCodeVariable: code],
                 acceptReportOnFailure: true
             )
