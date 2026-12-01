@@ -3527,3 +3527,20 @@ How to use this file:
   one warning for older MCP processes. See
   /notes/2026-11-27-ohya-v0.8.4-live-upgrade.md.
   [Candidate run](https://github.com/nibzard/ohya/actions/runs/45914898304)
+
+- Hub size inputs, 2026-12-01 (cheap reads only; see the temp-spill item):
+  `hub.db` is 22.15 GB for 13.08 GB of ingested transcript bytes (sum of
+  `sources.cursor_bytes`; 1.69x, as on 2026-11-16). By device and agent:
+  hub Claude Code 5.07 GB, MacBook Codex 4.22 GB, hub Codex 3.21 GB,
+  MacBook Claude Code 0.52 GB, Antigravity and Pi under 0.06 GB. Zero
+  rows have `duplicate_of` set, so whole-row dedupe frees nothing; the
+  30–35% repeat share of 2026-11-17 is inside records. `PRAGMA
+  auto_vacuum` is 0 (none) with 15 free pages, so a purge frees no disk
+  space until a full `VACUUM`, which needs about one more database size.
+  The disk holds the hub's own transcripts, `hub.db`, and an 18 GB
+  recovery point; whole-file `zstd -12` made the same database 5.6x
+  smaller (backup of 2026-11-30), per-row compression 2.2–2.6x.
+  - Temp spill: a read-only `sqlite3` GROUP BY over `events` joined to
+    `sources` wrote 25 GB of temporary files to `/var/tmp` in 30 minutes
+    and was stopped. Hub-wide analytics need a clone on another volume or
+    `PRAGMA temp_store=MEMORY`; `ohya rederive` has the same exposure.
