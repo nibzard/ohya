@@ -1,0 +1,1 @@
+Found by release candidate run 46730319284 (macOS jobs). Reproduced on Linux with TMPDIR set to a symlink; bisected to 298adf1.
