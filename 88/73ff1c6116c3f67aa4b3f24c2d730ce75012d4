@@ -1,0 +1,1 @@
+Keep the previous binary available during recovery-point creation so service rollback cannot open the old schema with the new build.
