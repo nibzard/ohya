@@ -1,0 +1,1 @@
+Remember a legacy workspace refusal across reconnects. Clear it when a parser refusal must be retried after reconnecting. Make the round-trip count regression exercise a known reconnect.
