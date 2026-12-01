@@ -154,7 +154,7 @@ func TestDevicesListLastSync(t *testing.T) {
 		t.Fatal(err)
 	}
 	neverID := "0123456789abcdef0123456789abcdef"
-	seenID := "0123456789abcdef0123456789ffff"
+	seenID := "0123456789abcdef0123456789ffffff"
 	if _, err := reg.Consume(ctx, inv.Secret, neverID); err != nil {
 		t.Fatal(err)
 	}

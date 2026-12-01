@@ -2,6 +2,7 @@ package hubsync
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"errors"
@@ -9,9 +10,11 @@ import (
 	"io"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/nibzard/ohya/internal/claudecode"
+	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/mcpserver"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/workspace"
@@ -1387,6 +1390,10 @@ func ReadAuthFrame(r io.Reader) (*Hello, *PairRequest, error) {
 		if p.DeviceID, err = fr.str16(maxDeviceIDLen, "device ID"); err != nil {
 			return nil, nil, err
 		}
+		if !device.ValidID(p.DeviceID) {
+			return nil, nil, fmt.Errorf(
+				"hubsync: read auth frame: pairing request carries a device ID that is not 32 lowercase hex characters")
+		}
 		return nil, &p, nil
 	default:
 		return nil, nil, fmt.Errorf("hubsync: bad auth frame marker %q; want a credential hello or a pairing request", marker)
@@ -1490,12 +1497,38 @@ func ReadCredentialReply(r io.Reader) (CredentialReply, *Error, error) {
 	}
 }
 
-func Pair(conn net.Conn, invitation, deviceID string) (string, error) {
+func Pair(ctx context.Context, conn net.Conn, invitation, deviceID string) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	deadline := time.Now().Add(DefaultRemoteTimeout)
+	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
+		deadline = d
+	}
+	_ = conn.SetDeadline(deadline)
+	canceled := make(chan struct{})
+	stop := context.AfterFunc(ctx, func() {
+		_ = conn.SetDeadline(time.Unix(1, 0))
+		close(canceled)
+	})
+	defer func() {
+		if !stop() {
+			<-canceled
+		}
+		_ = conn.SetDeadline(time.Time{})
+	}()
+
 	if err := WritePairRequest(conn, invitation, deviceID); err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", err
 	}
 	reply, perr, err := ReadCredentialReply(conn)
 	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
 		return "", fmt.Errorf("hubsync: pair: %w", err)
 	}
 	if perr != nil {

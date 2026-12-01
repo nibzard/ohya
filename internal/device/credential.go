@@ -33,7 +33,7 @@ type credentialFile struct {
 }
 
 func SaveCredential(dir string, c Credential) error {
-	if !validID(c.DeviceID) {
+	if !ValidID(c.DeviceID) {
 		return fmt.Errorf("device: save credential: device ID %q is not a valid identity", c.DeviceID)
 	}
 	if c.Secret == "" || len(c.Secret) > maxSecretLen {
@@ -67,7 +67,7 @@ func LoadCredential(dir string) (Credential, error) {
 		return Credential{}, fmt.Errorf("%w: %s has version %d, want %d",
 			ErrCredentialUnusable, path, file.Version, credentialVersion)
 	}
-	if !validID(file.DeviceID) || file.Secret == "" || len(file.Secret) > maxSecretLen {
+	if !ValidID(file.DeviceID) || file.Secret == "" || len(file.Secret) > maxSecretLen {
 		return Credential{}, fmt.Errorf("%w: %s holds no valid credential", ErrCredentialUnusable, path)
 	}
 	return Credential{DeviceID: file.DeviceID, Secret: file.Secret}, nil

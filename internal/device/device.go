@@ -83,13 +83,13 @@ func parse(path string, data []byte) (string, error) {
 	if file.Version != stateVersion {
 		return "", fmt.Errorf("%w: %s has version %d, want %d", ErrUnusable, path, file.Version, stateVersion)
 	}
-	if !validID(file.DeviceID) {
+	if !ValidID(file.DeviceID) {
 		return "", fmt.Errorf("%w: %s holds no valid device ID", ErrUnusable, path)
 	}
 	return file.DeviceID, nil
 }
 
-func validID(id string) bool {
+func ValidID(id string) bool {
 	if len(id) != 2*idBytes {
 		return false
 	}

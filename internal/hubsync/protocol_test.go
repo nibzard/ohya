@@ -2,12 +2,16 @@ package hubsync
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/mcpserver"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/workspace"
@@ -563,6 +567,14 @@ func TestReadAuthFrameRejectsBrokenFrames(t *testing.T) {
 	oversized := []byte{'H', ProtocolVersion}
 	oversized = appendLen16(oversized, strings.Repeat("c", maxSecretLen+1))
 	oversized = append(oversized, strings.Repeat("c", maxSecretLen+1)...)
+	pairFrame := func(deviceID string) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		if err := WritePairRequest(&buf, "inv-1", deviceID); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
 	for _, tc := range []struct {
 		name  string
 		frame []byte
@@ -575,6 +587,11 @@ func TestReadAuthFrameRejectsBrokenFrames(t *testing.T) {
 		{"truncated", []byte{'P', ProtocolVersion, 0}, nil, "read"},
 		{"empty credential", []byte{'H', ProtocolVersion, 0, 0}, nil, "empty credential"},
 		{"oversized credential", oversized, ErrTooLarge, "credential length"},
+		{"device ID with a session prefix", pairFrame(testDevice + ":ohya-synthetic"), nil, "device ID"},
+		{"uppercase device ID", pairFrame("0123456789ABCDEF0123456789ABCDEF"), nil, "device ID"},
+		{"short device ID", pairFrame(testDevice[:31]), nil, "device ID"},
+		{"long device ID", pairFrame(testDevice + "0"), nil, "device ID"},
+		{"word as device ID", pairFrame("laptop"), nil, "device ID"},
 	} {
 		_, _, err := ReadAuthFrame(bytes.NewReader(tc.frame))
 		if err == nil {
@@ -600,6 +617,11 @@ func FuzzReadAuthFrame(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add(buf.Bytes())
+	buf.Reset()
+	if err := WritePairRequest(&buf, "inv-1", testDevice+":ohya-synthetic"); err != nil {
+		f.Fatal(err)
+	}
+	f.Add(buf.Bytes())
 	f.Add([]byte{'H', ProtocolVersion, 0})
 	f.Add([]byte("garbage"))
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -610,7 +632,206 @@ func FuzzReadAuthFrame(f *testing.F) {
 		if hello == nil && pair == nil {
 			t.Fatal("a decoded frame carries neither hello nor pairing request")
 		}
+		if (hello == nil) == (pair == nil) {
+			t.Fatal("a decoded frame carries both a hello and a pairing request")
+		}
+		if pair != nil && !device.ValidID(pair.DeviceID) {
+			t.Fatalf("a decoded pairing request carries the device ID %q", pair.DeviceID)
+		}
 	})
+}
+
+func stalledPairHub(t *testing.T) (net.Conn, <-chan struct{}) {
+	t.Helper()
+	client, hub := net.Pipe()
+	release := make(chan struct{})
+	requested := make(chan struct{})
+	t.Cleanup(func() {
+		client.Close()
+		hub.Close()
+		close(release)
+	})
+	go func() {
+		_, _, err := ReadAuthFrame(hub)
+		close(requested)
+		if err == nil {
+			<-release
+		}
+	}()
+	return client, requested
+}
+
+func awaitPairRequest(t *testing.T, requested <-chan struct{}) {
+	t.Helper()
+	select {
+	case <-requested:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Pair never sent its pairing request")
+	}
+}
+
+func awaitPairEnd(t *testing.T, done <-chan error) error {
+	t.Helper()
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(5 * time.Second):
+		t.Fatal("Pair is still blocked on the stalled hub")
+		return nil
+	}
+}
+
+func wantBoundedDeadline(t *testing.T, tracked *deadlineTrackingConn) time.Time {
+	t.Helper()
+	deadlines := tracked.recordedDeadlines()
+	if len(deadlines) == 0 || deadlines[0].IsZero() {
+		t.Fatalf("recorded deadlines = %v; want a deadline that bounds the wait", deadlines)
+	}
+	return deadlines[0]
+}
+
+func wantClearedDeadline(t *testing.T, tracked *deadlineTrackingConn) {
+	t.Helper()
+	deadlines := tracked.recordedDeadlines()
+	if len(deadlines) < 2 {
+		t.Fatalf("recorded deadlines = %v; want a bound and a cleared deadline", deadlines)
+	}
+	if last := deadlines[len(deadlines)-1]; !last.IsZero() {
+		t.Fatalf("last SetDeadline = %v; want it cleared", last)
+	}
+}
+
+func TestPairStopsWhenItsContextEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		arrange func(context.Context) (context.Context, context.CancelFunc)
+		cancel  bool
+		want    error
+	}{
+		{"canceled", context.WithCancel, true, context.Canceled},
+		{"deadline passed", func(parent context.Context) (context.Context, context.CancelFunc) {
+			return context.WithTimeout(parent, 50*time.Millisecond)
+		}, false, context.DeadlineExceeded},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rawClient, requested := stalledPairHub(t)
+			tracked := &deadlineTrackingConn{Conn: rawClient}
+			ctx, cancel := tc.arrange(context.Background())
+			defer cancel()
+
+			done := make(chan error, 1)
+			go func() {
+				_, err := Pair(ctx, tracked, "inv-1", testDevice)
+				done <- err
+			}()
+			awaitPairRequest(t, requested)
+			ended := time.Now()
+			if tc.cancel {
+				cancel()
+			}
+
+			select {
+			case err := <-done:
+				var ne net.Error
+				timedOut := errors.As(err, &ne) && ne.Timeout()
+				if !errors.Is(err, tc.want) && !(tc.want == context.DeadlineExceeded && timedOut) {
+					t.Fatalf("Pair err = %v; want %v", err, tc.want)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("Pair is still blocked on the stalled hub after its context ended")
+			}
+			if waited := time.Since(ended); waited > 2*time.Second {
+				t.Fatalf("Pair returned %s after its context ended; want it at once", waited)
+			}
+			wantClearedDeadline(t, tracked)
+		})
+	}
+}
+
+func TestPairBoundsItsWait(t *testing.T) {
+	t.Run("by the remote timeout", func(t *testing.T) {
+		rawClient, requested := stalledPairHub(t)
+		tracked := &deadlineTrackingConn{Conn: rawClient}
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		done := make(chan error, 1)
+		started := time.Now()
+		go func() {
+			_, err := Pair(ctx, tracked, "inv-1", testDevice)
+			done <- err
+		}()
+		awaitPairRequest(t, requested)
+		deadline := wantBoundedDeadline(t, tracked)
+		cancel()
+		if err := awaitPairEnd(t, done); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Pair err = %v; want context.Canceled", err)
+		}
+		if wait := deadline.Sub(started); wait < DefaultRemoteTimeout || wait > DefaultRemoteTimeout+5*time.Second {
+			t.Fatalf("Pair bounds its wait to %s from its start; want %s", wait, DefaultRemoteTimeout)
+		}
+	})
+
+	t.Run("by the context deadline", func(t *testing.T) {
+		rawClient, requested := stalledPairHub(t)
+		tracked := &deadlineTrackingConn{Conn: rawClient}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		wantDeadline, _ := ctx.Deadline()
+		done := make(chan error, 1)
+		go func() {
+			_, err := Pair(ctx, tracked, "inv-1", testDevice)
+			done <- err
+		}()
+		awaitPairRequest(t, requested)
+		deadline := wantBoundedDeadline(t, tracked)
+		cancel()
+		if err := awaitPairEnd(t, done); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Pair err = %v; want context.Canceled", err)
+		}
+		if !deadline.Equal(wantDeadline) {
+			t.Fatalf("Pair waits until %v; want the context deadline %v", deadline, wantDeadline)
+		}
+	})
+}
+
+func TestPairRefusesAnEndedContextBeforeItWrites(t *testing.T) {
+	client, hub := net.Pipe()
+	defer hub.Close()
+	defer client.Close()
+	tracked := &deadlineTrackingConn{Conn: client}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := Pair(ctx, tracked, "inv-1", testDevice)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("Pair err = %v; want context.Canceled", err)
+	}
+	if deadlines := tracked.recordedDeadlines(); len(deadlines) != 0 {
+		t.Fatalf("Pair touched the connection's deadlines %v after its context had ended", deadlines)
+	}
+}
+
+func TestPairClearsItsDeadline(t *testing.T) {
+	client, hub := net.Pipe()
+	defer hub.Close()
+	defer client.Close()
+	go func() {
+		_, pair, err := ReadAuthFrame(hub)
+		if err != nil {
+			return
+		}
+		_ = WriteCredentialReply(hub, CredentialReply{DeviceID: pair.DeviceID, Credential: "cred-1"})
+	}()
+	tracked := &deadlineTrackingConn{Conn: client}
+
+	secret, err := Pair(context.Background(), tracked, "inv-1", testDevice)
+	if err != nil || secret != "cred-1" {
+		t.Fatalf("Pair = %q, %v; want cred-1", secret, err)
+	}
+	deadlines := tracked.recordedDeadlines()
+	if len(deadlines) != 2 || deadlines[0].IsZero() || !deadlines[1].IsZero() {
+		t.Fatalf("deadlines = %v; want one bound deadline and then a cleared one", deadlines)
+	}
 }
 
 func TestQueryAnnotateFrameRoundTrip(t *testing.T) {

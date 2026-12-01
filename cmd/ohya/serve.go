@@ -139,7 +139,10 @@ func runServe(ctx context.Context, o serveOptions) error {
 	}
 	defer readers.Close()
 	engine := mcpserver.NewEngine(readers, hub.Writer(), mcpserver.EngineOptions{WriterID: deviceID, Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()})
-	auth := newPathRecorder(&registry.Authenticator{DB: reg}, node, reg, func(format string, args ...any) {
+	auth := newPathRecorder(&registry.Authenticator{
+		DB:       reg,
+		Reserved: reservedDeviceIDs(hub, deviceID),
+	}, node, reg, func(format string, args ...any) {
 		fmt.Fprintf(o.stdout, "ohya: "+format+"\n", args...)
 	})
 	endpoint, err := hubsync.NewEndpoint(hub, auth, hubsync.Options{
@@ -168,6 +171,15 @@ func runServe(ctx context.Context, o serveOptions) error {
 		fmt.Fprintf(o.stdout, "ohya: stopped serving devices\n")
 	}
 	return err
+}
+
+func reservedDeviceIDs(hub *store.DB, hubDeviceID string) registry.DeviceReservedFunc {
+	return func(ctx context.Context, deviceID string) (bool, error) {
+		if deviceID == hubDeviceID {
+			return true, nil
+		}
+		return hub.DeviceIDKnown(ctx, deviceID)
+	}
 }
 
 type hubDiagnosticsProvider struct {

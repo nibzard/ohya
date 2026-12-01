@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -242,6 +244,183 @@ func TestUnknownInputs(t *testing.T) {
 	}
 	if _, err := db.Consume(ctx, "x", string(long)); !errors.Is(err, ErrDeviceUnknown) {
 		t.Fatalf("oversized device err = %v; want ErrDeviceUnknown", err)
+	}
+}
+
+func TestConsumeRejectsMalformedDeviceIDs(t *testing.T) {
+	const hexID = "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct{ name, deviceID string }{
+		{"session ID prefix", hexID + ":ohya-synthetic"},
+		{"uppercase hex", strings.ToUpper(hexID)},
+		{"empty", ""},
+		{"33 characters", hexID + "0"},
+		{"31 characters", hexID[:31]},
+		{"word", "laptop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openTestRegistry(t)
+			ctx := context.Background()
+			inv, err := db.Issue(ctx, time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = db.Consume(ctx, inv.Secret, tc.deviceID)
+			if !errors.Is(err, ErrDeviceUnknown) {
+				t.Fatalf("Consume err = %v; want ErrDeviceUnknown", err)
+			}
+			devices, err := db.List(ctx)
+			if err != nil || len(devices) != 0 {
+				t.Fatalf("devices = %+v, %v; want none", devices, err)
+			}
+			invitations, err := db.ListInvitations(ctx)
+			if err != nil || len(invitations) != 1 || invitations[0].State != "open" || invitations[0].UsedBy != "" {
+				t.Fatalf("invitation = %+v, %v; want it open and unused", invitations, err)
+			}
+			if _, err := db.Consume(ctx, inv.Secret, hexID); err != nil {
+				t.Fatalf("the invitation died with the refused pairing: %v", err)
+			}
+		})
+	}
+}
+
+func TestConsumeReservedRefusesIDsTheHubUses(t *testing.T) {
+	db := openTestRegistry(t)
+	ctx := context.Background()
+	hubID := "0123456789abcdef0123456789abcdef"
+	reserved := func(_ context.Context, deviceID string) (bool, error) { return deviceID == hubID, nil }
+	inv, err := db.Issue(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = db.ConsumeReserved(ctx, inv.Secret, hubID, reserved)
+	if !errors.Is(err, ErrDeviceReserved) {
+		t.Fatalf("pairing as the hub err = %v; want ErrDeviceReserved", err)
+	}
+	devices, err := db.List(ctx)
+	if err != nil || len(devices) != 0 {
+		t.Fatalf("devices = %+v, %v; want none", devices, err)
+	}
+	invitations, err := db.ListInvitations(ctx)
+	if err != nil || len(invitations) != 1 || invitations[0].State != "open" || invitations[0].UsedBy != "" {
+		t.Fatalf("invitation = %+v, %v; want it open and unused", invitations, err)
+	}
+
+	deviceID := "ffffffffffffffffffffffffffffffff"
+	cred, err := db.ConsumeReserved(ctx, inv.Secret, deviceID, reserved)
+	if err != nil || cred.DeviceID != deviceID {
+		t.Fatalf("the invitation died with the refused pairing: %+v, %v", cred, err)
+	}
+	if paired, err := db.Authenticate(ctx, cred.Secret); err != nil || paired != deviceID {
+		t.Fatalf("authenticate = %q, %v; want %q", paired, err, deviceID)
+	}
+}
+
+func TestConsumeReservedReportsALookupFailure(t *testing.T) {
+	db := openTestRegistry(t)
+	ctx := context.Background()
+	inv, err := db.Issue(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lookup := errors.New("hub database is locked")
+
+	_, err = db.ConsumeReserved(ctx, inv.Secret, "0123456789abcdef0123456789abcdef",
+		func(context.Context, string) (bool, error) { return false, lookup })
+	if !errors.Is(err, lookup) {
+		t.Fatalf("pairing err = %v; want the lookup failure", err)
+	}
+	devices, err := db.List(ctx)
+	if err != nil || len(devices) != 0 {
+		t.Fatalf("devices = %+v, %v; want none", devices, err)
+	}
+	invitations, err := db.ListInvitations(ctx)
+	if err != nil || len(invitations) != 1 || invitations[0].State != "open" || invitations[0].UsedBy != "" {
+		t.Fatalf("invitation = %+v, %v; want it open and unused", invitations, err)
+	}
+}
+
+func TestConsumeReservedKeepsTheRegistryVerdicts(t *testing.T) {
+	db := openTestRegistry(t)
+	ctx := context.Background()
+	lookups := 0
+	reserved := func(_ context.Context, deviceID string) (bool, error) {
+		lookups++
+		return true, nil
+	}
+	revokedID := "0123456789abcdef0123456789abcdef"
+	activeID := "abababababababababababababababab"
+	freshID := "ffffffffffffffffffffffffffffffff"
+	revoked := pairTestDevice(t, db, revokedID)
+	if err := db.Revoke(ctx, revoked.DeviceID); err != nil {
+		t.Fatal(err)
+	}
+	pairTestDevice(t, db, activeID)
+	inv, err := db.Issue(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		secret   string
+		deviceID string
+		want     error
+	}{
+		{"unknown invitation", "no-such-invitation", freshID, ErrInvitationUnknown},
+		{"revoked device", inv.Secret, revokedID, ErrDeviceRevoked},
+		{"active device", inv.Secret, activeID, ErrDevicePaired},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := db.ConsumeReserved(ctx, tc.secret, tc.deviceID, reserved)
+			if !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v; want %v", err, tc.want)
+			}
+		})
+	}
+	if lookups != 0 {
+		t.Fatalf("the hub store was consulted %d times for pairings the registry refuses; want 0", lookups)
+	}
+	invitations, err := db.ListInvitations(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var open bool
+	for _, got := range invitations {
+		if got.ID == inv.ID && got.State == "open" && got.UsedBy == "" {
+			open = true
+		}
+	}
+	if !open {
+		t.Fatalf("invitation %s was consumed by a pairing the registry refuses: %+v", inv.ID, invitations)
+	}
+}
+
+func TestConsumeReservedKeepsTheRegistryAvailableDuringTheLookup(t *testing.T) {
+	db := openTestRegistry(t)
+	ctx := context.Background()
+	paired := pairTestDevice(t, db, "0123456789abcdef0123456789abcdef")
+	inv, err := db.Issue(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reserved := func(ctx context.Context, deviceID string) (bool, error) {
+		if busy := db.writer.Stats().InUse; busy != 0 {
+			return false, fmt.Errorf("the registry keeps %d connection busy during the hub store lookup", busy)
+		}
+		checkCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return false, db.Authorize(checkCtx, paired.DeviceID)
+	}
+	deviceID := "ffffffffffffffffffffffffffffffff"
+
+	cred, err := db.ConsumeReserved(ctx, inv.Secret, deviceID, reserved)
+	if err != nil {
+		t.Fatalf("pairing while its lookup authorizes another device: %v", err)
+	}
+	if cred.DeviceID != deviceID {
+		t.Fatalf("credential = %+v; want device %s", cred, deviceID)
 	}
 }
 

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/nibzard/ohya/internal/device"
 )
 
 const FileName = "registry.db"
@@ -32,6 +33,7 @@ var (
 	ErrInvitationExpired = errors.New("registry: invitation expired")
 	ErrDevicePaired      = errors.New("registry: device is already paired")
 	ErrDeviceRevoked     = errors.New("registry: device is revoked; re-admission needs a new device identity")
+	ErrDeviceReserved    = errors.New("registry: device ID belongs to the hub or local ingest")
 	ErrDeviceUnknown     = errors.New("registry: device is not paired")
 	ErrAlreadyRevoked    = errors.New("registry: device is already revoked")
 	ErrCredentialUnknown = errors.New("registry: credential does not belong to a paired device")
@@ -67,6 +69,8 @@ type InvitationInfo struct {
 	ExpiresAtMS int64
 	Expired     bool
 }
+
+type DeviceReservedFunc func(ctx context.Context, deviceID string) (bool, error)
 
 type DB struct {
 	path   string
@@ -197,16 +201,34 @@ func (d *DB) Issue(ctx context.Context, ttl time.Duration) (Invitation, error) {
 	return inv, nil
 }
 
+type rowReader interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
 func (d *DB) Consume(ctx context.Context, invitationSecret, deviceID string) (Credential, error) {
-	if deviceID == "" {
-		return Credential{}, fmt.Errorf("registry: pair: empty device ID: %w", ErrDeviceUnknown)
-	}
-	if len(deviceID) > 64 {
-		return Credential{}, fmt.Errorf("registry: pair: device ID exceeds 64 bytes: %w", ErrDeviceUnknown)
+	return d.ConsumeReserved(ctx, invitationSecret, deviceID, nil)
+}
+
+func (d *DB) ConsumeReserved(ctx context.Context, invitationSecret, deviceID string, reserved DeviceReservedFunc) (Credential, error) {
+	if !device.ValidID(deviceID) {
+		return Credential{}, fmt.Errorf("registry: pair: invalid device ID: %w", ErrDeviceUnknown)
 	}
 	secret, err := newSecret()
 	if err != nil {
 		return Credential{}, err
+	}
+
+	if reserved != nil {
+		if _, err := d.checkPairing(ctx, d.writer, invitationSecret, deviceID); err != nil {
+			return Credential{}, err
+		}
+		known, err := reserved(ctx, deviceID)
+		if err != nil {
+			return Credential{}, fmt.Errorf("registry: pair: reserved device ID check: %w", err)
+		}
+		if known {
+			return Credential{}, fmt.Errorf("%w (device %s)", ErrDeviceReserved, deviceID)
+		}
 	}
 
 	tx, err := d.writer.BeginTx(ctx, nil)
@@ -215,32 +237,9 @@ func (d *DB) Consume(ctx context.Context, invitationSecret, deviceID string) (Cr
 	}
 	defer tx.Rollback()
 
-	var invID, state string
-	var expiresAtMS int64
-	err = tx.QueryRowContext(ctx,
-		`SELECT id, state, expires_at_ms FROM invitations WHERE secret_digest = ?`,
-		digest(invitationSecret)).Scan(&invID, &state, &expiresAtMS)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return Credential{}, ErrInvitationUnknown
-	case err != nil:
-		return Credential{}, fmt.Errorf("registry: pair: read invitation: %w", err)
-	case state != "open":
-		return Credential{}, fmt.Errorf("%w (by device %q)", ErrInvitationUsed, d.invitationUser(ctx, tx, invID))
-	case time.Now().UnixMilli() >= expiresAtMS:
-		return Credential{}, ErrInvitationExpired
-	}
-
-	var devState string
-	err = tx.QueryRowContext(ctx,
-		`SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&devState)
-	switch {
-	case err == nil && devState == "revoked":
-		return Credential{}, ErrDeviceRevoked
-	case err == nil:
-		return Credential{}, ErrDevicePaired
-	case !errors.Is(err, sql.ErrNoRows):
-		return Credential{}, fmt.Errorf("registry: pair: read device: %w", err)
+	invID, err := d.checkPairing(ctx, tx, invitationSecret, deviceID)
+	if err != nil {
+		return Credential{}, err
 	}
 
 	now := time.Now().UnixMilli()
@@ -260,9 +259,40 @@ func (d *DB) Consume(ctx context.Context, invitationSecret, deviceID string) (Cr
 	return Credential{DeviceID: deviceID, Secret: secret}, nil
 }
 
-func (d *DB) invitationUser(ctx context.Context, tx *sql.Tx, invID string) string {
+func (d *DB) checkPairing(ctx context.Context, q rowReader, invitationSecret, deviceID string) (string, error) {
+	var invID, state string
+	var expiresAtMS int64
+	err := q.QueryRowContext(ctx,
+		`SELECT id, state, expires_at_ms FROM invitations WHERE secret_digest = ?`,
+		digest(invitationSecret)).Scan(&invID, &state, &expiresAtMS)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", ErrInvitationUnknown
+	case err != nil:
+		return "", fmt.Errorf("registry: pair: read invitation: %w", err)
+	case state != "open":
+		return "", fmt.Errorf("%w (by device %q)", ErrInvitationUsed, d.invitationUser(ctx, q, invID))
+	case time.Now().UnixMilli() >= expiresAtMS:
+		return "", ErrInvitationExpired
+	}
+
+	var devState string
+	err = q.QueryRowContext(ctx,
+		`SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&devState)
+	switch {
+	case err == nil && devState == "revoked":
+		return "", ErrDeviceRevoked
+	case err == nil:
+		return "", ErrDevicePaired
+	case !errors.Is(err, sql.ErrNoRows):
+		return "", fmt.Errorf("registry: pair: read device: %w", err)
+	}
+	return invID, nil
+}
+
+func (d *DB) invitationUser(ctx context.Context, q rowReader, invID string) string {
 	var usedBy sql.NullString
-	if err := tx.QueryRowContext(ctx,
+	if err := q.QueryRowContext(ctx,
 		`SELECT used_by FROM invitations WHERE id = ?`, invID).Scan(&usedBy); err != nil {
 		return ""
 	}

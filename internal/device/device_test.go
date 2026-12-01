@@ -8,6 +8,32 @@ import (
 	"testing"
 )
 
+func TestValidID(t *testing.T) {
+	const valid = "0123456789abcdef0123456789abcdef"
+	cases := map[string]bool{
+		valid:                              true,
+		"00000000000000000000000000000000": true,
+		"ffffffffffffffffffffffffffffffff": true,
+		"":                                 false,
+		"0123456789abcdef0123456789abcde":  false,
+		valid + "0":                        false,
+		"0123456789ABCDEF0123456789ABCDEF": false,
+		"0123456789abcdef0123456789abcdeg": false,
+		" " + valid:                        false,
+		"0123456789abcdef0123456789abcde ": false,
+		valid + ":":                        false,
+		":" + valid:                        false,
+		valid + ":ohya-synthetic":          false,
+		"laptop":                           false,
+		"0123456789abcdef0123456789abcdé":  false,
+	}
+	for id, want := range cases {
+		if got := ValidID(id); got != want {
+			t.Errorf("ValidID(%q) = %v; want %v", id, got, want)
+		}
+	}
+}
+
 func TestLoadOrCreateMakesStableID(t *testing.T) {
 	dir := t.TempDir()
 

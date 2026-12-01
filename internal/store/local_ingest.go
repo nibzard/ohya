@@ -17,6 +17,20 @@ func (d *DB) RecordLocalIngestDevice(ctx context.Context, deviceID string) error
 	return nil
 }
 
+func (d *DB) DeviceIDKnown(ctx context.Context, deviceID string) (bool, error) {
+	var known bool
+	err := d.writer.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM local_ingest_devices WHERE device_id = ?)
+		    OR EXISTS (SELECT 1 FROM sources WHERE device_id = ?)
+		    OR EXISTS (SELECT 1 FROM sessions WHERE device_id = ?)
+		    OR EXISTS (SELECT 1 FROM event_annotations WHERE writer_id = ?)`,
+		deviceID, deviceID, deviceID, deviceID).Scan(&known)
+	if err != nil {
+		return false, fmt.Errorf("store: look up device ID: %w", err)
+	}
+	return known, nil
+}
+
 func (d *DB) LocalIngestDevices(ctx context.Context, limit int) ([]string, error) {
 	readers, err := d.Reader()
 	if err != nil {

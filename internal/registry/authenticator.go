@@ -12,6 +12,7 @@ import (
 type Authenticator struct {
 	DB           *DB
 	PollInterval time.Duration
+	Reserved     DeviceReservedFunc
 }
 
 func (a *Authenticator) Authenticate(ctx context.Context, conn net.Conn) (string, error) {
@@ -26,7 +27,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, conn net.Conn) (string
 		}
 		return deviceID, nil
 	}
-	credential, err := a.DB.Consume(ctx, pair.Invitation, pair.DeviceID)
+	credential, err := a.DB.ConsumeReserved(ctx, pair.Invitation, pair.DeviceID, a.Reserved)
 	if err != nil {
 		return "", err
 	}

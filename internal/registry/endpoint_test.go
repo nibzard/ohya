@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +49,11 @@ func (h *testHub) stop() {
 
 func startHub(t *testing.T, poll time.Duration, opts hubsync.Options, engine *mcpserver.EngineOptions) *testHub {
 	t.Helper()
+	return startHubWith(t, poll, opts, engine, nil)
+}
+
+func startHubWith(t *testing.T, poll time.Duration, opts hubsync.Options, engine *mcpserver.EngineOptions, reserved DeviceReservedFunc) *testHub {
+	t.Helper()
 	retry := opts.Retry
 	hubDB, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
@@ -65,7 +71,7 @@ func startHub(t *testing.T, poll time.Duration, opts hubsync.Options, engine *mc
 		t.Cleanup(func() { readers.Close() })
 		opts.Remote = mcpserver.NewEngine(readers, hubDB.Writer(), *engine)
 	}
-	auth := &Authenticator{DB: reg, PollInterval: poll}
+	auth := &Authenticator{DB: reg, PollInterval: poll, Reserved: reserved}
 	opts.Retry = retry
 	ep, err := hubsync.NewEndpoint(hubDB, auth, opts)
 	if err != nil {
@@ -182,6 +188,13 @@ func oneRecordBatch(deviceID, sourceID string, rec []byte) hubsync.Batch {
 		Start: 0, End: int64(len(rec)) + 1, Records: []hubsync.Record{{Offset: 0, JSON: rec}}}
 }
 
+func tryPair(t *testing.T, conn net.Conn, secret, deviceID string) (string, error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return hubsync.Pair(ctx, conn, secret, deviceID)
+}
+
 func pairOnHub(t *testing.T, h *testHub, deviceID string) (*deviceClient, device.Credential) {
 	t.Helper()
 	inv, err := h.reg.Issue(context.Background(), time.Hour)
@@ -189,12 +202,80 @@ func pairOnHub(t *testing.T, h *testHub, deviceID string) (*deviceClient, device
 		t.Fatal(err)
 	}
 	d := dialHub(t, h.addr)
-	d.deadline()
-	credential, err := hubsync.Pair(d.conn, inv.Secret, deviceID)
+	credential, err := tryPair(t, d.conn, inv.Secret, deviceID)
 	if err != nil {
 		t.Fatalf("pair: %v", err)
 	}
 	return d, device.Credential{DeviceID: deviceID, Secret: credential}
+}
+
+func freshInvitation(t *testing.T, h *testHub) Invitation {
+	t.Helper()
+	inv, err := h.reg.Issue(context.Background(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return inv
+}
+
+func wantPairingRefused(t *testing.T, err error, message string) {
+	t.Helper()
+	var perr *hubsync.Error
+	if !errors.As(err, &perr) || perr.Code != hubsync.CodeAuth {
+		t.Fatalf("pairing err = %v; want CodeAuth", err)
+	}
+	if !strings.Contains(perr.Message, message) {
+		t.Fatalf("pairing refusal = %q; want it to contain %q", perr.Message, message)
+	}
+}
+
+func (h *testHub) wantInvitationOpen(t *testing.T, inv Invitation) {
+	t.Helper()
+	invitations, err := h.reg.ListInvitations(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range invitations {
+		if got.ID == inv.ID {
+			if got.State != "open" || got.UsedBy != "" {
+				t.Fatalf("invitation = %+v; want %s open and unused", got, inv.ID)
+			}
+			return
+		}
+	}
+	t.Fatalf("invitation %s is gone; want it open and unused", inv.ID)
+}
+
+func (h *testHub) wantDevices(t *testing.T, want ...string) {
+	t.Helper()
+	devices, err := h.reg.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := make([]string, 0, len(devices))
+	for _, d := range devices {
+		got = append(got, d.DeviceID)
+	}
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		t.Fatalf("devices = %v; want %v", got, want)
+	}
+}
+
+func (h *testHub) wantNothingPaired(t *testing.T, inv Invitation) {
+	t.Helper()
+	h.wantDevices(t)
+	h.wantInvitationOpen(t, inv)
+}
+
+func (h *testHub) count(t *testing.T, query string, args ...any) int {
+	t.Helper()
+	var n int
+	if err := h.hubDB.Writer().QueryRow(query, args...).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 func helloOnHub(t *testing.T, h *testHub, credential string) *deviceClient {
@@ -249,13 +330,8 @@ func TestPairingEnrollsAndServes(t *testing.T) {
 	stranger.wantError(hubsync.CodeAuth, "credential")
 	stranger.expectClosed()
 
-	inv, err := h.reg.Issue(context.Background(), time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
 	replay := dialHub(t, h.addr)
-	replay.deadline()
-	if _, err := hubsync.Pair(replay.conn, inv.Secret, deviceID); err == nil {
+	if _, err := tryPair(t, replay.conn, freshInvitation(t, h).Secret, deviceID); err == nil {
 		t.Fatal("an active device re-paired through a fresh invitation")
 	}
 }
@@ -281,13 +357,8 @@ func TestSpoofedDeviceRejected(t *testing.T) {
 	spoof2.wantError(hubsync.CodeAuth, "belongs to")
 	spoof2.expectClosed()
 
-	inv, err := h.reg.Issue(context.Background(), time.Hour)
-	if err != nil {
-		t.Fatal(err)
-	}
 	steal := dialHub(t, h.addr)
-	steal.deadline()
-	if _, err := hubsync.Pair(steal.conn, inv.Secret, "0123456789abcdef0123456789abcdef"); err == nil {
+	if _, err := tryPair(t, steal.conn, freshInvitation(t, h).Secret, "0123456789abcdef0123456789abcdef"); err == nil {
 		t.Fatal("pairing under an active identity succeeded")
 	}
 
@@ -302,6 +373,113 @@ func TestSpoofedDeviceRejected(t *testing.T) {
 	if spoofed != 0 {
 		t.Fatalf("%d sessions exist under the spoofed identity; want 0", spoofed)
 	}
+}
+
+func TestPairingCannotClaimAnotherDevicesSession(t *testing.T) {
+	h := startHub(t, inertPoll, hubsync.Options{Retry: hubsync.RetryPolicy{Base: time.Millisecond}}, nil)
+	victim := "0123456789abcdef0123456789abcdef"
+	v, _ := pairOnHub(t, h, victim)
+	v.register(victim, "src-v", "/victim.jsonl")
+	v.mustAck(hubsync.Ack{})
+	note := []byte(`{"type":"user","message":{"role":"user","content":"the victim's own note"}}`)
+	v.send(oneRecordBatch(victim, "src-v", note))
+	v.mustAck(hubsync.Ack{Cursor: int64(len(note)) + 1, Inserted: 1})
+
+	hijacker := victim + ":ohya-synthetic"
+	synthetic := store.SessionID(victim, claudecode.AgentName, claudecode.SyntheticNativeIDPrefix+"src-v")
+	if forged := store.SessionID(hijacker, claudecode.AgentName, "src-v"); forged != synthetic {
+		t.Fatalf("session %q of the forged identity does not collide with the victim's %q", forged, synthetic)
+	}
+
+	inv := freshInvitation(t, h)
+	_, err := tryPair(t, dialHub(t, h.addr).conn, inv.Secret, hijacker)
+	wantPairingRefused(t, err, "device ID")
+	h.wantDevices(t, victim)
+	h.wantInvitationOpen(t, inv)
+
+	forged := rawLine("src-v", "forged under the victim's identity")
+	other, _ := pairOnHub(t, h, "abababababababababababababababab")
+	other.register("abababababababababababababababab", "src-o", "/other.jsonl")
+	other.mustAck(hubsync.Ack{})
+	other.send(oneRecordBatch("abababababababababababababababab", "src-o", forged))
+	other.mustAck(hubsync.Ack{Cursor: int64(len(forged)) + 1, Inserted: 1})
+
+	if n := h.count(t, `SELECT count(*) FROM events WHERE session_id = ?`, synthetic); n != 1 {
+		t.Fatalf("the victim's synthetic session holds %d events; want only its own", n)
+	}
+	if n := h.count(t, `SELECT count(*) FROM sessions WHERE device_id = ?`, hijacker); n != 0 {
+		t.Fatalf("%d sessions exist under the forged identity; want 0", n)
+	}
+}
+
+func TestPairingRefusesMalformedDeviceIDs(t *testing.T) {
+	h := startHub(t, inertPoll, hubsync.Options{Retry: hubsync.RetryPolicy{Base: time.Millisecond}}, nil)
+	inv := freshInvitation(t, h)
+	for _, deviceID := range []string{
+		"0123456789ABCDEF0123456789ABCDEF",
+		"0123456789abcdef0123456789abcde",
+		"0123456789abcdef0123456789abcdef0",
+		"0123456789abcdef0123456789abcdef:ohya-synthetic",
+		"laptop",
+	} {
+		_, err := tryPair(t, dialHub(t, h.addr).conn, inv.Secret, deviceID)
+		wantPairingRefused(t, err, "device ID")
+		h.wantNothingPaired(t, inv)
+	}
+
+	if _, err := tryPair(t, dialHub(t, h.addr).conn, inv.Secret, "ffffffffffffffffffffffffffffffff"); err != nil {
+		t.Fatalf("the invitation died with the refused pairings: %v", err)
+	}
+}
+
+func TestPairingRefusesDeviceIDsTheHubStoreUses(t *testing.T) {
+	ctx := context.Background()
+	hubStore, err := store.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hubStore.Close() })
+	hubDeviceID := "0123456789abcdef0123456789abcdef"
+	localIngestID := "abababababababababababababababab"
+	if err := hubStore.RecordLocalIngestDevice(ctx, localIngestID); err != nil {
+		t.Fatal(err)
+	}
+	reserved := func(ctx context.Context, deviceID string) (bool, error) {
+		if deviceID == hubDeviceID {
+			return true, nil
+		}
+		return hubStore.DeviceIDKnown(ctx, deviceID)
+	}
+	h := startHubWith(t, inertPoll, hubsync.Options{Retry: hubsync.RetryPolicy{Base: time.Millisecond}}, nil, reserved)
+	inv := freshInvitation(t, h)
+
+	for _, deviceID := range []string{hubDeviceID, localIngestID} {
+		_, err := tryPair(t, dialHub(t, h.addr).conn, inv.Secret, deviceID)
+		wantPairingRefused(t, err, "belongs to the hub or local ingest")
+		h.wantNothingPaired(t, inv)
+	}
+
+	laterID := "ffffffffffffffffffffffffffffffff"
+	if _, err := tryPair(t, dialHub(t, h.addr).conn, inv.Secret, laterID); err != nil {
+		t.Fatalf("the invitation died with the refused pairings: %v", err)
+	}
+	devices, err := h.reg.List(ctx)
+	if err != nil || len(devices) != 1 || devices[0].DeviceID != laterID {
+		t.Fatalf("devices = %+v, %v; want only %s", devices, err, laterID)
+	}
+	invitations, err := h.reg.ListInvitations(ctx)
+	if err != nil || len(invitations) != 1 || invitations[0].State != "used" || invitations[0].UsedBy != laterID {
+		t.Fatalf("invitations = %+v, %v; want it used by %s", invitations, err, laterID)
+	}
+
+	if err := hubStore.RecordLocalIngestDevice(ctx, laterID); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.reg.Revoke(ctx, laterID); err != nil {
+		t.Fatal(err)
+	}
+	_, err = tryPair(t, dialHub(t, h.addr).conn, freshInvitation(t, h).Secret, laterID)
+	wantPairingRefused(t, err, "revoked")
 }
 
 func TestRevocationCheckedOnEveryRequest(t *testing.T) {

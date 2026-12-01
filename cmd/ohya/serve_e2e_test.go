@@ -508,3 +508,122 @@ func TestServeJoinEndToEnd(t *testing.T) {
 	stopChild(t, restartedJoin, restartedLog, 30*time.Second)
 	stopChild(t, serveCmd, serveLog, 30*time.Second)
 }
+
+func TestServeRefusesReservedDeviceIDs(t *testing.T) {
+	skipUnlessTransportE2E(t)
+	t.Parallel()
+	dir := transportTestDir(t)
+	hubState := filepath.Join(dir, "hub-state")
+	hubDB := filepath.Join(dir, "hub", "hub.db")
+	ingestState := filepath.Join(dir, "ingest-state")
+	ingestRoot := filepath.Join(dir, "ingest-claude")
+	freshState := filepath.Join(dir, "fresh-state")
+	claudeRoot := filepath.Join(dir, "claude-projects")
+	for _, d := range []string{filepath.Dir(hubDB), hubState, ingestState, ingestRoot, freshState, claudeRoot} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "testdata", "claude-code", "main-session.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeRoot, "session.jsonl"), fixture, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const wantEvents = 16
+
+	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	ingest := startHubChild(t, exec.Command(os.Args[0], "child-run", "ingest", "--once", "--allow-empty",
+		"--db", hubDB, "--state", ingestState,
+		"--claude-root", ingestRoot, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""))
+	select {
+	case <-ingest.done:
+	case <-time.After(60 * time.Second):
+		t.Fatal("local ingest on the hub did not exit")
+	}
+	if ingest.err != nil {
+		t.Fatalf("local ingest on the hub exited with %v; output:\n%s", ingest.err, ingest.output())
+	}
+	if !strings.Contains(ingest.output(), "ohya: imported 0 events from 0 sources") {
+		t.Fatalf("local ingest on the hub did not report a completed run; output:\n%s", ingest.output())
+	}
+
+	hubID := readDeviceID(t, hubState)
+	localID := readDeviceID(t, ingestState)
+	if hubID == localID {
+		t.Fatal("the hub and its local ingest share one device identity, so the two refusals cannot be told apart")
+	}
+	code := inviteCode(t, hubState)
+	for _, tc := range []struct{ name, deviceID string }{
+		{"the hub's own identity", hubID},
+		{"a local ingest identity", localID},
+	} {
+		taker := filepath.Join(dir, "taker-"+tc.deviceID)
+		if err := os.MkdirAll(taker, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(taker, device.FileName),
+			[]byte(fmt.Sprintf(`{"version":1,"device_id":%q}`, tc.deviceID)+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := runPairOnly(t, taker, code); err == nil || !strings.Contains(err.Error(), "belongs to the hub or local ingest") {
+			t.Fatalf("pairing as %s: err = %v; want the reserved identity refusal", tc.name, err)
+		}
+		if _, err := os.Stat(filepath.Join(taker, device.CredentialFileName)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("pairing as %s saved a credential", tc.name)
+		}
+	}
+
+	if open := countOpenInvitations(t, hubState); open != 1 {
+		t.Fatalf("open invitations = %d after the refused pairings; want the refused code still usable", open)
+	}
+	if devices := listedDevices(t, hubState); len(devices) != 0 {
+		t.Fatalf("devices after the refused pairings = %+v; want none", devices)
+	}
+
+	joinCmd, joinLog := startJoinChild(t, freshState, claudeRoot, code)
+	waitForEvents(t, hubDB, wantEvents, serveLog, joinLog)
+	freshID := readDeviceID(t, freshState)
+	if devices := listedDevices(t, hubState); len(devices) != 1 || devices[0].ID != freshID || devices[0].State != "active" {
+		t.Fatalf("devices = %+v; want only the fresh device %s", devices, freshID)
+	}
+	invitations := invitationStates(t, hubState)
+	if len(invitations) != 1 || invitations[0].State != "used" || invitations[0].UsedBy != freshID {
+		t.Fatalf("invitations = %+v; want the refused code used by %s", invitations, freshID)
+	}
+	roDB, err := sql.Open("sqlite3", "file:"+hubDB+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer roDB.Close()
+	var reserved int
+	if err := roDB.QueryRow(`SELECT count(*) FROM sessions WHERE device_id IN (?, ?)`, hubID, localID).Scan(&reserved); err != nil {
+		t.Fatal(err)
+	}
+	if reserved != 0 {
+		t.Fatalf("%d sessions exist under the reserved identities; want 0", reserved)
+	}
+	t.Log("the hub refused its own identity and a local ingest identity; the code still paired a fresh device")
+
+	stopChild(t, joinCmd, joinLog, 30*time.Second)
+	stopChild(t, serveCmd, serveLog, 30*time.Second)
+}
+
+func listedDevices(t *testing.T, hubState string) []deviceJSON {
+	t.Helper()
+	var out bytes.Buffer
+	if err := runDevicesList([]string{"--state", hubState, "--json"}, &out, os.Stderr); err != nil {
+		t.Fatal(err)
+	}
+	var listed struct {
+		Data struct {
+			Devices []deviceJSON `json:"devices"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &listed); err != nil {
+		t.Fatal(err)
+	}
+	return listed.Data.Devices
+}

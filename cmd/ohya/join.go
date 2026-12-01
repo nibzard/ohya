@@ -296,7 +296,7 @@ func pair(ctx context.Context, node transport.Device, hubAddr, invitation, devic
 		return device.Credential{}, fmt.Errorf("join: reach the hub: %w; check that ohya serve runs on the hub and this device can reach a relay (outbound HTTPS, TCP 443)", err)
 	}
 	defer conn.Close()
-	secret, err := hubsync.Pair(conn, invitation, deviceID)
+	secret, err := hubsync.Pair(ctx, conn, invitation, deviceID)
 	if err != nil {
 		var perr *hubsync.Error
 		if errors.As(err, &perr) && perr.Code == hubsync.CodeAuth {
