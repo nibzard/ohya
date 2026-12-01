@@ -1,0 +1,1 @@
+Include file mode in the watcher probe. The regression keeps both cached timestamps equal to the current file timestamps.
