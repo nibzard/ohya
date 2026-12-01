@@ -65,6 +65,7 @@ type Options struct {
 	Verify           func(context.Context, Command) error
 	ProbePi          func(context.Context, string) error
 	Prepare          func(context.Context) error
+	InstallBinary    func(context.Context) error
 	Notify           func(Result)
 	Progress         func(string)
 
@@ -223,6 +224,11 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		}
 		if err != nil {
 			return report, err
+		}
+		if o.InstallBinary != nil {
+			if err := o.InstallBinary(ctx); err != nil {
+				return report, fmt.Errorf("install executable: %w", err)
+			}
 		}
 	}
 	if !report.Complete() {
@@ -484,6 +490,11 @@ func recoveryPoint(ctx context.Context, o Options) (Result, error) {
 		result.Detail = "could not publish the recovery point"
 		result.Changed = false
 		return result, err
+	}
+	for _, parent := range []string{dir, filepath.Dir(dir)} {
+		if err := syncDir(parent); err != nil {
+			return Result{Component: "backup", Status: "failed", Detail: "could not sync the recovery point directory"}, err
+		}
 	}
 	if cleanupErr != nil {
 		result.Detail += "; abandoned staging directories could not be removed: " + cleanupErr.Error()

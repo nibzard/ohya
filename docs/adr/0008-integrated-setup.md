@@ -148,6 +148,12 @@ reports `schema: updated` with the two versions. A failed migration stops
 setup with its cause, before the service file changes and with the recovery
 point in place.
 
+The standalone installer publishes the new executable only after setup
+has durably saved the recovery point, or confirmed that the schema
+matches. If recovery fails, the previous service definition still points
+to the previous executable. The same ordering applies to installation
+with `--no-service`.
+
 The reason is the hub probe. A started service counts as ready as soon as
 its process runs (`Type=simple`), so the readiness wait of 12 s does not
 cover a migration that runs inside the service. After the services start,
