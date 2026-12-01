@@ -1,17 +1,21 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -190,16 +194,93 @@ func TestSetupSavesRecoveryPointBeforeMigration(t *testing.T) {
 	if r := backupResult(t, report); r.Status != "saved" || !r.Changed {
 		t.Fatalf("backup = %+v", r)
 	}
-	if points := recoveryPoints(t, o.Clients.State); len(points) != 1 {
+	points := recoveryPoints(t, o.Clients.State)
+	if len(points) != 1 {
 		t.Fatalf("recovery points = %v", points)
 	}
-	if len(progress) < 2 || !strings.HasPrefix(progress[0], "saving recovery point (about ") || !strings.Contains(progress[0], ") to ") {
+	wantRecoveryPointHoldsDatabase(t, points[0])
+	if len(progress) < 3 || !strings.HasPrefix(progress[0], "saving recovery point (about ") || !strings.Contains(progress[0], ") to ") {
 		t.Fatalf("size progress = %q", progress)
 	}
-	for _, line := range progress[1:] {
+	last := len(progress) - 1
+	if progress[last] != "compressing recovery point…" {
+		t.Fatalf("compression progress = %q", progress)
+	}
+	for _, line := range progress[1:last] {
 		if !strings.HasPrefix(line, "recovery point ") || !strings.Contains(line, "% (") {
 			t.Fatalf("copy progress = %q", progress)
 		}
+	}
+}
+
+func wantRecoveryPointHoldsDatabase(t *testing.T, point string) {
+	t.Helper()
+	entries, err := os.ReadDir(point)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != recoveryFile {
+		t.Fatalf("recovery point holds %v, want only %s", entries, recoveryFile)
+	}
+	db, err := sql.Open("sqlite3", "file:"+restoreRecoveryPoint(t, filepath.Join(point, recoveryFile))+"?mode=ro")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var probes int
+	if err := db.QueryRow(`SELECT count(*) FROM recovery_size_probe`).Scan(&probes); err != nil || probes != 1 {
+		t.Fatalf("restored probes = %d, err %v", probes, err)
+	}
+}
+
+func restoreRecoveryPoint(t *testing.T, compressed string) string {
+	t.Helper()
+	in, err := os.Open(compressed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer in.Close()
+	decoder, err := zstd.NewReader(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer decoder.Close()
+	restored := filepath.Join(t.TempDir(), "hub.db")
+	out, err := os.OpenFile(restored, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(out, decoder); err != nil {
+		t.Fatal(err)
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return restored
+}
+
+func TestVerifyCompressedRefusesSizeMismatch(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "hub.db")
+	if err := os.WriteFile(plain, bytes.Repeat([]byte("page"), 4096), 0600); err != nil {
+		t.Fatal(err)
+	}
+	compressed := filepath.Join(dir, recoveryFile)
+	size, err := writeCompressed(context.Background(), plain, compressed)
+	if err != nil || size != 4*4096 {
+		t.Fatalf("compressed %d bytes, err %v", size, err)
+	}
+	if err := verifyCompressed(context.Background(), compressed, size); err != nil {
+		t.Fatalf("verify = %v", err)
+	}
+	if err := verifyCompressed(context.Background(), compressed, size+1); err == nil || !strings.Contains(err.Error(), "want") {
+		t.Fatalf("size mismatch = %v", err)
+	}
+	if err := os.WriteFile(compressed, []byte("not zstd"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := verifyCompressed(context.Background(), compressed, size); err == nil {
+		t.Fatal("verify accepted a damaged recovery point")
 	}
 }
 
@@ -464,7 +545,7 @@ func TestSetupMigratesTheDatabaseBeforeItStartsTheService(t *testing.T) {
 	}) {
 		t.Fatalf("progress = %q", progress)
 	}
-	point, err := sql.Open("sqlite3", report.Results[0].Detail)
+	point, err := sql.Open("sqlite3", restoreRecoveryPoint(t, report.Results[0].Detail))
 	if err != nil {
 		t.Fatal(err)
 	}

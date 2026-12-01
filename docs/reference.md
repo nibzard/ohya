@@ -1001,7 +1001,7 @@ exclude globs. Provider secrets are never saved.
 
 Before local setup restarts ingestion or opens an existing database whose
 schema is older or newer than this build, it saves an owner-only SQLite
-recovery copy under `STATE/setup/backups/recovery-*/hub.db`. When the schema
+recovery copy under `STATE/setup/backups/recovery-*/hub.db.zst`. When the schema
 already matches, setup reports `backup: not needed` and makes no copy.
 After the copy, setup applies the pending migrations before it starts the
 memory service and reports `schema: updated`. If the service fails to start,

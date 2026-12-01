@@ -116,7 +116,17 @@ checksum tests do not replace native Homebrew execution.
 Setup automatically saves a consistent SQLite recovery point before a build
 with a different schema version reopens an existing local database, and keeps
 the two newest points. It contains committed WAL pages, and remains private
-and separate from agent transcript directories. This is a database recovery
+and separate from agent transcript directories. Each point is one file,
+`hub.db.zst`: setup copies the database through the SQLite backup API,
+compresses the copy with zstd, reads the compressed file back to verify it,
+and then removes the plain copy. To inspect a point, extract it into an
+isolated directory:
+
+```sh
+zstd -d ~/.ohya/setup/backups/recovery-<id>/hub.db.zst -o /isolated/hub.db
+```
+
+Points saved before this change hold a plain `hub.db`. This is a database recovery
 point, not a coordinated backup of every device and its checkpoints.
 
 For a full writable restore, stop ingestion, serving, uploading, and MCP writer
@@ -142,10 +152,18 @@ A binary downgrade cannot undo a schema migration or newer parser output.
 
 Before a recovery copy, setup checks free space on the filesystem holding
 `<state>/setup/backups` and refuses without writing anything when free space is
-below the database size plus its WAL, a 10 percent margin, and 64 MiB. The
+below the database size plus its WAL, a 10 percent margin, 64 MiB, and a
+quarter of the database size for the compressed file. The plain copy and the
+compressed file exist together until the compression is verified. The
 failure names the free and required bytes and the remedy: remove old recovery
 points under that directory (each kept point holds one full copy), free space,
 or run setup with `--state` on a disk with more room.
+
+Compression adds to the stop of ingestion. On 1 GiB of the hub's recovery
+point (2026-12-01), zstd at the default level made the copy 5.3 times smaller
+at about 196 MB/s; the best level gained 10 percent more at 56 MB/s. A
+22 GB hub therefore keeps a point of about 4.2 GB in place of 22 GB, and
+the compression and the read-back add about 2 to 3 minutes.
 
 Budget the copy itself from the database size, because the copy writes about
 one database in pages:

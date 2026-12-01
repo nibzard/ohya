@@ -118,6 +118,17 @@ succeeds, so an interrupted copy never leaves a partial recovery point that
 pruning would keep, and staging abandoned by a killed run is removed on the
 next run.
 
+Recovery points are compressed (2026-12-01). A plain point is one database
+size, and two kept points made the steady state three database sizes on the
+hub disk (18 GB for each point of a 22 GB hub). Setup now compresses the
+staged copy with zstd at the default level into `hub.db.zst`, decodes the
+file once to check the frame checksums and the length, removes the plain
+copy, and only then renames the staging directory into the kept set. The
+space check adds a quarter of the database size for the compressed file. The
+file is a standard zstd stream, so `zstd -d` restores it without ohya. The
+cost is about 2 to 3 more minutes of stopped ingestion on a 22 GB hub
+(`docs/release-operations.md`, "Recovery point cost").
+
 The copy reads one snapshot (2026-11-24). The copy loop holds a read transaction
 on the source database from the first step to the last. The destination shows
 the state of one moment, and a commit from another connection leaves the copy

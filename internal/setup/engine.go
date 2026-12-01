@@ -5,13 +5,15 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
-	"syscall"
 	"time"
+
+	"github.com/klauspost/compress/zstd"
 
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -385,6 +387,10 @@ const recoverySpaceMarginBytes = 64 << 20
 
 const recoveryStagingPrefix = ".recovery-"
 
+const recoveryFile = "hub.db.zst"
+
+const recoveryCompressedShare = 4
+
 var ErrInsufficientSpace = errors.New("insufficient free space for the recovery point")
 
 type CopySpace struct {
@@ -402,7 +408,7 @@ func MeasureCopySpace(database, targetDir string) (CopySpace, error) {
 	if wal, err := os.Lstat(database + "-wal"); err == nil && wal.Mode().IsRegular() {
 		size += uint64(wal.Size())
 	}
-	free, err := availableBytes(targetDir)
+	free, err := store.FreeBytes(targetDir)
 	if err != nil {
 		return CopySpace{}, err
 	}
@@ -438,9 +444,10 @@ func recoveryPoint(ctx context.Context, o Options) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if space.Free < space.Required {
+	required := space.Required + space.Size/recoveryCompressedShare
+	if space.Free < required {
 		detail := fmt.Sprintf("only %s free on %s for a recovery point of about %s",
-			FormatBytes(int64(space.Free)), dir, FormatBytes(int64(space.Required)))
+			store.FormatBytes(int64(space.Free)), dir, store.FormatBytes(int64(required)))
 		result := Result{Component: "backup", Status: "failed", Detail: detail}
 		return result, fmt.Errorf("%w: %s; remove old recovery points under %s or free space, then rerun ohya setup (setup --state can use a disk with more space)",
 			ErrInsufficientSpace, detail, dir)
@@ -454,12 +461,20 @@ func recoveryPoint(ctx context.Context, o Options) (Result, error) {
 	}
 	point := filepath.Join(dir, "recovery-"+strings.TrimPrefix(filepath.Base(staging), recoveryStagingPrefix))
 	path := filepath.Join(staging, "hub.db")
-	result := Result{Component: "backup", Status: "saved", Detail: filepath.Join(point, "hub.db"), Changed: true}
-	o.progress(fmt.Sprintf("saving recovery point (about %s) to %s…", FormatBytes(int64(space.Size)), dir))
+	result := Result{Component: "backup", Status: "saved", Detail: filepath.Join(point, recoveryFile), Changed: true}
+	o.progress(fmt.Sprintf("saving recovery point (about %s) to %s…", store.FormatBytes(int64(space.Size)), dir))
 	if err := store.Backup(ctx, database, path, recoveryProgress(o)); err != nil {
 		_ = os.RemoveAll(staging)
 		result.Status = "failed"
 		result.Detail = "could not create a consistent recovery point"
+		result.Changed = false
+		return result, err
+	}
+	o.progress("compressing recovery point…")
+	if err := compressRecoveryCopy(ctx, path, filepath.Join(staging, recoveryFile)); err != nil {
+		_ = os.RemoveAll(staging)
+		result.Status = "failed"
+		result.Detail = "could not compress the recovery point"
 		result.Changed = false
 		return result, err
 	}
@@ -538,8 +553,94 @@ func recoveryProgress(o Options) func(done, total int64) {
 			return
 		}
 		lastDecile = decile
-		o.progress(fmt.Sprintf("recovery point %d%% (%s of %s)", percent, FormatBytes(done), FormatBytes(total)))
+		o.progress(fmt.Sprintf("recovery point %d%% (%s of %s)", percent, store.FormatBytes(done), store.FormatBytes(total)))
 	}
+}
+
+func compressRecoveryCopy(ctx context.Context, plain, compressed string) error {
+	size, err := writeCompressed(ctx, plain, compressed)
+	if err != nil {
+		return err
+	}
+	if err := verifyCompressed(ctx, compressed, size); err != nil {
+		return err
+	}
+	if err := os.Remove(plain); err != nil {
+		return err
+	}
+	return syncDir(filepath.Dir(compressed))
+}
+
+func writeCompressed(ctx context.Context, plain, compressed string) (size int64, err error) {
+	in, err := os.Open(plain)
+	if err != nil {
+		return 0, err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(compressed, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		return 0, err
+	}
+	defer func() {
+		if closeErr := out.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	encoder, err := zstd.NewWriter(out, zstd.WithEncoderLevel(zstd.SpeedDefault))
+	if err != nil {
+		return 0, err
+	}
+	size, err = io.Copy(encoder, contextReader{ctx, in})
+	if err != nil {
+		_ = encoder.Close()
+		return 0, fmt.Errorf("compress the recovery point: %w", err)
+	}
+	if err = encoder.Close(); err != nil {
+		return 0, fmt.Errorf("compress the recovery point: %w", err)
+	}
+	return size, out.Sync()
+}
+
+func verifyCompressed(ctx context.Context, compressed string, want int64) error {
+	in, err := os.Open(compressed)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	decoder, err := zstd.NewReader(contextReader{ctx, in})
+	if err != nil {
+		return err
+	}
+	defer decoder.Close()
+	got, err := io.Copy(io.Discard, decoder)
+	if err != nil {
+		return fmt.Errorf("verify the compressed recovery point: %w", err)
+	}
+	if got != want {
+		return fmt.Errorf("verify the compressed recovery point: it holds %d bytes, want %d", got, want)
+	}
+	return nil
+}
+
+type contextReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c contextReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
+func syncDir(path string) error {
+	dir, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func removeAbandonedStaging(dir string) error {
@@ -553,24 +654,6 @@ func removeAbandonedStaging(dir string) error {
 		}
 	}
 	return nil
-}
-
-func availableBytes(path string) (uint64, error) {
-	for {
-		var stat syscall.Statfs_t
-		err := syscall.Statfs(path, &stat)
-		if err == nil {
-			return stat.Bavail * uint64(stat.Bsize), nil
-		}
-		if !os.IsNotExist(err) {
-			return 0, err
-		}
-		parent := filepath.Dir(path)
-		if parent == path {
-			return 0, err
-		}
-		path = parent
-	}
 }
 
 func pruneRecoveryPoints(dir string, keep int) error {
@@ -599,15 +682,4 @@ func pruneRecoveryPoints(dir string, keep int) error {
 		}
 	}
 	return nil
-}
-
-func FormatBytes(n int64) string {
-	switch {
-	case n >= 1<<30:
-		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
-	case n >= 1<<20:
-		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
-	default:
-		return fmt.Sprintf("%d KB", (n+1023)/1024)
-	}
 }

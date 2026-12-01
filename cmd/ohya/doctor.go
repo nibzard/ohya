@@ -332,7 +332,7 @@ func checkFTSIndex(ctx context.Context, database string, check func(context.Cont
 	if space.Free < space.Required {
 		return []finding{{Check: "fts_index", Severity: sevError,
 			Detail: fmt.Sprintf("deep check did not run: it needs about %s free under %s and %s is free",
-				setup.FormatBytes(int64(space.Required)), os.TempDir(), setup.FormatBytes(int64(space.Free))),
+				store.FormatBytes(int64(space.Required)), os.TempDir(), store.FormatBytes(int64(space.Free))),
 			Remedy: "free disk space, or set TMPDIR to a filesystem with more room, " + retry}}
 	}
 	if err := check(ctx); err != nil {
