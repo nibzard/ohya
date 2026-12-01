@@ -1,0 +1,1 @@
+Keep the Model Context Protocol error in the setup report and retry transient readiness errors within the existing deadline.
