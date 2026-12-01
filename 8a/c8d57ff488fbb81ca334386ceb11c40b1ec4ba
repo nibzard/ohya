@@ -1,0 +1,1 @@
+Route a literal CJK term to the bigram index and preserve word-index queries on older databases and for full-text search expressions.
