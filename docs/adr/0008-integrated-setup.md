@@ -126,8 +126,9 @@ file once to check the frame checksums and the length, removes the plain
 copy, and only then renames the staging directory into the kept set. The
 space check adds a quarter of the database size for the compressed file. The
 file is a standard zstd stream, so `zstd -d` restores it without ohya. The
-cost is about 2 to 3 more minutes of stopped ingestion on a 22 GB hub
-(`docs/release-operations.md`, "Recovery point cost").
+cost is more stopped ingestion: 13 minutes for a 22.5 GB hub on a busy VM,
+which kept a 4.87 GB point (`docs/release-operations.md`, "Recovery point
+cost").
 
 The copy reads one snapshot (2026-11-24). The copy loop holds a read transaction
 on the source database from the first step to the last. The destination shows
