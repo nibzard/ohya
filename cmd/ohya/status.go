@@ -786,7 +786,7 @@ func buildStatusInstance(view observe.InstanceView, nowMS int64, probe func(int)
 		}
 	}
 	instance.Sources = statusSourcesFromGauges(snapshot.Gauges)
-	instance.Excluded = statusExcludedFromGauges(snapshot.Gauges)
+	instance.Excluded = statusAgentGauge(snapshot.Gauges, "discovery_excluded")
 	instance.Backlog = statusBacklogFromGauges(snapshot.Gauges)
 	if scan, ok := snapshot.Gauges["discovery_last_scan_ms"]; ok {
 		instance.LastScanMS = &scan
@@ -811,10 +811,10 @@ func statusSourcesFromGauges(gauges map[string]float64) statusSources {
 	}
 }
 
-func statusExcludedFromGauges(gauges map[string]float64) map[string]float64 {
+func statusAgentGauge(gauges map[string]float64, name string) map[string]float64 {
 	var excluded map[string]float64
 	for key, value := range gauges {
-		if after, ok := strings.CutPrefix(key, "discovery_excluded{agent="); ok {
+		if after, ok := strings.CutPrefix(key, name+"{agent="); ok {
 			if excluded == nil {
 				excluded = map[string]float64{}
 			}
@@ -899,6 +899,16 @@ func instanceFindings(instances []statusInstance, nowMS int64) []statusFinding {
 					shortID(instance.InstanceID), instance.PID, strings.Join(instance.Roles, ","), age, instance.Process),
 				Hint: "start or restart the process to resume publication; a terminated instance is cleaned up after retention",
 			})
+		}
+		refreshFailures := statusAgentGauge(instance.Gauges, "source_refresh_failures")
+		for _, agent := range sortedKeys(refreshFailures) {
+			if failures := refreshFailures[agent]; failures > 0 {
+				out = append(out, statusFinding{
+					Code: "source_refresh_failed", Severity: sevWarn,
+					Evidence: fmt.Sprintf("instance %s reports %.0f %s source refresh failures", shortID(instance.InstanceID), failures, agent),
+					Hint:     "check the service stderr for skipped sessions or source database errors",
+				})
+			}
 		}
 		if instance.Sources.Stopped != nil && *instance.Sources.Stopped > 0 {
 			out = append(out, statusFinding{

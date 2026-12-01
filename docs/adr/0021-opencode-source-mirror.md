@@ -45,7 +45,10 @@ a row before OpenCode completes it.
 5. **Scope.** Only the v2 tables (`session_v2`, `session_message`) are
    mirrored. The legacy `session`, `message`, and `part` tables, and the
    `event` log, are not. An unsupported database (a missing required table)
-   is reported once on stderr and does not stop other agents.
+   is reported on stderr and does not stop other agents. Skipped sessions
+   and exporter failures degrade a one-shot import and appear in capture
+   status. An older hub can refuse this agent until the device reconnects
+   to an upgraded hub.
 6. **Exclusion.** `--exclude` matches the database path. A match skips
    OpenCode. `--opencode-db ''` disables it.
 
