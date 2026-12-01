@@ -559,9 +559,10 @@ and revocation, and the transport only carries traffic.
 
 Registry details (`internal/registry`):
 
-- The schema version (1) lives in `PRAGMA user_version`. A database with
-  another version, or with registry tables but no version, is refused, never
-  silently upgraded, downgraded, or recreated.
+- The schema version (2) lives in `PRAGMA user_version`. The registry can
+  migrate version 1. It refuses a newer version or registry tables with no
+  version. Concurrent openers recheck the version inside the write
+  transaction before they initialize or migrate the schema.
 - The state directory is owner-only (0700) and protects the write-ahead log
   files; `registry.db` itself is 0600. One writer connection serializes all
   operations, and across processes the 5 s busy timeout serializes them.
