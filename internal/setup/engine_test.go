@@ -202,14 +202,51 @@ func TestSetupSavesRecoveryPointBeforeMigration(t *testing.T) {
 	if len(progress) < 3 || !strings.HasPrefix(progress[0], "saving recovery point (about ") || !strings.Contains(progress[0], ") to ") {
 		t.Fatalf("size progress = %q", progress)
 	}
-	last := len(progress) - 1
-	if progress[last] != "compressing recovery point…" {
-		t.Fatalf("compression progress = %q", progress)
+	phases := []struct{ start, step string }{
+		{"", "recovery point "},
+		{"compressing recovery point…", "compressing recovery point "},
+		{"verifying recovery point…", "verifying recovery point "},
 	}
-	for _, line := range progress[1:last] {
-		if !strings.HasPrefix(line, "recovery point ") || !strings.Contains(line, "% (") {
-			t.Fatalf("copy progress = %q", progress)
+	phase := 0
+	for _, line := range progress[1:] {
+		if phase+1 < len(phases) && line == phases[phase+1].start {
+			phase++
+			continue
 		}
+		if !strings.HasPrefix(line, phases[phase].step) || !strings.Contains(line, "% (") {
+			t.Fatalf("line %q does not report the %q phase: %q", line, phases[phase].step, progress)
+		}
+	}
+	if phase != len(phases)-1 {
+		t.Fatalf("progress stops before verification: %q", progress)
+	}
+}
+
+func TestCompressionReportsDecileProgress(t *testing.T) {
+	dir := t.TempDir()
+	plain := filepath.Join(dir, "hub.db")
+	page := make([]byte, 4096)
+	var data []byte
+	for i := range 2048 {
+		page[0], page[1] = byte(i), byte(i>>8)
+		data = append(data, page...)
+	}
+	if err := os.WriteFile(plain, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
+	o := Options{Progress: func(line string) { lines = append(lines, line) }}
+	if err := compressRecoveryCopy(context.Background(), o, plain, filepath.Join(dir, recoveryFile)); err != nil {
+		t.Fatal(err)
+	}
+	var compressing int
+	for _, line := range lines {
+		if strings.HasPrefix(line, "compressing recovery point ") && strings.Contains(line, "% (") {
+			compressing++
+		}
+	}
+	if compressing == 0 {
+		t.Fatalf("compression of %d bytes reported no decile: %q", len(data), lines)
 	}
 }
 
@@ -266,20 +303,20 @@ func TestVerifyCompressedRefusesSizeMismatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	compressed := filepath.Join(dir, recoveryFile)
-	size, err := writeCompressed(context.Background(), plain, compressed)
+	size, err := writeCompressed(context.Background(), plain, compressed, nil)
 	if err != nil || size != 4*4096 {
 		t.Fatalf("compressed %d bytes, err %v", size, err)
 	}
-	if err := verifyCompressed(context.Background(), compressed, size); err != nil {
+	if err := verifyCompressed(context.Background(), compressed, size, nil); err != nil {
 		t.Fatalf("verify = %v", err)
 	}
-	if err := verifyCompressed(context.Background(), compressed, size+1); err == nil || !strings.Contains(err.Error(), "want") {
+	if err := verifyCompressed(context.Background(), compressed, size+1, nil); err == nil || !strings.Contains(err.Error(), "want") {
 		t.Fatalf("size mismatch = %v", err)
 	}
 	if err := os.WriteFile(compressed, []byte("not zstd"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := verifyCompressed(context.Background(), compressed, size); err == nil {
+	if err := verifyCompressed(context.Background(), compressed, size, nil); err == nil {
 		t.Fatal("verify accepted a damaged recovery point")
 	}
 }

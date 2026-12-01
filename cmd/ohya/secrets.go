@@ -87,7 +87,7 @@ func runSecretsScanCommand(args []string, stdout, stderr io.Writer) error {
 	defer reader.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	report, err := scanSecrets(ctx, reader)
+	report, err := scanSecrets(ctx, reader, secretsScanProgress(stderr))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, secretsScanSpec.name, err)
 	}
@@ -117,9 +117,29 @@ type secretsReport struct {
 	events   int
 }
 
-func scanSecrets(ctx context.Context, reader *sql.DB) (*secretsReport, error) {
+func secretsScanProgress(stderr io.Writer) func(lastID, maxID int64) {
+	lastDecile := 0
+	return func(lastID, maxID int64) {
+		if maxID <= 0 {
+			return
+		}
+		percent := int(lastID * 100 / maxID)
+		decile := percent / 10
+		if decile <= lastDecile || decile >= 10 {
+			return
+		}
+		lastDecile = decile
+		fmt.Fprintf(stderr, "ohya: secrets scan %d%% (event %d of %d)\n", percent, lastID, maxID)
+	}
+}
+
+func scanSecrets(ctx context.Context, reader *sql.DB, progress func(lastID, maxID int64)) (*secretsReport, error) {
 	report := &secretsReport{byID: map[string]*secretsSession{}, patterns: map[string]int{}}
 	order := secrets.IDs()
+	var maxID int64
+	if err := reader.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM events`).Scan(&maxID); err != nil {
+		return nil, fmt.Errorf("scan events: %w", err)
+	}
 	lastID := int64(0)
 	for {
 		rows, err := reader.QueryContext(ctx,
@@ -165,6 +185,7 @@ func scanSecrets(ctx context.Context, reader *sql.DB) (*secretsReport, error) {
 		if read < secretsScanPageSize {
 			return report, nil
 		}
+		progress(lastID, maxID)
 	}
 }
 
