@@ -78,6 +78,20 @@ The migration does not read `events`. On a synthetic database with 100,000
 sources, 200,000 sessions, and 300,000 annotations, more than ten times the
 sources and the sessions of the deployed hub, it took 2.4 s to 8.3 s across
 three runs and grew the file by 19 MB.
+[015_sessions_agent_recent.sql](internal/store/migrations/015_sessions_agent_recent.sql)
+adds `sessions(agent, last_event_at_ms DESC)`. `ohya sessions --agent`, and
+the Recall tab of `Ohya.app` when you filter by agent, read the newest
+sessions through it instead of a full scan of `sessions` and a sort. On a
+copy of the 8,208 sessions of the deployed hub, a cold run of the
+filtered query took 5.6 s without the index under disk load, and a warm
+run took 7 ms; the walk through an index took under 1 ms. Building the
+index on that copy took 0.4 s. The migration does not read `events`.
+`ohya sessions` orders by `last_event_at_ms DESC, id DESC`, so that
+`sessions_recent`, `sessions_repo_recent`, and this index serve it. The
+order is the same as the earlier `COALESCE(last_event_at_ms,
+started_at_ms, 0)`, because ingest and re-derive set `started_at_ms` and
+`last_event_at_ms` from the same timed events: one is NULL exactly when
+the other is NULL, and a NULL sorts last in a descending order.
 Do not duplicate the DDL here.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,

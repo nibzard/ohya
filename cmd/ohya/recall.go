@@ -604,7 +604,7 @@ func sessionsQuery(repo, agent string, limit int) string {
 	if agent != "" {
 		query += " AND s.agent = '" + sqlString(agent) + "'"
 	}
-	return query + " ORDER BY COALESCE(s.last_event_at_ms, s.started_at_ms, 0) DESC, s.id DESC LIMIT " + strconv.Itoa(limit)
+	return query + " ORDER BY s.last_event_at_ms DESC, s.id DESC LIMIT " + strconv.Itoa(limit)
 }
 
 func buildSearchJSON(ftsQuery string, res mcpserver.Result) searchJSONData {
