@@ -12,6 +12,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
+	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/transport/address"
 )
 
@@ -188,5 +189,44 @@ func TestJoinStopsPairingWhenTheHubStalls(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(stateDir, device.HubAddressFileName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a hub address was saved by a stopped pairing: %v", err)
+	}
+}
+
+func TestPairAuthHintOmitsReservedAndRevoked(t *testing.T) {
+	const inviteHint = "ask the hub for a fresh code from ohya devices invite"
+	cases := []struct {
+		name     string
+		reason   string
+		wantHint bool
+	}{
+		{"reserved device", registry.ErrDeviceReserved.Error() + " (device " + pairTestID + ")", false},
+		{"revoked device", registry.ErrDeviceRevoked.Error(), false},
+		{"expired invitation", registry.ErrInvitationExpired.Error(), true},
+		{"used invitation", registry.ErrInvitationUsed.Error(), true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			client, server := net.Pipe()
+			defer server.Close()
+			defer client.Close()
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := hubsync.ReadAuthFrame(server)
+				if err == nil {
+					err = hubsync.WriteError(server, hubsync.CodeAuth, tc.reason)
+				}
+				done <- err
+			}()
+			_, err := pair(context.Background(), pairTestDevice{client}, "hub", "invitation", pairTestID)
+			if err == nil {
+				t.Fatal("pair succeeded on a CodeAuth rejection")
+			}
+			if got := strings.Contains(err.Error(), inviteHint); got != tc.wantHint {
+				t.Fatalf("error = %q; has invitation hint = %t, want %t", err.Error(), got, tc.wantHint)
+			}
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

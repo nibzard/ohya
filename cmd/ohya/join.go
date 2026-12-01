@@ -20,6 +20,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/transport"
 	"github.com/nibzard/ohya/internal/transport/address"
 	"github.com/nibzard/ohya/internal/uploader"
@@ -299,7 +300,9 @@ func pair(ctx context.Context, node transport.Device, hubAddr, invitation, devic
 	secret, err := hubsync.Pair(ctx, conn, invitation, deviceID)
 	if err != nil {
 		var perr *hubsync.Error
-		if errors.As(err, &perr) && perr.Code == hubsync.CodeAuth {
+		if errors.As(err, &perr) && perr.Code == hubsync.CodeAuth &&
+			!strings.Contains(perr.Message, registry.ErrDeviceReserved.Error()) &&
+			!strings.Contains(perr.Message, registry.ErrDeviceRevoked.Error()) {
 			return device.Credential{}, fmt.Errorf("join: pair with hub: %w; when the invitation expired or was used, ask the hub for a fresh code from ohya devices invite", err)
 		}
 		if isVersionMismatch(err) {

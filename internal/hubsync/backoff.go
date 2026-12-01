@@ -44,6 +44,10 @@ func (p RetryPolicy) Wait(attempt int) time.Duration {
 	return wait
 }
 
+func (p RetryPolicy) JitteredWait(attempt int) time.Duration {
+	return jitterWait(p.Wait(attempt))
+}
+
 func jitterWait(wait time.Duration) time.Duration {
 	low := wait / 2
 	return low + time.Duration(rand.Int64N(int64(wait-low)+1))

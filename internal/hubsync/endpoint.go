@@ -23,7 +23,7 @@ const DefaultMaxPendingAuth = 16
 
 const DefaultMaxConnsPerDevice = 16
 
-const DefaultAuthTimeout = 5 * time.Second
+const DefaultAuthTimeout = 15 * time.Second
 
 const DefaultIdleTimeout = 5 * time.Minute
 

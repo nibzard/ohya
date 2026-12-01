@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -116,6 +117,14 @@ type faultConn struct {
 	d          *testDialer
 	frameStart bool
 	dataBatch  bool
+}
+
+func (c *faultConn) SyscallConn() (syscall.RawConn, error) {
+	sc, ok := c.Conn.(syscall.Conn)
+	if !ok {
+		return nil, errors.New("underlying connection does not expose syscall.Conn")
+	}
+	return sc.SyscallConn()
 }
 
 func (c *faultConn) Write(p []byte) (int, error) {

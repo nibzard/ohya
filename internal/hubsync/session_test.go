@@ -1,12 +1,14 @@
 package hubsync
 
 import (
+	"bufio"
 	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -375,5 +377,61 @@ func TestRemoteSessionDropsADesyncedConnectionAfterAnOversizedResult(t *testing.
 				t.Fatalf("session dialed %d times; want a fresh connection after the oversized result", got)
 			}
 		})
+	}
+}
+
+func TestConnAliveDetectsClosedAndUnsolicitedStreams(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	accepted := make(chan net.Conn, 2)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			accepted <- c
+		}
+	}()
+
+	client, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	server := <-accepted
+	defer server.Close()
+	br := bufio.NewReader(client)
+	if !ConnAlive(client, br) {
+		t.Fatal("open idle TCP connection reads as dead")
+	}
+
+	if _, err := server.Write([]byte("X")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for ConnAlive(client, br) {
+		if time.Now().After(deadline) {
+			t.Fatal("connection with unsolicited byte stays alive")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	buffered := bufio.NewReader(strings.NewReader("leftover"))
+	c1, c2 := net.Pipe()
+	defer c1.Close()
+	defer c2.Close()
+	if ConnAlive(c1, buffered) {
+		t.Fatal("buffered leftover bytes report alive")
+	}
+	if !ConnAlive(c1, nil) {
+		t.Fatal("open idle pipe reports dead")
+	}
+	c2.Close()
+	if ConnAlive(c1, nil) {
+		t.Fatal("closed pipe reports alive")
 	}
 }

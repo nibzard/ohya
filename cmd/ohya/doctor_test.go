@@ -647,9 +647,13 @@ func TestCheckFTSIndexNamesTheOutcome(t *testing.T) {
 			"check the free space there", func(context.Context) error {
 				return errors.New("store: snapshot database: no space left on device")
 			}},
-		{"inconsistent index", "events_fts failed the FTS5 integrity-check: store: events_fts differs from the events table: database disk image is malformed",
+		{"inconsistent index", "search index failed the FTS5 integrity-check: store: events_fts differs from the events table: database disk image is malformed",
 			"restore the database from a backup", func(context.Context) error {
 				return fmt.Errorf("%w: %w", store.ErrFTSIndexInconsistent, malformed)
+			}},
+		{"inconsistent CJK index", "search index failed the FTS5 integrity-check: store: events_fts differs from the events table: event_cjk differs from the text of event 7",
+			"restore the database from a backup", func(context.Context) error {
+				return fmt.Errorf("%w: event_cjk differs from the text of event 7", store.ErrFTSIndexInconsistent)
 			}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

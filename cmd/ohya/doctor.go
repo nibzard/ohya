@@ -338,15 +338,15 @@ func checkFTSIndex(ctx context.Context, database string, check func(context.Cont
 	if err := check(ctx); err != nil {
 		if errors.Is(err, store.ErrFTSIndexInconsistent) {
 			return []finding{{Check: "fts_index", Severity: sevError,
-				Detail: fmt.Sprintf("events_fts failed the FTS5 integrity-check: %v", err),
-				Remedy: "restore the database from a backup; ohya rederive rebuilds events_fts after a parser upgrade"}}
+				Detail: fmt.Sprintf("search index failed the FTS5 integrity-check: %v", err),
+				Remedy: "restore the database from a backup; ohya rederive rebuilds the search indexes after a parser upgrade"}}
 		}
 		return []finding{{Check: "fts_index", Severity: sevError,
 			Detail: fmt.Sprintf("%s: %v", couldNotRun, err),
 			Remedy: "read the error above; the check copies the database under " + os.TempDir() + ", so check the free space there, " + retry}}
 	}
 	return []finding{{Check: "fts_index", Severity: sevOK,
-		Detail: "events_fts passes the FTS5 integrity-check"}}
+		Detail: "search index passes the FTS5 integrity-check"}}
 }
 
 func checkStoppedSources(ctx context.Context, hub *store.DB, o doctorOptions) []finding {

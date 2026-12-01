@@ -213,7 +213,7 @@ func (u *Uploader) Run(ctx context.Context, discover func() ([]string, error)) e
 			failures = 0
 		case errors.Is(err, ErrDisconnected):
 			failures++
-			wait = u.opts.Reconnect.Wait(failures)
+			wait = u.opts.Reconnect.JitteredWait(failures)
 			u.observer.Observe("upload_backoff_duration", wait)
 		default:
 			return err
@@ -937,11 +937,7 @@ type conn struct {
 }
 
 func (c *conn) alive() bool {
-	_ = c.c.SetReadDeadline(time.Now().Add(time.Millisecond))
-	_, err := c.br.Peek(1)
-	_ = c.c.SetReadDeadline(time.Time{})
-	var ne net.Error
-	return errors.As(err, &ne) && ne.Timeout()
+	return hubsync.ConnAlive(c.c, c.br)
 }
 
 func (u *Uploader) needsKeepalive() bool {

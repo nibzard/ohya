@@ -134,6 +134,26 @@ func TestJitterWaitSpreadsItsDelays(t *testing.T) {
 	}
 }
 
+func TestRetryPolicyJitteredWait(t *testing.T) {
+	p := RetryPolicy{Base: 100 * time.Millisecond, Cap: 400 * time.Millisecond}
+	seen := map[time.Duration]struct{}{}
+	for attempt := 1; attempt <= 3; attempt++ {
+		full := p.Wait(attempt)
+		for i := 0; i < 32; i++ {
+			got := p.JitteredWait(attempt)
+			if got < full/2 || got > full {
+				t.Fatalf("JitteredWait(%d) = %v; want in [%v, %v]", attempt, got, full/2, full)
+			}
+			if attempt == 3 {
+				seen[got] = struct{}{}
+			}
+		}
+	}
+	if len(seen) < 8 {
+		t.Fatalf("32 JitteredWait(3) calls took %d distinct values; want a jittered spread", len(seen))
+	}
+}
+
 func TestRetryWaitsAJitteredBackoff(t *testing.T) {
 	const wait = 8 * time.Millisecond
 	var gaps []time.Duration

@@ -1326,7 +1326,7 @@ func TestEndpointDefaultsAdmissionLimits(t *testing.T) {
 		t.Fatal(err)
 	}
 	if DefaultMaxConns != 128 || DefaultMaxPendingAuth != 16 || DefaultMaxConnsPerDevice != 16 ||
-		DefaultAuthTimeout != 5*time.Second {
+		DefaultAuthTimeout != 15*time.Second {
 		t.Fatalf("defaults = %d connections, %d pending, %d per device, %s authentication timeout",
 			DefaultMaxConns, DefaultMaxPendingAuth, DefaultMaxConnsPerDevice, DefaultAuthTimeout)
 	}

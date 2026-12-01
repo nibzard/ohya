@@ -8,6 +8,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/nibzard/ohya/internal/mcpserver"
@@ -41,14 +42,54 @@ func NewRemoteClient(conn net.Conn) *RemoteClient {
 
 func (c *RemoteClient) Close() error { return c.conn.Close() }
 
+const aliveProbeTimeout = 20 * time.Millisecond
+
+func ConnAlive(conn net.Conn, br *bufio.Reader) bool {
+	if br != nil && br.Buffered() > 0 {
+		return false
+	}
+	if sc, ok := conn.(syscall.Conn); ok {
+		rc, err := sc.SyscallConn()
+		if err == nil {
+			alive := false
+			cerr := rc.Control(func(fd uintptr) {
+				var buf [1]byte
+				for {
+					n, _, err := syscall.Recvfrom(int(fd), buf[:], syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+					if errors.Is(err, syscall.EINTR) {
+						continue
+					}
+					if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
+						alive = true
+						return
+					}
+					_ = n
+					return
+				}
+			})
+			if cerr == nil {
+				return alive
+			}
+		}
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(aliveProbeTimeout))
+	if br != nil {
+		_, err := br.Peek(1)
+		_ = conn.SetReadDeadline(time.Time{})
+		var ne net.Error
+		return errors.As(err, &ne) && ne.Timeout()
+	}
+	var buf [1]byte
+	_, err := conn.Read(buf[:])
+	_ = conn.SetReadDeadline(time.Time{})
+	var ne net.Error
+	return errors.As(err, &ne) && ne.Timeout()
+}
+
 func (c *RemoteClient) Alive() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_ = c.conn.SetReadDeadline(time.Now().Add(time.Millisecond))
-	_, err := c.br.Peek(1)
-	_ = c.conn.SetReadDeadline(time.Time{})
-	var ne net.Error
-	return errors.As(err, &ne) && ne.Timeout()
+	return ConnAlive(c.conn, c.br)
 }
 
 func (c *RemoteClient) Keepalive(ctx context.Context) error {
