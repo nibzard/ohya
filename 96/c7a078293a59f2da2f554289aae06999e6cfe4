@@ -1,0 +1,1 @@
+Separate an acknowledged registration from a handled refusal. Verify storage recovery and a parser upgrade on the same uploader. Registration.tla checks the retry and probe rules.
