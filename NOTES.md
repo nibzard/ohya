@@ -3294,11 +3294,14 @@ How to use this file:
     `/var/tmp` on the same file system. `ohya setup` of the next release
     adds a recovery point of 19.9 GiB and keeps the remaining one
     (17.7 GiB, because `recoveryPointsKept` is 2), which leaves about
-    34 GiB for a step that needs about 38 GiB. `ohya rederive` has no
-    space check, so it would fail with a full disk and roll back (from
-    these numbers; not run on the hub). Options: remove the remaining
-    recovery point before the release (the backup of the same day is
-    newer), or enlarge the disk of the VM. The step holds the only writer
+    34 GiB for a step that needs about 38 GiB. Since 2026-12-01 `ohya
+    rederive` refuses before the pass when it measures less than two
+    database sizes plus margins (WAL and SQLite temporary files on one
+    filesystem); `--temp-dir` moves the temporary files. Recovery points of
+    the next setup are zstd files of about a fifth of the database size,
+    so the point of that release costs about 4.2 GB, not 22 GB.
+    Options: remove the remaining recovery point before the release (the
+    backup of the same day is newer), or enlarge the disk of the VM. The step holds the only writer
     connection of the hub for its full duration, so run it in a quiet
     window.
   - Open: a blob with role `system` (tool additions, injected system text; 20
@@ -3543,4 +3546,6 @@ How to use this file:
   - Temp spill: a read-only `sqlite3` GROUP BY over `events` joined to
     `sources` wrote 25 GB of temporary files to `/var/tmp` in 30 minutes
     and was stopped. Hub-wide analytics need a clone on another volume or
-    `PRAGMA temp_store=MEMORY`; `ohya rederive` has the same exposure.
+    `PRAGMA temp_store=MEMORY`. `ohya rederive` now checks the space of
+    its temporary directory first. Open: batch the re-derive pass, so its
+    WAL stays bounded instead of one database size.
