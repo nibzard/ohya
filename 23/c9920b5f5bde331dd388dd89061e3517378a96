@@ -1,0 +1,1 @@
+A setup probe and a serving process can open the same fresh registry concurrently. Re-read the version under the write lock before creating or altering tables.
