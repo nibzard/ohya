@@ -1,7 +1,6 @@
 package hubsync
 
 import (
-	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/json"
@@ -306,13 +305,28 @@ func (fr *frameReader) str16(max int, what string) (string, error) {
 	return string(s), nil
 }
 
+const chunkedPayloadBytes = 64 << 10
+
 func (fr *frameReader) bytes(n uint32, max int, what string) ([]byte, error) {
 	if int64(n) > int64(max) {
 		return nil, fmt.Errorf("%w: %s length %d exceeds %d", ErrTooLarge, what, n, max)
 	}
-	buf := make([]byte, int(n))
-	if err := fr.read(buf); err != nil {
-		return nil, err
+	if n <= chunkedPayloadBytes {
+		buf := make([]byte, int(n))
+		if err := fr.read(buf); err != nil {
+			return nil, err
+		}
+		return buf, nil
+	}
+	var chunk [chunkedPayloadBytes]byte
+	buf := make([]byte, 0, chunkedPayloadBytes)
+	for left := int64(n); left > 0; {
+		size := min(left, chunkedPayloadBytes)
+		if err := fr.read(chunk[:size]); err != nil {
+			return nil, err
+		}
+		buf = append(buf, chunk[:size]...)
+		left -= size
 	}
 	return buf, nil
 }
@@ -493,22 +507,56 @@ func readBatchRecords(fr *frameReader, b *Batch, count uint32) error {
 		if err != nil {
 			return err
 		}
-		if offset < 0 {
-			return fmt.Errorf("hubsync: batch record %d has negative offset %d", i, offset)
-		}
-		if int64(n) > MaxRecordBytes {
-			return fmt.Errorf("%w: batch record %d at offset %d is %d bytes, want at most %d",
-				ErrTooLarge, i, offset, n, MaxRecordBytes)
+		if err := checkBatchRecord(i, offset, int64(n), total); err != nil {
+			return err
 		}
 		total += int64(n)
-		if total > MaxBatchBytes {
-			return fmt.Errorf("%w: batch records total %d bytes, want at most %d", ErrTooLarge, total, MaxBatchBytes)
-		}
 		json, err := fr.bytes(n, MaxRecordBytes, "record")
 		if err != nil {
 			return err
 		}
 		b.Records = append(b.Records, Record{Offset: offset, JSON: json})
+	}
+	return nil
+}
+
+func checkBatchRecord(i uint32, offset, size, total int64) error {
+	switch {
+	case offset < 0:
+		return fmt.Errorf("hubsync: batch record %d has negative offset %d", i, offset)
+	case size > MaxRecordBytes:
+		return fmt.Errorf("%w: batch record %d at offset %d is %d bytes, want at most %d",
+			ErrTooLarge, i, offset, size, MaxRecordBytes)
+	case total+size > MaxBatchBytes:
+		return fmt.Errorf("%w: batch records total %d bytes, want at most %d", ErrTooLarge, total+size, MaxBatchBytes)
+	}
+	return nil
+}
+
+func readSectionRecords(section []byte, b *Batch, count uint32) error {
+	b.Records = make([]Record, 0, min(int(count), 1024))
+	total := int64(0)
+	pos := 0
+	for i := uint32(0); i < count; i++ {
+		if len(section)-pos < batchRecordFrameBytes {
+			return fmt.Errorf("hubsync: compressed batch ends before record %d of %d", i, count)
+		}
+		offset := int64(binary.BigEndian.Uint64(section[pos:]))
+		size := int64(binary.BigEndian.Uint32(section[pos+8:]))
+		pos += batchRecordFrameBytes
+		if err := checkBatchRecord(i, offset, size, total); err != nil {
+			return err
+		}
+		total += size
+		if int64(len(section)-pos) < size {
+			return fmt.Errorf("hubsync: compressed batch ends inside record %d of %d", i, count)
+		}
+		end := pos + int(size)
+		b.Records = append(b.Records, Record{Offset: offset, JSON: section[pos:end:end]})
+		pos = end
+	}
+	if pos != len(section) {
+		return fmt.Errorf("hubsync: compressed batch holds %d trailing bytes after %d records", len(section)-pos, count)
 	}
 	return nil
 }
@@ -533,8 +581,13 @@ func readZBatch(fr *frameReader) (*Batch, error) {
 	if err != nil {
 		return nil, err
 	}
-	bound := int64(MaxBatchBytes) + int64(count)*batchRecordFrameBytes
-	if rawLen < 0 || rawLen > bound {
+	framing := int64(count) * batchRecordFrameBytes
+	bound := min(int64(MaxBatchBytes), int64(count)*MaxRecordBytes) + framing
+	switch {
+	case rawLen < framing:
+		return nil, fmt.Errorf("hubsync: compressed batch declares %d payload bytes for %d records, want at least %d",
+			rawLen, count, framing)
+	case rawLen > bound:
 		return nil, fmt.Errorf("%w: compressed batch declares %d payload bytes for %d records, want at most %d",
 			ErrTooLarge, rawLen, count, bound)
 	}
@@ -547,15 +600,12 @@ func readZBatch(fr *frameReader) (*Batch, error) {
 		return nil, err
 	}
 	section, err := decompressBatch(payload, rawLen)
+	payload = nil
 	if err != nil {
 		return nil, err
 	}
-	src := bytes.NewReader(section)
-	if err := readBatchRecords(&frameReader{r: src}, b, count); err != nil {
+	if err := readSectionRecords(section, b, count); err != nil {
 		return nil, err
-	}
-	if src.Len() != 0 {
-		return nil, fmt.Errorf("hubsync: compressed batch holds %d trailing bytes after %d records", src.Len(), count)
 	}
 	return b, nil
 }
@@ -696,6 +746,13 @@ func ReadReply(r io.Reader) (Ack, *Error, error) {
 		}
 		if a.StopOffset, err = fr.i64(); err != nil {
 			return Ack{}, nil, err
+		}
+		if status > 1 {
+			return Ack{}, nil, fmt.Errorf("hubsync: ack carries status %d, want 0 or 1", status)
+		}
+		if a.Cursor < 0 || a.Inserted < 0 || a.StopOffset < 0 {
+			return Ack{}, nil, fmt.Errorf("hubsync: ack cursor %d, inserted %d and stop offset %d must not be negative",
+				a.Cursor, a.Inserted, a.StopOffset)
 		}
 		stopLen, err := fr.u16()
 		if err != nil {
@@ -1192,7 +1249,7 @@ func WriteBatchCompressed(w io.Writer, b Batch) error {
 	section := make([]byte, 0, int64(len(b.Records))*batchRecordFrameBytes+b.End-b.Start)
 	section = appendRecordSection(section, b)
 	comp := batchEncoder().EncodeAll(section, nil)
-	if len(comp) >= len(section) {
+	if len(comp) >= len(section) || len(comp) > MaxBatchBytes {
 		return WriteBatch(w, b)
 	}
 	head := appendBatchHead([]byte{markerZBatch, ProtocolVersion}, b)

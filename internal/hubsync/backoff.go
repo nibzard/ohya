@@ -3,6 +3,7 @@ package hubsync
 import (
 	"context"
 	"fmt"
+	"math/rand/v2"
 	"time"
 )
 
@@ -43,6 +44,11 @@ func (p RetryPolicy) Wait(attempt int) time.Duration {
 	return wait
 }
 
+func jitterWait(wait time.Duration) time.Duration {
+	low := wait / 2
+	return low + time.Duration(rand.Int64N(int64(wait-low)+1))
+}
+
 func Retry(ctx context.Context, policy RetryPolicy, permanent func(error) bool, fn func() error) error {
 	policy = policy.normalized()
 	var err error
@@ -59,7 +65,7 @@ func Retry(ctx context.Context, policy RetryPolicy, permanent func(error) bool, 
 		if attempt >= policy.Attempts {
 			return fmt.Errorf("hubsync: retry exhausted after %d attempts: %w", attempt, err)
 		}
-		timer := time.NewTimer(policy.Wait(attempt))
+		timer := time.NewTimer(jitterWait(policy.Wait(attempt)))
 		select {
 		case <-ctx.Done():
 			timer.Stop()

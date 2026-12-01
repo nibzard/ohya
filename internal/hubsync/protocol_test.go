@@ -3,6 +3,7 @@ package hubsync
 import (
 	"bytes"
 	"context"
+	cryptorand "crypto/rand"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -337,7 +338,7 @@ func TestReadFrameRejectsBrokenCompressedBatches(t *testing.T) {
 			bomb := batchEncoder().EncodeAll(bytes.Repeat([]byte{0}, 1<<20), nil)
 			frame = rawZBatch(batch, 1<<19, bomb)
 		case "oversized compressed payload":
-			head := rawZBatch(batch, 0, nil)
+			head := rawZBatch(batch, int64(len(section)), nil)
 			head = head[:len(head)-4]
 			head = binary.BigEndian.AppendUint32(head, uint32(MaxBatchBytes+1))
 			frame = head
@@ -367,6 +368,231 @@ func TestReadFrameRejectsBrokenCompressedBatches(t *testing.T) {
 		if _, err := ReadFrame(bytes.NewReader(frame[:cut])); err == nil {
 			t.Fatalf("prefix of %d bytes decoded, want failure", cut)
 		}
+	}
+}
+
+func TestReadFrameRejectsInconsistentCompressedBatches(t *testing.T) {
+	records := withEnds(testRecords())
+	batch := Batch{DeviceID: testDevice, SourceID: testSource,
+		Start: 0, End: records[len(records)-1].End(), Records: records}
+	section, payload := compressedPayload(t, batch)
+	framing := int64(len(batch.Records)) * batchRecordFrameBytes
+	if int64(len(section)) <= framing {
+		t.Fatalf("fixture section = %d bytes, want more than its %d framing bytes", len(section), framing)
+	}
+	lastAt := batchRecordFrameBytes + len(records[0].JSON)
+	cutLastRecord := func(keep int) []byte {
+		cut := section[:lastAt+keep]
+		return rawZBatch(batch, int64(len(cut)), batchEncoder().EncodeAll(cut, nil))
+	}
+	edited := func(edit func(section []byte)) []byte {
+		altered := appendRecordSection(nil, batch)
+		edit(altered)
+		return rawZBatch(batch, int64(len(altered)), batchEncoder().EncodeAll(altered, nil))
+	}
+	solo := batch
+	solo.Records = records[:1]
+	none := batch
+	none.Records = nil
+
+	for _, tc := range []struct {
+		name  string
+		frame []byte
+		why   error
+		sub   string
+	}{
+		{"payload shorter than the record headers",
+			rawZBatch(batch, framing-1, payload), nil, "want at least"},
+		{"payload for a batch without records",
+			rawZBatch(none, 1, payload), ErrTooLarge, "payload bytes"},
+		{"single record payload past the record limit",
+			rawZBatch(solo, int64(MaxRecordBytes)+batchRecordFrameBytes+1, payload), ErrTooLarge, "payload bytes"},
+		{"payload ending before the last record header",
+			cutLastRecord(5), nil, "ends before record 1 of 2"},
+		{"payload ending inside the last record",
+			cutLastRecord(13), nil, "ends inside record 1 of 2"},
+		{"payload ending inside the last record payload",
+			cutLastRecord(20), nil, "ends inside record 1 of 2"},
+		{"record with a negative offset",
+			edited(func(section []byte) {
+				binary.BigEndian.PutUint64(section[:8], 1<<63)
+			}), nil, "negative offset"},
+		{"record past the record limit",
+			edited(func(section []byte) {
+				binary.BigEndian.PutUint32(section[8:], uint32(MaxRecordBytes+1))
+			}), ErrTooLarge, "batch record 0"},
+	} {
+		_, err := ReadFrame(bytes.NewReader(tc.frame))
+		if err == nil {
+			t.Fatalf("%s: decode succeeded, want failure", tc.name)
+		}
+		if tc.why != nil && !errors.Is(err, tc.why) {
+			t.Fatalf("%s: err = %v; want %v", tc.name, err, tc.why)
+		}
+		if !strings.Contains(err.Error(), tc.sub) {
+			t.Fatalf("%s: err = %v; want text %q", tc.name, err, tc.sub)
+		}
+	}
+}
+
+func TestCompressedBatchRecordsSliceTheDecodedPayload(t *testing.T) {
+	records := withEnds(testRecords())
+	batch := Batch{DeviceID: testDevice, SourceID: testSource,
+		Start: 0, End: records[len(records)-1].End(), Records: records}
+	var buf bytes.Buffer
+	if err := WriteBatchCompressed(&buf, batch); err != nil {
+		t.Fatal(err)
+	}
+	frame, err := ReadFrame(&buf)
+	if err != nil || frame.Batch == nil {
+		t.Fatalf("compressed batch decode = %+v, %v", frame.Batch, err)
+	}
+	got := frame.Batch.Records
+	if len(got) != len(records) {
+		t.Fatalf("records = %d, want %d", len(got), len(records))
+	}
+	for i := range got {
+		if got[i].Offset != records[i].Offset || !bytes.Equal(got[i].JSON, records[i].JSON) {
+			t.Fatalf("record %d = %+v", i, got[i])
+		}
+		if cap(got[i].JSON) != len(got[i].JSON) {
+			t.Fatalf("record %d JSON keeps %d bytes of capacity for %d bytes; want no reach past its own payload",
+				i, cap(got[i].JSON), len(got[i].JSON))
+		}
+	}
+}
+
+type sizedReader struct {
+	r     io.Reader
+	max   int
+	reads int
+}
+
+func (s *sizedReader) Read(p []byte) (int, error) {
+	s.reads++
+	s.max = max(s.max, len(p))
+	return s.r.Read(p)
+}
+
+type failingReader struct {
+	data []byte
+	err  error
+}
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if len(r.data) == 0 {
+		return 0, r.err
+	}
+	n := copy(p, r.data)
+	r.data = r.data[n:]
+	return n, nil
+}
+
+func TestFrameReaderGrowsLargePayloadsAsTheyArrive(t *testing.T) {
+	big := pseudoRandom(1<<20, 7)
+	batch := Batch{DeviceID: testDevice, SourceID: testSource, Start: 0, End: int64(len(big) + 1),
+		Records: []Record{{Offset: 0, JSON: big}}}
+	var buf bytes.Buffer
+	if err := WriteBatch(&buf, batch); err != nil {
+		t.Fatal(err)
+	}
+
+	sized := &sizedReader{r: bytes.NewReader(buf.Bytes())}
+	frame, err := ReadFrame(sized)
+	if err != nil || frame.Batch == nil || !bytes.Equal(frame.Batch.Records[0].JSON, big) {
+		t.Fatalf("large record decode = %+v, %v", frame.Batch, err)
+	}
+	if sized.max > chunkedPayloadBytes {
+		t.Fatalf("largest read buffer = %d bytes, want at most %d per chunk", sized.max, chunkedPayloadBytes)
+	}
+	if want := (len(big) + chunkedPayloadBytes - 1) / chunkedPayloadBytes; sized.reads < want {
+		t.Fatalf("payload arrived in %d reads, want at least %d chunks", sized.reads, want)
+	}
+
+	wire := errors.New("hubsync test: connection reset")
+	cut := buf.Len() - 1
+	if _, err := ReadFrame(&failingReader{data: buf.Bytes()[:cut], err: io.ErrUnexpectedEOF}); err == nil ||
+		!strings.Contains(err.Error(), "read frame") {
+		t.Fatalf("short payload err = %v; want a read frame error", err)
+	}
+	if _, err := ReadFrame(&failingReader{data: buf.Bytes()[:cut-300000], err: wire}); !errors.Is(err, wire) {
+		t.Fatalf("failed payload err = %v; want the transport error", err)
+	}
+}
+
+func rawAck(status byte, cursor, inserted, stopOffset int64, stop string) []byte {
+	out := []byte{markerAck, ProtocolVersion, status}
+	for _, v := range []int64{cursor, inserted, stopOffset} {
+		out = binary.BigEndian.AppendUint64(out, uint64(v))
+	}
+	out = appendLen16(out, stop)
+	return append(out, stop...)
+}
+
+func TestReadReplyRejectsOutOfRangeAcks(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		frame []byte
+		sub   string
+	}{
+		{"status 2", rawAck(2, 0, 0, 0, ""), "status 2"},
+		{"negative cursor", rawAck(0, -1, 0, 0, ""), "must not be negative"},
+		{"negative inserted count", rawAck(0, 0, -1, 0, ""), "must not be negative"},
+		{"negative stop offset", rawAck(1, 0, 0, -1, "stopped"), "must not be negative"},
+	} {
+		ack, perr, err := ReadReply(bytes.NewReader(tc.frame))
+		if err == nil || ack != (Ack{}) || perr != nil {
+			t.Fatalf("%s: ack = %+v, err = %v, peer error = %+v; want a protocol error", tc.name, ack, err, perr)
+		}
+		if !strings.HasPrefix(err.Error(), "hubsync: ack") || !strings.Contains(err.Error(), tc.sub) {
+			t.Fatalf("%s: err = %v; want an ack error with text %q", tc.name, err, tc.sub)
+		}
+	}
+	for _, status := range []byte{0, 1} {
+		ack, perr, err := ReadReply(bytes.NewReader(rawAck(status, 5, 2, 0, "")))
+		if err != nil || perr != nil || ack.Cursor != 5 || ack.Inserted != 2 || ack.Stopped != (status == 1) {
+			t.Fatalf("status %d: ack = %+v, err = %v, peer error = %+v", status, ack, err, perr)
+		}
+	}
+}
+
+func TestCompressedBatchFallsBackPastThePayloadLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds a 64 MiB incompressible batch")
+	}
+	const count = MaxRecords
+	const size = (MaxBatchBytes - count) / count
+	const plain = count * size
+	random := make([]byte, plain)
+	if _, err := cryptorand.Read(random); err != nil {
+		t.Fatal(err)
+	}
+	clear(random[plain-(256<<10):])
+	records := make([]Record, count)
+	for i := range records {
+		records[i] = Record{Offset: int64(i) * (size + 1), JSON: random[i*size : (i+1)*size : (i+1)*size]}
+	}
+	batch := Batch{DeviceID: testDevice, SourceID: testSource, Start: 0, End: int64(MaxBatchBytes),
+		Records: records}
+	section := make([]byte, 0, int64(count)*(size+batchRecordFrameBytes))
+	section = appendRecordSection(section, batch)
+	comp := batchEncoder().EncodeAll(section, nil)
+	if len(comp) <= MaxBatchBytes || len(comp) >= len(section) {
+		t.Fatalf("fixture compresses %d bytes to %d; want a size between %d and the section length",
+			len(section), len(comp), MaxBatchBytes)
+	}
+
+	var buf bytes.Buffer
+	if err := WriteBatchCompressed(&buf, batch); err != nil {
+		t.Fatal(err)
+	}
+	if buf.Bytes()[0] != markerBatch {
+		t.Fatalf("oversized compression marker = %q; want the plain marker %q", buf.Bytes()[0], markerBatch)
+	}
+	frame, err := ReadFrame(&buf)
+	if err != nil || frame.Batch == nil || len(frame.Batch.Records) != count ||
+		!bytes.Equal(frame.Batch.Records[count-1].JSON, records[count-1].JSON) {
+		t.Fatalf("plain fallback decode = %d records, %v", len(frame.Batch.Records), err)
 	}
 }
 

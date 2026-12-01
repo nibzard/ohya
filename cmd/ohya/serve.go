@@ -3,11 +3,13 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -34,10 +36,11 @@ var serveSpec = commandSpec{
 }
 
 type serveFlagSet struct {
-	c       *commandFlagSet
-	db      *string
-	state   *string
-	observe *string
+	c        *commandFlagSet
+	db       *string
+	state    *string
+	observe  *string
+	maxConns *positiveInt
 }
 
 func newServeFlagSet(home string) *serveFlagSet {
@@ -49,7 +52,35 @@ func newServeFlagSet(home string) *serveFlagSet {
 		"state `directory` for the device identity, registry, and Tailcat hub identity; defaults to the database directory")
 	s.observe = c.fs.String("observe", "on",
 		"publish local snapshots and metrics under the state directory's observe/ tree: on or off")
+	s.maxConns = newPositiveIntFlag(c.fs, "max-conns", hubsync.DefaultMaxConns,
+		"`connections` the hub serves at once; a device above the limit gets a busy error")
 	return s
+}
+
+type positiveInt struct {
+	value int
+}
+
+func newPositiveIntFlag(fs *flag.FlagSet, name string, value int, usage string) *positiveInt {
+	n := &positiveInt{value: value}
+	fs.Var(n, name, usage)
+	return n
+}
+
+func (n *positiveInt) String() string {
+	return strconv.Itoa(n.value)
+}
+
+func (n *positiveInt) Set(text string) error {
+	value, err := strconv.Atoi(text)
+	if err != nil {
+		return err
+	}
+	if value <= 0 {
+		return fmt.Errorf("%d is not a positive number", value)
+	}
+	n.value = value
+	return nil
 }
 
 func runServeCommand(args []string, stdout, stderr io.Writer) error {
@@ -79,6 +110,7 @@ func runServeCommand(args []string, stdout, stderr io.Writer) error {
 		stateDir: stateDir,
 		stdout:   stdout,
 		observe:  observeOn,
+		maxConns: s.maxConns.value,
 	})
 }
 
@@ -87,6 +119,7 @@ type serveOptions struct {
 	stateDir string
 	stdout   io.Writer
 	observe  bool
+	maxConns int
 
 	region *tailcfg.DERPRegion
 }
@@ -147,8 +180,9 @@ func runServe(ctx context.Context, o serveOptions) error {
 	})
 	endpoint, err := hubsync.NewEndpoint(hub, auth, hubsync.Options{
 		Remote:      engine,
-		Diagnostics: hubDiagnosticsProvider{db: hub, dbPath: o.dbPath, deviceID: deviceID, telem: telem},
+		Diagnostics: hubDiagnosticsProvider{db: hub, dbPath: o.dbPath, deviceID: deviceID, telem: telem, maxConns: o.maxConns},
 		Observer:    telem.observer(),
+		MaxConns:    o.maxConns,
 	})
 	if err != nil {
 		return err
@@ -187,9 +221,17 @@ type hubDiagnosticsProvider struct {
 	dbPath   string
 	deviceID string
 	telem    *telemetry
+	maxConns int
 }
 
 const maxDiagnosticsLocalIngestDevices = 4096
+
+func (p hubDiagnosticsProvider) connectionLimit() int {
+	if p.maxConns > 0 {
+		return p.maxConns
+	}
+	return hubsync.DefaultMaxConns
+}
 
 func (p hubDiagnosticsProvider) RemoteStatus(ctx context.Context) (hubsync.RemoteStatus, error) {
 	ingestDevices, err := p.db.LocalIngestDevices(ctx, maxDiagnosticsLocalIngestDevices)
@@ -215,7 +257,7 @@ func (p hubDiagnosticsProvider) RemoteStatus(ctx context.Context) (hubsync.Remot
 		GeneratedWallMS: nowMS,
 		Roles:           []string{string(observe.RoleServe)},
 		Limits: hubsync.RemoteLimits{
-			MaxConns:       hubsync.DefaultMaxConns,
+			MaxConns:       p.connectionLimit(),
 			MaxBatchBytes:  hubsync.MaxBatchBytes,
 			MaxRecordBytes: hubsync.MaxRecordBytes,
 			QueryTimeoutMS: mcpserver.DefaultDeadline.Milliseconds(),

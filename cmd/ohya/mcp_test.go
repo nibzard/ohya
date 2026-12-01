@@ -20,6 +20,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/buildinfo"
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -330,5 +331,19 @@ func TestMcpRemoteUnpairedLeavesNoDeviceFile(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(stateDir, "device.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("unpaired runMcpRemote created device.json (stat err=%v)", statErr)
+	}
+}
+
+func TestMcpRemoteSessionSendsNoKeepalive(t *testing.T) {
+	cred := device.Credential{DeviceID: "device-1", Secret: "secret-1"}
+	telem := startTelemetry(t.TempDir(), false, nil, observe.RoleMCP)
+	t.Cleanup(telem.close)
+
+	opts := remoteMCPSessionOptions(cred, telem)
+	if opts.KeepaliveInterval != 0 {
+		t.Fatalf("remote MCP keepalive interval = %s; want 0 so that the hub closes an idle connection", opts.KeepaliveInterval)
+	}
+	if opts.DeviceID != cred.DeviceID || opts.Usage == nil || opts.Observer == nil {
+		t.Fatalf("remote MCP session options = %+v; want the device identity, the usage sink, and the observer", opts)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -87,14 +88,18 @@ const (
 )
 
 type testDialer struct {
-	addr    atomic.Pointer[string]
-	fault   atomic.Int32
-	batches atomic.Int32
+	addr             atomic.Pointer[string]
+	fault            atomic.Int32
+	batches          atomic.Int32
+	dials            atomic.Int32
+	registrations    atomic.Int32
+	sourceWorkspaces atomic.Int32
 }
 
 func (d *testDialer) point(addr string) { d.addr.Store(&addr) }
 
 func (d *testDialer) dial(ctx context.Context) (net.Conn, error) {
+	d.dials.Add(1)
 	if fault(d.fault.Load()) == closedHub {
 		return nil, errors.New("injected: hub unreachable")
 	}
@@ -117,6 +122,10 @@ func (c *faultConn) Write(p []byte) (int, error) {
 	if c.frameStart && len(p) > 0 {
 		c.frameStart = false
 		switch p[0] {
+		case 'R':
+			c.d.registrations.Add(1)
+		case 'F':
+			c.d.sourceWorkspaces.Add(1)
 		case 'Z':
 			c.dataBatch = true
 			c.d.batches.Add(1)
@@ -528,6 +537,10 @@ func TestBusyHubRetries(t *testing.T) {
 
 	holder, err := net.Dial("tcp", h.addr)
 	if err != nil {
+		t.Fatal(err)
+	}
+	defer holder.Close()
+	if err := hubsync.WriteHello(holder, f.cred.Secret); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -1728,5 +1741,295 @@ func TestCompressionOffStillNegotiatesBatchProbes(t *testing.T) {
 	after := f.obs.DurationCount("upload_round_trip_duration")
 	if delta := after - before; delta != 2 {
 		t.Fatalf("reconnect round trips = %d; want 2 (batched probes + workspace check)", delta)
+	}
+}
+
+func hubSourceColumn(t *testing.T, db *store.DB, column string) string {
+	t.Helper()
+	var value sql.NullString
+	err := db.Writer().QueryRow(`SELECT ` + column + ` FROM sources`).Scan(&value)
+	if err != nil {
+		t.Fatalf("read sources.%s: %v", column, err)
+	}
+	return value.String
+}
+
+func renameAndSync(t *testing.T, f *fixture, from, to string) {
+	t.Helper()
+	if err := os.Rename(from, to); err != nil {
+		t.Fatal(err)
+	}
+	f.mustSync()
+}
+
+func TestRenamedSourceIsRegisteredAtItsNewPath(t *testing.T) {
+	f := newFixture(t, Options{})
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+
+	a := filepath.Join(f.dir, "a.jsonl")
+	b := filepath.Join(f.dir, "b.jsonl")
+	writeFile(t, a, line(sessA, "one"))
+	if stats := f.mustSync(); stats.Inserted != 1 {
+		t.Fatalf("stats before the rename = %+v; want 1 event", stats)
+	}
+
+	renameAndSync(t, f, a, b)
+	if got := hubSourceColumn(t, db, "path"); got != b {
+		t.Fatalf("hub path after the rename = %s; want %s\nlog:\n%s", got, b, f.log)
+	}
+
+	appendFile(t, b, line(sessA, "two"))
+	if stats := f.mustSync(); stats.Inserted != 1 {
+		t.Fatalf("stats after the rename = %+v; want 1 event from the new path", stats)
+	}
+	if got, want := f.checkpoint(b), size(t, b); got != want {
+		t.Fatalf("checkpoint = %d; want %d", got, want)
+	}
+	if got, want := f.dialer.registrations.Load(), int32(2); got != want {
+		t.Fatalf("registrations = %d; want %d, one for each path", got, want)
+	}
+}
+
+func TestRenameIsRegisteredAfterAFailedPass(t *testing.T) {
+	f := newFixture(t, Options{})
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+
+	a := filepath.Join(f.dir, "a.jsonl")
+	b := filepath.Join(f.dir, "b.jsonl")
+	writeFile(t, a, line(sessA, "one"))
+	f.mustSync()
+
+	h.stop()
+	if err := os.Rename(a, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.sync(); !errors.Is(err, ErrDisconnected) {
+		t.Fatalf("Sync error while the hub is down = %v; want ErrDisconnected", err)
+	}
+
+	h2 := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h2.addr)
+	f.mustSync()
+	if got := hubSourceColumn(t, db, "path"); got != b {
+		t.Fatalf("hub path after the failed pass = %s; want %s\nlog:\n%s", got, b, f.log)
+	}
+}
+
+func TestRenameBetweenProcessesIsRegisteredAtStartup(t *testing.T) {
+	f := newFixture(t, Options{})
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+
+	a := filepath.Join(f.dir, "a.jsonl")
+	b := filepath.Join(f.dir, "b.jsonl")
+	writeFile(t, a, line(sessA, "one"))
+	f.mustSync()
+	if err := f.up.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	f.up = f.newUploader(Options{})
+	renameAndSync(t, f, a, b)
+	if got := hubSourceColumn(t, db, "path"); got != b {
+		t.Fatalf("hub path after a rename between processes = %s; want %s\nlog:\n%s", got, b, f.log)
+	}
+	if got, want := f.dialer.registrations.Load(), int32(2); got != want {
+		t.Fatalf("registrations = %d; want %d, one in each process", got, want)
+	}
+}
+
+func TestRenamedSourceSendsTheWorkspaceAgain(t *testing.T) {
+	f := newFixture(t, Options{SourceWorkspace: workspaceAt("/work/agy")})
+	old := serveOldHub(t, hubsync.CapSourceWorkspace)
+	f.dialer.point(old.ln.Addr().String())
+	a := filepath.Join(f.dir, "a.jsonl")
+	b := filepath.Join(f.dir, "b.jsonl")
+	writeFile(t, a, line(sessA, "one"))
+	f.mustSync()
+
+	renameAndSync(t, f, a, b)
+	if got, want := old.markers(), "VRFBBWRF"; got != want {
+		t.Fatalf("frames = %s; want %s: the new path is registered and its workspace follows", got, want)
+	}
+
+	appendFile(t, b, line(sessA, "two"))
+	f.mustSync()
+	if got, want := old.markers(), "VRFBBWRFB"; got != want {
+		t.Fatalf("frames = %s; want %s: one registration and one workspace frame for the rename", got, want)
+	}
+}
+
+func TestCursorRewindResendsTheSourceWorkspace(t *testing.T) {
+	f := newFixture(t, Options{SourceWorkspace: workspaceAt("/work/agy")})
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+
+	a := filepath.Join(f.dir, "a.jsonl")
+	one := line(sessA, "one")
+	writeFile(t, a, one+line(sessA, "two"))
+	f.mustSync()
+	if got, want := f.dialer.sourceWorkspaces.Load(), int32(1); got != want {
+		t.Fatalf("workspace frames = %d; want %d", got, want)
+	}
+
+	h.stop()
+	if _, err := db.Writer().Exec(`UPDATE sources SET cursor_bytes = ?, workspace_path = NULL`, int64(len(one))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Writer().Exec(`DELETE FROM events WHERE source_offset >= ?`, int64(len(one))); err != nil {
+		t.Fatal(err)
+	}
+	h2 := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h2.addr)
+
+	if stats := f.mustSync(); stats.Inserted != 1 {
+		t.Fatalf("stats after the rewind = %+v; want the replayed event", stats)
+	}
+	if got, want := f.dialer.sourceWorkspaces.Load(), int32(2); got != want {
+		t.Fatalf("workspace frames = %d; want %d: the hub that lost bytes gets the workspace again", got, want)
+	}
+	if got := hubSourceColumn(t, db, "workspace_path"); got != "/work/agy" {
+		t.Fatalf("hub workspace after the rewind = %q; want /work/agy", got)
+	}
+}
+
+func TestRejectedBatchAfterAHubRewindResendsTheSourceWorkspace(t *testing.T) {
+	f := newFixture(t, Options{SourceWorkspace: workspaceAt("/work/agy")})
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+
+	a := filepath.Join(f.dir, "a.jsonl")
+	one := line(sessA, "one")
+	writeFile(t, a, one+line(sessA, "two"))
+	f.mustSync()
+
+	if _, err := db.Writer().Exec(`UPDATE sources SET cursor_bytes = ?, workspace_path = NULL`, int64(len(one))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Writer().Exec(`DELETE FROM events WHERE source_offset >= ?`, int64(len(one))); err != nil {
+		t.Fatal(err)
+	}
+	appendFile(t, a, line(sessA, "three"))
+	if stats := f.mustSync(); stats.Inserted != 2 {
+		t.Fatalf("stats after the hub rewinds under an open connection = %+v; want 2 replayed events", stats)
+	}
+	if got, want := f.dialer.sourceWorkspaces.Load(), int32(2); got != want {
+		t.Fatalf("workspace frames = %d; want %d: the rewind sends the workspace before the replay", got, want)
+	}
+	if got := hubSourceColumn(t, db, "workspace_path"); got != "/work/agy" {
+		t.Fatalf("hub workspace after the rewind = %q; want /work/agy", got)
+	}
+	if got, want := f.dialer.registrations.Load(), int32(1); got != want {
+		t.Fatalf("registrations = %d; want %d: a rewind keeps the source registered", got, want)
+	}
+}
+
+func TestUnknownSourceIsRegisteredAgainWithItsWorkspace(t *testing.T) {
+	f := newFixture(t, Options{SourceWorkspace: workspaceAt("/work/agy")})
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+
+	a := filepath.Join(f.dir, "a.jsonl")
+	writeFile(t, a, line(sessA, "one"))
+	f.mustSync()
+
+	for _, q := range []string{
+		`DELETE FROM events WHERE source_id IN (SELECT id FROM sources)`,
+		`DELETE FROM sources`,
+	} {
+		if _, err := db.Writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	appendFile(t, a, line(sessA, "two"))
+	if stats := f.mustSync(); stats.Inserted != 0 {
+		t.Fatalf("stats on the pass that the hub refuses = %+v; want no insert", stats)
+	}
+	if got, want := f.dialer.sourceWorkspaces.Load(), int32(1); got != want {
+		t.Fatalf("workspace frames on the refused pass = %d; want %d", got, want)
+	}
+
+	f.mustSync()
+	if got, want := f.dialer.registrations.Load(), int32(2); got != want {
+		t.Fatalf("registrations = %d; want %d: the hub that forgot the source gets the registration again", got, want)
+	}
+	if got, want := f.dialer.sourceWorkspaces.Load(), int32(2); got != want {
+		t.Fatalf("workspace frames = %d; want %d: the registered source carries its workspace", got, want)
+	}
+	if got := hubSourceColumn(t, db, "workspace_path"); got != "/work/agy" {
+		t.Fatalf("hub workspace after the registration = %q; want /work/agy", got)
+	}
+}
+
+func TestSourceKnownToTheHubIsNotRegisteredAgainByANewProcess(t *testing.T) {
+	f := newFixture(t, Options{})
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+	writeFile(t, filepath.Join(f.dir, "a.jsonl"), line(sessA, "one"))
+	f.mustSync()
+
+	if err := f.up.Close(); err != nil {
+		t.Fatal(err)
+	}
+	f.up = f.newUploader(Options{})
+	if stats := f.mustSync(); stats.Inserted != 0 {
+		t.Fatalf("stats of the new process = %+v; want no insert", stats)
+	}
+	if got, want := f.dialer.registrations.Load(), int32(1); got != want {
+		t.Fatalf("registrations = %d; want %d: a source at the path the hub knows sends no registration", got, want)
+	}
+}
+
+func TestSyncWithoutSourcesConnectsOnceThenStaysIdle(t *testing.T) {
+	f := newFixture(t, Options{})
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+
+	f.mustSync()
+	if got, want := f.dialer.dials.Load(), int32(1); got != want {
+		t.Fatalf("dials after the first pass = %d; want %d for the workspace exchange", got, want)
+	}
+	if got := f.obs.DurationCount("upload_round_trip_duration"); got == 0 {
+		t.Fatal("the first pass made no round trip for the workspace exchange")
+	}
+
+	before := f.obs.DurationCount("upload_round_trip_duration")
+	for range 3 {
+		f.mustSync()
+	}
+	if got := f.obs.DurationCount("upload_round_trip_duration"); got != before {
+		t.Fatalf("round trips of idle passes = %d; want 0", got-before)
+	}
+
+	h.stop()
+	f.mustSync()
+	f.dialer.fault.Store(int32(closedHub))
+	if _, err := f.sync(); err != nil {
+		t.Fatalf("Sync error without sources and without a hub = %v; want nil", err)
+	}
+	if got, want := f.dialer.dials.Load(), int32(1); got != want {
+		t.Fatalf("dials = %d; want %d: an uploader without sources does not reconnect on its own", got, want)
+	}
+
+	f.dialer.fault.Store(int32(noFault))
+	h2 := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h2.addr)
+	a := filepath.Join(f.dir, "a.jsonl")
+	writeFile(t, a, line(sessA, "one"))
+	if stats := f.mustSync(); stats.Inserted != 1 {
+		t.Fatalf("stats after a source appears = %+v; want 1 event", stats)
+	}
+	if got, want := f.dialer.dials.Load(), int32(2); got != want {
+		t.Fatalf("dials = %d; want %d: the first source connects the uploader", got, want)
 	}
 }

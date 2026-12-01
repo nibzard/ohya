@@ -70,12 +70,18 @@ probesRes    = 'i' ver(1) count(2) count * [ status(1) cursor(8) msgLen(2) msg ]
   `count` times `offset(8) len(4) json` — and `rawLen` is that section's
   uncompressed length. The writer sends `zbatch` only when compression wins
   and only after the hub's `welcome` offered it; probes and incompressible
-  batches travel as plain `batch` frames. The hub decompresses before
-  validating the records: `rawLen` must fit the maximum plain record section
-  (64 MiB of records plus 12 framing bytes per record), `compLen` must fit
-  the 64 MiB batch bound, decompression allocates exactly `rawLen` and fails
-  deterministically on any expansion past it, and the decoded section then
-  passes the plain batch's per-record, total, and exact-consumption checks.
+  batches travel as plain `batch` frames. `WriteBatchCompressed` sends a
+  plain `batch` when the compressed payload is not smaller than the plain
+  record section, or when the payload is larger than the 64 MiB batch bound,
+  so the device never writes a frame that the hub refuses. The hub
+  decompresses before validating the records. `rawLen` must be at least the
+  framing bytes of the declared records and at most their largest plain
+  record section: `count × 12 ≤ rawLen ≤ min(64 MiB, count × 32 MiB) + count × 12`,
+  and a batch with no record declares `rawLen` 0. `compLen` must fit the 64
+  MiB batch bound. Decompression allocates exactly `rawLen` and fails
+  deterministically on any expansion past it. The hub then reads each record
+  as a slice of the decoded section, with no copy, and the section passes the
+  plain batch's per-record, total, and exact-consumption checks.
 - `caps` offers a 16-bit capability mask as the first request frame after a
   successful `hello`; `welcome` answers with the mask the hub honors, the
   intersection of the offer and the hub's support. Bit 0 (`0x0001`) is zstd
@@ -105,7 +111,10 @@ probesRes    = 'i' ver(1) count(2) count * [ status(1) cursor(8) msgLen(2) msg ]
   and `inserted`
   counts only new events, so a replayed batch reports 0. `status` 1 means
   the parser refused a record: the valid prefix before `stopOffset`
-  committed, and `stop` holds the parser's diagnostic.
+  committed, and `stop` holds the parser's diagnostic. A device accepts only
+  `status` 0 or 1 and only values of `cursor`, `inserted`, and `stopOffset`
+  that are 0 or more. Any other `ack` is a decode error: the device closes
+  the connection and does not move a checkpoint.
 - `hello` presents a paired device's credential. `pair` presents a pairing
   invitation and the device's stable ID. The hub answers a successful pairing
   with `credential`, exactly once.
@@ -147,8 +156,11 @@ probesRes    = 'i' ver(1) count(2) count * [ status(1) cursor(8) msgLen(2) msg ]
 
 Every declared length is checked against its bound before the reader
 allocates a buffer, so a hostile or broken frame cannot make the peer
-allocate without limit. A frame past its bounds cannot be resynchronized, so
-the connection closes.
+allocate without limit. A payload of 64 KiB or less is read into one buffer.
+A larger payload is read in steps of 64 KiB as its bytes arrive, so memory
+grows with the bytes that the peer sends and not with the declared length; a
+short read or a transport error fails the frame without that memory. A frame
+past its bounds cannot be resynchronized, so the connection closes.
 
 | Field | Bound | Reason |
 |---|---|---|
@@ -160,8 +172,8 @@ the connection closes.
 | Record | 32 MiB | The parser's own record limit |
 | Batch record bytes | 64 MiB | Holds the largest record and its newline (ADR 0004 amendment) |
 | Batch record count | 65,536 | Bounds normalization work for tiny records |
-| Uncompressed zbatch section | 64 MiB + 12 B per record | The plain record section's own maximum, given the validated count (ADR 0014) |
-| Compressed zbatch payload | 64 MiB | The batch bound; honest writers send plain when compression does not shrink |
+| Uncompressed zbatch section | 12 B per record to 64 MiB + 12 B per record | The plain record section's own range, given the validated count (ADR 0014) |
+| Compressed zbatch payload | 64 MiB | The batch bound; writers send plain when the payload does not shrink or reaches this bound |
 | Query text | 64 KiB | The `sql` tool's input limit |
 | Query result | 4 MiB | 16 times the engine's default output bound |
 | Annotate request | 1 MiB | The `annotate` tool's request limit |
@@ -185,18 +197,46 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 | `CodeOwnership` | 6 | The source belongs to another device | Stays open |
 | `CodeUnknownSource` | 7 | The hub never registered the source | Stays open |
 | `CodeUnsupported` | 8 | The hub has no parser for the agent | Stays open |
-| `CodeBusy` | 9 | The hub is at its connection bound, or all query slots are taken | Retry later |
+| `CodeBusy` | 9 | The hub is at one of its three connection bounds, all query slots are taken, or a diagnostics limit is reached | Retry later |
 | `CodeInternal` | 10 | A hub-side failure that survived retries | Retry later |
 | `CodeNoRemote` | 11 | The endpoint serves uploads only | Stays open |
 
 ## Hub endpoint
 
-- The first frame of a connection is `hello` or `pair`, read under a 30 s
-  authentication timeout, so a silent stranger cannot hold a slot. The auth
-  reader reads exactly the frame's bytes. Frames inside a connection never
-  establish an identity; the `Authenticator` derives it.
-- The endpoint serves at most 16 connections by default. The next one gets
-  `CodeBusy` and closes.
+- Admission uses three bounds. Each bound is a pool of slots.
+  - `MaxPendingAuth` (`hubsync.DefaultMaxPendingAuth`, 16) bounds the
+    connections that authenticate. `Serve` takes a slot before it starts to
+    read, and releases it when the authenticator returns. Connections that
+    authenticate do not use the slots of the connections that serve frames,
+    so they cannot starve them.
+  - `MaxConns` (`hubsync.DefaultMaxConns`, 128) bounds the authenticated
+    connections. The endpoint takes a slot after authentication and releases
+    it when the connection closes. `ohya serve --max-conns N` sets the bound;
+    the flag accepts positive numbers only, and diagnostics reports the value
+    in `limits.max_conns`.
+  - `MaxConnsPerDevice` (`hubsync.DefaultMaxConnsPerDevice`, 16) bounds the
+    authenticated connections of one device. The endpoint counts the
+    connections of the device and binds the connection under one mutex, so
+    two connections of a device cannot pass the count at the same time.
+- The first frame of a connection is `hello` or `pair`. The handshake has a
+  deadline of 5 s (`hubsync.DefaultAuthTimeout`). The deadline covers the
+  read of the frame, the authenticator, and the reply of a pairing, so a
+  silent or slow peer holds a pending slot for at most 5 s. The auth reader
+  reads exactly the frame's bytes. Frames inside a connection never establish
+  an identity; the `Authenticator` derives it. The endpoint clears the
+  deadline when the handshake is complete.
+- A connection above a bound gets `CodeBusy` with a message that names the
+  bound, then the hub closes it. The accept loop never writes to a connection
+  that it refuses. It hands the connection to a pool of at most
+  `MaxPendingAuth` goroutines, and each goroutine writes the reply under a
+  write deadline of 250 ms. `Serve` closes a connection with a stalled reply
+  when its context ends. When the pool is full, the hub closes the connection
+  without a reply. `Accept` and the shutdown of `Serve` never wait for a peer
+  that reads slowly.
+- Each reply is written under a write deadline: the handshake deadline
+  before authentication, then `hubsync.DefaultWriteTimeout` (30 s). When a
+  reply fails, the hub closes the connection, because the stream of the peer
+  is no longer in sync with the frames that follow.
 - The hub closes a connection that sends no frame for 5 minutes
   (`hubsync.DefaultIdleTimeout`). The read deadline is set before each frame.
 - Frames on one connection are strictly sequential, so a connection holds at
@@ -226,7 +266,9 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 - Transient write failures, such as `database is locked` while another
   process holds the write lock for longer than the busy timeout of 5 s,
   retry with the hub policy: 3 attempts, waits from 100 ms doubling up to
-  2 s, no jitter. A store transaction waits for the lock first, so a held
+  2 s. Each wait is a random value from half the delay to the full delay
+  (equal jitter), so processes that failed at the same time do not retry at
+  the same time. A store transaction waits for the lock first, so a held
   lock fails a batch after about 15 s.
   Deterministic rejections (`ErrBatchRejected`,
   `ErrSourceOwnership`, `ErrSourceNotRegistered`, `ErrSourcePurged`) never
@@ -245,8 +287,9 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 - Query and annotate outcomes are always answered in band, and the connection
   stays open. Policy and input rejections map to `CodeRejected`, contention
   to `CodeBusy`, and other failures to `CodeInternal`.
-- Cancelling `Serve` closes every connection and waits for the handlers. A
-  batch in flight either commits or leaves the cursor unchanged.
+- Cancelling `Serve` closes every connection and waits for the handlers and
+  for the pending overload replies. A batch in flight either commits or
+  leaves the cursor unchanged.
 
 ## Device side
 
@@ -264,20 +307,33 @@ The uploader (`internal/uploader`) implements the `SendBatch` and
 - Offline catch-up needs no queue, because the retained source files are the
   backlog. On every new connection, the uploader prepares each source once.
   When the hub's `welcome` offered `CapBatchProbes`, the uploader probes all
-  checkpointed non-renamed sources first in chunks of at most 4,096 with
-  `probes`; against an older hub it probes each checkpointed source with an
-  empty batch.
+  checkpointed sources first in chunks of at most 4,096 with `probes`; against
+  an older hub it probes each checkpointed source with an empty batch.
   The hub cursor in the answer shows that the hub knows the source, and no
   registration follows. `CodeUnknownSource` means that the hub has no row for
   the source, for example after the hub was set up again: the uploader
-  registers the source and probes again. A source without a checkpoint, and a
-  file that was renamed, is registered first and probed after the
-  acknowledgment. A hub cursor ahead of the checkpoint is a lost
-  acknowledgment and is persisted. A hub cursor behind it is a regression,
-  for example after a backup restore: `watch.Rewind` replays the retained
-  file, or the uploader reports an unrecoverable gap when the file is gone or
-  changed. A `CodeRejected` gap during a pass triggers a new probe before the
-  uploader declares a conflict.
+  registers the source and probes again. A source without a checkpoint is
+  registered first and probed after the acknowledgment. A hub cursor ahead of
+  the checkpoint is a lost acknowledgment and is persisted. A hub cursor
+  behind it is a regression, for example after a backup restore:
+  `watch.Rewind` replays the retained file, or the uploader reports an
+  unrecoverable gap when the file is gone or changed. A `CodeRejected` gap
+  during a pass triggers a new probe before the uploader declares a conflict.
+- A file that moves keeps its source ID and its checkpoint. The uploader
+  remembers the path of each source that it saw in its process. When the path
+  of a source changes, it registers the source again with the new path before
+  it sends anything else for that source, so the hub follows the move. It
+  then uploads from the checkpoint. A registration that a failed pass did not
+  reach is sent by the next pass that reaches the hub. The watcher detects a
+  move by the file identity in its persisted state, so it reports a move that
+  happened while the process was down at the next start. The uploader keeps
+  the path to compare in memory only: when the process restarts before a pass
+  delivers the registration of a move, the hub keeps the old path.
+- An uploader that watches no session file connects for the workspace
+  exchange when it starts. After that exchange, a pass without a session file
+  makes no connection and no exchange. The uploader connects when the first
+  session file appears, so an agent without sessions holds no connection of
+  the hub.
 - A record above 32 MiB, or an incomplete tail already above it, stops the
   source locally, because sending it would close the connection. A parse
   stop is not sent again until the file grows. A source refused for a
@@ -305,9 +361,8 @@ The uploader (`internal/uploader`) implements the `SendBatch` and
   is hub first: devices then pick up compression as they are upgraded, and
   no mixed pair ever exchanges a compressed frame. Pairing sends the plain
   hello and no `caps` frame; remote queries and annotate stay plain in
-  protocol version 1, while `ohya mcp --remote` sends periodic `caps`
-  keepalives when configured so an idle session stays open past the hub's
-  5-minute idle timeout. Setting the environment
+  protocol version 1, and `ohya mcp --remote` sends no keepalive (see
+  `hubsync.RemoteSession` below). Setting the environment
   variable `OHYA_UPLOAD_COMPRESSION=off` in the joining process removes the
   zstd bit from the `caps` offer for its lifetime, so the device sends plain
   frames even against a compression-capable hub — the escape hatch for
@@ -322,8 +377,12 @@ The uploader (`internal/uploader`) implements the `SendBatch` and
   probe. In both cases the frame comes before the next batch. It sends one
   `sourceWorkspace` frame only when the hub's `welcome` offered
   `CapSourceWorkspace`. The hub's acknowledgment counts for the rest of the
-  process, so a source is told once. A source without a workspace is looked
-  up again on each new connection and never on each pass. A hub error for
+  process, so a source is told once. Three signals end that count, and the
+  uploader sends the frame again before the next batch of the source: the hub
+  answers `CodeUnknownSource` because it no longer knows the source, the hub
+  cursor is behind the checkpoint, or the file moved to another path. A
+  source without a workspace is looked up again on each new connection and
+  never on each pass. A hub error for
   the frame is reported once per connection and never blocks the batches of
   the source. A transport error ends the pass like any other frame does. A
   hub that offers no `CapSourceWorkspace` gets no frame, and the uploader
@@ -346,7 +405,9 @@ The uploader (`internal/uploader`) implements the `SendBatch` and
   makes no other exchange. A keepalive that fails ends the connection, and the
   pass connects again with the backoff below. A hub that refuses the `caps`
   frame is old (see the capability bullet above): the uploader reconnects in
-  the same way and sends no keepalive for the rest of the process.
+  the same way and sends no keepalive for the rest of the process. An
+  uploader without a session file does not connect and does not send a
+  keepalive, so the hub closes its connection after the idle timeout.
 - After it connects, and after a pass that inserted events, the uploader
   runs the workspace exchange: it sends its observations, resolves the
   returned paths with `workspace.Resolve`, and repeats until no new path
@@ -363,10 +424,15 @@ The uploader (`internal/uploader`) implements the `SendBatch` and
 authenticated connection, serialized like the uploader's exchanges, with a
 60 s timeout per exchange. `hubsync.RemoteSession` backs `ohya mcp --remote`:
 it dials and authenticates on first use, checks with a non-blocking read that
-an idle connection is still open before each call, sends a `caps` keepalive
-after 3 minutes of inactivity (`hubsync.DefaultKeepaliveInterval`) when
-enabled so the hub's 5-minute idle timeout does not drop warm MCP sessions,
-and replaces a dead connection once per call. A retry is safe, because a
-query is read-only and an identical annotate batch converges to a no-op. A
-protocol rejection is returned as the hub's answer, not retried. A refused
-credential is terminal (`ErrRemoteUnauthorized`).
+an idle connection is still open before each call, and replaces a dead
+connection once per call. `ohya mcp --remote` sets no keepalive interval, so
+the hub closes an idle connection after its 5-minute idle timeout and the
+connection is free for other clients; the next call connects again. A caller
+that sets `KeepaliveInterval` gets one `caps` keepalive after that time
+without an exchange (`hubsync.DefaultKeepaliveInterval` is 3 minutes). A
+retry is safe, because a query is read-only and an identical annotate batch
+converges to a no-op. A protocol rejection is returned as the hub's answer,
+not retried. A refused credential is terminal (`ErrRemoteUnauthorized`). A
+reply that does not decode, and a reply above its bound (`ErrTooLarge`), make
+the session drop the connection before it returns the error, because the
+unread bytes of that reply would desync the next exchange.

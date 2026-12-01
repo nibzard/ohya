@@ -80,19 +80,20 @@ type Uploader struct {
 	observer   observe.Observer
 	events     observe.EventSink
 
-	conn         *conn
-	ready        map[string]bool
-	unregistered map[string]bool
-	blocked      map[string]bool
-	purged       map[string]purgedState
-	stops        map[string]stopMark
-	idle         map[string]stopMark
-	seen         map[string]int64
-	lossReported map[string]bool
-	gapReported  map[string]int64
-	sourceTold   map[string]bool
-	offline      bool
-	advances     uint32
+	conn           *conn
+	ready          map[string]bool
+	unregistered   map[string]bool
+	blocked        map[string]bool
+	purged         map[string]purgedState
+	stops          map[string]stopMark
+	idle           map[string]stopMark
+	seen           map[string]int64
+	lossReported   map[string]bool
+	gapReported    map[string]int64
+	sourceTold     map[string]bool
+	registeredPath map[string]string
+	offline        bool
+	advances       uint32
 
 	hubCaps            hubsync.Capabilities
 	capsOff            bool
@@ -174,7 +175,8 @@ func New(w *watch.Watcher, cred device.Credential, dial Dialer, opts Options) (*
 		purged: map[string]purgedState{},
 		stops:  map[string]stopMark{}, idle: map[string]stopMark{}, seen: map[string]int64{},
 		lossReported: map[string]bool{}, gapReported: map[string]int64{},
-		sourceTold: map[string]bool{},
+		sourceTold: map[string]bool{}, registeredPath: map[string]string{},
+		workspacesDue: true,
 	}, nil
 }
 
@@ -250,12 +252,16 @@ func (u *Uploader) Sync(ctx context.Context, candidates []string) (stats Stats, 
 	}()
 	var missingAtStartup []string
 	for _, o := range outcomes {
+		u.notePath(o)
 		if u.noteLoss(o) {
 			missingAtStartup = append(missingAtStartup, o.Path)
 		}
 	}
 	u.reportMissingAtStartup(missingAtStartup)
 	u.updateBacklog(outcomes)
+	if len(outcomes) == 0 && (u.workspacesOff || !u.workspacesDue) {
+		return stats, nil
+	}
 	if err = u.connect(ctx); err != nil {
 		return stats, err
 	}
@@ -342,6 +348,7 @@ func (u *Uploader) noteLoss(o watch.Outcome) (missingAtStartup bool) {
 		delete(u.idle, old)
 		delete(u.ready, old)
 		delete(u.sourceTold, old)
+		delete(u.registeredPath, old)
 		delete(u.gapReported, old)
 	case o.Missing:
 		if u.lossReported[o.SourceID] {
@@ -380,6 +387,17 @@ func (u *Uploader) noteLoss(o watch.Outcome) (missingAtStartup bool) {
 	return false
 }
 
+func (u *Uploader) notePath(o watch.Outcome) {
+	if o.RenamedFrom != "" {
+		u.registeredPath[o.SourceID] = o.RenamedFrom
+		delete(u.sourceTold, o.SourceID)
+		return
+	}
+	if _, known := u.registeredPath[o.SourceID]; !known {
+		u.registeredPath[o.SourceID] = o.Path
+	}
+}
+
 func (u *Uploader) reportMissingAtStartup(paths []string) {
 	switch len(paths) {
 	case 0:
@@ -407,6 +425,14 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 	stats.Sources++
 	if p, isPurged := u.purged[o.SourceID]; isPurged && !u.shouldRecheckPurged(o, p, time.Now()) {
 		return nil
+	}
+	if u.registeredPath[o.SourceID] != o.Path {
+		if err := u.register(ctx, o); err != nil {
+			return err
+		}
+		if err := u.sendSourceWorkspace(ctx, o); err != nil {
+			return err
+		}
 	}
 	if !u.ready[o.SourceID] {
 		cursor, ok, err := u.prepare(ctx, o)
@@ -449,6 +475,9 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 				return err
 			}
 			o.Cursor = cursor
+			if err := u.sendSourceWorkspace(ctx, o); err != nil {
+				return err
+			}
 			continue
 		}
 		u.observer.Add("upload_batches", 1, "successful")
@@ -458,6 +487,9 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 				return nil
 			}
 			o.Cursor = cursor
+			if err := u.sendSourceWorkspace(ctx, o); err != nil {
+				return err
+			}
 			continue
 		}
 		if ack.Cursor > o.Cursor {
@@ -490,7 +522,7 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 }
 
 func (u *Uploader) prepare(ctx context.Context, o watch.Outcome) (int64, bool, error) {
-	if (o.Cursor > 0 || u.isPurged(o.SourceID)) && o.RenamedFrom == "" && !u.unregistered[o.SourceID] {
+	if (o.Cursor > 0 || u.isPurged(o.SourceID)) && !u.unregistered[o.SourceID] {
 		hub, perr, err := u.probe(ctx, o.SourceID, o.Cursor)
 		if err != nil {
 			return 0, false, err
@@ -501,17 +533,11 @@ func (u *Uploader) prepare(ctx context.Context, o watch.Outcome) (int64, bool, e
 		if perr.Code != hubsync.CodeUnknownSource {
 			return 0, false, u.sourceRefused(o, perr)
 		}
+		delete(u.sourceTold, o.SourceID)
 	}
 	delete(u.unregistered, o.SourceID)
-	_, perr, err := u.exchange(ctx, func(w io.Writer) error {
-		return hubsync.WriteRegistration(w, hubsync.Registration{
-			DeviceID: u.credential.DeviceID, SourceID: o.SourceID, Agent: u.opts.Agent, Path: o.Path})
-	})
-	if err != nil {
+	if err := u.register(ctx, o); err != nil {
 		return 0, false, err
-	}
-	if perr != nil {
-		return 0, false, u.sourceRefused(o, perr)
 	}
 	if err := u.sendSourceWorkspace(ctx, o); err != nil {
 		return 0, false, err
@@ -527,11 +553,29 @@ func (u *Uploader) prepare(ctx context.Context, o watch.Outcome) (int64, bool, e
 	return cursor, ok, nil
 }
 
+func (u *Uploader) register(ctx context.Context, o watch.Outcome) error {
+	_, perr, err := u.exchange(ctx, func(w io.Writer) error {
+		return hubsync.WriteRegistration(w, hubsync.Registration{
+			DeviceID: u.credential.DeviceID, SourceID: o.SourceID, Agent: u.opts.Agent, Path: o.Path})
+	})
+	if err != nil {
+		return err
+	}
+	if perr != nil {
+		return u.sourceRefused(o, perr)
+	}
+	u.registeredPath[o.SourceID] = o.Path
+	return nil
+}
+
 func (u *Uploader) resume(ctx context.Context, o watch.Outcome, hub int64) (int64, bool, error) {
+	cursor, ok := u.reconcile(o, hub)
+	if !ok {
+		return cursor, ok, nil
+	}
 	if err := u.sendSourceWorkspace(ctx, o); err != nil {
 		return 0, false, err
 	}
-	cursor, ok := u.reconcile(o, hub)
 	return cursor, ok, nil
 }
 
@@ -590,9 +634,6 @@ func (u *Uploader) probeSources(ctx context.Context, outcomes []watch.Outcome) e
 	for i := range outcomes {
 		o := outcomes[i]
 		if u.blocked[o.SourceID] || u.ready[o.SourceID] {
-			continue
-		}
-		if !o.Missing && o.RenamedFrom != "" {
 			continue
 		}
 		if p, isPurged := u.purged[o.SourceID]; isPurged {
@@ -669,6 +710,7 @@ func (u *Uploader) probeSources(ctx context.Context, outcomes []watch.Outcome) e
 					continue
 				}
 				u.unregistered[o.SourceID] = true
+				delete(u.sourceTold, o.SourceID)
 			case hubsync.ProbeOwnership:
 				if err := u.sourceRefused(o, &hubsync.Error{Code: hubsync.CodeOwnership, Message: entry.Message}); err != nil {
 					return err
@@ -683,10 +725,13 @@ func (u *Uploader) probeSources(ctx context.Context, outcomes []watch.Outcome) e
 
 func (u *Uploader) recordMissingGap(o watch.Outcome, hub int64) {
 	u.ready[o.SourceID] = true
-	if hub < o.Cursor && u.gapReported[o.SourceID] != hub+1 {
-		u.gapReported[o.SourceID] = hub + 1
-		u.logf("%s: unrecoverable gap: the hub lost bytes [%d, %d) of source %s (hub restored from a backup?), and the file is no longer retained to replay them",
-			o.Path, hub, o.Cursor, o.SourceID)
+	if hub < o.Cursor {
+		delete(u.sourceTold, o.SourceID)
+		if u.gapReported[o.SourceID] != hub+1 {
+			u.gapReported[o.SourceID] = hub + 1
+			u.logf("%s: unrecoverable gap: the hub lost bytes [%d, %d) of source %s (hub restored from a backup?), and the file is no longer retained to replay them",
+				o.Path, hub, o.Cursor, o.SourceID)
+		}
 	}
 }
 
@@ -713,6 +758,7 @@ func (u *Uploader) reconcile(o watch.Outcome, hub int64) (int64, bool) {
 				hub, o.Cursor, err))
 			return 0, false
 		}
+		delete(u.sourceTold, o.SourceID)
 		delete(u.stops, o.SourceID)
 		delete(u.idle, o.SourceID)
 	}
@@ -733,6 +779,7 @@ func (u *Uploader) checkGap(ctx context.Context, o watch.Outcome) error {
 		if perr.Code != hubsync.CodeUnknownSource {
 			return u.sourceRefused(o, perr)
 		}
+		delete(u.sourceTold, o.SourceID)
 		hub = 0
 	}
 	u.ready[o.SourceID] = true
@@ -761,6 +808,7 @@ func (u *Uploader) batchRefused(ctx context.Context, o watch.Outcome, perr *hubs
 		return 0, false, u.sourceRefused(o, perr)
 	case hubsync.CodeUnknownSource:
 		delete(u.ready, o.SourceID)
+		delete(u.sourceTold, o.SourceID)
 		u.logf("%s: hub no longer knows source %s; registering it again next pass", o.Path, o.SourceID)
 		return 0, false, nil
 	default:

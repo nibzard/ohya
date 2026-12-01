@@ -6,6 +6,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,6 +21,8 @@ import (
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
 	"github.com/nibzard/ohya/internal/events"
+	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -1108,4 +1111,644 @@ func TestEndpointCommitsPiLikeLocalIngestion(t *testing.T) {
 	if !ack.Stopped || ack.StopOffset != 283 || ack.Cursor != 283 || ack.Inserted != 2 {
 		t.Fatalf("malformed ack = %+v", ack)
 	}
+}
+
+type greetingAuth string
+
+func (a greetingAuth) Authenticate(_ context.Context, conn net.Conn) (string, error) {
+	var greeting [1]byte
+	if _, err := io.ReadFull(conn, greeting[:]); err != nil {
+		return "", err
+	}
+	return string(a), nil
+}
+
+func (d *deviceConn) greet() {
+	d.t.Helper()
+	d.deadline()
+	if _, err := d.conn.Write([]byte{'H'}); err != nil {
+		d.t.Fatal(err)
+	}
+}
+
+func awaitCondition(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+func (s *server) awaitDeviceSessions(deviceID string, want int) {
+	t := s.t
+	t.Helper()
+	awaitCondition(t, fmt.Sprintf("device %s to hold %d sessions", deviceID, want), func() bool {
+		s.ep.mu.Lock()
+		defer s.ep.mu.Unlock()
+		return len(s.ep.byDev[deviceID]) == want
+	})
+}
+
+type pipeAddr struct{}
+
+func (pipeAddr) Network() string { return "pipe" }
+
+func (pipeAddr) String() string { return "pipe" }
+
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func newPipeListener() *pipeListener {
+	return &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case conn := <-l.conns:
+		return conn, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr { return pipeAddr{} }
+
+func (l *pipeListener) offer(t *testing.T, conn net.Conn) {
+	t.Helper()
+	select {
+	case l.conns <- conn:
+	case <-time.After(3 * time.Second):
+		_ = conn.Close()
+		t.Fatal("the accept loop did not take the next connection")
+	}
+}
+
+type pipeServer struct {
+	t      *testing.T
+	cancel context.CancelFunc
+	done   chan error
+	wait   sync.Once
+}
+
+func (p *pipeServer) stop() {
+	p.cancel()
+	p.wait.Do(func() {
+		select {
+		case err := <-p.done:
+			if err != nil {
+				p.t.Errorf("serve: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			p.t.Error("serve did not stop within 5 s")
+		}
+	})
+}
+
+func startPipeEndpoint(t *testing.T, auth Authenticator, opts Options) (*Endpoint, *pipeListener, *pipeServer) {
+	t.Helper()
+	if auth == nil {
+		auth = StaticAuthenticator(deviceA)
+	}
+	ep, err := NewEndpoint(newTestDB(t), auth, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln := newPipeListener()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- ep.Serve(ctx, ln) }()
+	p := &pipeServer{t: t, cancel: cancel, done: done}
+	t.Cleanup(p.stop)
+	return ep, ln, p
+}
+
+type stalledConn struct {
+	net.Conn
+	timed   bool
+	mu      sync.Mutex
+	writes  time.Time
+	writing chan struct{}
+	closed  chan struct{}
+	once    sync.Once
+}
+
+func newStalledConn(t *testing.T, timed bool) *stalledConn {
+	t.Helper()
+	hub, device := net.Pipe()
+	t.Cleanup(func() { device.Close() })
+	return &stalledConn{Conn: hub, timed: timed, writing: make(chan struct{}, 1), closed: make(chan struct{})}
+}
+
+func (c *stalledConn) SetWriteDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.writes = t
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *stalledConn) SetDeadline(t time.Time) error {
+	c.mu.Lock()
+	c.writes = t
+	c.mu.Unlock()
+	return c.Conn.SetReadDeadline(t)
+}
+
+func (c *stalledConn) Write([]byte) (int, error) {
+	select {
+	case c.writing <- struct{}{}:
+	default:
+	}
+	c.mu.Lock()
+	deadline := c.writes
+	c.mu.Unlock()
+	if c.timed && !deadline.IsZero() {
+		timer := time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		select {
+		case <-c.closed:
+			return 0, net.ErrClosed
+		case <-timer.C:
+			return 0, os.ErrDeadlineExceeded
+		}
+	}
+	<-c.closed
+	return 0, net.ErrClosed
+}
+
+func (c *stalledConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+type brokenWriteConn struct {
+	net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (c *brokenWriteConn) Write([]byte) (int, error) {
+	return 0, errors.New("hubsync test: the peer stopped reading")
+}
+
+func (c *brokenWriteConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return c.Conn.Close()
+}
+
+type replyingAuth struct {
+	device  string
+	written chan error
+}
+
+func (a *replyingAuth) Authenticate(_ context.Context, conn net.Conn) (string, error) {
+	_, err := conn.Write([]byte("credential"))
+	a.written <- err
+	if err != nil {
+		return "", err
+	}
+	return a.device, nil
+}
+
+func TestEndpointDefaultsAdmissionLimits(t *testing.T) {
+	ep, err := NewEndpoint(newTestDB(t), StaticAuthenticator(deviceA), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if DefaultMaxConns != 128 || DefaultMaxPendingAuth != 16 || DefaultMaxConnsPerDevice != 16 ||
+		DefaultAuthTimeout != 5*time.Second {
+		t.Fatalf("defaults = %d connections, %d pending, %d per device, %s authentication timeout",
+			DefaultMaxConns, DefaultMaxPendingAuth, DefaultMaxConnsPerDevice, DefaultAuthTimeout)
+	}
+	if ep.opts.MaxConns != DefaultMaxConns || cap(ep.slots) != DefaultMaxConns {
+		t.Errorf("connection limit = %d with %d slots, want %d", ep.opts.MaxConns, cap(ep.slots), DefaultMaxConns)
+	}
+	if ep.opts.MaxPendingAuth != DefaultMaxPendingAuth || cap(ep.pending) != DefaultMaxPendingAuth {
+		t.Errorf("pending authentication limit = %d with %d slots, want %d",
+			ep.opts.MaxPendingAuth, cap(ep.pending), DefaultMaxPendingAuth)
+	}
+	if ep.opts.MaxConnsPerDevice != DefaultMaxConnsPerDevice {
+		t.Errorf("per-device limit = %d, want %d", ep.opts.MaxConnsPerDevice, DefaultMaxConnsPerDevice)
+	}
+	if ep.opts.AuthTimeout != DefaultAuthTimeout {
+		t.Errorf("authentication timeout = %s, want %s", ep.opts.AuthTimeout, DefaultAuthTimeout)
+	}
+}
+
+func TestEndpointLimitsConnectionsPerDevice(t *testing.T) {
+	db := newTestDB(t)
+	auth := newPeerAuth()
+	obs := observertest.New()
+	s := startEndpoint(t, db, auth, Options{MaxConnsPerDevice: 2, Observer: obs})
+
+	first := dial(t, s.addr)
+	auth.assign(first.conn, deviceA)
+	mustRegisterVia(t, first, deviceA, "src-1", "/a.jsonl")
+	second := dial(t, s.addr)
+	auth.assign(second.conn, deviceA)
+	mustRegisterVia(t, second, deviceA, "src-2", "/b.jsonl")
+
+	extra := dial(t, s.addr)
+	auth.assign(extra.conn, deviceA)
+	extra.wantError(CodeBusy, "connections")
+	extra.expectClosed()
+
+	other := dial(t, s.addr)
+	auth.assign(other.conn, deviceB)
+	mustRegisterVia(t, other, deviceB, "src-3", "/c.jsonl")
+	if got := obs.Counter("hub_connections", "rejected"); got != 1 {
+		t.Errorf("rejected connections = %d, want 1 at the per-device limit", got)
+	}
+
+	second.conn.Close()
+	s.awaitDeviceSessions(deviceA, 1)
+	third := dial(t, s.addr)
+	auth.assign(third.conn, deviceA)
+	mustRegisterVia(t, third, deviceA, "src-4", "/d.jsonl")
+}
+
+func TestEndpointPendingAuthLimitSparesAuthenticatedConnections(t *testing.T) {
+	db := newTestDB(t)
+	obs := observertest.New()
+	s := startEndpoint(t, db, greetingAuth(deviceA), Options{
+		MaxPendingAuth: 1, AuthTimeout: 150 * time.Millisecond, Observer: obs,
+	})
+
+	holder := dial(t, s.addr)
+	holder.greet()
+	mustRegisterVia(t, holder, deviceA, "src-1", "/a.jsonl")
+
+	stranger := dial(t, s.addr)
+	awaitCondition(t, "the stranger to take the pending authentication slot", func() bool {
+		return len(s.ep.pending) == 1
+	})
+
+	late := dial(t, s.addr)
+	late.wantError(CodeBusy, "authenticating")
+	late.expectClosed()
+	if got := obs.Counter("hub_connections", "rejected"); got != 1 {
+		t.Errorf("rejected connections = %d, want 1 at the pending authentication limit", got)
+	}
+
+	holder.send(fixtureBatch(deviceA, "src-1", fixtureRecords(t)))
+	holder.mustAck(Ack{Cursor: 6528, Inserted: 16})
+
+	_ = stranger.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if _, err := stranger.conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("silent stranger read = %v; want io.EOF once the authentication timeout passes", err)
+	}
+
+	fresh := dial(t, s.addr)
+	fresh.greet()
+	mustRegisterVia(t, fresh, deviceA, "src-2", "/b.jsonl")
+}
+
+func TestEndpointFailedHandshakeReleasesPendingAuth(t *testing.T) {
+	db := newTestDB(t)
+	s := startEndpoint(t, db, errAuth{err: ErrVersion}, Options{MaxPendingAuth: 1})
+
+	for i := 0; i < 3; i++ {
+		d := dial(t, s.addr)
+		_ = d.conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+		_, perr, err := ReadReply(d.br)
+		if err != nil {
+			t.Fatalf("ReadReply: %v", err)
+		}
+		if perr == nil || perr.Code != CodeVersion {
+			t.Fatalf("handshake %d reply = %+v; want CodeVersion, not a busy rejection", i, perr)
+		}
+		d.expectClosed()
+	}
+}
+
+func TestEndpointOverloadRepliesNeverBlockServe(t *testing.T) {
+	start := func(t *testing.T) (*pipeListener, *pipeServer) {
+		t.Helper()
+		ep, ln, p := startPipeEndpoint(t, greetingAuth(deviceA), Options{MaxPendingAuth: 1})
+		strangerHub, strangerDevice := net.Pipe()
+		t.Cleanup(func() { strangerDevice.Close() })
+		ln.offer(t, strangerHub)
+		awaitCondition(t, "the stranger to take the pending authentication slot", func() bool {
+			return len(ep.pending) == 1
+		})
+		return ln, p
+	}
+	awaitWriting := func(t *testing.T, slow *stalledConn) {
+		t.Helper()
+		select {
+		case <-slow.writing:
+		case <-time.After(3 * time.Second):
+			t.Fatal("the hub did not try to answer the rejected connection")
+		}
+	}
+	awaitClosed := func(t *testing.T, slow *stalledConn, what string) {
+		t.Helper()
+		select {
+		case <-slow.closed:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("the hub held a rejected connection: %s", what)
+		}
+	}
+
+	t.Run("reply deadline closes a stalled rejected connection", func(t *testing.T) {
+		ln, _ := start(t)
+		slow := newStalledConn(t, true)
+		ln.offer(t, slow)
+		awaitWriting(t, slow)
+		awaitClosed(t, slow, "its overload reply outlived the reply deadline")
+	})
+
+	t.Run("accept keeps running while an overload reply stalls", func(t *testing.T) {
+		ln, _ := start(t)
+		stalled := newStalledConn(t, true)
+		ln.offer(t, stalled)
+		awaitWriting(t, stalled)
+		for i := 0; i < 4; i++ {
+			dropped := newStalledConn(t, true)
+			ln.offer(t, dropped)
+			awaitClosed(t, dropped, "the accept loop stalled behind an overload reply")
+		}
+		awaitClosed(t, stalled, "its overload reply outlived the reply deadline")
+	})
+
+	t.Run("shutdown interrupts a stalled overload reply", func(t *testing.T) {
+		ln, p := start(t)
+		slow := newStalledConn(t, false)
+		ln.offer(t, slow)
+		awaitWriting(t, slow)
+		begin := time.Now()
+		p.stop()
+		if elapsed := time.Since(begin); elapsed > 2*time.Second {
+			t.Fatalf("Serve took %s to stop with an overload reply in flight", elapsed)
+		}
+	})
+}
+
+func TestEndpointBoundsPreAuthWritesByTheHandshakeDeadline(t *testing.T) {
+	auth := &replyingAuth{device: deviceA, written: make(chan error, 1)}
+	_, ln, _ := startPipeEndpoint(t, auth, Options{AuthTimeout: 80 * time.Millisecond})
+
+	hub, device := net.Pipe()
+	defer device.Close()
+	begin := time.Now()
+	ln.offer(t, hub)
+
+	var err error
+	select {
+	case err = <-auth.written:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the pre-authentication write outlived the handshake deadline")
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatalf("pre-authentication write = %v; want os.ErrDeadlineExceeded", err)
+	}
+	if elapsed := time.Since(begin); elapsed < 80*time.Millisecond {
+		t.Errorf("pre-authentication write failed after %s, before the 80ms handshake deadline", elapsed)
+	}
+	_ = device.SetReadDeadline(time.Now().Add(3 * time.Second))
+	if _, err := device.Read(make([]byte, 16)); !errors.Is(err, io.EOF) {
+		t.Fatalf("device read = %v; want io.EOF after the failed handshake", err)
+	}
+}
+
+type blockingDiagnostics struct {
+	started chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingDiagnostics) RemoteStatus(ctx context.Context) (RemoteStatus, error) {
+	b.started <- struct{}{}
+	select {
+	case <-b.release:
+		return RemoteStatus{}, nil
+	case <-ctx.Done():
+		return RemoteStatus{}, ctx.Err()
+	}
+}
+
+type oversizedEngine struct{}
+
+func (oversizedEngine) Query(context.Context, string) (mcpserver.Result, error) {
+	return mcpserver.Result{
+		Columns: []string{"c"}, Rows: [][]any{{strings.Repeat("x", MaxQueryResultBytes)}}, RowCount: 1,
+	}, nil
+}
+
+func (oversizedEngine) AnnotateAs(context.Context, string, json.RawMessage) (store.AnnotateResult, error) {
+	return store.AnnotateResult{}, nil
+}
+
+func TestEndpointClosesConnectionWhenAnErrorReplyFails(t *testing.T) {
+	record := rawLine("session-1", "one")
+	diagnosticsRequest := func(w io.Writer) error {
+		return WriteDiagnosticsRequest(w, DiagnosticsFormatVersion)
+	}
+	statusOK := stubDiagnosticsProvider{fn: func(context.Context) (RemoteStatus, error) {
+		return RemoteStatus{}, nil
+	}}
+	withEngine := func(t *testing.T) Options {
+		db := newTestDB(t)
+		readers, err := db.Reader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { readers.Close() })
+		return Options{Remote: mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})}
+	}
+	withDiagnostics := func(p DiagnosticsProvider) func(*testing.T) Options {
+		return func(*testing.T) Options { return Options{Diagnostics: p} }
+	}
+	registersSource := func(t *testing.T, _ *Endpoint, open func(*testing.T) *deviceConn) {
+		mustRegisterVia(t, open(t), deviceA, "src-1", "/a.jsonl")
+	}
+	asksDiagnostics := func(t *testing.T, _ *Endpoint, open func(*testing.T) *deviceConn) {
+		d := open(t)
+		if err := diagnosticsRequest(d.conn); err != nil {
+			t.Fatal(err)
+		}
+		d.deadline()
+		if _, _, err := ReadDiagnosticsReply(d.br); err != nil {
+			t.Fatalf("read diagnostics reply: %v", err)
+		}
+	}
+	holdsDiagnostics := func(t *testing.T, ep *Endpoint, open func(*testing.T) *deviceConn) {
+		held := ep.diagnostics.(*blockingDiagnostics)
+		t.Cleanup(func() { close(held.release) })
+		for range DefaultMaxDiagnostics {
+			if err := diagnosticsRequest(open(t).conn); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for range DefaultMaxDiagnostics {
+			select {
+			case <-held.started:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the hub did not start the diagnostics requests")
+			}
+		}
+	}
+	cases := []struct {
+		name        string
+		options     func(t *testing.T) Options
+		closedStore bool
+		before      func(t *testing.T, ep *Endpoint, open func(*testing.T) *deviceConn)
+		frame       func(w io.Writer) error
+		code        ErrorCode
+		text        string
+	}{
+		{name: "registration for an unsupported agent", frame: func(w io.Writer) error {
+			return WriteRegistration(w, Registration{DeviceID: deviceA, SourceID: "src-1",
+				Agent: "no-such-agent", Path: "/a.jsonl"})
+		}, code: CodeUnsupported},
+		{name: "registration above a closed store", closedStore: true, frame: func(w io.Writer) error {
+			return WriteRegistration(w, Registration{DeviceID: deviceA, SourceID: "src-1",
+				Agent: claudecode.AgentName, Path: "/a.jsonl"})
+		}, code: CodeInternal},
+		{name: "source workspace for an unregistered source", frame: func(w io.Writer) error {
+			return WriteSourceWorkspace(w, SourceWorkspace{DeviceID: deviceA, SourceID: "src-1", Path: "/repo"})
+		}, code: CodeUnknownSource},
+		{name: "batch with foreign bounds", frame: func(w io.Writer) error {
+			return WriteBatch(w, Batch{DeviceID: deviceA, SourceID: "src-1", Start: 0, End: 8})
+		}, code: CodeRejected},
+		{name: "batch for an unregistered source", frame: func(w io.Writer) error {
+			return WriteBatch(w, Batch{DeviceID: deviceA, SourceID: "src-1", Start: 0, End: 0})
+		}, code: CodeUnknownSource},
+		{name: "batch with a gap ahead of the hub cursor", before: registersSource, frame: func(w io.Writer) error {
+			const start = 4096
+			return WriteBatch(w, Batch{DeviceID: deviceA, SourceID: "src-1", Start: start, End: start + int64(len(record)) + 1,
+				Records: []Record{{Offset: start, JSON: record}}})
+		}, code: CodeRejected},
+		{name: "probes above a closed store", closedStore: true, frame: func(w io.Writer) error {
+			return WriteProbes(w, Probes{DeviceID: deviceA, SourceIDs: []string{"src-1"}})
+		}, code: CodeInternal},
+		{name: "diagnostics without a remote engine", frame: diagnosticsRequest, code: CodeNoRemote},
+		{name: "diagnostics with an unsupported format version",
+			options: withDiagnostics(statusOK), frame: func(w io.Writer) error {
+				return WriteDiagnosticsRequest(w, DiagnosticsFormatVersion+1)
+			}, code: CodeVersion},
+		{name: "second diagnostics request inside the rate interval",
+			options: func(*testing.T) Options {
+				return Options{DiagnosticsInterval: time.Hour, Diagnostics: statusOK}
+			},
+			before: asksDiagnostics,
+			frame:  diagnosticsRequest,
+			code:   CodeBusy,
+			text:   "rate limit"},
+		{name: "diagnostics request above the limit of concurrent requests",
+			options: func(*testing.T) Options {
+				return Options{DiagnosticsInterval: -1, Diagnostics: &blockingDiagnostics{
+					started: make(chan struct{}, DefaultMaxDiagnostics), release: make(chan struct{})}}
+			},
+			before: holdsDiagnostics, frame: diagnosticsRequest, code: CodeBusy, text: "concurrent"},
+		{name: "diagnostics when the provider fails",
+			options: withDiagnostics(stubDiagnosticsProvider{fn: func(context.Context) (RemoteStatus, error) {
+				return RemoteStatus{}, errors.New("hubsync test: status unavailable")
+			}}),
+			frame: diagnosticsRequest, code: CodeInternal},
+		{name: "diagnostics reply above its bound",
+			options: withDiagnostics(stubDiagnosticsProvider{fn: func(context.Context) (RemoteStatus, error) {
+				return RemoteStatus{Roles: []string{strings.Repeat("r", MaxDiagnosticsResultBytes)}}, nil
+			}}),
+			frame: diagnosticsRequest, code: CodeInternal},
+		{name: "query without a remote engine", frame: func(w io.Writer) error {
+			return WriteQuery(w, "SELECT 1")
+		}, code: CodeNoRemote},
+		{name: "query that the policy denies", options: withEngine, frame: func(w io.Writer) error {
+			return WriteQuery(w, "DELETE FROM events")
+		}, code: CodeRejected},
+		{name: "query result above its bound",
+			options: func(*testing.T) Options { return Options{Remote: oversizedEngine{}} }, frame: func(w io.Writer) error {
+				return WriteQuery(w, "SELECT repeat")
+			}, code: CodeInternal},
+		{name: "annotate without a remote engine", frame: func(w io.Writer) error {
+			return WriteAnnotate(w, []byte(`{"operations":[]}`))
+		}, code: CodeNoRemote},
+		{name: "annotate with an unknown operation", options: withEngine, frame: func(w io.Writer) error {
+			return WriteAnnotate(w, []byte(`{"operations":[{"op":"no-such-op"}]}`))
+		}, code: CodeRejected},
+		{name: "workspaces for an unsupported agent", frame: func(w io.Writer) error {
+			return WriteWorkspaces(w, Workspaces{DeviceID: deviceA, Agent: "no-such-agent"})
+		}, code: CodeUnsupported},
+		{name: "workspaces above a closed store", closedStore: true, frame: func(w io.Writer) error {
+			return WriteWorkspaces(w, Workspaces{DeviceID: deviceA, Agent: claudecode.AgentName})
+		}, code: CodeInternal},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var frame bytes.Buffer
+			if err := tc.frame(&frame); err != nil {
+				t.Fatal(err)
+			}
+			options := func() Options {
+				if tc.options == nil {
+					return Options{}
+				}
+				return tc.options(t)
+			}
+
+			healthy := startEndpoint(t, newTestDB(t), nil, options())
+			if tc.closedStore {
+				_ = healthy.ep.db.Close()
+			}
+			if tc.before != nil {
+				tc.before(t, healthy.ep, func(t *testing.T) *deviceConn { return dial(t, healthy.addr) })
+			}
+			d := dial(t, healthy.addr)
+			if _, err := d.conn.Write(frame.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			d.wantError(tc.code, tc.text)
+
+			pipe, ln, _ := startPipeEndpoint(t, nil, options())
+			if tc.closedStore {
+				_ = pipe.db.Close()
+			}
+			if tc.before != nil {
+				tc.before(t, pipe, func(t *testing.T) *deviceConn {
+					hub, device := net.Pipe()
+					ln.offer(t, hub)
+					t.Cleanup(func() { device.Close() })
+					return &deviceConn{t: t, conn: device, br: bufio.NewReader(device)}
+				})
+			}
+			hub, device := net.Pipe()
+			defer device.Close()
+			broken := &brokenWriteConn{Conn: hub, closed: make(chan struct{})}
+			ln.offer(t, broken)
+			_ = device.SetDeadline(time.Now().Add(3 * time.Second))
+			if _, err := device.Write(frame.Bytes()); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-broken.closed:
+			case <-time.After(3 * time.Second):
+				t.Fatal("the hub kept reading after its error reply failed")
+			}
+		})
+	}
+}
+
+func TestConnectionLimitIsReleasedWhenAConnectionCloses(t *testing.T) {
+	db := newTestDB(t)
+	s := startEndpoint(t, db, nil, Options{MaxConns: 1, Retry: RetryPolicy{Base: time.Millisecond}})
+
+	holder := dial(t, s.addr)
+	mustRegisterVia(t, holder, deviceA, "src-1", "/a.jsonl")
+	extra := dial(t, s.addr)
+	extra.wantError(CodeBusy, "connections")
+
+	holder.conn.Close()
+	s.awaitDeviceSessions(deviceA, 0)
+	fresh := dial(t, s.addr)
+	mustRegisterVia(t, fresh, deviceA, "src-2", "/b.jsonl")
 }

@@ -116,6 +116,14 @@ func openMcpEngine(ctx context.Context, dbPath string, o mcpserver.EngineOptions
 	return mcpserver.NewEngine(readers, hub.Writer(), o), func() { readers.Close(); hub.Close() }, nil
 }
 
+func remoteMCPSessionOptions(cred device.Credential, telem *telemetry) hubsync.RemoteSessionOptions {
+	return hubsync.RemoteSessionOptions{
+		DeviceID: cred.DeviceID,
+		Usage:    telem.usageSink(),
+		Observer: telem.observer(),
+	}
+}
+
 func runMcpRemote(ctx context.Context, stateDir string, observeOn bool) error {
 	cred, err := device.LoadCredential(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -136,13 +144,7 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn bool) error {
 	node := address.NewDevice(address.DeviceOptions{})
 	session := hubsync.NewRemoteSession(
 		func(ctx context.Context) (net.Conn, error) { return node.Dial(ctx, hubAddr) },
-		cred.Secret,
-		hubsync.RemoteSessionOptions{
-			DeviceID:          cred.DeviceID,
-			Usage:             telem.usageSink(),
-			Observer:          telem.observer(),
-			KeepaliveInterval: hubsync.DefaultKeepaliveInterval,
-		})
+		cred.Secret, remoteMCPSessionOptions(cred, telem))
 	defer session.Close()
 	server := mcpserver.New(session, mcpserver.EngineOptions{WriterID: cred.DeviceID})
 	err = mcpserver.Run(ctx, server)

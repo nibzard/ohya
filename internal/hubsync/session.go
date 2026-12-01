@@ -208,7 +208,11 @@ func (s *RemoteSession) finishAttemptLocked(ctx context.Context, err error) (ret
 		_ = s.dropLocked()
 		return false, err
 	}
-	if errors.Is(err, ErrTooLarge) || errors.Is(err, ErrRemoteStatusUnsupported) {
+	if errors.Is(err, ErrTooLarge) {
+		_ = s.dropLocked()
+		return false, err
+	}
+	if errors.Is(err, ErrRemoteStatusUnsupported) {
 		return false, err
 	}
 	var perr *Error

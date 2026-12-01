@@ -2,6 +2,7 @@ package hubsync
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -216,6 +217,38 @@ func TestRemoteSessionKeepalivePreventsIdleDisconnect(t *testing.T) {
 	}
 }
 
+func TestRemoteSessionWithoutKeepaliveReleasesAnIdleConnection(t *testing.T) {
+	db := newTestDB(t)
+	readers, err := db.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readers.Close() })
+	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	auth := &helloAuth{secret: "cred-1", device: deviceB}
+	s := startEndpoint(t, db, auth, Options{Remote: engine, IdleTimeout: 120 * time.Millisecond})
+
+	var dials atomic.Int32
+	session := NewRemoteSession(
+		func(ctx context.Context) (net.Conn, error) {
+			dials.Add(1)
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", s.addr)
+		}, "cred-1", RemoteSessionOptions{})
+	t.Cleanup(func() { session.Close() })
+
+	if _, err := session.Query(context.Background(), "SELECT 1"); err != nil {
+		t.Fatalf("initial query: %v", err)
+	}
+	time.Sleep(260 * time.Millisecond)
+	if _, err := session.Query(context.Background(), "SELECT 1"); err != nil {
+		t.Fatalf("query after the idle timeout of the hub: %v", err)
+	}
+	if got := dials.Load(); got != 2 {
+		t.Fatalf("session dialed %d times; want 2: the hub closes the idle connection and the next query reconnects", got)
+	}
+}
+
 func TestRemoteSessionDropsClientAfterFailedRetry(t *testing.T) {
 	dials := 0
 	retryClosed := make(chan error, 1)
@@ -264,5 +297,83 @@ func TestRemoteSessionDropsClientAfterFailedRetry(t *testing.T) {
 	res, err := session.Query(context.Background(), "SELECT 1")
 	if err != nil || res.RowCount != 1 || dials != 3 {
 		t.Fatalf("query after failed retry = %+v, %v, dials = %d", res, err, dials)
+	}
+}
+
+func writeOversizedResultHead(w io.Writer) error {
+	head := []byte{markerQueryResult, ProtocolVersion}
+	head = binary.BigEndian.AppendUint32(head, uint32(MaxQueryResultBytes+1))
+	_, err := w.Write(head)
+	return err
+}
+
+func TestRemoteSessionDropsADesyncedConnectionAfterAnOversizedResult(t *testing.T) {
+	fresh := mcpserver.Result{Columns: []string{"n"}, Rows: [][]any{{int64(1)}}, RowCount: 1}
+	stale := mcpserver.Result{Columns: []string{"stale"}, Rows: [][]any{{int64(99)}}, RowCount: 1}
+	for _, tc := range []struct {
+		name               string
+		restAfterNextFrame bool
+	}{
+		{name: "hub keeps sending the oversized reply"},
+		{name: "hub sends the rest of the reply after the next request", restAfterNextFrame: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dials atomic.Int32
+			session := NewRemoteSession(func(ctx context.Context) (net.Conn, error) {
+				client, server := net.Pipe()
+				dial := dials.Add(1)
+				t.Cleanup(func() { server.Close() })
+				go func() {
+					defer server.Close()
+					if _, _, err := ReadAuthFrame(server); err != nil {
+						return
+					}
+					headSent := false
+					for {
+						frame, err := ReadFrame(server)
+						if err != nil || frame.Query == nil {
+							return
+						}
+						if dial != 1 {
+							if err := WriteQueryResult(server, fresh); err != nil {
+								return
+							}
+							continue
+						}
+						if headSent {
+							_ = WriteQueryResult(server, stale)
+							return
+						}
+						headSent = true
+						if err := writeOversizedResultHead(server); err != nil {
+							return
+						}
+						if tc.restAfterNextFrame {
+							continue
+						}
+						chunk := make([]byte, 64<<10)
+						for {
+							if _, err := server.Write(chunk); err != nil {
+								return
+							}
+						}
+					}
+				}()
+				return client, nil
+			}, "cred-1", RemoteSessionOptions{})
+			session.timeout = time.Second
+			t.Cleanup(func() { session.Close() })
+
+			if _, err := session.Query(context.Background(), "SELECT 1"); !errors.Is(err, ErrTooLarge) {
+				t.Fatalf("oversized result err = %v; want ErrTooLarge", err)
+			}
+			res, err := session.Query(context.Background(), "SELECT 1")
+			if err != nil || len(res.Columns) != 1 || res.Columns[0] != "n" || res.RowCount != 1 {
+				t.Fatalf("query after the oversized result = %+v, %v; want the fresh result", res, err)
+			}
+			if got := dials.Load(); got != 2 {
+				t.Fatalf("session dialed %d times; want a fresh connection after the oversized result", got)
+			}
+		})
 	}
 }

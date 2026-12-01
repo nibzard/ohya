@@ -17,13 +17,19 @@ import (
 	"github.com/nibzard/ohya/internal/store"
 )
 
-const DefaultMaxConns = 16
+const DefaultMaxConns = 128
 
-const DefaultAuthTimeout = 30 * time.Second
+const DefaultMaxPendingAuth = 16
+
+const DefaultMaxConnsPerDevice = 16
+
+const DefaultAuthTimeout = 5 * time.Second
 
 const DefaultIdleTimeout = 5 * time.Minute
 
 const DefaultWriteTimeout = 30 * time.Second
+
+const rejectWriteTimeout = 250 * time.Millisecond
 
 type Authenticator interface {
 	Authenticate(ctx context.Context, conn net.Conn) (deviceID string, err error)
@@ -48,6 +54,8 @@ type RemoteEngine interface {
 
 type Options struct {
 	MaxConns            int
+	MaxConnsPerDevice   int
+	MaxPendingAuth      int
 	Retry               RetryPolicy
 	AuthTimeout         time.Duration
 	IdleTimeout         time.Duration
@@ -68,6 +76,8 @@ type Endpoint struct {
 	opts        Options
 	observer    observe.Observer
 	slots       chan struct{}
+	pending     chan struct{}
+	replies     chan struct{}
 	diagSlots   chan struct{}
 	diagMu      sync.Mutex
 	diagLast    map[string]time.Time
@@ -85,16 +95,32 @@ type connSession struct {
 	deviceID     string
 	cancel       context.CancelFunc
 	writeTimeout time.Duration
+	writeUntil   time.Time
 }
 
 func (s *connSession) Write(p []byte) (int, error) {
 	if err := s.ctx.Err(); err != nil {
 		return 0, err
 	}
+	deadline := s.writeUntil
 	if s.writeTimeout > 0 {
-		_ = s.conn.SetWriteDeadline(time.Now().Add(s.writeTimeout))
+		if limit := time.Now().Add(s.writeTimeout); deadline.IsZero() || limit.Before(deadline) {
+			deadline = limit
+		}
+	}
+	if !deadline.IsZero() {
+		_ = s.conn.SetWriteDeadline(deadline)
 	}
 	return s.conn.Write(p)
+}
+
+type deadlineConn struct {
+	net.Conn
+	session *connSession
+}
+
+func (c *deadlineConn) Write(p []byte) (int, error) {
+	return c.session.Write(p)
 }
 
 func NewEndpoint(db *store.DB, auth Authenticator, opts Options) (*Endpoint, error) {
@@ -109,6 +135,16 @@ func NewEndpoint(db *store.DB, auth Authenticator, opts Options) (*Endpoint, err
 		maxConns = DefaultMaxConns
 	}
 	opts.MaxConns = maxConns
+	maxConnsPerDevice := opts.MaxConnsPerDevice
+	if maxConnsPerDevice <= 0 {
+		maxConnsPerDevice = DefaultMaxConnsPerDevice
+	}
+	opts.MaxConnsPerDevice = maxConnsPerDevice
+	maxPendingAuth := opts.MaxPendingAuth
+	if maxPendingAuth <= 0 {
+		maxPendingAuth = DefaultMaxPendingAuth
+	}
+	opts.MaxPendingAuth = maxPendingAuth
 	if opts.AuthTimeout <= 0 {
 		opts.AuthTimeout = DefaultAuthTimeout
 	}
@@ -138,6 +174,8 @@ func NewEndpoint(db *store.DB, auth Authenticator, opts Options) (*Endpoint, err
 		opts:        opts,
 		observer:    observer,
 		slots:       make(chan struct{}, maxConns),
+		pending:     make(chan struct{}, maxPendingAuth),
+		replies:     make(chan struct{}, maxPendingAuth),
 		diagSlots:   make(chan struct{}, DefaultMaxDiagnostics),
 		diagLast:    map[string]time.Time{},
 		conns:       map[*connSession]struct{}{},
@@ -186,14 +224,12 @@ func (e *Endpoint) Serve(ctx context.Context, ln net.Listener) error {
 			return fmt.Errorf("hubsync: accept: %w", err)
 		}
 		select {
-		case e.slots <- struct{}{}:
+		case e.pending <- struct{}{}:
 			e.observer.Add("hub_connections", 1, "admitted")
 		default:
 			e.observer.Add("hub_connections", 1, "rejected")
-			_ = conn.SetWriteDeadline(time.Now().Add(e.opts.WriteTimeout))
-			_ = WriteError(conn, CodeBusy,
-				fmt.Sprintf("hub is serving its limit of %d connections", e.opts.MaxConns))
-			_ = conn.Close()
+			e.refuseLater(ctx, conn, fmt.Sprintf(
+				"hub is authenticating its limit of %d connections", e.opts.MaxPendingAuth))
 			continue
 		}
 		cctx, ccancel := context.WithCancel(ctx)
@@ -201,7 +237,7 @@ func (e *Endpoint) Serve(ctx context.Context, ln net.Listener) error {
 		if !e.track(session) {
 			ccancel()
 			_ = conn.Close()
-			<-e.slots
+			<-e.pending
 			continue
 		}
 		e.wg.Add(1)
@@ -209,16 +245,57 @@ func (e *Endpoint) Serve(ctx context.Context, ln net.Listener) error {
 			defer e.wg.Done()
 			defer ccancel()
 			defer e.untrack(session)
-			defer func() { <-e.slots }()
 			e.serveConn(cctx, session)
 		}()
 	}
 }
 
+func (e *Endpoint) refuseLater(ctx context.Context, conn net.Conn, message string) {
+	select {
+	case e.replies <- struct{}{}:
+	default:
+		_ = conn.Close()
+		return
+	}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		defer func() { <-e.replies }()
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stop()
+		_ = conn.SetWriteDeadline(time.Now().Add(rejectWriteTimeout))
+		_ = WriteError(conn, CodeBusy, message)
+		_ = conn.Close()
+	}()
+}
+
+func (e *Endpoint) refuse(session *connSession, message string) {
+	e.observer.Add("hub_connections", 1, "rejected")
+	session.writeUntil = time.Now().Add(rejectWriteTimeout)
+	_ = WriteError(session, CodeBusy, message)
+}
+
+func (e *Endpoint) admit(session *connSession, deviceID string) bool {
+	select {
+	case e.slots <- struct{}{}:
+	default:
+		e.refuse(session, fmt.Sprintf("hub is serving its limit of %d connections", e.opts.MaxConns))
+		return false
+	}
+	if !e.bind(session, deviceID) {
+		<-e.slots
+		e.refuse(session, fmt.Sprintf("device %s is serving its limit of %d connections",
+			deviceID, e.opts.MaxConnsPerDevice))
+		return false
+	}
+	return true
+}
+
 func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 	conn := session.conn
 	defer conn.Close()
-	deviceID, err := e.authenticate(ctx, conn)
+	deviceID, err := e.authenticate(ctx, session)
+	<-e.pending
 	if err != nil {
 		e.observer.Add("hub_authorization", 1, "rejected")
 		code := CodeAuth
@@ -231,8 +308,13 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 		_ = WriteError(session, code, err.Error())
 		return
 	}
+	session.writeUntil = time.Time{}
+	_ = conn.SetDeadline(time.Time{})
+	if !e.admit(session, deviceID) {
+		return
+	}
+	defer func() { <-e.slots }()
 	e.observer.Add("hub_connections", 1, "active")
-	e.bind(session, deviceID)
 	if e.authz != nil {
 		if err := e.authz.Authorize(ctx, deviceID); err != nil {
 			e.observer.Add("hub_authorization", 1, "rejected")
@@ -289,10 +371,12 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 	}
 }
 
-func (e *Endpoint) authenticate(ctx context.Context, conn net.Conn) (string, error) {
-	_ = conn.SetReadDeadline(time.Now().Add(e.opts.AuthTimeout))
-	defer func() { _ = conn.SetReadDeadline(time.Time{}) }()
-	return e.auth.Authenticate(ctx, conn)
+func (e *Endpoint) authenticate(ctx context.Context, session *connSession) (string, error) {
+	conn := session.conn
+	deadline := time.Now().Add(e.opts.AuthTimeout)
+	session.writeUntil = deadline
+	_ = conn.SetReadDeadline(deadline)
+	return e.auth.Authenticate(ctx, &deadlineConn{Conn: conn, session: session})
 }
 
 func (e *Endpoint) handleRegistration(ctx context.Context, w io.Writer, deviceID string, reg Registration) bool {
@@ -302,9 +386,8 @@ func (e *Endpoint) handleRegistration(ctx context.Context, w io.Writer, deviceID
 		return true
 	}
 	if !events.Supported(reg.Agent) {
-		_ = WriteError(w, CodeUnsupported,
-			fmt.Sprintf("agent %q has no parser at this hub; this hub parses %q", reg.Agent, events.Agents))
-		return false
+		return WriteError(w, CodeUnsupported,
+			fmt.Sprintf("agent %q has no parser at this hub; this hub parses %q", reg.Agent, events.Agents)) != nil
 	}
 	storeStart := time.Now()
 	err := Retry(ctx, e.opts.Retry, permanentStoreError, func() error {
@@ -313,8 +396,7 @@ func (e *Endpoint) handleRegistration(ctx context.Context, w io.Writer, deviceID
 	e.observer.Observe("hub_store_duration", time.Since(storeStart))
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		_ = WriteError(w, storeErrorCode(err), err.Error())
-		return false
+		return WriteError(w, storeErrorCode(err), err.Error()) != nil
 	}
 	return WriteAck(w, Ack{}) != nil
 }
@@ -332,8 +414,7 @@ func (e *Endpoint) handleSourceWorkspace(ctx context.Context, w io.Writer, devic
 	e.observer.Observe("hub_store_duration", time.Since(storeStart))
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		_ = WriteError(w, storeErrorCode(err), err.Error())
-		return false
+		return WriteError(w, storeErrorCode(err), err.Error()) != nil
 	}
 	return WriteAck(w, Ack{}) != nil
 }
@@ -345,8 +426,7 @@ func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string
 		return true
 	}
 	if err := validateBoundaries(b); err != nil {
-		_ = WriteError(w, CodeRejected, err.Error())
-		return false
+		return WriteError(w, CodeRejected, err.Error()) != nil
 	}
 
 	gateStart := time.Now()
@@ -365,13 +445,11 @@ func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string
 	})
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		_ = WriteError(w, storeErrorCode(err), err.Error())
-		return false
+		return WriteError(w, storeErrorCode(err), err.Error()) != nil
 	}
 	prefix, stop, err := e.normalize(b, st)
 	if err != nil {
-		_ = WriteError(w, CodeRejected, err.Error())
-		return false
+		return WriteError(w, CodeRejected, err.Error()) != nil
 	}
 	var res store.IngestResult
 	storeStart := time.Now()
@@ -387,8 +465,7 @@ func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string
 	e.observer.Observe("hub_store_duration", time.Since(storeStart))
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		_ = WriteError(w, storeErrorCode(err), err.Error())
-		return false
+		return WriteError(w, storeErrorCode(err), err.Error()) != nil
 	}
 	ack := Ack{Cursor: res.Cursor, Inserted: int64(res.Inserted)}
 	if stop != nil {
@@ -426,8 +503,7 @@ func (e *Endpoint) handleProbes(ctx context.Context, w io.Writer, deviceID strin
 	e.observer.Observe("hub_store_duration", time.Since(storeStart))
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		_ = WriteError(w, storeErrorCode(err), err.Error())
-		return false
+		return WriteError(w, storeErrorCode(err), err.Error()) != nil
 	}
 	if err := WriteProbesReply(w, ProbesReply{Entries: entries}); err != nil {
 		e.observer.Add("hub_failures", 1, "write")
@@ -442,23 +518,19 @@ func (e *Endpoint) handleCapabilities(w io.Writer, offered Capabilities) bool {
 
 func (e *Endpoint) handleDiagnostics(ctx context.Context, w io.Writer, deviceID string, req DiagnosticsRequest) bool {
 	if e.diagnostics == nil {
-		_ = WriteError(w, CodeNoRemote, "remote status aggregates are not enabled on this hub")
-		return false
+		return WriteError(w, CodeNoRemote, "remote status aggregates are not enabled on this hub") != nil
 	}
 	if req.FormatVersion != DiagnosticsFormatVersion {
-		_ = WriteError(w, CodeVersion, fmt.Sprintf("diagnostics format version %d is unsupported; want %d", req.FormatVersion, DiagnosticsFormatVersion))
-		return false
+		return WriteError(w, CodeVersion, fmt.Sprintf("diagnostics format version %d is unsupported; want %d", req.FormatVersion, DiagnosticsFormatVersion)) != nil
 	}
 	if !e.allowDiagnosticsRate(deviceID, time.Now()) {
-		_ = WriteError(w, CodeBusy, "remote status rate limit exceeded; wait before retrying")
-		return false
+		return WriteError(w, CodeBusy, "remote status rate limit exceeded; wait before retrying") != nil
 	}
 	select {
 	case e.diagSlots <- struct{}{}:
 		defer func() { <-e.diagSlots }()
 	default:
-		_ = WriteError(w, CodeBusy, fmt.Sprintf("hub is serving its limit of %d concurrent remote status requests", DefaultMaxDiagnostics))
-		return false
+		return WriteError(w, CodeBusy, fmt.Sprintf("hub is serving its limit of %d concurrent remote status requests", DefaultMaxDiagnostics)) != nil
 	}
 	dctx, cancel := context.WithTimeout(ctx, e.opts.DiagnosticsTimeout)
 	defer cancel()
@@ -467,13 +539,11 @@ func (e *Endpoint) handleDiagnostics(ctx context.Context, w io.Writer, deviceID 
 		if ctx.Err() != nil {
 			return true
 		}
-		_ = WriteError(w, CodeInternal, "remote status collection failed")
-		return false
+		return WriteError(w, CodeInternal, "remote status collection failed") != nil
 	}
 	if err := WriteDiagnosticsReply(w, status); err != nil {
 		if errors.Is(err, ErrTooLarge) {
-			_ = WriteError(w, CodeInternal, err.Error())
-			return false
+			return WriteError(w, CodeInternal, err.Error()) != nil
 		}
 		return true
 	}
@@ -502,9 +572,8 @@ func (e *Endpoint) allowDiagnosticsRate(deviceID string, now time.Time) bool {
 
 func (e *Endpoint) handleQuery(ctx context.Context, w io.Writer, deviceID string, q Query) bool {
 	if e.remote == nil {
-		_ = WriteError(w, CodeNoRemote,
-			"this endpoint serves the upload protocol only; query and annotate frames are not enabled")
-		return false
+		return WriteError(w, CodeNoRemote,
+			"this endpoint serves the upload protocol only; query and annotate frames are not enabled") != nil
 	}
 	ctx = mcpserver.WithOrigin(ctx, mcpserver.Origin{
 		Path:     observe.UsagePathRemote,
@@ -513,8 +582,7 @@ func (e *Endpoint) handleQuery(ctx context.Context, w io.Writer, deviceID string
 	result, err := e.remote.Query(ctx, q.SQL)
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "other")
-		_ = WriteError(w, queryErrorCode(err), err.Error())
-		return false
+		return WriteError(w, queryErrorCode(err), err.Error()) != nil
 	}
 	if err := WriteQueryResult(w, result); err != nil {
 		e.observer.Add("hub_failures", 1, "write")
@@ -528,9 +596,8 @@ func (e *Endpoint) handleQuery(ctx context.Context, w io.Writer, deviceID string
 
 func (e *Endpoint) handleAnnotate(ctx context.Context, w io.Writer, deviceID string, a Annotate) bool {
 	if e.remote == nil {
-		_ = WriteError(w, CodeNoRemote,
-			"this endpoint serves the upload protocol only; query and annotate frames are not enabled")
-		return false
+		return WriteError(w, CodeNoRemote,
+			"this endpoint serves the upload protocol only; query and annotate frames are not enabled") != nil
 	}
 	ctx = mcpserver.WithOrigin(ctx, mcpserver.Origin{
 		Path:     observe.UsagePathRemote,
@@ -539,8 +606,7 @@ func (e *Endpoint) handleAnnotate(ctx context.Context, w io.Writer, deviceID str
 	result, err := e.remote.AnnotateAs(ctx, deviceID, a.Request)
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "other")
-		_ = WriteError(w, annotateErrorCode(err), err.Error())
-		return false
+		return WriteError(w, annotateErrorCode(err), err.Error()) != nil
 	}
 	return WriteAnnotateResult(w, result) != nil
 }
@@ -552,9 +618,8 @@ func (e *Endpoint) handleWorkspaces(ctx context.Context, wr io.Writer, deviceID 
 		return true
 	}
 	if !events.Supported(w.Agent) {
-		_ = WriteError(wr, CodeUnsupported,
-			fmt.Sprintf("agent %q has no parser at this hub; this hub parses %q", w.Agent, events.Agents))
-		return false
+		return WriteError(wr, CodeUnsupported,
+			fmt.Sprintf("agent %q has no parser at this hub; this hub parses %q", w.Agent, events.Agents)) != nil
 	}
 	var reply WorkspacesReply
 	err := Retry(ctx, e.opts.Retry, permanentStoreError, func() error {
@@ -570,8 +635,7 @@ func (e *Endpoint) handleWorkspaces(ctx context.Context, wr io.Writer, deviceID 
 		})
 	}
 	if err != nil {
-		_ = WriteError(wr, storeErrorCode(err), err.Error())
-		return false
+		return WriteError(wr, storeErrorCode(err), err.Error()) != nil
 	}
 	if err := WriteWorkspacesReply(wr, reply); err != nil {
 		e.observer.Add("hub_failures", 1, "write")
@@ -747,8 +811,12 @@ func (e *Endpoint) untrack(s *connSession) {
 	e.observer.Set("hub_active_connections", float64(open))
 }
 
-func (e *Endpoint) bind(s *connSession, deviceID string) {
+func (e *Endpoint) bind(s *connSession, deviceID string) bool {
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	if set := e.byDev[deviceID]; len(set) >= e.opts.MaxConnsPerDevice {
+		return false
+	}
 	s.deviceID = deviceID
 	set := e.byDev[deviceID]
 	if set == nil {
@@ -756,7 +824,7 @@ func (e *Endpoint) bind(s *connSession, deviceID string) {
 		e.byDev[deviceID] = set
 	}
 	set[s] = struct{}{}
-	e.mu.Unlock()
+	return true
 }
 
 func (e *Endpoint) closeAll() {

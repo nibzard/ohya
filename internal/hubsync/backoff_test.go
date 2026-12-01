@@ -48,7 +48,7 @@ func TestRetrySucceedsAfterTransientFailures(t *testing.T) {
 	if calls != 3 {
 		t.Fatalf("calls = %d; want 3", calls)
 	}
-	if elapsed := time.Since(start); elapsed < 3*time.Millisecond {
+	if elapsed := time.Since(start); elapsed < 3*time.Millisecond/2 {
 		t.Fatalf("retry skipped its backoff: %v", elapsed)
 	}
 }
@@ -109,5 +109,60 @@ func TestRetryExhaustsAndStopsOnCanceledContext(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 40*time.Millisecond {
 		t.Fatalf("mid-backoff cancel slept %v", elapsed)
+	}
+}
+
+func TestJitterWaitStaysBetweenHalfAndTheFullWait(t *testing.T) {
+	for _, wait := range []time.Duration{time.Nanosecond, 7 * time.Millisecond, 100 * time.Millisecond, DefaultRetryCap} {
+		low := wait / 2
+		for i := 0; i < 200; i++ {
+			if got := jitterWait(wait); got < low || got > wait {
+				t.Fatalf("jitterWait(%v) = %v; want a wait in [%v, %v]", wait, got, low, wait)
+			}
+		}
+	}
+}
+
+func TestJitterWaitSpreadsItsDelays(t *testing.T) {
+	const wait = 100 * time.Millisecond
+	seen := map[time.Duration]struct{}{}
+	for i := 0; i < 64; i++ {
+		seen[jitterWait(wait)] = struct{}{}
+	}
+	if len(seen) < 32 {
+		t.Fatalf("64 jittered waits took %d distinct values; want a spread, not a fixed delay", len(seen))
+	}
+}
+
+func TestRetryWaitsAJitteredBackoff(t *testing.T) {
+	const wait = 8 * time.Millisecond
+	var gaps []time.Duration
+	var last time.Time
+	err := Retry(context.Background(), RetryPolicy{Base: wait, Cap: wait, Attempts: 9}, nil, func() error {
+		now := time.Now()
+		if !last.IsZero() {
+			gaps = append(gaps, now.Sub(last))
+		}
+		last = now
+		return errors.New("busy")
+	})
+	if err == nil || len(gaps) != 8 {
+		t.Fatalf("retry = %v after %d backoffs; want exhaustion after 8 backoffs", err, len(gaps))
+	}
+	for i, gap := range gaps {
+		if gap < wait/2 {
+			t.Fatalf("backoff %d waited %v, under half of the %v policy wait", i, gap, wait)
+		}
+	}
+	shortest, longest := gaps[0], gaps[0]
+	for _, gap := range gaps[1:] {
+		shortest = min(shortest, gap)
+		longest = max(longest, gap)
+	}
+	if shortest > wait-500*time.Microsecond {
+		t.Fatalf("every backoff waited about the full %v (shortest %v); want jitter", wait, shortest)
+	}
+	if longest > 10*wait {
+		t.Fatalf("a backoff waited %v for a %v policy wait", longest, wait)
 	}
 }
