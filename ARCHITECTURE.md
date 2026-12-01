@@ -125,8 +125,13 @@ Watcher rules (`internal/watch`):
   the window ending at the cursor no longer matches. The outcome carries the
   reason and the replaced source with its cursor: bytes past that cursor
   were never acknowledged, so an uploader that had not sent them lost them.
-  A fingerprint window that cannot be read right now keeps the checkpoint;
-  `ReadPending` surfaces a real read failure.
+  A fingerprint read opens the file non-blocking and requires a regular file.
+  When the fingerprint check fails with a permission error, the watcher keeps
+  the checkpoint and replays the previous stopped state; every other read
+  error withholds the source from that poll instead of emitting an outcome.
+  `ReadPending` and `checkpoint` re-verify the acknowledged prefix on the
+  open file before returning bytes or advancing the cursor.
+  `Poll` stages checkpoint map edits and restores them if `Flush()` fails.
 - The fingerprint read runs only when the platform identity, size, or
   modification time changed since the watcher's previous poll. The watcher
   keeps the observed triple in memory only, so a restarted watcher
@@ -452,10 +457,11 @@ address in its join state next to `credential.json`, and runs one
 uploader per agent from a state directory dedicated to the hub.
 `ohya mcp --remote` speaks the same MCP stdio surface through
 `hubsync.RemoteSession` (`internal/hubsync/session.go`): one authenticated
-connection kept open across the 5-minute hub idle timeout by 3-minute `caps`
-keepalives, the writer derived from the paired credential, reconnect and
+connection dialed on demand without keepalives (`KeepaliveInterval: 0`) so
+idle sessions close after the hub's 5-minute idle timeout and reconnect on the
+next tool call, the writer derived from the paired credential, reconnect and
 one retry on transport failure, and a terminal error on a refused
-credential. The end-to-end tests (`cmd/ohya/serve_e2e_test.go`,
+credential or oversized frame (`ErrTooLarge`). The end-to-end tests (`cmd/ohya/serve_e2e_test.go`,
 `cmd/ohya/tailcat_join_test.go`) drive real serve, join, and remote-MCP
 child processes over a local DERP relay.
 
@@ -479,8 +485,9 @@ with unsent bytes. Bytes appended and lost between two polls stay invisible.
 
 An owner purge adds one terminal state to a source
 ([ADR 0013](docs/adr/0013-owner-scoped-session-purge.md)): `ohya purge`
-deletes whole sessions and every source that holds their events, one
-transaction per source, and replaces each source row with a tombstone.
+deletes whole sessions and every source that holds their events inside one
+write transaction (rolling back completely on interruption or failure), and
+replaces each source row with a tombstone.
 Registration and batches for a tombstoned source ID are refused
 deterministically with the purge date and the `ohya sources reallow`
 remedy — for any device, so the freed source ID cannot be re-registered —
@@ -561,9 +568,12 @@ Registry details (`internal/registry`):
   serialize on the write lock instead of deadlocking on a read-lock upgrade.
 - Secrets are 16 random bytes, hex-encoded. Invitations expire after 15
   minutes by default. The secret is shown once at issue time.
-- `Consume` is one transaction that consumes the invitation and admits the
-  device, so no state exists where one happened without the other. Only a
-  stranger device may consume an invitation.
+- `Consume` (and `ConsumeReserved`) rejects any device ID that is not 32
+  lowercase hex characters (`device.ValidID`) before reading an invitation,
+  checks reservation against the hub's own device ID and `store.DeviceIDKnown`
+  outside the registry transaction (refusing reserved IDs with
+  `ErrDeviceReserved`), and then atomically consumes the invitation and admits
+  the stranger device in one transaction.
 - Each refusal has its own error, so the endpoint and the CLI can tell the
   cases apart: unknown, used, or expired invitation; device already paired,
   revoked, or unknown; already revoked; unknown credential.

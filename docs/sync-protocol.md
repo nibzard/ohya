@@ -218,13 +218,18 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
     authenticated connections of one device. The endpoint counts the
     connections of the device and binds the connection under one mutex, so
     two connections of a device cannot pass the count at the same time.
-- The first frame of a connection is `hello` or `pair`. The handshake has a
-  deadline of 5 s (`hubsync.DefaultAuthTimeout`). The deadline covers the
-  read of the frame, the authenticator, and the reply of a pairing, so a
-  silent or slow peer holds a pending slot for at most 5 s. The auth reader
-  reads exactly the frame's bytes. Frames inside a connection never establish
-  an identity; the `Authenticator` derives it. The endpoint clears the
-  deadline when the handshake is complete.
+- The first frame of a connection is `hello` or `pair`. A `pair` frame must
+  carry a 32-lowercase-hex `device.ValidID` (`ReadAuthFrame` and
+  `registry.DB.Consume` reject malformed IDs before touching invitations), and
+  `ohya serve` reserves the hub's own device ID plus every ID known to the hub
+  store (`store.DeviceIDKnown`) so a stranger cannot claim them
+  (`ErrDeviceReserved`). The handshake has a deadline of 15 s
+  (`hubsync.DefaultAuthTimeout`). The deadline covers the read of the frame,
+  the authenticator, and the reply of a pairing under a bounded write
+  deadline, so a silent or slow peer holds a pending slot for at most 15 s.
+  The auth reader reads exactly the frame's bytes. Frames inside a connection
+  never establish an identity; the `Authenticator` derives it. The endpoint
+  clears the deadline when the handshake is complete.
 - A connection above a bound gets `CodeBusy` with a message that names the
   bound, then the hub closes it. The accept loop never writes to a connection
   that it refuses. It hands the connection to a pool of at most

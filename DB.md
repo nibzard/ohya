@@ -492,7 +492,7 @@ Output version history:
 | `pi` | 2 | Adds `Record.EntryID`, the usage-row key when a provider emits no `responseId` (verified 2026-11-14: `openai-completions` records never carry one) |
 | `pi` | 3 | Ignores `"usage": null`, guards against signed `int64` token-sum overflow, and avoids HTML escaping in compact JSON tool payloads |
 | `antigravity` | 1 | Initial append-only `transcript_full.jsonl` parser (`USER_INPUT`, `PLANNER_RESPONSE`, `GENERIC`, `SYSTEM_MESSAGE`; additive token usage keyed by `step-<step_index>`) |
-| `opencode` | 1 | Initial parser of the mirror lines (`session`, `user`, `assistant`, `idle`) that `internal/opencode` writes from `session_v2` and `session_message` ([ADR 0021](docs/adr/0021-opencode-source-mirror.md)); token usage keyed by the message ID |
+| `opencode` | 1 | Initial parser of the mirror lines (`session`, `user`, `assistant`, `idle`) that `internal/opencode` writes from `session_v2` and `session_message` ([ADR 0021](docs/adr/0021-opencode-source-mirror.md)); assigns deterministic ordinals (`0` for `session`, `seq + 1` for messages) so rebuilt mirrors deduplicate on state loss; token usage keyed by the message ID |
 
 Add a row in the same commit that bumps a constant.
 
