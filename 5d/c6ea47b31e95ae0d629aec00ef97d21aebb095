@@ -1,0 +1,1 @@
+Release run: https://github.com/nibzard/ohya/actions/runs/46734289446. Hub upgrade output was read through a filter that dropped the join code, then deleted.
