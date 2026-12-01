@@ -1,0 +1,20 @@
+# Design: Free-space check before ohya rederive
+
+## Problem
+The pass runs in one transaction. Its WAL grows to about one database
+size, and the FTS rebuild writes SQLite temporary files of about one
+more (38 GiB for a 19.8 GiB hub on 2026-11-30). A full disk stops every
+process on the hub.
+
+## Approach
+Measure the database size plus WAL, and the free space next to the
+database and in the directory that SQLite really uses (SQLITE_TMPDIR,
+TMPDIR, /var/tmp, /usr/tmp, /tmp). Add 10 percent and 64 MiB to each
+part. When both are on one filesystem, require both there.
+
+## Key Trade-offs
+- The estimate uses the whole database, not the rows of stale agents,
+  because the FTS rebuild covers every agent. It refuses some passes
+  that would fit.
+- Batching the pass would bound the WAL, but it changes the atomic
+  contract of rederive. It is a separate change.
