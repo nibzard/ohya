@@ -71,16 +71,16 @@ How to use this file:
   an opener that stops matching (for example a block rewritten to start
   with DELETE) trips the count pin instead.
 
-- `make check` is red on `main` since `cbd4f5f` (2026-11-29):
-  `TestIngestOpenCodeSurvivesStateLossWithoutDuplicates` in `cmd/ohya`
-  fails on a clean checkout (7 events, want 4). Cause: after the mirror and
-  the watch state are gone, the rebuilt mirror is a new file and
-  `watch.register` (`internal/watch/watch.go`) gives it a new random source
-  ID, so the store inserts the records that it holds under the first ID
-  again. The mirror records have no ordinal, so the `(session, ordinal)`
-  dedupe does not apply. ADR 0021 expects that this path needs no code.
-  Not fixed on 2026-11-30. The other tests of the package pass with
-  `-skip`.
+- End-to-end review (2026-12-01, `3fc39f6`). A simulated service rollback
+  migrated schema 9 to 14 after recovery-point creation failed. The
+  installed executable and the service definition share a path, so
+  restoring the definition can restart the new build.
+  An isolated uploader test also reproduced a source that stays blocked
+  after a temporary registration error. Reconnecting to an upgraded hub
+  did not clear an OpenCode parser refusal. A CLI fixture confirmed that
+  one-shot ingest can skip an OpenCode session and report exit code 0.
+  The macOS upgrade timeout also falls below recorded recovery copy times.
+  See /notes/2026-12-01-ohya-end-to-end-review.md.
 - Hub measurements 2026-11-30 (a second read-only pass over the hub and the
   MacBook, both on v0.8.4; "Hub measurements 2026-11-24" below has the
   baseline; the changes of the same evening are in the sub-bullets and
