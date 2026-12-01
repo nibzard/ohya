@@ -88,6 +88,15 @@ How to use this file:
   health, CJK search, watcher permission changes, setup verification, and
   the menu bar setup deadline. Native macOS and a current-size hub upgrade
   still need verification. See /notes/2026-12-01-ohya-review-fixes.md.
+- CI on `main` is red at times from 2026-11-23 on for tests that pass in
+  other runs (CI logs; causes not known):
+  `TestDoctorHubUnitRunningReplacedExecutable` in `cmd/ohya` (Linux only)
+  on 2026-11-26 and 2026-12-01, where the fixture `sleep` process is
+  already gone when the test reads `/proc/<pid>/exe` (the test ends after
+  0.01 s), before the code under test runs; and
+  `TestSourcesMissingAtStartupReportedAsOneCount` in `internal/uploader`
+  on 2026-11-23 (Linux). In the run of 2026-12-01 the macOS `check` job
+  got no runner and was cancelled in the queue after 15 min.
 - Hub measurements 2026-11-30 (a second read-only pass over the hub and the
   MacBook, both on v0.8.4; "Hub measurements 2026-11-24" below has the
   baseline; the changes of the same evening are in the sub-bullets and
