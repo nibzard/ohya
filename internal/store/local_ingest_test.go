@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -81,5 +82,32 @@ func TestDeviceIDKnownReportsAFailedLookup(t *testing.T) {
 	cancel()
 	if _, err := hub.DeviceIDKnown(ctx, "0123456789abcdef0123456789abcdef"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("DeviceIDKnown with an ended context err = %v; want context.Canceled", err)
+	}
+}
+
+func TestLocalIngestDevicesLimitsItsList(t *testing.T) {
+	hub := ingestHub(t)
+	ctx := context.Background()
+	devices := []string{
+		"0123456789abcdef0123456789abc001",
+		"0123456789abcdef0123456789abc002",
+		"0123456789abcdef0123456789abc003",
+	}
+	for _, id := range devices {
+		if err := hub.RecordLocalIngestDevice(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := hub.LocalIngestDevices(ctx, len(devices)); err != nil || !slices.Equal(got, devices) {
+		t.Fatalf("LocalIngestDevices(%d) = %v, %v; want %v", len(devices), got, err, devices)
+	}
+	if got, err := hub.LocalIngestDevices(ctx, 2); err != nil || !slices.Equal(got, devices[:2]) {
+		t.Fatalf("LocalIngestDevices(2) = %v, %v; want %v", got, err, devices[:2])
+	}
+	for _, limit := range []int{0, -1} {
+		got, err := hub.LocalIngestDevices(ctx, limit)
+		if err != nil || got == nil || len(got) != 0 {
+			t.Fatalf("LocalIngestDevices(%d) = %v, %v; want an empty list", limit, got, err)
+		}
 	}
 }

@@ -17,13 +17,14 @@ func (d *DB) RecordLocalIngestDevice(ctx context.Context, deviceID string) error
 	return nil
 }
 
+const deviceKnownQuery = `SELECT EXISTS (SELECT 1 FROM local_ingest_devices WHERE device_id = ?)
+	    OR EXISTS (SELECT 1 FROM sources WHERE device_id = ?)
+	    OR EXISTS (SELECT 1 FROM sessions WHERE device_id = ?)
+	    OR EXISTS (SELECT 1 FROM event_annotations WHERE writer_id = ?)`
+
 func (d *DB) DeviceIDKnown(ctx context.Context, deviceID string) (bool, error) {
 	var known bool
-	err := d.writer.QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM local_ingest_devices WHERE device_id = ?)
-		    OR EXISTS (SELECT 1 FROM sources WHERE device_id = ?)
-		    OR EXISTS (SELECT 1 FROM sessions WHERE device_id = ?)
-		    OR EXISTS (SELECT 1 FROM event_annotations WHERE writer_id = ?)`,
+	err := d.readerPool().QueryRowContext(ctx, deviceKnownQuery,
 		deviceID, deviceID, deviceID, deviceID).Scan(&known)
 	if err != nil {
 		return false, fmt.Errorf("store: look up device ID: %w", err)
@@ -32,12 +33,10 @@ func (d *DB) DeviceIDKnown(ctx context.Context, deviceID string) (bool, error) {
 }
 
 func (d *DB) LocalIngestDevices(ctx context.Context, limit int) ([]string, error) {
-	readers, err := d.Reader()
-	if err != nil {
-		return nil, err
+	if limit <= 0 {
+		return []string{}, nil
 	}
-	defer readers.Close()
-	rows, err := readers.QueryContext(ctx, `SELECT device_id FROM local_ingest_devices ORDER BY device_id LIMIT ?`, limit)
+	rows, err := d.readerPool().QueryContext(ctx, `SELECT device_id FROM local_ingest_devices ORDER BY device_id LIMIT ?`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: list local ingest devices: %w", err)
 	}

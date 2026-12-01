@@ -66,6 +66,18 @@ Korean has spaces. The migration scans every event once to backfill. On a
 copy of the 18.4 GB hub (2.9 million events) it took 5 min 50 s with 21 MB
 resident memory, while the machine was under load, and the file did not
 grow.
+
+[014_query_indexes.sql](internal/store/migrations/014_query_indexes.sql)
+adds four indexes for store lookups that read a whole table before this
+migration. `event_annotations(namespace, key)` serves the plan of a purge
+that uses `--marked`. `event_annotations(writer_id)`,
+`sources(device_id, agent)`, and `sessions(device_id)` serve
+`store.DeviceIDKnown`, and `sources(device_id, agent)` also serves
+`store.SourcesWithoutWorkspace`.
+The migration does not read `events`. On a synthetic database with 100,000
+sources, 200,000 sessions, and 300,000 annotations, more than ten times the
+sources and the sessions of the deployed hub, it took 2.4 s to 8.3 s across
+three runs and grew the file by 19 MB.
 Do not duplicate the DDL here.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
@@ -118,10 +130,30 @@ Upgrade policy:
 
 All writes — ingestion, annotations, migrations — go through the single writer connection that
 `store.Open` configures with WAL journaling, `synchronous = FULL`, foreign keys and a busy timeout.
+Every connection of the writer also sets `journal_size_limit` to 64 MiB. The limit does not stop the
+write-ahead log from growing while a reader holds an old snapshot. At the first commit after a
+checkpoint that completes, SQLite cuts a larger log file to the limit. Without the limit, the file
+keeps its largest size until the hub closes.
 Readers get separate read-only connections (`mode=ro`) with foreign keys enabled. The settings apply
 to every pooled connection, and `store.Open` verifies them before use. Open the writer first and keep
 it open while readers run: a read-only connection cannot create the database or recover the
 write-ahead log.
+
+Every `store.DB` from `store.Open` holds one bounded read-only pool next to
+its writer: at most 8 connections are open and 4 stay idle, and a ninth
+request waits for a free connection. The read-only store methods read through
+that pool, so they do not wait for the writer connection: `SourceState`,
+`SourceStateForDevice`, `ProbeSourcesForDevice`, `PendingWorkspaces`,
+`SourcesWithoutWorkspace`, `DeviceIDKnown`, `LocalIngestDevices`, and
+`PlanPurge`. A probe of a device's sources, a source state read, and a purge
+plan each read inside one read transaction, so a source that the owner
+re-admits between two of their reads cannot give a contradictory answer.
+`store.DB.Reader()` still returns a separate read-only pool with the same
+bounds, for a caller that closes it itself. `store.DB.Close` closes the
+reader pool first and the writer last. SQLite checkpoints the write-ahead log
+and removes the WAL file when the last connection to the database closes, and
+a read-only connection cannot do that: if a reader outlives the writer, every
+committed row stays in the WAL file.
 
 The busy timeout is 5 s. Each transaction of the store waits up to that time for the write lock
 that another process holds, such as a backup tool, another service, or a migration. The writer
@@ -130,10 +162,10 @@ reads. A single write statement and a migration wait in the same way. A lock hel
 the transaction with `database is locked`, and the caller retries: the hub makes three attempts in
 about 15 s and sends no acknowledgment, and the ingest service reads the same bytes again on its
 next pass. A context that ends does not shorten the wait. The plan of a purge (`PlanPurge`) reads
-through a reader pool, so it takes no write lock. Driver parameters
+through the read-only pool, so it takes no write lock. Driver parameters
 with a leading underscore apply to every pooled connection; `mode=ro` reaches SQLite when it opens
 the file. `store.OpenReadOnly` serves `ohya doctor`: it opens an existing hub database in WAL mode
-with one read-only pool, applies no migrations, and has no writer.
+with one read-only pool of the same bounds, applies no migrations, and has no writer.
 
 An up-to-date database needs no write lock to open. The open waits only when a migration is
 pending, because each migration begins immediate, or when SQLite answers a conflict between two
@@ -157,6 +189,15 @@ attempt, so an open that is stopped during the wait returns up to one busy timeo
 | `events_settled` | View over `events` holding only records of sessions idle at least 10 minutes |
 | `workspaces` | Write-once repository observation for one session working directory on one device |
 | `purged_sources` | Tombstone of one owner-purged source; refuses the write path until the owner re-admits it |
+
+`store.Backup` copies the hub to a new file through the SQLite backup API. `ohya setup` uses it for
+a recovery point ([ADR 0008](docs/adr/0008-integrated-setup.md), "Recovery points"), and the deep
+check of `ohya doctor` uses the same API for its private copy. The copy holds one read transaction
+on the source from the first step to the last. The destination is a file path, and a relative path
+is resolved against the working directory before the file is created. A step that finds the
+database busy or locked waits 1 ms and tries again, until the time budget of the copy ends. After
+the copy, the backup sets the destination to `delete` journal mode and verifies the mode, so the
+file stands alone without a write-ahead log.
 
 ## Source lifecycle
 
@@ -201,10 +242,12 @@ Selectors are `--session`, `--repo`, `--agent`, `--before`, and `--marked
 an agent-written annotation mark under that namespace and key, every writer
 included (see "Garbage audit" and
 [ADR 0016](docs/adr/0016-agent-marked-purge-scope.md); the value splits at
-the first dot, so give the namespace no dot). One transaction per source
-(detaching cross-source `duplicate_of` references
-before deleting the source's events) keeps the WAL bounded and reruns
-resumable. Freed pages stay in the database file; there is no VACUUM.
+the first dot, so give the namespace no dot). `--apply` runs the whole
+purge in one write transaction: it plans, detaches cross-source
+`duplicate_of` references before it deletes the events of each source, and
+removes the empty selected sessions. An interrupted or failed run rolls
+back completely and deletes nothing, so rerun it with the same selectors.
+Freed pages stay in the database file; there is no VACUUM.
 
 Use Unix milliseconds; absent observations remain NULL. Ingestion JSON metadata contains
 only deterministic observations, not inferred outcomes. Raw JSON preserves the
@@ -285,7 +328,11 @@ queries that deliberately want the live tail.
 - Session IDs use an unambiguous encoding of `(device_id, agent, native_id)`:
   `agent + ":" + device_id + ":" + native_id`. Agent names and device IDs
   cannot contain a colon, so the first two separators always split the
-  identity; a native ID may contain colons (synthetic IDs do).
+  identity; a native ID may contain colons (synthetic IDs do). The store
+  enforces the rule for the device ID: `RegisterSource`, `Ingest`,
+  `SetSourceWorkspace`, and `ObserveWorkspaces` refuse an empty device ID and
+  a device ID that holds a colon or a NUL byte, each with its own rejection
+  error.
 - A source holds events of at most one real session, plus at most the
   synthetic session scoped to that source (`ohya-synthetic:<source-id>`).
   Verified against the whole deployed hub and pinned by tests, this is what
@@ -481,7 +528,22 @@ was bound with. The pass clears replay-original marks and token totals before th
 first usage of a message ID is the one a fresh ingest in walk order keeps. Sessions belong to one
 agent, because the session ID embeds the agent. The walk recomputes `repo` like `cwd` and `branch`.
 Unknown metadata keys are preserved; only `firstPromptRef` is managed, as in the write path. The result counts rewritten
-events and rebuilt sessions, including removed empty sessions.
+events and rebuilt sessions, including removed empty sessions. While it walks, the pass keeps only
+the prompt text and its source offset for the first prompt of each session, not the whole event
+record.
+
+The pass rebuilds the CJK index in the same way and in the same transaction. It drops the two
+triggers that keep `events_cjk_fts` in step with `event_cjk`, clears the index (`delete-all`),
+rebuilds `event_cjk` from `events.text` with one statement, copies it into the index with one
+statement, and then recreates both triggers from the definitions it read from the schema before it
+dropped them. No per-row trigger work runs during the rebuild. Because the drop and the restore are
+part of the transaction of the pass, a failed pass also restores the triggers.
+
+After the commit, the pass truncates the write-ahead log
+(`PRAGMA wal_checkpoint(TRUNCATE)`). A checkpoint that finds a reader on an old
+snapshot reports `busy`: the pass then succeeds and leaves the log to the next
+checkpoint. Any other checkpoint failure returns an error whose text says that
+the pass is committed.
 
 ## Inspection
 
@@ -962,6 +1024,8 @@ compact JSON text, an identical upsert rewrites nothing (timestamps included),
 a changed value keeps `created_at_ms`, and the result reports `applied` and
 `unchanged` counts after the atomic commit. Expose the current writer ID in the
 MCP tool description. The primary key supports
-per-event annotation lookup. Add broader annotation indexes only with query evidence.
+per-event annotation lookup. Migration 014 adds the two annotation indexes that
+store lookups need (see the migration list at the top); add more only with query
+evidence.
 The initial migration includes annotations; later schema changes follow the migration
 policy above.

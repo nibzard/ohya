@@ -161,6 +161,292 @@ func TestPlanPurgeNeedsNoWriteLock(t *testing.T) {
 	}
 }
 
+func TestReaderPoolsAreBoundedAndSeparate(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "hub.db")
+	hub, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if hub.readers == nil || hub.readerPool() != hub.readers {
+		t.Fatal("Open left no reader pool on the hub for its read-only methods")
+	}
+	handle, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	readOnly, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readOnly.Close()
+	pools := []struct {
+		name string
+		pool *sql.DB
+	}{
+		{"the pool of Open", hub.readers},
+		{"the handle of Reader()", handle},
+		{"the pool of OpenReadOnly", readOnly.readers},
+	}
+	for _, p := range pools {
+		if got := p.pool.Stats().MaxOpenConnections; got != readerMaxOpenConns {
+			t.Errorf("%s allows %d connections, want %d", p.name, got, readerMaxOpenConns)
+		}
+	}
+
+	var held []*sql.Conn
+	for range readerMaxOpenConns {
+		conn, err := hub.readers.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		held = append(held, conn)
+	}
+	bounded, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, err := hub.readers.Conn(bounded); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("the ninth connection returned %v; want a wait that ends with its context", err)
+	}
+	for _, conn := range held {
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if stats := hub.readers.Stats(); stats.Idle != readerMaxIdleConns || stats.MaxIdleClosed != readerMaxOpenConns-readerMaxIdleConns {
+		t.Fatalf("after %d connections return: %d idle and %d closed for the idle limit; want %d and %d",
+			len(held), stats.Idle, stats.MaxIdleClosed, readerMaxIdleConns, readerMaxOpenConns-readerMaxIdleConns)
+	}
+
+	conn, err := hub.readers.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	checkConnectionPragmas(t, ctx, conn)
+	if _, err := conn.ExecContext(ctx, `CREATE TABLE x(a)`); err == nil {
+		t.Fatal("a pooled reader connection accepted a write")
+	}
+	wantVersions, err := SchemaVersion()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var versions int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&versions); err != nil || versions != wantVersions {
+		t.Fatalf("the pooled reader saw %d applied migrations, %v; want %d", versions, err, wantVersions)
+	}
+
+	if err := handle.Close(); err != nil {
+		t.Fatalf("close the handle of Reader(): %v", err)
+	}
+	if err := hub.readers.PingContext(ctx); err != nil {
+		t.Fatalf("closing a handle of Reader() closed the pool of Open: %v", err)
+	}
+}
+
+func TestCloseClosesTheWriterAndTheReaderPool(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "hub.db")
+	hub, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatalf("Close = %v; want nil", err)
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatalf("a second Close = %v; want nil", err)
+	}
+	for name, pool := range map[string]*sql.DB{"the writer": hub.writer, "the reader pool": hub.readers} {
+		if err := pool.PingContext(ctx); err == nil {
+			t.Errorf("%s still answers after Close", name)
+		}
+	}
+
+	readOnly, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := readOnly.Close(); err != nil {
+		t.Fatalf("Close of a read-only database = %v; want nil", err)
+	}
+	if err := readOnly.readers.PingContext(ctx); err == nil {
+		t.Error("the reader pool of a read-only database still answers after Close")
+	}
+
+	writerOnly := &DB{writer: hub.writer}
+	if writerOnly.readerPool() != hub.writer {
+		t.Fatal("a hub without a reader pool must fall back to its writer")
+	}
+	writerOnly.readers = readOnly.readers
+	if writerOnly.readerPool() != readOnly.readers {
+		t.Fatal("a hub with a reader pool must read through it")
+	}
+}
+
+func TestCloseCheckpointsTheWriteAheadLog(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "hub.db")
+	hub, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustRegister(t, hub, "s1", "/s1.jsonl")
+	mustIngest(t, hub, Batch{SourceID: "s1", Events: []Event{mkEvent(0, rawUser("kept in the main file"))}})
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if wal, err := os.Stat(path + "-wal"); err == nil && wal.Size() != 0 {
+		t.Fatalf("a write-ahead log of %d bytes outlived Close; the writer must be the last connection to close", wal.Size())
+	}
+
+	alone := filepath.Join(t.TempDir(), "hub.db")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(alone, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	plain, err := sql.Open("sqlite3", alone)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	var events int
+	if err := plain.QueryRow(`SELECT count(*) FROM events`).Scan(&events); err != nil || events != 1 {
+		t.Fatalf("the main file alone holds %d events, %v; want the committed batch after the checkpoint of Close", events, err)
+	}
+}
+
+func TestReadsDoNotWaitForTheWriterConnection(t *testing.T) {
+	hub, _ := openTestDB(t)
+	mustRegister(t, hub, "s1", "/s1.jsonl")
+	held, err := hub.Writer().Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+
+	for _, read := range []struct {
+		name string
+		call func(context.Context) error
+	}{
+		{"SourceState", func(ctx context.Context) error {
+			_, err := hub.SourceState(ctx, "s1")
+			return err
+		}},
+		{"SourceStateForDevice", func(ctx context.Context) error {
+			_, err := hub.SourceStateForDevice(ctx, "s1", deviceHex)
+			return err
+		}},
+		{"ProbeSourcesForDevice", func(ctx context.Context) error {
+			_, err := hub.ProbeSourcesForDevice(ctx, deviceHex, []string{"s1"})
+			return err
+		}},
+		{"PendingWorkspaces", func(ctx context.Context) error {
+			_, err := hub.PendingWorkspaces(ctx, deviceHex, "claude-code", 16)
+			return err
+		}},
+		{"SourcesWithoutWorkspace", func(ctx context.Context) error {
+			_, err := hub.SourcesWithoutWorkspace(ctx, deviceHex, "claude-code")
+			return err
+		}},
+		{"LocalIngestDevices", func(ctx context.Context) error {
+			_, err := hub.LocalIngestDevices(ctx, 16)
+			return err
+		}},
+		{"DeviceIDKnown", func(ctx context.Context) error {
+			_, err := hub.DeviceIDKnown(ctx, deviceHex)
+			return err
+		}},
+		{"PlanPurge", func(ctx context.Context) error {
+			_, err := hub.PlanPurge(ctx, PurgeSelector{Session: "sess-1"})
+			return err
+		}},
+	} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		err := read.call(ctx)
+		cancel()
+		if err != nil {
+			t.Errorf("%s did not answer while a caller holds the writer connection: %v", read.name, err)
+		}
+	}
+}
+
+func TestWriterConnectionsKeepTheJournalSizeLimitAfterReconnect(t *testing.T) {
+	ctx := context.Background()
+	_, writer := openTestDB(t)
+	writer.SetMaxIdleConns(0)
+
+	for range 3 {
+		conn, err := writer.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var limit int64
+		if err := conn.QueryRowContext(ctx, `PRAGMA journal_size_limit`).Scan(&limit); err != nil {
+			t.Fatal(err)
+		}
+		if limit != walJournalSizeLimit {
+			t.Fatalf("a new writer connection reports journal_size_limit = %d, want %d", limit, walJournalSizeLimit)
+		}
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if open := writer.Stats().OpenConnections; open != 0 {
+			t.Fatalf("%d writer connections stay open without an idle slot; the next round needs a new connection", open)
+		}
+	}
+}
+
+func denyOnWriter(t *testing.T, hub *DB, denied func(action int, arg1 string) bool) {
+	t.Helper()
+	conn, err := hub.Writer().Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Raw(func(raw any) error {
+		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(action int, arg1, _, _ string) int {
+			if denied(action, arg1) {
+				return sqlite3.SQLITE_DENY
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func runBeforeReadOf(t *testing.T, hub *DB, table string, run func()) *bool {
+	t.Helper()
+	fired := false
+	conn, err := hub.readers.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Raw(func(raw any) error {
+		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(action int, arg1, _, _ string) int {
+			if !fired && action == sqlite3.SQLITE_READ && arg1 == table {
+				fired = true
+				run()
+			}
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &fired
+}
+
 func TestOpenAppliesRealMigrationsAndReopensCleanly(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hub.db")
 	hub, err := Open(context.Background(), path)
@@ -347,7 +633,7 @@ func outdatedDatabase(t *testing.T) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "hub.db")
-	db, err := sql.Open("sqlite3", writerDSN(path))
+	db, err := sql.Open(driverName, writerDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}

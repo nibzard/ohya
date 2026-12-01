@@ -6,13 +6,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
+	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/nibzard/ohya/internal/antigravity"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
@@ -714,6 +718,369 @@ func codexEvent(r codex.Record, version int) Event {
 		MessageID: r.ResponseID, Prompt: r.Prompt,
 		HasOrdinal: r.HasOrdinal, Ordinal: r.Ordinal,
 		ParserVersion: version,
+	}
+}
+
+func cjkIndexTriggerDefinitions(t *testing.T, hub *DB) map[string]string {
+	t.Helper()
+	rows, err := hub.Writer().Query(`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?)`,
+		cjkIndexTriggers[0], cjkIndexTriggers[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	definitions := map[string]string{}
+	for rows.Next() {
+		var name, definition string
+		if err := rows.Scan(&name, &definition); err != nil {
+			t.Fatal(err)
+		}
+		definitions[name] = definition
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return definitions
+}
+
+func TestReDeriveRebuildsCJKIndexAndRestoresItsTriggers(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegister(t, hub, "s1", "/s1.jsonl")
+	old := mkEvent(0, rawUser("認証処理"))
+	old.Text = "認証処理"
+	mustIngest(t, hub, Batch{SourceID: "s1", Events: []Event{old}})
+	if got := cjkMatch(t, hub, "認証"); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("precondition: CJK match = %v, want [1]", got)
+	}
+	before := cjkIndexTriggerDefinitions(t, hub)
+	if len(before) != 2 {
+		t.Fatalf("the schema holds %d CJK index triggers; want 2", len(before))
+	}
+
+	if _, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, func(ev *Event) {
+		ev.Text = "更新処理"
+	})}); err != nil {
+		t.Fatal(err)
+	}
+	if after := cjkIndexTriggerDefinitions(t, hub); !maps.Equal(after, before) {
+		t.Fatalf("the CJK index triggers changed:\nbefore %v\nafter  %v", before, after)
+	}
+	if got := cjkMatch(t, hub, "認証"); len(got) != 0 {
+		t.Fatalf("the removed text still matches: %v", got)
+	}
+	if got := cjkMatch(t, hub, "更新"); !slices.Equal(got, []int64{1}) {
+		t.Fatalf("the rewritten text matches %v, want [1]", got)
+	}
+	if err := hub.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("FTSIndexConsistent after re-derive: %v", err)
+	}
+
+	fresh := mkEvent(old.End, rawUser("令牌"))
+	fresh.Text = "令牌"
+	fresh.NativeID = "sess-2"
+	mustIngest(t, hub, Batch{SourceID: "s1", Events: []Event{fresh}})
+	if got := cjkMatch(t, hub, "令牌"); !slices.Equal(got, []int64{2}) {
+		t.Fatalf("an event that arrives after the pass matches %v, want [2] through the restored triggers", got)
+	}
+	if _, err := hub.Writer().Exec(`DELETE FROM events WHERE id = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if got := cjkMatch(t, hub, "令牌"); len(got) != 0 {
+		t.Fatalf("a deleted event stays in the CJK index: %v", got)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM event_cjk`); n != 1 {
+		t.Fatalf("event_cjk holds %d rows, want 1", n)
+	}
+	if err := hub.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("FTSIndexConsistent after insert and delete through the restored triggers: %v", err)
+	}
+}
+
+type authorizerEvent struct {
+	action int
+	target string
+}
+
+var authorizerActionNames = map[int]string{
+	sqlite3.SQLITE_INSERT:         "INSERT",
+	sqlite3.SQLITE_DELETE:         "DELETE",
+	sqlite3.SQLITE_READ:           "READ",
+	sqlite3.SQLITE_CREATE_TRIGGER: "CREATE_TRIGGER",
+	sqlite3.SQLITE_DROP_TRIGGER:   "DROP_TRIGGER",
+}
+
+func (e authorizerEvent) String() string {
+	name, known := authorizerActionNames[e.action]
+	if !known {
+		name = strconv.Itoa(e.action)
+	}
+	return name + " " + e.target
+}
+
+func authorizerEvents(t *testing.T, hub *DB, run func()) []authorizerEvent {
+	t.Helper()
+	var events []authorizerEvent
+	conn, err := hub.Writer().Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Raw(func(raw any) error {
+		raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(action int, arg1, _, _ string) int {
+			events = append(events, authorizerEvent{action: action, target: arg1})
+			return sqlite3.SQLITE_OK
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	return events
+}
+
+func cjkAuthorizerTrace(events []authorizerEvent) string {
+	var lines []string
+	for _, e := range events {
+		if strings.Contains(e.target, "cjk") {
+			lines = append(lines, e.String())
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestReDeriveRebuildsTheCJKIndexWithItsTriggersDown(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegister(t, hub, "cjk", "/cjk.jsonl")
+	event := mkEvent(0, rawUser("認証処理"))
+	event.Text = "認証処理"
+	event.NativeID = "sess-cjk"
+	mustIngest(t, hub, Batch{SourceID: "cjk", Events: []Event{event}})
+
+	events := authorizerEvents(t, hub, func() {
+		if _, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, nil)}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	var drops, creates, writes []int
+	for i, e := range events {
+		switch {
+		case e.action == sqlite3.SQLITE_DROP_TRIGGER && slices.Contains(cjkIndexTriggers, e.target):
+			drops = append(drops, i)
+		case e.action == sqlite3.SQLITE_CREATE_TRIGGER && slices.Contains(cjkIndexTriggers, e.target):
+			creates = append(creates, i)
+		case e.target == "event_cjk" && e.action != sqlite3.SQLITE_READ:
+			writes = append(writes, i)
+		}
+	}
+	trace := cjkAuthorizerTrace(events)
+	if len(drops) != 2 || len(creates) != 2 {
+		t.Fatalf("the pass dropped %d and restored %d of the %d CJK index triggers; it must drop and restore both. It saw:\n%s",
+			len(drops), len(creates), len(cjkIndexTriggers), trace)
+	}
+	if len(writes) == 0 {
+		t.Fatalf("the pass did not rebuild event_cjk. It saw:\n%s", trace)
+	}
+	if writes[0] < drops[1] || writes[len(writes)-1] >= creates[0] {
+		t.Fatalf("the pass wrote event_cjk while a trigger was in place, so each row went through a trigger; the writes must come after both triggers are dropped and before either is restored. It saw:\n%s", trace)
+	}
+
+	steps := []authorizerEvent{
+		{sqlite3.SQLITE_DROP_TRIGGER, cjkIndexTriggers[0]},
+		{sqlite3.SQLITE_DROP_TRIGGER, cjkIndexTriggers[1]},
+		{sqlite3.SQLITE_INSERT, "events_cjk_fts"},
+		{sqlite3.SQLITE_DELETE, "event_cjk"},
+		{sqlite3.SQLITE_INSERT, "event_cjk"},
+		{sqlite3.SQLITE_INSERT, "events_cjk_fts"},
+	}
+	const order = "the rebuild of the CJK index must drop both triggers, clear the index with delete-all, clear and rebuild event_cjk, insert the index rows in bulk, then restore both triggers, in that order"
+	at := 0
+	for _, step := range steps {
+		i := slices.Index(events[at:], step)
+		if i < 0 {
+			t.Fatalf("%s; the authorizer did not see %s in that position. It saw:\n%s", order, step, cjkAuthorizerTrace(events))
+		}
+		at += i + 1
+	}
+	for _, trigger := range cjkIndexTriggers {
+		if !slices.Contains(events[at:], authorizerEvent{sqlite3.SQLITE_CREATE_TRIGGER, trigger}) {
+			t.Fatalf("%s; the authorizer did not see the restore of %s after the bulk insert. It saw:\n%s", order, trigger, cjkAuthorizerTrace(events))
+		}
+	}
+}
+
+func TestReDeriveRollsBackWhenTheCJKTriggersCannotBeRestored(t *testing.T) {
+	ctx := context.Background()
+	hub, _ := ingestFixtureHub(t)
+	before := dumpHub(t, hub)
+	triggers := cjkIndexTriggerDefinitions(t, hub)
+
+	denyOnWriter(t, hub, func(action int, arg1 string) bool {
+		return action == sqlite3.SQLITE_CREATE_TRIGGER
+	})
+	_, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, nil)})
+	wantError(t, err, "restore CJK index triggers")
+	if after := cjkIndexTriggerDefinitions(t, hub); !maps.Equal(after, triggers) {
+		t.Fatalf("a failed pass left the CJK index triggers changed:\nbefore %v\nafter  %v", triggers, after)
+	}
+	if after := dumpHub(t, hub); after != before {
+		t.Fatalf("a failed pass changed the hub:\n%s", diffSnip(before, after))
+	}
+	if err := hub.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("FTSIndexConsistent after a failed pass: %v", err)
+	}
+}
+
+func TestReDeriveSucceedsWhenTheWALCheckpointIsBusy(t *testing.T) {
+	ctx := context.Background()
+	hub, obs := observedHub(t)
+	mustRegister(t, hub, "s1", "/s1.jsonl")
+	mustIngest(t, hub, Batch{SourceID: "s1", Events: []Event{mkEvent(0, rawUser("one"))}})
+
+	other, err := sql.Open("sqlite3", hub.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	reader, err := other.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := reader.ExecContext(ctx, `BEGIN`); err != nil {
+		t.Fatal(err)
+	}
+	var read int
+	if err := reader.QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&read); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_, _ = reader.ExecContext(context.Background(), `ROLLBACK`)
+	}()
+	if _, err := hub.Writer().ExecContext(ctx, `PRAGMA busy_timeout = 200`); err != nil {
+		t.Fatal(err)
+	}
+
+	next := claudecode.OutputVersion + 1
+	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+	if err != nil || res.Events != 1 {
+		t.Fatalf("re-derive with a reader on the WAL = %+v, %v; want one rewritten event and no error", res, err)
+	}
+	if got := obs.Counter("sqlite_outcomes", "busy"); got != 1 {
+		t.Fatalf("busy SQLite outcomes = %d, want 1 for the checkpoint that a reader blocked", got)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != 1 {
+		t.Fatalf("version-%d rows = %d, want 1: the pass is committed although the WAL stayed", next, n)
+	}
+}
+
+func TestReDeriveReportsAFailedWALCheckpointAfterThePassCommits(t *testing.T) {
+	ctx := context.Background()
+	hub, _ := ingestFixtureHub(t)
+	denyOnWriter(t, hub, func(action int, arg1 string) bool {
+		return action == sqlite3.SQLITE_PRAGMA && arg1 == "wal_checkpoint"
+	})
+	next := claudecode.OutputVersion + 1
+	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+	wantError(t, err, "the pass is committed, but the WAL checkpoint failed")
+	if res.Events == 0 {
+		t.Fatalf("result = %+v; want the counts of the committed pass", res)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != res.Events {
+		t.Fatalf("version-%d rows = %d, want %d", next, n, res.Events)
+	}
+}
+
+func TestReDeriveKeepsOnlyThePromptTextOfEachSession(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegister(t, hub, "s1", "/s1.jsonl")
+
+	const (
+		sessions          = 500
+		recordBytes       = 32 << 10
+		retainedAllowance = 8 << 20
+		staleVersion      = 1
+	)
+	type record struct {
+		native string
+		prompt bool
+	}
+	records := map[int64]record{}
+	tx, err := hub.Writer().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offset int64
+	for i := range sessions {
+		native := fmt.Sprintf("sess-%04d", i)
+		if _, err := tx.Exec(`INSERT INTO sessions (id, agent, device_id, native_id) VALUES (?, ?, ?, ?)`,
+			SessionID(deviceHex, "claude-code", native), "claude-code", deviceHex, native); err != nil {
+			t.Fatal(err)
+		}
+		for _, prompt := range []bool{false, true} {
+			raw := fmt.Sprintf(`{"type":"user","sessionId":%q,"prompt":%t,"pad":"%s"}`,
+				native, prompt, strings.Repeat("x", recordBytes))
+			records[offset] = record{native: native, prompt: prompt}
+			if _, err := tx.Exec(`INSERT INTO events (session_id, source_id, source_offset, kind, raw_json, parser_version)
+				VALUES (?, 's1', ?, 'user', ?, ?)`, SessionID(deviceHex, "claude-code", native), offset, raw, staleVersion); err != nil {
+				t.Fatal(err)
+			}
+			offset += int64(len(raw)) + 1
+		}
+	}
+	if _, err := tx.Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = 's1'`, offset); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+
+	var first, last runtime.MemStats
+	calls := 0
+	deriver := ParserDeriver{
+		Agent:         "claude-code",
+		OutputVersion: claudecode.OutputVersion,
+		Derive: func(in DeriveInput) (Event, error) {
+			calls++
+			if calls == 1 {
+				runtime.GC()
+				runtime.ReadMemStats(&first)
+			}
+			if calls == len(records) {
+				runtime.GC()
+				runtime.ReadMemStats(&last)
+			}
+			stored := records[in.SourceOffset]
+			ev := Event{
+				Offset: in.SourceOffset, End: in.SourceOffset + int64(len(in.RawJSON)) + 1,
+				NativeID: stored.native, Kind: "user", RawJSON: in.RawJSON,
+				ParserVersion: claudecode.OutputVersion,
+			}
+			if stored.prompt {
+				ev.Prompt = "first prompt of " + stored.native
+			}
+			return ev, nil
+		},
+	}
+	res, err := hub.ReDerive(ctx, []ParserDeriver{deriver})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != len(records) || res.Sessions != sessions {
+		t.Fatalf("re-derive = %+v; want %d events and %d sessions", res, len(records), sessions)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM sessions WHERE first_prompt IS NULL OR first_prompt = ''`); n != 0 {
+		t.Fatalf("%d sessions lost their first prompt", n)
+	}
+	retained := int64(last.HeapAlloc) - int64(first.HeapAlloc)
+	t.Logf("live heap at the last record minus at the first: %d bytes; the limit is %d", retained, retainedAllowance)
+	if retained >= retainedAllowance {
+		t.Fatalf("the pass held %d more bytes at its last record than at its first; want less than %d: a session must keep its prompt text, not its prompt record",
+			retained, retainedAllowance)
 	}
 }
 

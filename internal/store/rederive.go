@@ -37,8 +37,8 @@ type rebuiltSession struct {
 
 	sessionDelta
 
-	workspace string
-	promptRef promptRef
+	workspace    string
+	promptSource string
 }
 
 func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveResult, error) {
@@ -132,21 +132,83 @@ func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveRes
 		`INSERT INTO events_fts(rowid, text) SELECT id, text FROM events WHERE text IS NOT NULL AND length(text) > 0`); err != nil {
 		return ReDeriveResult{}, fmt.Errorf("store: re-derive: rebuild events_fts: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM event_cjk`); err != nil {
-		return ReDeriveResult{}, fmt.Errorf("store: re-derive: clear event_cjk: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO event_cjk(event_id, bigrams)
-		 SELECT id, b FROM (
-		   SELECT id, cjk_bigrams(text) AS b FROM events WHERE text IS NOT NULL AND length(text) > 0)
-		 WHERE b <> ''`); err != nil {
-		return ReDeriveResult{}, fmt.Errorf("store: re-derive: rebuild event_cjk: %w", err)
+	if err := rebuildCJKIndex(ctx, tx); err != nil {
+		return ReDeriveResult{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return ReDeriveResult{}, fmt.Errorf("store: re-derive: commit: %w", err)
 	}
-	_, _ = d.writer.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`)
+	if err := d.truncateWAL(ctx); err != nil {
+		return result, fmt.Errorf("store: re-derive: the pass is committed, but the WAL checkpoint failed: %w", err)
+	}
 	return result, nil
+}
+
+func (d *DB) truncateWAL(ctx context.Context) error {
+	var busy, log, checkpointed int
+	err := d.writer.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &log, &checkpointed)
+	if err != nil && !busyDatabase(err) {
+		return err
+	}
+	outcome := "ok"
+	if err != nil || busy != 0 {
+		outcome = "busy"
+	}
+	d.observer.Add("sqlite_outcomes", 1, outcome)
+	return nil
+}
+
+var cjkIndexTriggers = []string{"event_cjk_fts_delete", "event_cjk_fts_insert"}
+
+func rebuildCJKIndex(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name IN (`+
+			placeholders(len(cjkIndexTriggers))+`)`, stringArgs(cjkIndexTriggers)...)
+	if err != nil {
+		return fmt.Errorf("store: re-derive: read the CJK index triggers: %w", err)
+	}
+	var definitions []string
+	for rows.Next() {
+		var definition string
+		if err := rows.Scan(&definition); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: re-derive: read the CJK index trigger: %w", err)
+		}
+		definitions = append(definitions, definition)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("store: re-derive: read the CJK index triggers: %w", err)
+	}
+	if len(definitions) != len(cjkIndexTriggers) {
+		return fmt.Errorf("store: re-derive: the schema holds %d of its %d CJK index triggers",
+			len(definitions), len(cjkIndexTriggers))
+	}
+
+	for _, trigger := range cjkIndexTriggers {
+		if _, err := tx.ExecContext(ctx, `DROP TRIGGER `+trigger); err != nil {
+			return fmt.Errorf("store: re-derive: drop CJK index trigger %s: %w", trigger, err)
+		}
+	}
+	for _, step := range []struct{ what, sql string }{
+		{"clear events_cjk_fts", `INSERT INTO events_cjk_fts(events_cjk_fts) VALUES ('delete-all')`},
+		{"clear event_cjk", `DELETE FROM event_cjk`},
+		{"rebuild event_cjk", `INSERT INTO event_cjk(event_id, bigrams)
+		 SELECT id, b FROM (
+		   SELECT id, cjk_bigrams(text) AS b FROM events WHERE text IS NOT NULL AND length(text) > 0)
+		 WHERE b <> ''`},
+		{"rebuild events_cjk_fts", `INSERT INTO events_cjk_fts(rowid, bigrams) SELECT event_id, bigrams FROM event_cjk`},
+	} {
+		if _, err := tx.ExecContext(ctx, step.sql); err != nil {
+			return fmt.Errorf("store: re-derive: %s: %w", step.what, err)
+		}
+	}
+	for _, definition := range definitions {
+		if _, err := tx.ExecContext(ctx, definition); err != nil {
+			return fmt.Errorf("store: re-derive: restore CJK index triggers: %w", err)
+		}
+	}
+	return nil
 }
 
 func clearDerived(ctx context.Context, tx *sql.Tx, agent string) error {
@@ -365,10 +427,12 @@ func rewriteEvent(ctx context.Context, tx *sql.Tx, src rederiveSource, p ParserD
 	if st.workspace == "" {
 		st.workspace = src.workspace
 	}
-	ref := promptRef{SourceID: src.id, SourceOffset: ev.Offset}
-	if ev.Prompt != "" && (st.prompt == nil || ref.before(st.promptRef)) {
-		st.prompt = &ev
-		st.promptRef = ref
+	if ev.Prompt != "" {
+		candidate := promptRef{SourceID: src.id, SourceOffset: ev.Offset}
+		kept := promptRef{SourceID: st.promptSource, SourceOffset: st.promptOffset}
+		if !st.hasPrompt || candidate.before(kept) {
+			st.hasPrompt, st.prompt, st.promptOffset, st.promptSource = true, ev.Prompt, ev.Offset, src.id
+		}
 	}
 	if err := insertUsage(ctx, tx, sid, &ev); err != nil {
 		return fmt.Errorf("store: re-derive source %s: count usage at offset %d: %w", src.id, ev.Offset, err)
@@ -400,9 +464,9 @@ func finalizeSession(ctx context.Context, tx *sql.Tx, st *rebuiltSession) error 
 		}
 	}
 	var firstPrompt any
-	if st.prompt != nil {
-		firstPrompt = st.prompt.Prompt
-		encoded, err := json.Marshal(st.promptRef)
+	if st.hasPrompt {
+		firstPrompt = st.prompt
+		encoded, err := json.Marshal(promptRef{SourceID: st.promptSource, SourceOffset: st.promptOffset})
 		if err != nil {
 			return fmt.Errorf("store: re-derive session %s: encode first-prompt reference: %w", st.id, err)
 		}

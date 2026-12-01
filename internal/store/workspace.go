@@ -24,8 +24,8 @@ type ObserveResult struct {
 
 func (d *DB) ObserveWorkspaces(ctx context.Context, deviceID string, observations []workspace.Observation) (ObserveResult, error) {
 	var res ObserveResult
-	if deviceID == "" {
-		return res, fmt.Errorf("store: observe workspaces: empty device ID: %w", ErrObservationRejected)
+	if problem := deviceIDProblem(deviceID); problem != nil {
+		return res, fmt.Errorf("store: observe workspaces: %v: %w", problem, ErrObservationRejected)
 	}
 	for _, o := range observations {
 		if err := validObservation(o); err != nil {
@@ -131,7 +131,7 @@ func (d *DB) PendingWorkspaces(ctx context.Context, deviceID, agent string, limi
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := d.writer.QueryContext(ctx,
+	rows, err := d.readerPool().QueryContext(ctx,
 		`SELECT DISTINCT s.cwd FROM sessions s
 		 WHERE s.device_id = ? AND s.agent = ? AND s.cwd IS NOT NULL AND s.repo IS NULL
 		   AND length(CAST(s.cwd AS BLOB)) <= ?

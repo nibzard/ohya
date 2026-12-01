@@ -273,6 +273,9 @@ func assertReleasedRowsSurviveUpgrade(t *testing.T, db *sql.DB, fromSchema, toSc
 			t.Fatalf("the parser version query reads no index after the upgrade:\n%s", strings.Join(plan, "\n"))
 		}
 	}
+	if toSchema >= 14 {
+		assertQueryIndexesServeTheirLookups(t, db, "tags", "released", 1)
+	}
 }
 
 func ingestAfterReleasedUpgrade(t *testing.T, hub *DB) {
@@ -423,6 +426,112 @@ func TestMigrateUpgradeKeepsFTSConsistentAfterPurgeReusesARowid(t *testing.T) {
 		found != reusedID {
 		t.Fatalf("MATCH ohyarelreuse found event %d, %v; want the record on the reused rowid %d", found, err, reusedID)
 	}
+}
+
+type explainedQuery struct {
+	query string
+	plan  string
+}
+
+type explainingQuerier struct {
+	purgeQuerier
+	t    *testing.T
+	seen []explainedQuery
+}
+
+func (q *explainingQuerier) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	q.seen = append(q.seen, explainedQuery{query: query, plan: explainQuery(q.t, q.purgeQuerier, query, args...)})
+	return q.purgeQuerier.QueryContext(ctx, query, args...)
+}
+
+func explainQuery(t *testing.T, q purgeQuerier, query string, args ...any) string {
+	t.Helper()
+	rows, err := q.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		t.Fatalf("explain %s: %v", query, err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var node, parent, unused int
+		var detail string
+		if err := rows.Scan(&node, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func assertQueryIndexesServeTheirLookups(t *testing.T, q purgeQuerier, namespace, key string, wantSessions int) {
+	t.Helper()
+	recorded := &explainingQuerier{t: t, purgeQuerier: q}
+	plan, err := planPurge(context.Background(), recorded, PurgeSelector{MarkedNamespace: namespace, MarkedKey: key})
+	if err != nil {
+		t.Fatalf("plan the purge marked %s.%s: %v", namespace, key, err)
+	}
+	if len(plan.Sessions) != wantSessions {
+		t.Fatalf("the purge marked %s.%s selects %d sessions, want %d", namespace, key, len(plan.Sessions), wantSessions)
+	}
+	reads := 0
+	for _, seen := range recorded.seen {
+		if !strings.Contains(seen.query, "event_annotations") {
+			continue
+		}
+		reads++
+		if !strings.Contains(seen.plan, "INDEX event_annotations_namespace_key (namespace=? AND key=?)") {
+			t.Errorf("a query of the marked purge plan does not read event_annotations through event_annotations_namespace_key:\n%s\nplan:\n%s",
+				seen.query, seen.plan)
+		}
+	}
+	if reads == 0 {
+		t.Fatal("no query of the marked purge plan reads event_annotations")
+	}
+	for _, lookup := range []struct {
+		name, query string
+		args        []any
+		wants       []string
+	}{
+		{
+			name:  "device lookup",
+			query: deviceKnownQuery,
+			args:  []any{deviceHex, deviceHex, deviceHex, deviceHex},
+			wants: []string{
+				"INDEX sources_device_agent (device_id=?)",
+				"INDEX sessions_device (device_id=?)",
+				"INDEX event_annotations_writer (writer_id=?)",
+			},
+		},
+		{
+			name:  "list of sources without a workspace",
+			query: sourcesWithoutWorkspaceQuery,
+			args:  []any{deviceHex, "claude-code"},
+			wants: []string{"INDEX sources_device_agent (device_id=? AND agent=?)"},
+		},
+	} {
+		plan := explainQuery(t, q, lookup.query, lookup.args...)
+		for _, want := range lookup.wants {
+			if !strings.Contains(plan, want) {
+				t.Errorf("the %s does not read %q:\n%s", lookup.name, want, plan)
+			}
+		}
+	}
+}
+
+func TestStoreLookupsReadTheIndexesOfMigration014(t *testing.T) {
+	hub := purgeFixtureHub(t)
+	if _, err := Annotate(context.Background(), hub.Writer(), deviceHex, annotateArgs(t, hub, "src-b1")); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := hub.readerPool().BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	assertQueryIndexesServeTheirLookups(t, tx, "tags", "purge-me", 1)
 }
 
 func TestReleasedSchemasMatchPublishedTags(t *testing.T) {

@@ -16,9 +16,10 @@ type SourcePath struct {
 }
 
 func (d *DB) SetSourceWorkspace(ctx context.Context, deviceID, sourceID, path string) (err error) {
+	if problem := deviceIDProblem(deviceID); problem != nil {
+		return fmt.Errorf("store: set source workspace: %v: %w", problem, ErrSourceWorkspaceRejected)
+	}
 	switch {
-	case deviceID == "":
-		return fmt.Errorf("store: set source workspace: empty device ID: %w", ErrSourceWorkspaceRejected)
 	case sourceID == "":
 		return fmt.Errorf("store: set source workspace: empty source ID: %w", ErrSourceWorkspaceRejected)
 	}
@@ -86,11 +87,12 @@ func (d *DB) SetSourceWorkspace(ctx context.Context, deviceID, sourceID, path st
 	return nil
 }
 
+const sourcesWithoutWorkspaceQuery = `SELECT id, path FROM sources
+	 WHERE device_id = ? AND agent = ? AND workspace_path IS NULL
+	 ORDER BY id`
+
 func (d *DB) SourcesWithoutWorkspace(ctx context.Context, deviceID, agent string) ([]SourcePath, error) {
-	rows, err := d.writer.QueryContext(ctx,
-		`SELECT id, path FROM sources
-		 WHERE device_id = ? AND agent = ? AND workspace_path IS NULL
-		 ORDER BY id`, deviceID, agent)
+	rows, err := d.readerPool().QueryContext(ctx, sourcesWithoutWorkspaceQuery, deviceID, agent)
 	if err != nil {
 		return nil, fmt.Errorf("store: list sources without a workspace of device %s: %w", deviceID, err)
 	}

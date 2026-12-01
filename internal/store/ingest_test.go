@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nibzard/ohya/internal/claudecode"
+	"github.com/nibzard/ohya/internal/workspace"
 )
 
 const deviceHex = "0123456789abcdef0123456789abcdef"
@@ -223,6 +224,126 @@ func TestRegisterSource(t *testing.T) {
 	if !errors.Is(err, ErrSourceOwnership) {
 		t.Fatalf("agent-change error = %v; want ErrSourceOwnership", err)
 	}
+}
+
+func TestWritesRefuseDeviceIDsThatBreakTheSessionIDEncoding(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegisterAs(t, hub, "s1", "dev1", "claude-code", "/a.jsonl")
+	observations := []workspace.Observation{{Path: "/work/app"}}
+
+	for _, tc := range []struct {
+		device, problem string
+	}{
+		{"", "empty device ID"},
+		{":", "colon"},
+		{"dev:1", "colon"},
+		{"dev\x00", "NUL byte"},
+	} {
+		for _, call := range []struct {
+			name string
+			run  func() error
+			want error
+		}{
+			{"RegisterSource", func() error {
+				return hub.RegisterSource(ctx, "new", tc.device, "claude-code", "/new.jsonl")
+			}, ErrBatchRejected},
+			{"Ingest", func() error {
+				_, err := hub.Ingest(ctx, Batch{SourceID: "s1", DeviceID: tc.device, Events: []Event{mkEvent(0, rawUser("hello"))}})
+				return err
+			}, ErrBatchRejected},
+			{"SetSourceWorkspace", func() error {
+				return hub.SetSourceWorkspace(ctx, tc.device, "s1", "/work/app")
+			}, ErrSourceWorkspaceRejected},
+			{"ObserveWorkspaces", func() error {
+				_, err := hub.ObserveWorkspaces(ctx, tc.device, observations)
+				return err
+			}, ErrObservationRejected},
+		} {
+			err := call.run()
+			if !errors.Is(err, call.want) {
+				t.Errorf("%s with device %q: err = %v; want %v", call.name, tc.device, err, call.want)
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.problem) {
+				t.Errorf("%s with device %q: err = %v; want it to name %q", call.name, tc.device, err, tc.problem)
+			}
+		}
+	}
+	if n := countEvents(t, hub, `SELECT (SELECT count(*) FROM sources) + (SELECT count(*) FROM events)
+		+ (SELECT count(*) FROM workspaces) + (SELECT count(*) FROM sources WHERE workspace_path IS NOT NULL)`); n != 1 {
+		t.Fatalf("a refused call left %d rows; want only the registered source", n)
+	}
+
+	if err := hub.RegisterSource(ctx, "s2", "dev1", "claude-code", "/b.jsonl"); err != nil {
+		t.Fatalf("register a source of dev1: %v", err)
+	}
+	if res := mustIngestAs(t, hub, "dev1", Batch{SourceID: "s1", Events: []Event{sessionAt(0, "sess-1", "")}}); res.Inserted != 1 {
+		t.Fatalf("ingest for dev1 = %+v; want 1 insert", res)
+	}
+	mustSetSourceWorkspace(t, hub, "dev1", "s1", "/work/app")
+	if stored := storedSourceWorkspace(t, hub, "s1"); stored != "/work/app" {
+		t.Fatalf("workspace of the source of dev1 = %q; want /work/app", stored)
+	}
+	if res := mustObserve(t, hub, "dev1", workspace.Observation{Path: "/work/app", Repo: "github.com/nibzard/app"}); res.Applied != 1 {
+		t.Fatalf("observe for dev1 = %+v; want 1 applied observation", res)
+	}
+	if got := repoOf(t, hub, "dev1", "sess-1"); got != "github.com/nibzard/app" {
+		t.Fatalf("repo of the session of dev1 = %q; want the observed repository", got)
+	}
+}
+
+func TestSourceReadsAnswerFromOneSnapshotWhenAReallowCommitsBetweenTheReads(t *testing.T) {
+	ctx := context.Background()
+	purgedHub := func(t *testing.T) *DB {
+		hub := ingestHub(t)
+		mustRegister(t, hub, "s1", "/s1.jsonl")
+		mustIngest(t, hub, Batch{SourceID: "s1", Events: []Event{sessionAt(0, "sess-1", "")}})
+		if _, _, err := hub.ApplyPurge(ctx, PurgeSelector{Session: "sess-1"}); err != nil {
+			t.Fatal(err)
+		}
+		return hub
+	}
+
+	t.Run("a probe", func(t *testing.T) {
+		hub := purgedHub(t)
+		fired := runBeforeReadOf(t, hub, "purged_sources", func() {
+			if _, err := hub.ReallowSource(ctx, "s1"); err != nil {
+				t.Errorf("reallow between the reads: %v", err)
+			}
+		})
+		probes, err := hub.ProbeSourcesForDevice(ctx, deviceHex, []string{"s1", "unregistered"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !*fired {
+			t.Fatal("the reallow did not run between the two reads")
+		}
+		if probes[0].Status != SourceProbePurged || probes[1].Status != SourceProbeUnknown {
+			t.Fatalf("probe = %+v; want s1 purged and the other unknown, as of one snapshot", probes)
+		}
+		later, err := hub.ProbeSourcesForDevice(ctx, deviceHex, []string{"s1"})
+		if err != nil || later[0].Status != SourceProbeKnown {
+			t.Fatalf("a later probe = %+v, %v; want s1 known", later, err)
+		}
+	})
+
+	t.Run("a state read", func(t *testing.T) {
+		hub := purgedHub(t)
+		fired := runBeforeReadOf(t, hub, "purged_sources", func() {
+			if _, err := hub.ReallowSource(ctx, "s1"); err != nil {
+				t.Errorf("reallow between the reads: %v", err)
+			}
+		})
+		if _, err := hub.SourceStateForDevice(ctx, "s1", deviceHex); !errors.Is(err, ErrSourcePurged) {
+			t.Fatalf("state read = %v; want ErrSourcePurged as of one snapshot", err)
+		}
+		if !*fired {
+			t.Fatal("the reallow did not run between the two reads")
+		}
+		if st, err := hub.SourceStateForDevice(ctx, "s1", deviceHex); err != nil || st.Path != "/s1.jsonl" {
+			t.Fatalf("a later state read = %+v, %v; want the restored source", st, err)
+		}
+	})
 }
 
 func TestIngestBindsBatchToDevice(t *testing.T) {

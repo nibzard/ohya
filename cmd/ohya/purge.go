@@ -20,7 +20,7 @@ var purgeSpec = commandSpec{
 	description: "Deletes whole sessions and every source that holds their events, then tombstones each evicted source so its device is refused until the owner re-admits it. " +
 		"Retention is owner-decided: nothing is purged automatically, and purged bytes never return on their own. " +
 		"The command is a dry run by default and prints the affected sessions, sources, event counts, and bytes; pass --apply to delete. " +
-		"Each source is purged in its own transaction, so an interrupted run resumes when rerun with the same selectors. " +
+		"The purge runs inside one write transaction, so an interrupted or failed run rolls back cleanly and deletes nothing; rerun it with the same selectors. " +
 		"Agents hold no destructive tool: they audit with the read-only sql tool and mark garbage with annotate (namespace tags, key garbage), and the owner executes the purge here. " +
 		"--marked namespace.key selects the sessions whose events carry that annotation mark; see the garbage audit in DB.md. " +
 		"Freed pages stay in the database file (no VACUUM), and a recovery copy taken before a purge still holds the purged data.",

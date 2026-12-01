@@ -15,11 +15,11 @@ const (
 )
 
 func init() {
-	sql.Register(driverName, &sqlite3.SQLiteDriver{
-		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-			return conn.RegisterFunc(cjkBigramsFunc, CJKBigrams, true)
-		},
-	})
+	sql.Register(driverName, &sqlite3.SQLiteDriver{ConnectHook: registerCJKBigrams})
+}
+
+func registerCJKBigrams(conn *sqlite3.SQLiteConn) error {
+	return conn.RegisterFunc(cjkBigramsFunc, CJKBigrams, true)
 }
 
 func isCJK(r rune) bool {

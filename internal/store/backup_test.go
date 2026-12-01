@@ -2,11 +2,16 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
+
+	sqlite3 "github.com/mattn/go-sqlite3"
 )
 
 func createBackupSource(t *testing.T, dir, name string, filler bool) (*DB, string) {
@@ -182,5 +187,152 @@ func TestSourcePageMetricsReflectsDatabaseSize(t *testing.T) {
 	total := pageSize * pageCount
 	if pageSize <= 0 || pageCount <= 0 || total < 1<<20 {
 		t.Fatalf("sourcePageMetrics = (%d, %d) (%d bytes), want > 1 MiB", pageSize, pageCount, total)
+	}
+}
+
+func TestBackupResolvesARelativeDestination(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	db, source := createBackupSource(t, dir, "hub.db", false)
+	defer db.Close()
+	t.Chdir(dir)
+
+	for _, name := range []string{"backup.db", ":memory:"} {
+		if err := Backup(ctx, source, name, nil); err != nil {
+			t.Fatalf("Backup to the relative destination %q: %v", name, err)
+		}
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		if err != nil || info.Size() == 0 {
+			t.Fatalf("destination %q: %v, size %v; want a database file", name, err, info)
+		}
+		for _, suffix := range []string{"-wal", "-shm", "-journal"} {
+			if _, err := os.Stat(path + suffix); !os.IsNotExist(err) {
+				t.Fatalf("destination %q keeps a %s file: %v", name, suffix, err)
+			}
+		}
+		plain, err := sql.Open("sqlite3", path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var mode, value string
+		err = plain.QueryRow(`SELECT (SELECT journal_mode FROM pragma_journal_mode), (SELECT value FROM backup_probe)`).
+			Scan(&mode, &value)
+		plain.Close()
+		if err != nil || mode != "delete" || value != "durable" {
+			t.Fatalf("destination %q: journal mode %q, probe %q, %v; want delete and durable", name, mode, value, err)
+		}
+	}
+}
+
+func TestRequireDeleteJournalAcceptsAFileAndRefusesAMemoryDatabase(t *testing.T) {
+	ctx := context.Background()
+	writer, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "wal.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.ExecContext(ctx, `PRAGMA journal_mode = WAL; CREATE TABLE probe (value TEXT)`); err != nil {
+		t.Fatal(err)
+	}
+	dst, err := writer.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dst.Close()
+	if err := requireDeleteJournal(ctx, dst); err != nil {
+		t.Fatalf("switch a WAL file destination: %v", err)
+	}
+	var mode string
+	if err := dst.QueryRowContext(ctx, `PRAGMA journal_mode`).Scan(&mode); err != nil || mode != "delete" {
+		t.Fatalf("journal mode after the switch = %q, %v; want delete", mode, err)
+	}
+
+	memory, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer memory.Close()
+	conn, err := memory.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	err = requireDeleteJournal(ctx, conn)
+	if err == nil || !strings.Contains(err.Error(), `destination journal mode is "memory", want delete`) {
+		t.Fatalf("switch a memory destination: %v; want a refusal that names the memory mode", err)
+	}
+}
+
+type fakeBackup struct {
+	outcomes []error
+	atStep   func(step int)
+	copied   int
+	steps    int
+	closes   int
+}
+
+func (f *fakeBackup) Step(int) (bool, error) {
+	err := f.outcomes[f.steps]
+	f.steps++
+	if f.atStep != nil {
+		f.atStep(f.steps)
+	}
+	if err != nil {
+		return false, err
+	}
+	f.copied++
+	return f.steps == len(f.outcomes), nil
+}
+
+func (f *fakeBackup) PageCount() int { return len(f.outcomes) }
+
+func (f *fakeBackup) Remaining() int { return len(f.outcomes) - f.copied }
+
+func (f *fakeBackup) Close() error {
+	f.closes++
+	return nil
+}
+
+func TestCopyPagesWaitsOutABusyOrLockedStep(t *testing.T) {
+	backup := &fakeBackup{outcomes: []error{
+		busyError(), sqlite3.Error{Code: sqlite3.ErrLocked}, nil, nil, nil,
+	}}
+	var copied []int64
+	err := copyPages(context.Background(), backup, func(done, total int64) {
+		copied = append(copied, done)
+	})
+	if err != nil || backup.steps != 5 || backup.closes != 1 {
+		t.Fatalf("copy = %v after %d steps and %d closes; want nil after 5 steps and 1 close", err, backup.steps, backup.closes)
+	}
+	if !slices.Equal(copied, []int64{0, 0, 1, 2, 3}) {
+		t.Fatalf("copied pages after each step = %v, want [0 0 1 2 3]", copied)
+	}
+}
+
+func TestCopyPagesEndsWhenTheContextEndsDuringABusyStep(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	backup := &fakeBackup{
+		outcomes: []error{busyError(), busyError(), busyError(), busyError()},
+		atStep: func(step int) {
+			if step == 4 {
+				cancel()
+			}
+		},
+	}
+	err := copyPages(ctx, backup, nil)
+	if !errors.Is(err, context.Canceled) || backup.steps != 4 || backup.closes != 1 {
+		t.Fatalf("copy = %v after %d steps and %d closes; want context.Canceled after 4 busy steps and 1 close",
+			err, backup.steps, backup.closes)
+	}
+}
+
+func TestCopyPagesReturnsOtherStepErrorsAtOnce(t *testing.T) {
+	want := errors.New("disk I/O error")
+	backup := &fakeBackup{outcomes: []error{nil, want, nil}}
+	if err := copyPages(context.Background(), backup, nil); !errors.Is(err, want) || backup.steps != 2 || backup.closes != 1 {
+		t.Fatalf("copy = %v after %d steps and %d closes; want the step error after 2 steps and 1 close",
+			err, backup.steps, backup.closes)
 	}
 }

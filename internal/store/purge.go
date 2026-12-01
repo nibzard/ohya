@@ -189,20 +189,15 @@ func (d *DB) PlanPurge(ctx context.Context, sel PurgeSelector) (PurgePlan, error
 	if err := sel.validate(); err != nil {
 		return PurgePlan{}, err
 	}
-	readers, err := d.Reader()
-	if err != nil {
-		return PurgePlan{}, err
-	}
-	defer readers.Close()
-	tx, err := readers.BeginTx(ctx, nil)
+	tx, err := d.readerPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return PurgePlan{}, fmt.Errorf("store: plan purge: begin: %w", err)
 	}
 	defer tx.Rollback()
-	return d.planPurge(ctx, tx, sel)
+	return planPurge(ctx, tx, sel)
 }
 
-func (d *DB) planPurge(ctx context.Context, q purgeQuerier, sel PurgeSelector) (PurgePlan, error) {
+func planPurge(ctx context.Context, q purgeQuerier, sel PurgeSelector) (PurgePlan, error) {
 	filter, args := sel.sessionFilter()
 	plan := PurgePlan{Sessions: []PurgeSession{}, Sources: []PurgeSource{}}
 
@@ -321,7 +316,7 @@ func (d *DB) ApplyPurge(ctx context.Context, sel PurgeSelector) (plan PurgePlan,
 	}
 	defer tx.Rollback()
 
-	plan, err = d.planPurge(ctx, tx, sel)
+	plan, err = planPurge(ctx, tx, sel)
 	if err != nil {
 		return PurgePlan{}, PurgeResult{}, err
 	}

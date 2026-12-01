@@ -22,6 +22,10 @@ const backupMinBytesPerSecond = 256 << 10
 const backupMinBudget = 2 * time.Minute
 
 func Backup(ctx context.Context, source, destination string, progress func(done, total int64)) (err error) {
+	destination, err = filepath.Abs(destination)
+	if err != nil {
+		return fmt.Errorf("store: backup: resolve destination %s: %w", destination, err)
+	}
 	original, err := OpenReadOnly(source)
 	if err != nil {
 		return err
@@ -80,7 +84,7 @@ func Backup(ctx context.Context, source, destination string, progress func(done,
 	if err != nil {
 		return fmt.Errorf("store: backup: %w", err)
 	}
-	if _, err = dst.ExecContext(ctx, "PRAGMA journal_mode=DELETE"); err != nil {
+	if err = requireDeleteJournal(ctx, dst); err != nil {
 		return err
 	}
 	if err = file.Sync(); err != nil {
@@ -92,6 +96,17 @@ func Backup(ctx context.Context, source, destination string, progress func(done,
 	}
 	defer dir.Close()
 	return dir.Sync()
+}
+
+func requireDeleteJournal(ctx context.Context, conn *sql.Conn) error {
+	var mode string
+	if err := conn.QueryRowContext(ctx, `PRAGMA journal_mode = DELETE`).Scan(&mode); err != nil {
+		return fmt.Errorf("store: backup: set the journal mode of the destination: %w", err)
+	}
+	if mode != "delete" {
+		return fmt.Errorf("store: backup: destination journal mode is %q, want delete", mode)
+	}
+	return nil
 }
 
 func copySnapshot(ctx context.Context, destination, source *sqlite3.SQLiteConn, progress func(copied, total int64)) (err error) {
@@ -110,29 +125,40 @@ func copySnapshot(ctx context.Context, destination, source *sqlite3.SQLiteConn, 
 	}()
 	backup, err := destination.Backup("main", source, "main")
 	if err != nil {
-		return err
+		return fmt.Errorf("start the copy: %w", err)
 	}
+	return copyPages(ctx, backup, progress)
+}
+
+type backupCopy interface {
+	Step(pages int) (done bool, err error)
+	PageCount() int
+	Remaining() int
+	Close() error
+}
+
+func copyPages(ctx context.Context, copy backupCopy, progress func(copied, total int64)) error {
 	for {
 		if err := ctx.Err(); err != nil {
-			_ = backup.Close()
+			_ = copy.Close()
 			return err
 		}
-		done, err := backup.Step(backupStepPages)
+		done, err := copy.Step(backupStepPages)
 		if progress != nil {
-			progress(int64(backup.PageCount()-backup.Remaining()), int64(backup.PageCount()))
+			progress(int64(copy.PageCount()-copy.Remaining()), int64(copy.PageCount()))
 		}
-		if err != nil {
-			_ = backup.Close()
+		if err != nil && !lockContended(err) {
+			_ = copy.Close()
 			return err
 		}
-		if done {
-			return backup.Close()
+		if err == nil && done {
+			return copy.Close()
 		}
 		timer := time.NewTimer(backupStepYield)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			_ = backup.Close()
+			_ = copy.Close()
 			return ctx.Err()
 		case <-timer.C:
 		}

@@ -22,6 +22,27 @@ const busyTimeout = time.Duration(busyTimeoutMs) * time.Millisecond
 
 const openBusyPause = 20 * time.Millisecond
 
+const writerDriverName = "sqlite3_ohya_writer"
+
+const readerMaxOpenConns = 8
+
+const readerMaxIdleConns = 4
+
+func init() {
+	sql.Register(writerDriverName, &sqlite3.SQLiteDriver{
+		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+			if err := registerCJKBigrams(conn); err != nil {
+				return err
+			}
+			_, err := conn.Exec(fmt.Sprintf(`PRAGMA journal_size_limit = %d`, walJournalSizeLimit), nil)
+			if err != nil {
+				return fmt.Errorf("store: set journal_size_limit: %w", err)
+			}
+			return nil
+		},
+	})
+}
+
 type DB struct {
 	path        string
 	writer      *sql.DB
@@ -53,7 +74,7 @@ func Open(ctx context.Context, path string, opts ...OpenOption) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve %s: %w", path, err)
 	}
-	writer, err := sql.Open(driverName, writerDSN(abs))
+	writer, err := sql.Open(writerDriverName, writerDSN(abs))
 	if err != nil {
 		return nil, fmt.Errorf("store: open writer %s: %w", abs, err)
 	}
@@ -64,7 +85,7 @@ func Open(ctx context.Context, path string, opts ...OpenOption) (*DB, error) {
 		opt(d)
 	}
 	if err := prepareWriter(ctx, d); err != nil {
-		_ = writer.Close()
+		_ = d.Close()
 		return nil, err
 	}
 	return d, nil
@@ -75,7 +96,15 @@ func prepareWriter(ctx context.Context, d *DB) error {
 		if err := verifyWriter(ctx, d.writer); err != nil {
 			return err
 		}
-		return migrate(ctx, d.writer, migrationsFS)
+		if err := migrate(ctx, d.writer, migrationsFS); err != nil {
+			return err
+		}
+		readers, err := openReaderPool(d.path)
+		if err != nil {
+			return err
+		}
+		d.readers = readers
+		return nil
 	})
 }
 
@@ -140,6 +169,11 @@ func busyDatabase(err error) bool {
 	return retryable && outcome == "busy"
 }
 
+func lockContended(err error) bool {
+	outcome, _ := sqliteOutcome(err)
+	return outcome == "busy" || outcome == "locked"
+}
+
 func sqliteOutcome(err error) (string, bool) {
 	if err == nil {
 		return "ok", true
@@ -166,24 +200,20 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve %s: %w", path, err)
 	}
-	readers, err := sql.Open(driverName, readerDSN(abs))
+	readers, err := openReaderPool(abs)
 	if err != nil {
-		return nil, fmt.Errorf("store: open reader %s: %w", abs, err)
-	}
-	if err := verifyReader(readers); err != nil {
-		_ = readers.Close()
 		return nil, err
 	}
 	return &DB{path: abs, readers: readers}, nil
 }
 
-func (d *DB) Writer() *sql.DB { return d.writer }
-
-func (d *DB) Reader() (*sql.DB, error) {
-	readers, err := sql.Open(driverName, readerDSN(d.path))
+func openReaderPool(path string) (*sql.DB, error) {
+	readers, err := sql.Open(driverName, readerDSN(path))
 	if err != nil {
-		return nil, fmt.Errorf("store: open reader %s: %w", d.path, err)
+		return nil, fmt.Errorf("store: open reader %s: %w", path, err)
 	}
+	readers.SetMaxOpenConns(readerMaxOpenConns)
+	readers.SetMaxIdleConns(readerMaxIdleConns)
 	if err := verifyReader(readers); err != nil {
 		_ = readers.Close()
 		return nil, err
@@ -191,11 +221,28 @@ func (d *DB) Reader() (*sql.DB, error) {
 	return readers, nil
 }
 
-func (d *DB) Close() error {
-	if d.writer != nil {
-		return d.writer.Close()
+func (d *DB) Writer() *sql.DB { return d.writer }
+
+func (d *DB) Reader() (*sql.DB, error) {
+	return openReaderPool(d.path)
+}
+
+func (d *DB) readerPool() *sql.DB {
+	if d.readers != nil {
+		return d.readers
 	}
-	return d.readers.Close()
+	return d.writer
+}
+
+func (d *DB) Close() error {
+	var errs []error
+	if d.readers != nil {
+		errs = append(errs, d.readers.Close())
+	}
+	if d.writer != nil {
+		errs = append(errs, d.writer.Close())
+	}
+	return errors.Join(errs...)
 }
 
 func dsn(path string, params url.Values) string {
@@ -240,8 +287,12 @@ func verifyWriter(ctx context.Context, db *sql.DB) error {
 	if err := verifyForeignKeys(ctx, db); err != nil {
 		return err
 	}
-	if _, err := db.ExecContext(ctx, fmt.Sprintf(`PRAGMA journal_size_limit = %d`, walJournalSizeLimit)); err != nil {
-		return fmt.Errorf("store: set journal_size_limit: %w", err)
+	var journalLimit int64
+	if err := db.QueryRowContext(ctx, `PRAGMA journal_size_limit`).Scan(&journalLimit); err != nil {
+		return fmt.Errorf("store: read writer journal_size_limit: %w", err)
+	}
+	if journalLimit != walJournalSizeLimit {
+		return fmt.Errorf("store: writer journal_size_limit is %d, want %d", journalLimit, walJournalSizeLimit)
 	}
 	return nil
 }

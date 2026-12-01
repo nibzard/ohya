@@ -9,6 +9,7 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -74,12 +75,25 @@ func SessionID(deviceID, agent, nativeID string) string {
 	return agent + ":" + deviceID + ":" + nativeID
 }
 
+func deviceIDProblem(deviceID string) error {
+	switch {
+	case deviceID == "":
+		return errors.New("empty device ID")
+	case strings.ContainsRune(deviceID, 0):
+		return errors.New("device ID holds a NUL byte")
+	case strings.Contains(deviceID, ":"):
+		return errors.New("device ID holds a colon, which separates the parts of a session ID")
+	}
+	return nil
+}
+
 func (d *DB) RegisterSource(ctx context.Context, id, deviceID, agent, path string) (err error) {
+	deviceProblem := deviceIDProblem(deviceID)
 	switch {
 	case id == "":
 		return fmt.Errorf("store: register source: empty source ID: %w", ErrBatchRejected)
-	case deviceID == "":
-		return fmt.Errorf("store: register source %s: empty device ID: %w", id, ErrBatchRejected)
+	case deviceProblem != nil:
+		return fmt.Errorf("store: register source %s: %v: %w", id, deviceProblem, ErrBatchRejected)
 	case !agentNameRE.MatchString(agent):
 		return fmt.Errorf("store: register source %s: agent name %q is not a lowercase slug: %w", id, agent, ErrBatchRejected)
 	case path == "":
@@ -148,11 +162,11 @@ type SourceState struct {
 }
 
 func (d *DB) SourceState(ctx context.Context, id string) (SourceState, error) {
-	return sourceState(ctx, d.writer, id, "")
+	return sourceState(ctx, d.readerPool(), id, "")
 }
 
 func (d *DB) SourceStateForDevice(ctx context.Context, id, deviceID string) (SourceState, error) {
-	return sourceState(ctx, d.writer, id, deviceID)
+	return sourceState(ctx, d.readerPool(), id, deviceID)
 }
 
 type SourceProbeStatus uint8
@@ -191,13 +205,19 @@ func (d *DB) ProbeSourcesForDevice(ctx context.Context, deviceID string, sourceI
 		indexByID[id] = append(indexByID[id], i)
 	}
 
+	tx, err := d.readerPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, fmt.Errorf("store: probe sources: begin: %w", err)
+	}
+	defer tx.Rollback()
+
 	const chunkSize = 500
 	found := make(map[string]bool, len(unique))
 	for start := 0; start < len(unique); start += chunkSize {
 		chunk := unique[start:min(start+chunkSize, len(unique))]
 		query := `SELECT id, device_id, cursor_bytes FROM sources WHERE id IN (` + placeholders(len(chunk)) + `)`
 		args := stringArgs(chunk)
-		rows, err := d.writer.QueryContext(ctx, query, args...)
+		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, fmt.Errorf("store: probe sources: %w", err)
 		}
@@ -242,7 +262,7 @@ func (d *DB) ProbeSourcesForDevice(ctx context.Context, deviceID string, sourceI
 		chunk := missing[start:min(start+chunkSize, len(missing))]
 		query := `SELECT source_id, device_id, scope, purged_at_ms FROM purged_sources WHERE source_id IN (` + placeholders(len(chunk)) + `)`
 		args := stringArgs(chunk)
-		rows, err := d.writer.QueryContext(ctx, query, args...)
+		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return nil, fmt.Errorf("store: probe purged sources: %w", err)
 		}
@@ -301,10 +321,16 @@ func stringArgs(ss []string) []any {
 }
 
 func sourceState(ctx context.Context, db *sql.DB, id, deviceID string) (SourceState, error) {
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SourceState{}, fmt.Errorf("store: source %s: begin: %w", id, err)
+	}
+	defer tx.Rollback()
+
 	var st SourceState
 	var storedDevice string
 	var native sql.NullString
-	err := db.QueryRowContext(ctx,
+	err = tx.QueryRowContext(ctx,
 		`SELECT src.device_id, src.agent, src.path, src.cursor_bytes,
 		        COALESCE(
 		          (SELECT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id
@@ -314,7 +340,7 @@ func sourceState(ctx context.Context, db *sql.DB, id, deviceID string) (SourceSt
 		 FROM sources src WHERE src.id = ?`, id).
 		Scan(&storedDevice, &st.Agent, &st.Path, &st.Cursor, &native)
 	if errors.Is(err, sql.ErrNoRows) {
-		purged, perr := readPurged(ctx, db, id)
+		purged, perr := readPurged(ctx, tx, id)
 		if perr != nil {
 			return SourceState{}, fmt.Errorf("store: source %s: %w", id, perr)
 		}
@@ -342,8 +368,8 @@ func (d *DB) Ingest(ctx context.Context, b Batch) (res IngestResult, err error) 
 	if b.SourceID == "" {
 		return IngestResult{}, fmt.Errorf("store: ingest: empty source ID: %w", ErrBatchRejected)
 	}
-	if b.DeviceID == "" {
-		return IngestResult{}, fmt.Errorf("store: ingest source %s: empty device ID: %w", b.SourceID, ErrBatchRejected)
+	if problem := deviceIDProblem(b.DeviceID); problem != nil {
+		return IngestResult{}, fmt.Errorf("store: ingest source %s: %v: %w", b.SourceID, problem, ErrBatchRejected)
 	}
 	if err := validateBatch(b.Events); err != nil {
 		return IngestResult{}, err
@@ -525,16 +551,18 @@ func validateOverlap(ctx context.Context, tx *sql.Tx, b Batch, cursor int64) err
 }
 
 type sessionDelta struct {
-	count  int
-	minMS  int64
-	maxMS  int64
-	hasMin bool
-	hasMax bool
-	cwd    string
-	branch string
-	repo   string
-	model  string
-	prompt *Event
+	count        int
+	minMS        int64
+	maxMS        int64
+	hasMin       bool
+	hasMax       bool
+	cwd          string
+	branch       string
+	repo         string
+	model        string
+	prompt       string
+	promptOffset int64
+	hasPrompt    bool
 }
 
 func (d *sessionDelta) add(e *Event) {
@@ -629,8 +657,8 @@ func insertEvents(ctx context.Context, tx *sql.Tx, b Batch, cursor int64, device
 			deltas[sid] = d
 		}
 		d.add(e)
-		if d.prompt == nil && e.Prompt != "" {
-			d.prompt = e
+		if !d.hasPrompt && e.Prompt != "" {
+			d.hasPrompt, d.prompt, d.promptOffset = true, e.Prompt, e.Offset
 		}
 		if err := insertUsage(ctx, tx, sid, e); err != nil {
 			return 0, 0, nil, fmt.Errorf("store: ingest source %s: count usage at offset %d: %w", b.SourceID, e.Offset, err)
@@ -719,8 +747,8 @@ func applySessionDelta(ctx context.Context, tx *sql.Tx, sid string, d *sessionDe
 			return fmt.Errorf("store: ingest session %s: session metadata is not a JSON object: %w", sid, err)
 		}
 	}
-	if d.prompt != nil {
-		candidate := promptRef{SourceID: sourceID, SourceOffset: d.prompt.Offset}
+	if d.hasPrompt {
+		candidate := promptRef{SourceID: sourceID, SourceOffset: d.promptOffset}
 		var stored *promptRef
 		if raw, ok := md["firstPromptRef"]; ok {
 			var ref promptRef
@@ -733,7 +761,7 @@ func applySessionDelta(ctx context.Context, tx *sql.Tx, sid string, d *sessionDe
 			replace = candidate.before(*stored)
 		}
 		if replace {
-			firstPrompt = sql.NullString{String: d.prompt.Prompt, Valid: true}
+			firstPrompt = sql.NullString{String: d.prompt, Valid: true}
 			encoded, err := json.Marshal(candidate)
 			if err != nil {
 				return fmt.Errorf("store: ingest session %s: encode first-prompt reference: %w", sid, err)
