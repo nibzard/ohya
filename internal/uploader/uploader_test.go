@@ -1541,6 +1541,9 @@ func TestReconnectProbesExistingSourceWithoutReRegistering(t *testing.T) {
 	f.mustSync()
 
 	h.stop()
+	if err := f.up.Close(); err != nil {
+		t.Fatal(err)
+	}
 	h2 := serve(t, db, f.reg, hubsync.Options{})
 	f.dialer.point(h2.addr)
 

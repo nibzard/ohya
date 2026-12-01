@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"os"
 	"slices"
@@ -1037,8 +1036,12 @@ func (u *Uploader) dialHello(ctx context.Context) error {
 	u.hubCaps = 0
 	u.ready = map[string]bool{}
 	u.unregistered = map[string]bool{}
-	maps.DeleteFunc(u.blocked, func(_ string, code hubsync.ErrorCode) bool { return code == hubsync.CodeUnsupported })
-	u.workspacesOff = false
+	for id, code := range u.blocked {
+		if code == hubsync.CodeUnsupported {
+			delete(u.blocked, id)
+			u.workspacesOff = false
+		}
+	}
 	for id, p := range u.purged {
 		p.recheckDue = true
 		u.purged[id] = p
