@@ -96,8 +96,8 @@ func ConversationIDFromPath(sourcePath string) string {
 	return ""
 }
 
-func resolveNative(o Options) (native string, synthetic bool, err error) {
-	if o.Native != "" {
+func resolveNative(o Options, base int64) (native string, synthetic bool, err error) {
+	if base > 0 && o.Native != "" {
 		return o.Native, strings.HasPrefix(o.Native, SyntheticNativeIDPrefix), nil
 	}
 	if id := ConversationIDFromPath(o.SourcePath); id != "" {
@@ -115,7 +115,7 @@ func Parse(data []byte, base int64, o Options) (Result, error) {
 		limit = DefaultMaxRecordBytes
 	}
 	res := Result{Cursor: base}
-	native, synthetic, nerr := resolveNative(o)
+	native, synthetic, nerr := resolveNative(o, base)
 	if nerr != nil && len(data) > 0 {
 		return res, nerr
 	}

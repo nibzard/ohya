@@ -345,6 +345,86 @@ func TestMigrateUpgradesReleasedSchemas(t *testing.T) {
 	}
 }
 
+func TestMigrateUpgradeKeepsFTSConsistentAfterPurgeReusesARowid(t *testing.T) {
+	ctx := context.Background()
+	hub, err := Open(ctx, buildReleasedDatabase(t, 11))
+	if err != nil {
+		t.Fatalf("upgrade a v0.8.4 database (schema 11) through store.Open: %v", err)
+	}
+	t.Cleanup(func() { hub.Close() })
+	db := hub.Writer()
+
+	var indexed, withText int
+	if err := db.QueryRow(`SELECT count(*) FROM events_fts_docsize`).Scan(&indexed); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT count(*) FROM events WHERE text IS NOT NULL AND length(text) > 0`).Scan(&withText); err != nil {
+		t.Fatal(err)
+	}
+	if indexed != withText {
+		t.Fatalf("the upgrade put %d rows in the FTS index; %d events hold text", indexed, withText)
+	}
+
+	var textlessID, highestID int64
+	if err := db.QueryRow(`SELECT max(id) FROM events WHERE text IS NULL OR length(text) = 0`).Scan(&textlessID); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow(`SELECT max(id) FROM events`).Scan(&highestID); err != nil {
+		t.Fatal(err)
+	}
+	if textlessID == 0 || textlessID != highestID {
+		t.Fatalf("precondition: the highest event id is %d and the highest text-less event id is %d; the seed must end with a text-less event",
+			highestID, textlessID)
+	}
+
+	if _, _, err := hub.ApplyPurge(ctx, PurgeSelector{Session: "rel-thread"}); err != nil {
+		t.Fatalf("purge the source of the text-less event: %v", err)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE id = ?`, textlessID); n != 0 {
+		t.Fatalf("the purge left event %d behind", textlessID)
+	}
+
+	ingestAfterReleasedUpgrade(t, hub)
+	var cursor int64
+	if err := db.QueryRow(`SELECT cursor_bytes FROM sources WHERE id='relsrc-a'`).Scan(&cursor); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"type":"user","sessionId":"rel-sess","message":{"role":"user","content":"a new record on the reused rowid ohyarelreuse"}}`
+	res := mustIngest(t, hub, Batch{
+		SourceID: "relsrc-a",
+		Events: []Event{{
+			Offset:        cursor,
+			End:           cursor + int64(len(raw)) + 1,
+			NativeID:      "rel-sess",
+			Kind:          "user",
+			Role:          "user",
+			Text:          "a new record on the reused rowid ohyarelreuse",
+			RawJSON:       raw,
+			ParserVersion: claudecode.OutputVersion,
+		}},
+	})
+	if res.Inserted != 1 {
+		t.Fatalf("ingest onto the reused rowid inserted %d rows, want 1", res.Inserted)
+	}
+	var reusedID int64
+	if err := db.QueryRow(`SELECT id FROM events WHERE source_id='relsrc-a' AND source_offset=?`, cursor).Scan(&reusedID); err != nil {
+		t.Fatal(err)
+	}
+	if reusedID != textlessID {
+		t.Fatalf("the new record took rowid %d; the purged text-less event held %d, so the test does not exercise a reused rowid",
+			reusedID, textlessID)
+	}
+
+	if err := hub.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("FTSIndexConsistent after a purge reused the rowid of a text-less event: %v", err)
+	}
+	var found int64
+	if err := db.QueryRow(`SELECT rowid FROM events_fts WHERE events_fts MATCH 'ohyarelreuse'`).Scan(&found); err != nil ||
+		found != reusedID {
+		t.Fatalf("MATCH ohyarelreuse found event %d, %v; want the record on the reused rowid %d", found, err, reusedID)
+	}
+}
+
 func TestReleasedSchemasMatchPublishedTags(t *testing.T) {
 	git, err := exec.LookPath("git")
 	if err != nil {

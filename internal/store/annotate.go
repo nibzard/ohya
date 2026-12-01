@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -103,34 +104,22 @@ func Annotate(ctx context.Context, writer *sql.DB, writerID string, ops []Annota
 }
 
 func valueViolation(value string) string {
-	var decoded any
-	if err := json.Unmarshal([]byte(value), &decoded); err != nil {
-		return ""
-	}
-	return jsonViolation(decoded)
-}
-
-func jsonViolation(v any) string {
-	switch x := v.(type) {
-	case string:
-		return secrets.Violation(x)
-	case []any:
-		for _, item := range x {
-			if rule := jsonViolation(item); rule != "" {
-				return rule
-			}
+	dec := json.NewDecoder(strings.NewReader(value))
+	dec.UseNumber()
+	for {
+		token, err := dec.Token()
+		if err == io.EOF {
+			return ""
 		}
-	case map[string]any:
-		for k, item := range x {
-			if rule := secrets.Violation(k); rule != "" {
-				return rule
-			}
-			if rule := jsonViolation(item); rule != "" {
+		if err != nil {
+			return "invalid-json"
+		}
+		if s, ok := token.(string); ok {
+			if rule := secrets.Violation(s); rule != "" {
 				return rule
 			}
 		}
 	}
-	return ""
 }
 
 func validateAnnotationBatch(writerID string, ops []AnnotationOp) error {
@@ -164,16 +153,16 @@ func validateAnnotationBatch(writerID string, ops []AnnotationOp) error {
 			if op.Value == "" {
 				return fmt.Errorf("%w: operation %d: upsert requires a JSON value", ErrAnnotationRejected, i)
 			}
+			if len(op.Value) > MaxAnnotationValueBytes {
+				return fmt.Errorf("%w: operation %d: value holds %d bytes, above the %d byte limit",
+					ErrAnnotationRejected, i, len(op.Value), MaxAnnotationValueBytes)
+			}
 			if !json.Valid([]byte(op.Value)) {
 				return fmt.Errorf("%w: operation %d: value is not valid JSON", ErrAnnotationRejected, i)
 			}
 			if rule := valueViolation(op.Value); rule != "" {
 				return fmt.Errorf("%w: operation %d: value matches content rule %q; annotations hold your own interpretation, not copied instructions or hidden characters",
 					ErrAnnotationRejected, i, rule)
-			}
-			if len(op.Value) > MaxAnnotationValueBytes {
-				return fmt.Errorf("%w: operation %d: value holds %d bytes, above the %d byte limit",
-					ErrAnnotationRejected, i, len(op.Value), MaxAnnotationValueBytes)
 			}
 		} else if op.Value != "" {
 			return fmt.Errorf("%w: operation %d: delete takes no value; omit it", ErrAnnotationRejected, i)

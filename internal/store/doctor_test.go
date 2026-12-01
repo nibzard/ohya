@@ -248,6 +248,89 @@ func TestFTSIndexConsistentFinishesWhileAnotherConnectionCommits(t *testing.T) {
 	}
 }
 
+func TestFTSIndexConsistentAcceptsASchemaWithoutCJKIndex(t *testing.T) {
+	ctx := context.Background()
+	path := buildReleasedDatabase(t, 11)
+	ro, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ro.Close()
+	if err := ro.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("consistent v0.8.4 database (schema 11, no events_cjk_fts) reported: %v", err)
+	}
+
+	raw := rawSQLite(t, path)
+	if _, err := raw.Exec(`INSERT INTO events_fts(events_fts) VALUES ('delete-all')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := ro.FTSIndexConsistent(ctx); !errors.Is(err, ErrFTSIndexInconsistent) {
+		t.Fatalf("corrupt index of a schema 11 database reported %v; want ErrFTSIndexInconsistent", err)
+	}
+}
+
+func seedCJKEvents(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, q := range []string{
+		`INSERT INTO sources (id, device_id, agent, path) VALUES ('s1', 'd1', 'claude-code', '/p')`,
+		`INSERT INTO sessions (id, agent, device_id, native_id) VALUES ('x:claude-code:n', 'claude-code', 'd1', 'n')`,
+		`INSERT INTO events (id, session_id, source_id, source_offset, kind, text, raw_json) VALUES
+			(10, 'x:claude-code:n', 's1', 0, 'user', '認証トークンの更新処理を修正', '{}'),
+			(11, 'x:claude-code:n', 's1', 1, 'user', 'refresh the token', '{}'),
+			(12, 'x:claude-code:n', 's1', 2, 'message', NULL, '{}')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFTSIndexConsistentDetectsCJKRowsThatDifferFromEvents(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name   string
+		damage string
+		want   string
+	}{
+		{"missing row", `DELETE FROM event_cjk WHERE event_id = 10`, "event 10"},
+		{"other bigrams", `DELETE FROM event_cjk WHERE event_id = 10; INSERT INTO event_cjk(event_id, bigrams) VALUES (10, '認証 zz 無効')`, "event 10"},
+		{"row for an event without a CJK run", `INSERT INTO event_cjk(event_id, bigrams) VALUES (11, '認証')`, "event 11"},
+		{"row for a text-less event", `INSERT INTO event_cjk(event_id, bigrams) VALUES (12, '認証')`, "event 12"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hub.db")
+			w, err := Open(ctx, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.Close()
+			db := w.Writer()
+			seedCJKEvents(t, db)
+			ro, err := OpenReadOnly(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer ro.Close()
+			if err := ro.FTSIndexConsistent(ctx); err != nil {
+				t.Fatalf("healthy hub reported: %v", err)
+			}
+
+			if _, err := db.Exec(tc.damage); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := db.Exec(`INSERT INTO events_cjk_fts(events_cjk_fts, rank) VALUES ('integrity-check', 1)`); err != nil {
+				t.Fatalf("precondition: events_cjk_fts still passes its FTS5 integrity-check: %v", err)
+			}
+
+			err = ro.FTSIndexConsistent(ctx)
+			if !errors.Is(err, ErrFTSIndexInconsistent) || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("damaged event_cjk reported %v; want ErrFTSIndexInconsistent naming %q", err, tc.want)
+			}
+		})
+	}
+}
+
 func TestFTSIndexConsistentRespectsCanceledContext(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "hub.db")

@@ -139,6 +139,55 @@ func TestParseStopsOnMalformedOrOversize(t *testing.T) {
 	}
 }
 
+func TestParseUsesNativeOnlyPastOffsetZero(t *testing.T) {
+	line := []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"hello"}` + "\n")
+	const firstRecord = "thread-named-by-the-first-record"
+	cases := []struct {
+		name      string
+		base      int64
+		opts      Options
+		native    string
+		synthetic bool
+	}{
+		{
+			"offset 0 takes the conversation ID of the path over a stale native ID", 0,
+			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: SyntheticNativeIDPrefix + "src-9"},
+			testConversationID, false,
+		},
+		{
+			"offset 0 falls back to the source scope over a stale native ID", 0,
+			Options{SourceScope: "src-9", Native: testConversationID},
+			SyntheticNativeIDPrefix + "src-9", true,
+		},
+		{
+			"past offset 0 keeps the native ID of the first record", 48,
+			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: firstRecord},
+			firstRecord, false,
+		},
+		{
+			"past offset 0 takes the conversation ID of the path when no native ID is given", 48,
+			Options{SourceScope: "src-9", SourcePath: testSourcePath()},
+			testConversationID, false,
+		},
+		{
+			"past offset 0 keeps a synthetic native ID of the first record", 48,
+			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: SyntheticNativeIDPrefix + "src-9"},
+			SyntheticNativeIDPrefix + "src-9", true,
+		},
+	}
+	for _, tc := range cases {
+		res, err := Parse(line, tc.base, tc.opts)
+		if err != nil {
+			t.Fatalf("%s: Parse: %v", tc.name, err)
+		}
+		if len(res.Records) != 1 || res.Native != tc.native || res.Records[0].Native != tc.native ||
+			res.Records[0].Synthetic != tc.synthetic {
+			t.Errorf("%s: native = %q, record = %+v; want native %q with synthetic %t",
+				tc.name, res.Native, res.Records, tc.native, tc.synthetic)
+		}
+	}
+}
+
 func FuzzParse(f *testing.F) {
 	f.Add([]byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-22T20:00:00Z","content":"<USER_REQUEST>\nhi\n</USER_REQUEST>"}` + "\n"))
 	f.Add([]byte(`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","tool_calls":[{"name":"read_file","args":{"Path":"/a"}}]}` + "\n"))

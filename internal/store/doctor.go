@@ -75,7 +75,7 @@ func (d *DB) FTSIndexConsistent(ctx context.Context) error {
 	}
 	defer os.RemoveAll(tmpDir)
 	snapPath := filepath.Join(tmpDir, "check.db")
-	snap, err := sql.Open("sqlite3", dsn(snapPath, nil))
+	snap, err := sql.Open(driverName, dsn(snapPath, nil))
 	if err != nil {
 		return fmt.Errorf("store: open integrity snapshot: %w", err)
 	}
@@ -122,27 +122,76 @@ func (d *DB) FTSIndexConsistent(ctx context.Context) error {
 		`PRAGMA journal_mode = OFF`,
 		`PRAGMA synchronous = OFF`,
 		`DROP TRIGGER events_fts_delete`,
+		`DROP TRIGGER IF EXISTS events_cjk_delete`,
 		`DELETE FROM events WHERE text IS NULL OR length(text) = 0`,
 	} {
 		if _, err := dst.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("store: prepare integrity snapshot: %q: %w", stmt, err)
 		}
 	}
-	if _, err := dst.ExecContext(ctx,
-		`INSERT INTO events_fts(events_fts, rank) VALUES ('integrity-check', 1)`); err != nil {
-		var sqliteErr sqlite3.Error
-		if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrCorrupt {
-			return fmt.Errorf("%w: %w", ErrFTSIndexInconsistent, err)
-		}
-		return fmt.Errorf("store: events_fts integrity-check: %w", err)
+	if err := ftsIntegrityCheck(ctx, dst, "events_fts"); err != nil {
+		return err
 	}
-	if _, err := dst.ExecContext(ctx,
-		`INSERT INTO events_cjk_fts(events_cjk_fts, rank) VALUES ('integrity-check', 1)`); err != nil {
+	var cjkIndex bool
+	if err := dst.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'events_cjk_fts')`).
+		Scan(&cjkIndex); err != nil {
+		return fmt.Errorf("store: read integrity snapshot schema: %w", err)
+	}
+	if !cjkIndex {
+		return nil
+	}
+	if err := ftsIntegrityCheck(ctx, dst, "events_cjk_fts"); err != nil {
+		return err
+	}
+	return cjkRowsMatchEvents(ctx, dst)
+}
+
+func ftsIntegrityCheck(ctx context.Context, conn *sql.Conn, table string) error {
+	if _, err := conn.ExecContext(ctx,
+		fmt.Sprintf(`INSERT INTO %s(%s, rank) VALUES ('integrity-check', 1)`, table, table)); err != nil {
 		var sqliteErr sqlite3.Error
 		if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrCorrupt {
 			return fmt.Errorf("%w: %w", ErrFTSIndexInconsistent, err)
 		}
-		return fmt.Errorf("store: events_cjk_fts integrity-check: %w", err)
+		return fmt.Errorf("store: %s integrity-check: %w", table, err)
 	}
 	return nil
+}
+
+func cjkRowsMatchEvents(ctx context.Context, conn *sql.Conn) error {
+	const compareFailed = "store: compare event_cjk with events"
+	var eventID int64
+	err := conn.QueryRowContext(ctx,
+		`SELECT e.id FROM events e
+		  LEFT JOIN event_cjk c ON c.event_id = e.id
+		 WHERE e.text IS NOT NULL AND length(e.text) > 0
+		   AND COALESCE(c.bigrams, '') <> cjk_bigrams(e.text)
+		 ORDER BY e.id LIMIT 1`).
+		Scan(&eventID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+	case err != nil:
+		return fmt.Errorf("%s: %w", compareFailed, err)
+	default:
+		return fmt.Errorf("%w: event_cjk differs from the text of event %d", ErrFTSIndexInconsistent, eventID)
+	}
+
+	err = conn.QueryRowContext(ctx,
+		`SELECT c.event_id FROM event_cjk c
+		 WHERE NOT EXISTS (
+		   SELECT 1 FROM events e
+		    WHERE e.id = c.event_id AND e.text IS NOT NULL AND length(e.text) > 0
+		      AND cjk_bigrams(e.text) <> '')
+		 ORDER BY c.event_id LIMIT 1`).
+		Scan(&eventID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("%s: %w", compareFailed, err)
+	default:
+		return fmt.Errorf("%w: event_cjk holds a row for event %d, which is absent or has no CJK run",
+			ErrFTSIndexInconsistent, eventID)
+	}
 }

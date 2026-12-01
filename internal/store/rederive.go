@@ -247,9 +247,13 @@ func rederiveAgent(ctx context.Context, tx *sql.Tx, p ParserDeriver, states map[
 			}
 
 			for _, e := range chunk {
+				firstNative := native
+				if e.offset == 0 {
+					firstNative = ""
+				}
 				ev, err := p.Derive(DeriveInput{
 					Agent: p.Agent, SourceID: src.id, SourcePath: src.path, SourceOffset: e.offset,
-					RawJSON: e.raw, FirstNativeID: native,
+					RawJSON: e.raw, FirstNativeID: firstNative,
 				})
 				if err != nil {
 					return 0, fmt.Errorf("store: re-derive source %s: record at offset %d: %w", src.id, e.offset, err)

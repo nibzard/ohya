@@ -9,9 +9,11 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/nibzard/ohya/internal/antigravity"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
 )
@@ -788,6 +790,167 @@ func TestReDeriveFillsCodexPromptFromUserMessageItem(t *testing.T) {
 	}
 	if err := hub.FTSIndexConsistent(ctx); err != nil {
 		t.Fatalf("FTSIndexConsistent: %v", err)
+	}
+}
+
+func TestReDerivePassesTheFirstNativeIDOnlyPastOffsetZero(t *testing.T) {
+	hub, _ := ingestFixtureHub(t)
+	inner := claudeDeriver(claudecode.OutputVersion+1, nil)
+	var fed []string
+	var walked []int64
+	recording := ParserDeriver{
+		Agent:         inner.Agent,
+		OutputVersion: inner.OutputVersion,
+		Derive: func(in DeriveInput) (Event, error) {
+			walked = append(walked, in.SourceOffset)
+			fed = append(fed, in.FirstNativeID)
+			return inner.Derive(in)
+		},
+	}
+	if _, err := hub.ReDerive(context.Background(), []ParserDeriver{recording}); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := hub.Writer().Query(
+		`SELECT e.source_offset, s.native_id FROM events e JOIN sessions s ON s.id = e.session_id
+		 WHERE e.source_id = 's1' ORDER BY e.source_offset`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offsets []int64
+	var natives []string
+	for rows.Next() {
+		var offset int64
+		var native string
+		if err := rows.Scan(&offset, &native); err != nil {
+			t.Fatal(err)
+		}
+		offsets = append(offsets, offset)
+		natives = append(natives, native)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(natives) < 2 || !slices.Equal(walked, offsets) {
+		t.Fatalf("the deriver saw offsets %v; the source holds %d records at %v", walked, len(natives), offsets)
+	}
+	want := append([]string{""}, natives[:len(natives)-1]...)
+	if !slices.Equal(fed, want) {
+		t.Fatalf("FirstNativeID fed to the deriver = %q; want none for the record at offset 0 and the native ID of the record before it for every later record: %q",
+			fed, want)
+	}
+}
+
+func antigravityDeriver(version int) ParserDeriver {
+	return ParserDeriver{
+		Agent:         antigravity.AgentName,
+		OutputVersion: version,
+		Derive: func(in DeriveInput) (Event, error) {
+			res, err := antigravity.Parse([]byte(in.RawJSON+"\n"), in.SourceOffset,
+				antigravity.Options{SourceScope: in.SourceID, SourcePath: in.SourcePath, Native: in.FirstNativeID, MaxRecordBytes: int64(len(in.RawJSON))})
+			if err != nil {
+				return Event{}, err
+			}
+			if len(res.Records) != 1 {
+				return Event{}, fmt.Errorf("record at offset %d re-parsed into %d records", in.SourceOffset, len(res.Records))
+			}
+			r := res.Records[0]
+			return Event{
+				Offset: r.Offset, End: r.End, NativeID: r.Native,
+				Kind: r.Kind, Role: r.Role, ToolName: r.ToolName, Text: r.Text,
+				RawJSON: r.Raw, Metadata: r.Metadata,
+				HasTime: r.HasTime, TimeMS: r.TimeMS,
+				Cwd: r.Cwd, Model: r.Model,
+				MessageID: r.MessageID, Prompt: r.Prompt,
+				ParserVersion: version,
+			}, nil
+		},
+	}
+}
+
+const agyConversationID = "11111111-2222-4333-8444-555555555555"
+
+func TestReDeriveRenamesAnAntigravitySyntheticSessionFromTheSourcePath(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	const sourceID = "src-agy"
+	const pathWithoutConversation = "/home/dev/exports/conversation.jsonl"
+	mustRegisterAs(t, hub, sourceID, deviceHex, antigravity.AgentName, pathWithoutConversation)
+
+	derive := antigravityDeriver(antigravity.OutputVersion).Derive
+	var events []Event
+	var offset int64
+	for _, raw := range []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"fix the auth bug"}`,
+		`{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","model":"gemini-4-neon-high","content":"Fixed the nil pointer in auth.go."}`,
+	} {
+		ev, err := derive(DeriveInput{SourceID: sourceID, SourcePath: pathWithoutConversation, SourceOffset: offset, RawJSON: raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, ev)
+		offset = ev.End
+	}
+	mustIngest(t, hub, Batch{SourceID: sourceID, Events: events})
+
+	synthetic := SessionID(deviceHex, antigravity.AgentName, antigravity.SyntheticNativeIDPrefix+sourceID)
+	renamed := SessionID(deviceHex, antigravity.AgentName, agyConversationID)
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE session_id = ?`, synthetic); n != 2 {
+		t.Fatalf("precondition: %d events sit in the synthetic session, want 2", n)
+	}
+
+	conversationPath := "/home/dev/.gemini/antigravity-cli/brain/" + agyConversationID + "/.system_generated/logs/transcript_full.jsonl"
+	if err := hub.RegisterSource(ctx, sourceID, deviceHex, antigravity.AgentName, conversationPath); err != nil {
+		t.Fatalf("follow the move of the source to its conversation path: %v", err)
+	}
+
+	res, err := hub.ReDerive(ctx, []ParserDeriver{antigravityDeriver(antigravity.OutputVersion + 1)})
+	if err != nil {
+		t.Fatalf("ReDerive after the source path gained a conversation ID: %v", err)
+	}
+	if res.Events != 2 {
+		t.Fatalf("ReDerive walked %d events, want 2", res.Events)
+	}
+
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE session_id = ?`, synthetic); n != 0 {
+		t.Fatalf("%d events still sit in the synthetic session %s", n, synthetic)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM sessions WHERE id = ?`, synthetic); n != 0 {
+		t.Fatal("the synthetic session survives without events")
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE session_id = ?`, renamed); n != 2 {
+		t.Fatalf("%d events sit in the conversation session %s, want 2", n, renamed)
+	}
+	if row := sessionRowFor(t, hub, renamed); row.EventCount != 2 || row.FirstPrompt.String != "fix the auth bug" {
+		t.Fatalf("renamed session = %+v, want 2 events and the first prompt", row)
+	}
+	var firstNative sql.NullString
+	if err := hub.Writer().QueryRow(`SELECT first_native_id FROM sources WHERE id = ?`, sourceID).Scan(&firstNative); err != nil ||
+		!firstNative.Valid || firstNative.String != agyConversationID {
+		t.Fatalf("first_native_id after ReDerive = %+v, %v; want %s", firstNative, err, agyConversationID)
+	}
+	rows, err := hub.Writer().Query(`SELECT text FROM events WHERE source_id = ? ORDER BY source_offset`, sourceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		texts = append(texts, text)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(texts, "|") != "fix the auth bug|Fixed the nil pointer in auth.go." {
+		t.Fatalf("event text after the rename = %q", texts)
+	}
+	if err := hub.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("FTSIndexConsistent after the rename: %v", err)
 	}
 }
 
