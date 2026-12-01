@@ -661,7 +661,7 @@ func TestCheckFTSIndexNamesTheOutcome(t *testing.T) {
 			if f.Severity != sevError || !strings.HasPrefix(f.Detail, tc.detail) || !strings.Contains(f.Remedy, tc.remedy) {
 				t.Fatalf("finding = %+v; want detail %q and a remedy with %q", f, tc.detail, tc.remedy)
 			}
-			if tc.name != "inconsistent index" && strings.Contains(f.Remedy, "restore the database") {
+			if !strings.HasPrefix(tc.name, "inconsistent") && strings.Contains(f.Remedy, "restore the database") {
 				t.Fatalf("finding = %+v; a check that could not run must not ask for a restore", f)
 			}
 		})
