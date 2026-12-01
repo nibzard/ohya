@@ -10,8 +10,9 @@ Start locally on macOS with Claude Code and polling. Codex and the Pi agent
 are next; both write append-only JSONL session logs that fit the cursor model
 (verified against installed versions 2026-11-13; see NOTES.md). Pi keeps
 sessions globally under `~/.pi/agent/sessions/`, not in project-local `.pi/`.
-OpenCode is a planned phase 2 source, pending a parser spike for its
-SQLite storage (v2 replaced per-message JSON files with `opencode.db`). Networking
+OpenCode 2.x stores sessions in SQLite. Capture mirrors the supported tables
+into append-only JSONL before the watcher reads them
+([ADR 0021](docs/adr/0021-opencode-source-mirror.md)). Networking
 uses the isolated Tailcat address transport
 ([ADR 0011](docs/adr/0011-tailcat-address-transport.md)): the hub holds a
 saved node key, pre-shared key, and relay region, and devices dial the

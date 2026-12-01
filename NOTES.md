@@ -71,16 +71,11 @@ How to use this file:
   an opener that stops matching (for example a block rewritten to start
   with DELETE) trips the count pin instead.
 
-- End-to-end review (2026-12-01, `3fc39f6`). A simulated service rollback
-  migrated schema 9 to 14 after recovery-point creation failed. The
-  installed executable and the service definition share a path, so
-  restoring the definition can restart the new build.
-  An isolated uploader test also reproduced a source that stays blocked
-  after a temporary registration error. Reconnecting to an upgraded hub
-  did not clear an OpenCode parser refusal. A CLI fixture confirmed that
-  one-shot ingest can skip an OpenCode session and report exit code 0.
-  The macOS upgrade timeout also falls below recorded recovery copy times.
-  See /notes/2026-12-01-ohya-end-to-end-review.md.
+- End-to-end review follow-up (2026-12-01). The fixes cover installer
+  rollback after recovery failure, source registration retries, OpenCode
+  health, CJK search, watcher permission changes, setup verification, and
+  the menu bar setup deadline. Native macOS and a current-size hub upgrade
+  still need verification. See /notes/2026-12-01-ohya-review-fixes.md.
 - Hub measurements 2026-11-30 (a second read-only pass over the hub and the
   MacBook, both on v0.8.4; "Hub measurements 2026-11-24" below has the
   baseline; the changes of the same evening are in the sub-bullets and
