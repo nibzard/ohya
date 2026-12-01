@@ -195,8 +195,8 @@ func TestIngestOpenCodeReportsUnsupportedDatabaseAndKeepsGoing(t *testing.T) {
 		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
 		stdout: &stdout, stderr: &stderr,
 	})
-	if err != nil {
-		t.Fatalf("ingest: %v", err)
+	if err != errDegraded {
+		t.Fatalf("ingest = %v; want degraded", err)
 	}
 	if !bytes.Contains(stderr.Bytes(), []byte("session_message")) {
 		t.Fatalf("stderr = %q, want the unsupported table named", stderr.String())
