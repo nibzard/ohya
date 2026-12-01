@@ -1,0 +1,18 @@
+# Design: zstd recovery points
+
+## Problem
+Two plain recovery points made three database sizes on the hub disk.
+
+## Approach
+Keep the SQLite backup API copy (it needs a real file). Compress it
+with klauspost zstd at SpeedDefault, decode it once to check the frame
+checksums and the length, remove the plain copy, then publish.
+
+## Key Trade-offs
+- Default level: 5.3x at 196 MB/s on 1 GiB of the hub point. The best
+  level gave 5.9x at 56 MB/s, which would add about 7 minutes of
+  stopped ingestion on a 22 GB hub.
+- The peak space is the plain copy plus the compressed file, so the
+  check adds a quarter of the database size.
+- A standard zstd stream, so restore needs only zstd -d, not ohya.
+- Old plain points stay until pruning removes them.
