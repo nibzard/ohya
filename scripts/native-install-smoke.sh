@@ -1,6 +1,31 @@
 #!/bin/sh
 set -eu
-[ "$#" = 1 ] || { printf 'usage: native-install-smoke.sh ARCHIVE\n' >&2; exit 2; }
+[ "$#" = 1 ] || { printf 'usage: native-install-smoke.sh ARCHIVE | --check-account\n' >&2; exit 2; }
+check_account() {
+    case "$(uname -s)" in
+        Linux)
+            for unit in ohya.service ohya-serve.service ohya-hub.service; do
+                load_state=$(systemctl --user show --property=LoadState --value "$unit") || return 1
+                [ "$load_state" = not-found ] || return 1
+            done
+            ;;
+        Darwin)
+            domain="gui/$(id -u)"
+            launchctl print "$domain" >/dev/null 2>&1 || return 1
+            for label in com.nibzard.ohya com.nibzard.ohya.serve; do
+                plist="$HOME/Library/LaunchAgents/$label.plist"
+                [ ! -e "$plist" ] && [ ! -L "$plist" ] || return 1
+                if launchctl print "$domain/$label" >/dev/null 2>&1; then return 1; fi
+            done
+            ;;
+        *) return 1 ;;
+    esac
+}
+check_account || {
+    printf 'Native smoke needs a logged-in test account without existing ohya services.\n' >&2
+    exit 1
+}
+[ "$1" != --check-account ] || exit 0
 archive=$1
 work=$(mktemp -d "${TMPDIR:-/tmp}/ohya-native.XXXXXXXX")
 mkdir "$work/package" "$work/sessions"
@@ -19,7 +44,7 @@ cleanup() {
     exit "$result"
 }
 trap cleanup EXIT HUP INT TERM
-"$ohya" setup --no-agents --no-modify-path --state "$state" --claude-root "$work/sessions" --codex-root '' --pi-root '' --antigravity-root '' --json
+"$ohya" setup --no-agents --no-modify-path --state "$state" --claude-root "$work/sessions" --codex-root '' --pi-root '' --antigravity-root '' --opencode-db '' --json
 cp testdata/claude-code/main-session.jsonl "$work/sessions/session.jsonl"
 python3 - "$state/hub.db" "$work/sessions/session.jsonl" <<'PY'
 import pathlib

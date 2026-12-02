@@ -13,7 +13,6 @@ Claude Code, Codex, Pi, Antigravity (`agy`), and OpenCode sessions from every ma
 one searchable SQLite database, served back to any agent over MCP.
 One Go binary. No cloud account. No embeddings.
 
-[![CI](https://github.com/nibzard/ohya/actions/workflows/ci.yml/badge.svg)](https://github.com/nibzard/ohya/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Go 1.27.3+](https://img.shields.io/badge/go-1.27.3%2B-00ADD8.svg)](go.mod)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)

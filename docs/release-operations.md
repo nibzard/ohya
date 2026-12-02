@@ -7,52 +7,79 @@ Apple signing and notarization are required for a Developer ID signed
 release.
 [Release](https://github.com/nibzard/ohya/releases/tag/v0.8.5)
 
-## Prepare a candidate
+## Qualify a local release
 
-1. Select the release version and exact source commit. Start with a clean tree.
-   Run `make check` and `make tla`. Do not create a public tag during preparation.
-   The release change adds the schema the release ships (`store.SchemaVersion()`) to
-   `releasedSchemas` in `internal/store/migrate_released_test.go` and to the released-schema
-   list in DB.md's upgrade policy item 5, so the released-schema upgrade tests cover the new
-   release before the tag is published (see DB.md, "Migrations").
-2. Run `scripts/package.sh --version vMAJOR.MINOR.PATCH --out dist/candidate`
-   on each target architecture. The script refuses cross-compilation and
-   existing output archives. `--allow-dirty` is only for local experiments;
-   dirty candidates cannot become release artifacts.
-3. Run the **Prepare release candidates** workflow for that source and version.
-   It resolves one commit for all jobs. Its proposed baseline matrix is Ubuntu
-   22.04 amd64 and macOS 15 arm64/amd64. These are candidate test baselines,
-   not support claims until the corresponding native jobs pass.
-4. Verify the HTTPS bootstrap and real user service on each native target.
-   `scripts/native-install-smoke.sh ARCHIVE` creates synthetic input, starts
-   a user service, waits for 16 events and the complete Source cursor, runs
-   doctor, and removes owned integrations. It changes no agent configuration
-   or shell profile. Run it only on a test account with no existing ohya service.
-5. Inspect the native library report. Confirm that the executable runs without
-   a compiler or external SQLite installation on the minimum target system.
-   Review every `candidate.PLATFORM-ARCH.txt` file for matching source identity
-   and `dirty=false`. Keep the exact tested archive bytes.
-6. Verify all archive checksums and prepare the draft formula with
-   `python3 scripts/prepare-formula.py --version VERSION --artifacts DIRECTORY
-   --output ohya.rb`. It needs all three actual archives and their checksum
-   manifests. It rejects invalid layouts, checksum mismatches, and an existing
-   output file. Never invent a checksum for an unavailable target.
-7. Review the resulting artifacts and native evidence. Sign and notarize macOS
-   artifacts as described below, rerun the download tests, and regenerate
-   checksums and the formula from final bytes. Publication requires a separate
-   explicit release action. The preparation workflow has read-only repository
-   permissions and creates no tags or GitHub releases.
+GitHub hosts the source, tags, and published downloads. Its optional
+Linux workflow is a diagnostic. Release qualification runs on the Linux
+development environment and the Apple Silicon Mac.
 
-Local bootstrap verification uses:
+1. Choose a version and a clean source commit on `main`. Add its version
+   and schema to `releasedSchemas` and the upgrade policy in DB.md.
+   Fetch tags and check out that exact commit on each release host. Use
+   a separate absolute artifact directory outside the checkout.
+2. Run `make check-race` and `make tla` once on Linux. For the Linux
+   archive, use an Ubuntu 22.04 amd64 development system with a logged-in
+   test account. On that host and in a native Apple Silicon shell, run
+   the archive command below. It runs the Go checks, verifies the
+   packaged HTTPS bootstrap, checks the real user service with a synthetic
+   transcript, and records the dynamic library report.
+3. On the Apple Silicon Mac, install Rosetta and unpack the amd64 Go
+   toolchain alongside the arm64 one. Open an Intel shell with
+   `arch -x86_64 /bin/bash`. Put the amd64 Go `bin` and the Intel
+   Homebrew `bin` ahead of their arm64 equivalents on `PATH`. Verify
+   `uname -m` reports `x86_64` and `go env GOHOSTARCH` reports `amd64`.
+   Run the same archive command in that shell. The evidence records
+   that the Intel checks ran under Rosetta.
+   [Apple Rosetta guide](https://support.apple.com/en-euro/102527)
+   [Homebrew architecture and prefixes](https://docs.brew.sh/FAQ#why-is-the-default-installation-prefix-opthomebrew-on-apple-silicon)
+4. Collect the completed platform outputs into one directory. Keep every
+   output and use the exact bytes that passed. Each host produces the
+   same version-pinned `install.sh`. On the Mac, return to a native
+   shell and run the app command. It runs Swift tests and a build,
+   packages the two verified archives into the disk image, then mounts
+   the image read-only to check both binaries, the signatures, the
+   deployment targets, and the release identity. Test both first-run
+   choices in a separate Mac test account. Use a test hub for **Join a hub**.
+5. Assemble the checksums, draft formula, and draft cask. Run the Homebrew
+   command in both Mac shells before running verify. The test uses a
+   temporary tap and local archives. It refuses to modify an existing
+   ohya formula or test tap. Check each library report for system
+   libraries and record the environments and any limits in the release notes.
+6. Publish only after qualification and explicit approval. Tag the exact
+   qualified source. Publish the three archives, the disk image,
+   `SHA256SUMS`, and `install.sh`. Keep the draft formula and cask local
+   until the Homebrew tap exists. Follow the
+   [release skill](../.agents/skills/ohya-release/SKILL.md) for publication
+   and post-release verification.
+
+Run the archive command once per architecture:
 
 ```sh
-OHYA_TEST_RELEASE_DIR=/absolute/candidate/directory \
-  go test -tags sqlite_fts5 ./internal/install -run TestBootstrapRealReleaseArchive -count=1
+python3 scripts/release-local.py archive "$version" "$artifacts"
 ```
 
-This checks the real packaged executable over a local HTTPS server. It installs
-into a private temporary directory with services, agent configuration, and PATH
-changes disabled. The separate native smoke checks the real service manager.
+Run the following on the Mac after collecting all three archives. Run
+`homebrew` once in each architecture shell:
+
+```sh
+python3 scripts/release-local.py app "$version" "$artifacts"
+python3 scripts/release-local.py assemble "$version" "$artifacts"
+python3 scripts/release-local.py homebrew "$version" "$artifacts"
+python3 scripts/release-local.py verify "$version" "$artifacts"
+```
+
+`archive` refuses an account with an existing ohya service. It changes no
+agent configuration or shell profile. Use a separate account with an
+active user service manager. `verify` checks the exact sources, checksums,
+and qualification evidence before publication. If packaging stops after
+writing an archive or disk image, retry in a fresh directory with the
+already-qualified inputs copied in.
+
+Write the OS and architecture used for the tests in the release notes.
+An Intel run under Rosetta supplies translated execution evidence. A
+minimum deployment target records binary compatibility. Hardware
+validation and testing on older OS versions require access to those
+environments.
 
 ## Sign macOS artifacts
 
@@ -75,8 +102,8 @@ Without signing options it signs ad-hoc and records `signing=adhoc`.
 Standalone executables cannot have notarization tickets stapled to them;
 Gatekeeper retrieves their tickets online. Test the actual download and first
 launch on a clean Mac. Do not strip quarantine attributes or disable Gatekeeper
-as a workaround. Both supported architectures require native evidence.
-Unsigned candidates remain marked `signing=unverified`.
+as a workaround. Retain the execution evidence for both architectures. Unsigned archives
+remain marked `signing=unverified`.
 
 Sources checked 2026-11-15:
 [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
@@ -84,20 +111,12 @@ and [Apple signing requirements](https://developer.apple.com/documentation/secur
 
 ## macOS menu bar app
 
-The **Prepare release candidates** workflow runs a `macos-app` job after the
-native jobs. It takes the darwin arm64 and amd64 candidate executables,
-runs `package-app.sh`, and verifies the DMG: the code signature, universal
-app and `ohya` executables, the bundled `ohya` release identity, the
-`Info.plist` version, and a macOS 15 minimum. The assemble job adds
-`SHA256SUMS.macos-app` to `SHA256SUMS` and prepares an unpublished cask with
-`python3 scripts/prepare-cask.py --version VERSION --artifacts DIRECTORY
---output ohya-cask.rb`.
-
-Before publication, open the DMG on a clean Mac, drag the app to
-Applications, and check first-run **Use this Mac** and **Join a hub** with a
-test hub. A join pairs a real device, so never use a production hub for this
-test. An ad-hoc signed app needs **Open Anyway** in Privacy & Security on its
-first launch; state that in the release notes until the app is notarized.
+The local app step verifies the disk image on macOS. For the first-run
+test, open it in a clean account, drag the app to Applications, and test
+**Use this Mac** and **Join a hub**. A join pairs a real device, so use a
+test hub. An ad-hoc signed app needs **Open Anyway** in Privacy & Security
+on its first launch from a browser download. State that in the release
+notes until the app is notarized.
 
 ## Homebrew ownership
 
@@ -107,10 +126,10 @@ agent entries. It never replaces package manager files through the standalone
 installer. A future one-command Homebrew entry point can combine package
 installation and setup, once the tap and release URLs exist.
 
-Before publication, test formula installation, `brew test`, upgrade, and removal
-on native Macs. `ohya uninstall` disconnects integrations but keeps the Homebrew
+Test formula installation, `brew test`, upgrade, and removal in both Mac
+architecture shells. `ohya uninstall` disconnects integrations but keeps the Homebrew
 executable; `brew uninstall` owns its removal. The formula generator and local
-checksum tests do not replace native Homebrew execution.
+checksum tests accompany the Homebrew smoke in each Mac shell.
 
 ## Backup and restore
 
@@ -491,8 +510,6 @@ space before you upgrade. Beyond that:
 - Pi 0.84.2 automatically discovered the compatibility extension and completed
   SQL and Unicode annotation round trips without model access.
 
-The candidate workflow also tests the generated formula on both native macOS
-architectures. `scripts/homebrew-install-smoke.sh dist` creates a temporary local
-tap and rewrites download URLs to the verified local archives. It runs
-`brew install`, `brew test`, and removal. It refuses an existing ohya formula
-or test tap. This test does not publish a tap or run client setup.
+The current local formula check runs `brew install`, `brew test`, setup
+dry-run, and removal using the verified archives. The formula upgrade
+against an installed prior version remains a separate clean-account test.

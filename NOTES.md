@@ -74,6 +74,14 @@ How to use this file:
   an opener that stops matching (for example a block rewritten to start
   with DELETE) trips the count pin instead.
 
+- Local release qualification (2026-12-02). The v0.8.6 hosted run passed
+  the three archive jobs. The macOS app job stayed unassigned for over
+  77 minutes on its last attempt, which ended as cancelled. Release checks
+  now run on the Linux development system and the Apple Silicon Mac.
+  The Intel archive and Homebrew checks use Rosetta. The optional GitHub
+  Linux check runs only on request.
+  [Release guide](docs/release-operations.md#qualify-a-local-release)
+
 - Notes review (2026-12-02). The live hub still needs re-derivation, and
   the off-hub backup has no verified schedule. The performance report
   tracks checkpoint write volume. Reducing the write-ahead log for

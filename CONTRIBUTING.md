@@ -26,9 +26,8 @@ guard: `internal/recalleval` replays the synthetic question set in
 engine and fails when a known answer leaves the top 10. To compare commits instead of single
 runs, `make bench-save` writes a repeated run (default 10 per benchmark)
 and `make bench-diff BASE=<old> NEW=<new>` prints the benchstat table
-between two saved runs; CI stores every run as an artifact and posts the
-diff against the main-branch baseline — see "Tracking across commits" in
-docs/performance.md.
+between two saved runs. Use the same development machine for both
+runs. See [Tracking across commits](docs/performance.md#tracking-across-commits).
 
 The core transport tests run on Linux and macOS, including pairing, remote
 queries, live appends, hub restarts, device rebinds, and revocation. They
@@ -40,25 +39,20 @@ go test -tags sqlite_fts5 -timeout 10m -count=1 -v ./cmd/ohya \
   -run '^(TestServeJoinEndToEnd|TestJoinRebind|TestHubRestartReconnect)$'
 ```
 
-The CI workflow also supports **Run workflow** for a manual verification run.
-A successful cross-build does not replace native execution.
+The development environment runs the full checks:
 
-For individual Go commands use `-tags sqlite_fts5`, including tests and vet;
-without it the SQLite build lacks FTS5. CI runs these checks on macOS and
-on Linux (`ubuntu-latest`), the platform development executes on; the
-benchmark job runs on macOS only so its numbers always compare against the
-same runner hardware.
-The Linux job exists because the macOS job cannot see Linux-only breakage
-(CGO, file identity in `internal/watch`, path handling); the Ubuntu image
-ships gcc and make, so CGO needs no setup. Only the Linux job fetches git
-tags at checkout (`fetch-tags: true`), so
-`TestReleasedSchemasMatchPublishedTags` runs there and every other checkout
-keeps the cheaper default (see DB.md, upgrade policy item 5). `make tla`
-runs only on the macOS
-job, because TLC is platform-independent Java and a second run adds no
-coverage. The benchmark job reports and never fails on a regression. It
-uploads its raw run even when a benchmark fails, because `make bench-save`
-redirects the test output into that file.
+- Run `make check`, `make check-race`, and `make tla` locally.
+- Run `make check-packaging` for packaging changes.
+- Run `make check-macos` on a Mac for menu bar changes.
+- Fetch tags before release checks so
+  `TestReleasedSchemasMatchPublishedTags` can verify released schemas.
+
+For individual Go commands, use `-tags sqlite_fts5` for tests and vet so
+the bundled SQLite includes FTS5. GitHub has one optional Linux check
+under **Run workflow**. Pull requests, releases, and benchmarks use the
+local checks. See [release operations](docs/release-operations.md) for
+the archive and app qualification procedure.
+
 Migrations are versioned SQL files under `internal/store/migrations/NNN_name.sql`;
 the runner applies them in order and records checksums in `schema_migrations`.
 Never rewrite or delete an applied migration — add a new file instead, and keep

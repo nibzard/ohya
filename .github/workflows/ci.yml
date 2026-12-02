@@ -1,30 +1,11 @@
-name: CI
-on: [push, pull_request, workflow_dispatch]
+name: Optional Linux check
+on: workflow_dispatch
 permissions:
   contents: read
 jobs:
-  check:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-      - run: make check
-      - run: python3 scripts/test_brand_logo.py
-      - run: python3 scripts/test_prepare_formula.py
-      - run: python3 scripts/test_prepare_cask.py
-      - run: xcrun swift test
-        working-directory: macos/OhyaMenuBar
-      - run: make build
-      - run: make tla
-
   check-linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,49 +14,3 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make check
-      - run: go test -tags sqlite_fts5 -race -p 2 -timeout 20m ./internal/...
-      - run: make build
-
-  bench:
-    runs-on: macos-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-      - uses: actions/cache/restore@v6
-        with:
-          path: perf/bench-baseline.txt
-          key: bench-baseline-${{ github.sha }}
-          restore-keys: bench-baseline-
-      - run: go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261009192801-be2c69fb417e
-      - run: make bench-save COUNT=10 OUT=perf/bench.txt
-      - name: Diff against the saved baseline
-        run: |
-          if [ -f perf/bench-baseline.txt ]; then
-            make bench-diff BASE=perf/bench-baseline.txt NEW=perf/bench.txt | tee perf/benchstat.txt
-            {
-              echo "### Benchmark comparison (benchstat)"
-              echo
-              echo '```'
-              cat perf/benchstat.txt
-              echo '```'
-            } >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "No saved baseline yet; this run only becomes the new baseline."
-          fi
-      - uses: actions/upload-artifact@v7
-        if: always()
-        with:
-          name: bench-${{ github.sha }}
-          path: perf/bench.txt
-          retention-days: 90
-      - name: Refresh the baseline
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: cp perf/bench.txt perf/bench-baseline.txt
-      - uses: actions/cache/save@v6
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        with:
-          path: perf/bench-baseline.txt
-          key: bench-baseline-${{ github.sha }}

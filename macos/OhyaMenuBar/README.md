@@ -71,8 +71,8 @@ It builds a universal app, merges the two binaries into one universal
 `--sign-identity` (a Developer ID Application certificate) and
 `--notary-profile` (a `notarytool` keychain profile), it signs with the
 hardened runtime, notarizes and staples the DMG, and requires an Accepted
-result. The **Prepare release candidates** workflow runs it on every
-candidate; see [release operations](../../docs/release-operations.md).
+result. The local release tool runs the Swift checks and verifies the
+disk image. See [release operations](../../docs/release-operations.md).
 
 `scripts/make-icon.sh` regenerates `Resources/AppIcon.icns` from
 `docs/assets/brand/icon.svg`. It needs `rsvg-convert` and ImageMagick.

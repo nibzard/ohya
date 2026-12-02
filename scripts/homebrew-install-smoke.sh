@@ -44,5 +44,9 @@ LOCAL_FORMULA
 brew install --formula "$formula"
 brew test "$formula"
 brew_bin=$(brew --prefix)/bin/ohya
+if [ "$(uname -s)" = Darwin ] && [ "$(lipo -archs "$brew_bin")" != "$(uname -m)" ]; then
+    printf 'Homebrew installed ohya for another architecture; check which brew is on PATH.\n' >&2
+    exit 1
+fi
 "$brew_bin" setup --dry-run --no-agents --no-service --no-modify-path
 printf 'Homebrew archive installation and dry-run setup passed.\n'

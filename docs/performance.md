@@ -203,8 +203,8 @@ Run the smoke check (default configuration, about 100 samples, roughly 45 s):
 go test -tags sqlite_fts5 -run TestFreshnessSmoke -v ./cmd/ohya
 ```
 
-The test skips under `-short` and on the darwin CI runners, like the serve
-end-to-end tests. Knobs, all optional environment variables:
+The test skips under `-short` and on macOS, like the serve end-to-end
+tests. Knobs, all optional environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -606,16 +606,15 @@ already measured; the upload interval, if a freshness target is missed or
 tightened; an FTS5 merge comparison, if the wide-match budget is tightened.
 Each needs a new miss and a fresh measurement, per the plan's Phase 2.
 
-### CI placement
+### Freshness test placement
 
 - The smoke stays separate from statistical comparison. `TestFreshnessSmoke`
   with its default 100 samples is the smoke: pass or fail, with no latency
   threshold asserted, because shared runners swing fsync-bound numbers
   several-fold and a 100-sample run is a stack check, not percentile
   evidence (the measurement contract above).
-- Placement: the smoke rides `make check` in the `check-linux` CI job. The
-  suite runs without `-short`, and the darwin-only skip keeps it off the
-  macOS job, whose transport runtime is unverified (blocked backlog T046).
+- The smoke runs in `make check` on local Linux and in the optional
+  GitHub Linux check. The suite runs without `-short`.
   Re-measured at this revision (2026-11-15, reference machine, raw log
   under `perf/t072/`): 50.4 s, lag p50 1.125 s, p95 2.062 s, p99 2.094 s,
   229 poll queries with 0 errors, hub idle RSS 65 MiB. The smoke's p95
@@ -627,18 +626,9 @@ Each needs a new miss and a fresh measurement, per the plan's Phase 2.
   in T078; see "Regression guards") so parallel package load and
   shared-disk tenants do not flake it; serializing the package in CI was
   considered and rejected there.
-- Longer statistical comparison stays off CI: the 1,000-sample matrix runs
-  about an hour on the reference machine, and shared-runner noise makes its
-  percentile claims unfalsifiable there. Cross-commit comparison remains
-  the benchstat flow (`make bench-save`, `make bench-diff`, the report-only
-  `bench` job) on the same hardware.
-- The freshness harness does not join the existing bench job and needs no
-  job of its own. The bench job runs on macOS, where the harness skips,
-  and it reports without failing — the opposite of a smoke gate. By
-  runtime the smoke would fit (50 s reference, single-digit minutes at CI
-  speed, against the job's 45-minute timeout), but the darwin skip and the
-  philosophy mismatch rule it out, and a duplicate Linux lane would add
-  runner cost and an unvalidated failure surface without new signal.
+- Run the 1,000-sample matrix on the local reference machine. It takes
+  about an hour. Use the same hardware for both commits when comparing
+  benchmark results.
 - One placement hardening lands with this decision: the child-process suite
   in `cmd/ohya` measured 229.1 s for the whole package on the reference
   machine, while `go test`'s default per-binary timeout is 10 minutes. A
@@ -1312,16 +1302,10 @@ make bench-diff BASE=perf/bench-<main>.txt NEW=perf/bench-<branch>.txt
   go install golang.org/x/perf/cmd/benchstat@v0.0.0-20261009192801-be2c69fb417e
   ```
 
-CI automates this (`.github/workflows/ci.yml`, `bench` job): every push
-and pull request stores its raw run as the `bench-<commit>` artifact,
-restores the baseline the main branch last saved, and appends the
-benchstat table to the job summary. The job reports; it does not fail on
-a regression. Only same-hardware comparisons are meaningful — GitHub's
-runners differ from the reference machine, and even between CI runs the
-fsync-bound rows (`BenchmarkIngestCorpus`, `BenchmarkIngestAppend`) swing
-with the shared runners' disk contention, while the parse, query, and
-batch-codec rows are stable. Treat a CI delta as a signal to reproduce
-locally with `make bench-save` on both commits, not as a verdict.
+Run both measurements in the same local development environment.
+Use the same hardware, filesystem, and benchmark settings. Shared disk
+contention moves the filesystem-bound ingestion rows substantially.
+Keep the raw files with any reported comparison.
 
 ## Live-hub trend
 
@@ -1796,15 +1780,12 @@ protocol). Decision: **do not implement**; revisit only if a future
 workload makes small-batch wire bytes dominant (for example metered
 steady-state links), with the small-file numbers above as the ceiling.
 
-### CI regression guard: codec rows only
+### Local codec regression checks
 
-The codec benchmarks joined `make bench` and `make bench-save`, so the
-existing darwin bench job tracks encode/decode throughput and ratio in its
-report-only artifact — the precedent the bench job already follows
-(reports, never fails). The drain numbers stay out of CI: they are
-fsync-bound (local) and link-model-bound (relay-shaped), swinging several
-fold on shared runners, which is why every earlier workload measurement
-lives here instead of a gate.
+The codec benchmarks run with `make bench` and `make bench-save`. Compare
+encode and decode throughput and compression ratio across commits on the
+same host. Drain measurements also depend on the filesystem and link
+settings. Use the workload procedure above to compare those.
 
 ### Gaps
 
@@ -1839,8 +1820,5 @@ lives here instead of a gate.
 - Query latency is measured warm (page cache hot). A cold hub on a slow disk
   pays storage reads on first access; the 5 s deadline absorbs that at these
   volumes.
-- Benchmark comparison across commits is automated only where CI reaches:
-  each run is compared against the baseline the main branch last saved, on
-  GitHub's shared runners. Comparisons across machines (CI versus the
-  reference VM) stay manual: `make bench-save` on both commits, then
-  `make bench-diff`.
+- Cross-commit benchmark comparisons use `make bench-save` on both
+  commits and `make bench-diff` in the same local environment.

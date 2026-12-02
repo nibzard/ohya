@@ -1,4 +1,4 @@
-.PHONY: build check bench bench-save bench-diff memory-e2e recall-bench tla
+.PHONY: build check check-race check-packaging check-macos bench bench-save bench-diff memory-e2e recall-bench tla
 
 build:
 	go build -tags sqlite_fts5 -o bin/ohya ./cmd/ohya
@@ -8,6 +8,18 @@ check:
 	go test -tags sqlite_fts5 -timeout 20m ./...
 	go vet -tags sqlite_fts5 ./...
 	go run ./cmd/commentcheck
+
+check-race:
+	go test -tags sqlite_fts5 -race -p 2 -timeout 20m ./internal/...
+
+check-packaging:
+	python3 scripts/test_brand_logo.py
+	python3 scripts/test_prepare_formula.py
+	python3 scripts/test_prepare_cask.py
+	python3 -B scripts/test_release_local.py
+
+check-macos:
+	cd macos/OhyaMenuBar && xcrun swift test && xcrun swift build
 
 bench:
 	go test -tags sqlite_fts5 -run '^$$' -bench . -benchmem \
