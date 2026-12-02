@@ -1,0 +1,1 @@
+The patch release adds the session recency index in migration 015. The released-schema fixture includes the new version before candidate qualification.
