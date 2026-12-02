@@ -55,7 +55,7 @@ type ingestOptions struct {
 
 var errDegraded = errors.New("ingest completed with a failed or stopped source")
 
-func runIngest(ctx context.Context, o ingestOptions) error {
+func runIngest(ctx context.Context, o ingestOptions) (err error) {
 	if o.observer == nil {
 		o.observer = observe.Disabled
 	}
@@ -137,10 +137,22 @@ func runIngest(ctx context.Context, o ingestOptions) error {
 		return err
 	}
 	runners := make([]*ingestor, len(o.roots))
+	defer func() {
+		for _, r := range runners {
+			if r == nil {
+				continue
+			}
+			if ferr := r.watcher.Flush(); ferr != nil {
+				r.observer.Add("ingest_failures", 1, "checkpoint")
+				r.event(observe.LevelWarn, observe.EventCheckpointFailed, "flush", nil)
+				err = errors.Join(err, ferr)
+			}
+		}
+	}()
 	gaugeGroup := observe.NewGaugeGroup(o.observer)
 	for i, root := range o.roots {
 		agentObserver := gaugeGroup.Slot(root.agent)
-		w, err := watch.New(o.stateDir, root.agent, watch.Options{Observer: agentObserver})
+		w, err := watch.New(o.stateDir, root.agent, watch.Options{CheckpointInterval: watch.DefaultCheckpointInterval, Observer: agentObserver})
 		if err != nil {
 			return err
 		}
@@ -496,7 +508,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 	r.observer.Set("watch_pending_complete_bytes", float64(pendingComplete))
 	r.observer.Set("watch_sources", float64(stopped), "stopped")
 	checkpointStart := time.Now()
-	if err := r.watcher.Flush(); err != nil {
+	if err := r.watcher.FlushDue(); err != nil {
 		r.observer.Observe("ingest_checkpoint_duration", time.Since(checkpointStart))
 		r.observer.Add("ingest_failures", 1, "checkpoint")
 		r.event(observe.LevelWarn, observe.EventCheckpointFailed, "flush", nil)
