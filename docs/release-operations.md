@@ -1,11 +1,9 @@
 # Release and recovery operations
 
-The newest release is v0.8.5, published on 2026-12-01 from commit `9b8f2e7`.
-All eight candidate jobs passed, after reruns of the macOS jobs. The macOS
-archives are unsigned, and the menu bar app disk image is ad-hoc signed.
-Apple signing and notarization are required for a Developer ID signed
-release.
-[Release](https://github.com/nibzard/ohya/releases/tag/v0.8.5)
+The newest release is v0.8.6, published on 2026-12-02 from commit `7c27a6d`.
+It ships schema 15. The macOS archives are unsigned and the menu bar app
+disk image uses ad-hoc signing.
+[Release](https://github.com/nibzard/ohya/releases/tag/v0.8.6)
 
 ## Qualify a local release
 
@@ -499,6 +497,23 @@ space before you upgrade. Beyond that:
   synced again 30 s after the hub restart; its reconnection was not
   checked. The macOS device and the app were not upgraded.
   [Candidate run](https://github.com/nibzard/ohya/actions/runs/46734289446)
+- v0.8.6 (commit `7c27a6d`, schema 15) qualified locally. The Linux
+  archive passed the Go checks, HTTPS bootstrap, and user-service smoke
+  in an Ubuntu 22.04.5 virtual machine. Linux race checks passed. The
+  model inputs matched the locally checked source.
+  Both Mac archives passed the Go checks, HTTPS bootstrap, Homebrew
+  smoke, and a fixture under a temporary launchd label. Intel checks ran
+  under Rosetta on macOS 27.2.1, with a private Homebrew prefix. All 19
+  Swift tests passed and the universal disk image passed its checks.
+  Fresh installation under the normal Mac label and first launch in a
+  clean account remain open. The user approved publication with these
+  limits.
+  The published installer upgraded the live Linux hub in 33 min 19 s.
+  It saved a 5.20 GB compressed recovery point and applied migration 015.
+  Both services ran the published executable after the restart. Doctor
+  exited 0 with two parser-version warnings and one warning for open
+  agent sessions that still use older MCP processes.
+  [Release](https://github.com/nibzard/ohya/releases/tag/v0.8.6)
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;
   preserve it"). A copy installed by hand outside `install.sh` triggers this

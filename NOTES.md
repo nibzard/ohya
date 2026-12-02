@@ -82,6 +82,13 @@ How to use this file:
   Linux check runs only on request.
   [Release guide](docs/release-operations.md#qualify-a-local-release)
 
+- v0.8.6 published and installed on the Linux hub on 2026-12-02. Both
+  services run the published executable on schema 15. Setup saved a
+  compressed recovery point. Doctor confirmed older Claude Code and
+  Codex parser rows remain, so the hub re-derivation is still pending.
+  The Mac checks used the existing account and temporary launchd labels.
+  See /notes/2026-12-02-ohya-local-release-workflow.md.
+
 - Notes review (2026-12-02). The live hub still needs re-derivation, and
   the off-hub backup has no verified schedule. The performance report
   tracks checkpoint write volume. Reducing the write-ahead log for
