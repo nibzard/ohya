@@ -1,0 +1,1 @@
+Include the current main branch before final validation. It contains the released v0.8.5 notes and the path-resolution fix for macOS rename tests.
