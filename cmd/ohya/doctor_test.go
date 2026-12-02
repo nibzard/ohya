@@ -133,6 +133,24 @@ func TestDoctorNewerParserRowsAreAnError(t *testing.T) {
 	}
 }
 
+func TestDoctorMixedParserVersionsWarn(t *testing.T) {
+	e := newDoctorEnv(t)
+	raw := rawOpen(t, e.dbPath)
+	if _, err := raw.Exec(`UPDATE events SET parser_version = ? WHERE id = (SELECT min(id) FROM events)`, claudecode.OutputVersion-1); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, _ := doctorRun(t, e)
+	if code != 0 {
+		t.Fatalf("exit code %d; want 0 (stdout %q)", code, out)
+	}
+	f := soleFinding(t, parseDoctorFindings(t, out), "parser_versions")
+	wantRange := fmt.Sprintf("%d through %d", claudecode.OutputVersion-1, claudecode.OutputVersion)
+	if f.Severity != sevWarn || !strings.Contains(f.Detail, wantRange) || !strings.Contains(f.Remedy, "ohya rederive") {
+		t.Fatalf("parser_versions = %+v; want a stale-version warning for %s", f, wantRange)
+	}
+}
+
 func TestDoctorSchemaBehindBinaryWarnsWithoutMigrating(t *testing.T) {
 	e := newDoctorEnv(t)
 	schema, err := store.SchemaVersion()

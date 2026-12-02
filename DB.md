@@ -24,8 +24,8 @@ workspace of a source (see "Repository derivation" and
 [ADR 0018](docs/adr/0018-device-observed-source-workspace.md)). It also drops
 `sources.file_identity`, which no write path filled, and adds the index
 `events_source_parser_version` on `events(source_id, parser_version)`. The
-`parser_versions` check of `ohya doctor` reads that index alone and no row of
-`events`;
+`parser_versions` check of `ohya doctor` uses that index to find the oldest
+and newest parser output versions for each agent without reading raw events;
 [010_local_ingest_devices.sql](internal/store/migrations/010_local_ingest_devices.sql)
 adds `local_ingest_devices`. On startup, `ohya ingest` records its device ID
 in this database even when there are no new events. `ohya serve` uses those

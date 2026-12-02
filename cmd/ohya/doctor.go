@@ -288,7 +288,7 @@ func checkParserVersions(ctx context.Context, hub *store.DB) []finding {
 	for _, p := range events.Derivers() {
 		build[p.Agent] = p.OutputVersion
 	}
-	stored, err := hub.MaxParserVersions(ctx)
+	stored, err := hub.ParserVersionRanges(ctx)
 	if err != nil {
 		return []finding{{Check: "parser_versions", Severity: sevError,
 			Detail: fmt.Sprintf("cannot read stored parser output versions: %v", err)}}
@@ -297,23 +297,28 @@ func checkParserVersions(ctx context.Context, hub *store.DB) []finding {
 	var current []string
 	for _, agent := range slices.Sorted(maps.Keys(stored)) {
 		bin, ok := build[agent]
+		versions := stored[agent]
 		switch {
 		case !ok:
 			out = append(out, finding{Check: "parser_versions", Severity: sevError,
 				Detail: fmt.Sprintf("agent %s has no parser in this build", agent),
 				Remedy: "upgrade the ohya binary"})
-		case stored[agent] > bin:
+		case versions.Newest > bin:
 			out = append(out, finding{Check: "parser_versions", Severity: sevError,
-				Detail: fmt.Sprintf("agent %s rows carry parser output version %d, above this build's %d; ohya rederive refuses them", agent, stored[agent], bin),
+				Detail: fmt.Sprintf("agent %s rows carry parser output version %d, above this build's %d; ohya rederive refuses them", agent, versions.Newest, bin),
 				Remedy: "upgrade the ohya binary, then run ohya rederive"})
+		case versions.Oldest < bin:
+			out = append(out, finding{Check: "parser_versions", Severity: sevWarn,
+				Detail: fmt.Sprintf("agent %s rows carry parser output versions %d through %d, but this build uses %d", agent, versions.Oldest, versions.Newest, bin),
+				Remedy: "run ohya rederive on this database"})
 		default:
-			current = append(current, fmt.Sprintf("%s %d", agent, stored[agent]))
+			current = append(current, fmt.Sprintf("%s %d", agent, versions.Newest))
 		}
 	}
 	if len(out) > 0 {
 		return out
 	}
-	detail := "every stored row is at or below this build's parser output versions"
+	detail := "no stored parser output versions"
 	if len(current) > 0 {
 		detail = "stored parser output versions: " + strings.Join(current, ", ")
 	}

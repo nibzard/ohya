@@ -36,7 +36,8 @@ func validExcludeGlob(glob string) error {
 	case strings.ContainsAny(glob, "\r\x00"):
 		return fmt.Errorf("--exclude glob %q contains a control character", glob)
 	}
-	if _, err := filepath.Match(glob, ""); err != nil {
+	validationPattern := strings.ReplaceAll(glob, "*", "?")
+	if _, err := filepath.Match(validationPattern, ""); err != nil {
 		return fmt.Errorf("--exclude glob %q: %w", glob, err)
 	}
 	return nil

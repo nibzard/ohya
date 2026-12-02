@@ -125,6 +125,43 @@ func TestStatusHealthyInstanceExitsZero(t *testing.T) {
 	}
 }
 
+func TestStatusResolvesStoragePath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	defaultDB := filepath.Join(home, ".ohya", "hub.db")
+	state := t.TempDir()
+	stateDB := filepath.Join(state, "hub.db")
+	customDB := filepath.Join(t.TempDir(), "custom.db")
+	for _, path := range []string{defaultDB, stateDB, customDB} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, path, "db")
+	}
+
+	for _, tt := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"default", nil, defaultDB},
+		{"state only", []string{"--state", state}, stateDB},
+		{"database only", []string{"--db", customDB}, customDB},
+		{"both flags", []string{"--state", state, "--db", defaultDB}, defaultDB},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			envelope, raw, err := runStatusForTest(t, append([]string{"--json"}, tt.args...)...)
+			if err != nil && err != errDegraded {
+				t.Fatalf("status: %v (%s)", err, raw)
+			}
+			storage := envelope.Data.Storage
+			if storage.Path == nil || *storage.Path != tt.want || storage.Files["db"] != 2 {
+				t.Fatalf("want storage at %q with size 2: %s", tt.want, raw)
+			}
+		})
+	}
+}
+
 func TestStatusStaleKilledInstanceExitsThree(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")

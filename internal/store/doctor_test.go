@@ -84,7 +84,7 @@ func TestAppliedSchemaVersionRejectsForeignDatabase(t *testing.T) {
 	}
 }
 
-func TestMaxParserVersionsReadsTheNewestVersionOfEachSource(t *testing.T) {
+func TestParserVersionRangesReadsOldestAndNewest(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "hub.db")
 	w, err := Open(ctx, path)
@@ -114,9 +114,10 @@ func TestMaxParserVersionsReadsTheNewestVersionOfEachSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer ro.Close()
-	got, err := ro.MaxParserVersions(ctx)
-	if err != nil || !maps.Equal(got, map[string]int{"claude-code": 3, "codex": 4}) {
-		t.Fatalf("parser versions = %v, %v; want the newest version of each agent and no entry for a source without events", got, err)
+	got, err := ro.ParserVersionRanges(ctx)
+	want := map[string]ParserVersionRange{"claude-code": {Oldest: 1, Newest: 3}, "codex": {Oldest: 4, Newest: 4}}
+	if err != nil || !maps.Equal(got, want) {
+		t.Fatalf("parser versions = %v, %v; want %v", got, err, want)
 	}
 	plan, indexed := explainParserVersions(t, ro.readers)
 	if !indexed {

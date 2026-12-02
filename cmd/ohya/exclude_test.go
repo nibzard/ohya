@@ -133,7 +133,7 @@ func TestExcludeGlobFlagValidation(t *testing.T) {
 	if err := globs.Set(""); err != nil || globs.String() != "" {
 		t.Fatalf("an empty value must clear the list: %v %q", err, globs.String())
 	}
-	for _, bad := range []string{"[", "ok[", "lead\r", "/one/*\n"} {
+	for _, bad := range []string{"[", "ok[", "dir/*[", "a*b*c*\\", "lead\r", "/one/*\n"} {
 		if err := (&excludeGlobs{}).Set(bad); err == nil {
 			t.Fatalf("glob %q accepted", bad)
 		}
@@ -141,6 +141,13 @@ func TestExcludeGlobFlagValidation(t *testing.T) {
 	joined := excludeGlobs{}
 	if err := joined.Set("/one/*\n/two/*"); err != nil || len(joined) != 2 {
 		t.Fatalf("joined restore = %v (%d globs), want two restored globs", err, len(joined))
+	}
+	var literalStar excludeGlobs
+	if err := literalStar.Set(`dir/\*[*]?`); err != nil {
+		t.Fatal(err)
+	}
+	if matched, err := literalStar.matchForms([]string{"dir/**x"}); err != nil || !matched {
+		t.Fatalf("literal stars failed to match: %t, %v", matched, err)
 	}
 }
 

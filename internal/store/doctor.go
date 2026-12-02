@@ -37,26 +37,32 @@ func (d *DB) AppliedSchemaVersion(ctx context.Context) (version int, found bool,
 	return int(max.Int64), true, nil
 }
 
-const parserVersionsQuery = `SELECT s.agent, max(m.newest)
+const parserVersionsQuery = `SELECT s.agent,
+ min((SELECT min(e.parser_version) FROM events e WHERE e.source_id = s.id)) AS oldest,
+ max((SELECT max(e.parser_version) FROM events e WHERE e.source_id = s.id)) AS newest
  FROM sources s
- JOIN (SELECT source_id, max(parser_version) AS newest FROM events GROUP BY source_id) m
-   ON m.source_id = s.id
- GROUP BY s.agent`
+ GROUP BY s.agent
+ HAVING newest IS NOT NULL`
 
-func (d *DB) MaxParserVersions(ctx context.Context) (map[string]int, error) {
+type ParserVersionRange struct {
+	Oldest int
+	Newest int
+}
+
+func (d *DB) ParserVersionRanges(ctx context.Context) (map[string]ParserVersionRange, error) {
 	rows, err := d.readers.QueryContext(ctx, parserVersionsQuery)
 	if err != nil {
 		return nil, fmt.Errorf("store: read parser versions: %w", err)
 	}
 	defer rows.Close()
-	out := map[string]int{}
+	out := map[string]ParserVersionRange{}
 	for rows.Next() {
 		var agent string
-		var version int
-		if err := rows.Scan(&agent, &version); err != nil {
+		var versions ParserVersionRange
+		if err := rows.Scan(&agent, &versions.Oldest, &versions.Newest); err != nil {
 			return nil, fmt.Errorf("store: read parser versions: %w", err)
 		}
-		out[agent] = version
+		out[agent] = versions
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("store: read parser versions: %w", err)

@@ -217,7 +217,7 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	c := newCommandFlags(statusSpec)
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path` used to resolve the default state directory")
+		"hub database `path`; defaults to hub.db in --state when --state is set")
 	state := c.fs.String("state", "",
 		"state `directory` whose observe/ tree holds published snapshots; defaults to the database directory")
 	role := c.fs.String("role", "",
@@ -239,6 +239,9 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) error {
 		if _, ok := observe.ParseRole(*role); !ok {
 			return c.usageErrorf("--role must be one of serve, join, ingest, mcp")
 		}
+	}
+	if *state != "" && !dbFlagExplicit(c) {
+		*db = filepath.Join(*state, "hub.db")
 	}
 	stateDir, setupState, err := resolveObserveStateDir(*state, *db)
 	if err != nil {

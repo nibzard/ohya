@@ -103,9 +103,9 @@ and schema a hub runs.
 `ohya doctor` runs read-only health checks for state the `sql` tool cannot
 answer, because it sits outside the database or is tied to this binary: the
 database schema against the binary's migrations, stored parser output
-versions above the binary's (`ohya rederive` refuses those), the FTS5
-integrity of `events_fts` with `--deep`, stopped sources in the local watch state with
-their [ADR 0004](adr/0004-stopped-source-recovery.md) remedy, the
+versions, the FTS5 integrity of `events_fts` with `--deep`, stopped
+sources in the local watch state with their
+[ADR 0004](adr/0004-stopped-source-recovery.md) remedy, the
 device identity in the state directory, the saved hub address when that
 directory holds a pairing credential, whether a paired hub answers and
 over which transport path, and the hub identity when it holds
@@ -129,6 +129,12 @@ and the build,
 and its remedy is to reconnect the server (`/mcp` in Claude Code) or to
 start a new session. A process that has published no fresh snapshot
 (older than 30 s) or runs with `--observe off` is not counted.
+
+The `parser_versions` check warns when any stored event has an older
+parser output version than the build uses. Run `ohya rederive` to update
+those rows. The check reports an error for a newer stored version.
+Upgrade ohya before running `ohya rederive` in that case.
+
 Every finding prints a severity (`ok`, `warn`, `error`) and a
 one-line remedy; `--json` prints the same findings in the
 [ADR 0005](adr/0005-json-output.md) envelope. Doctor is read-only: it
@@ -299,8 +305,10 @@ directory).
 ohya serve --db /srv/ohya/hub.db --state /srv/ohya
 ```
 
-`ohya join CODE` pairs a device and uploads its sessions. The code comes
-from `ohya devices invite` on the hub and has the form
+`ohya join --join-code-env NAME` pairs a device and uploads its sessions.
+Set the environment variable named by `NAME` to the code before you run
+the command. For interactive setup, use the installer's `--join` prompt.
+The code comes from `ohya devices invite` on the hub and has the form
 `ohya1.<invitation>.<tailcat-address>`: the invitation admits exactly one
 device before it expires (`--ttl`, default 15 minutes), and the address
 holds the hub's pre-shared key, so the whole code is a secret — do not put
@@ -776,6 +784,8 @@ repairs files. It resolves the state directory the way doctor does —
 `--state` wins, otherwise the database directory, switching to
 `<state>/join` when `setup/connection.json` selects remote memory — and
 `--role`, `--instance`, and `--all` narrow or expand the report.
+When you set `--state` alone, status looks for `hub.db` in that directory.
+Set `--db` to report a different database.
 By default `ohya status` reports live instances plus the newest
 unreplaced terminated daemon per role; cleanly exited or superseded
 daemon directories and exited ephemeral `mcp` stdio sessions stay on
