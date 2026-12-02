@@ -143,8 +143,8 @@ func scanSecrets(ctx context.Context, reader *sql.DB, progress func(lastID, maxI
 	lastID := int64(0)
 	for {
 		rows, err := reader.QueryContext(ctx,
-			`SELECT id, session_id, raw_json FROM events WHERE id > ? ORDER BY id LIMIT ?`,
-			lastID, secretsScanPageSize)
+			`SELECT id, session_id, raw_json FROM events WHERE id > ? AND id <= ? ORDER BY id LIMIT ?`,
+			lastID, maxID, secretsScanPageSize)
 		if err != nil {
 			return nil, fmt.Errorf("scan events: %w", err)
 		}

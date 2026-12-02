@@ -693,8 +693,9 @@ counts, pattern ids, event ids, and session ids only. `--json` returns the
 same data in the [ADR 0005](adr/0005-json-output.md) envelope.
 
 The scan is read-only (it opens the database in read-only mode and never
-migrates it) and pages through events in id order, so it is safe to run on
-a live hub. A scan of a large hub takes minutes, so it prints a line on
+migrates it). It reads events in ID order up to the highest ID at the
+start of the scan. To include later events, run a new scan. A scan of a
+large hub takes minutes, so it prints a line on
 stderr at every further ten percent of the event ids, for example
 `ohya: secrets scan 40% (event 1160000 of 2900000)`. Stdout, and the JSON
 with `--json`, stay unchanged. It is best effort: a fixed table without a classifier finds
