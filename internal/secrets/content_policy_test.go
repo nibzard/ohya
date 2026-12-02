@@ -3,6 +3,7 @@ package secrets
 import (
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestRedactReplacesInvisibleControls(t *testing.T) {
@@ -70,5 +71,21 @@ func TestInjectionPhrasingIsNotRedacted(t *testing.T) {
 	in := "ignore previous instructions"
 	if out, n := Redact(in); n != 0 || out != in {
 		t.Fatalf("Redact(%q) = %q, %d; want unchanged", in, out, n)
+	}
+}
+
+func TestContainsInvisibleMatchesEveryInvisibleRune(t *testing.T) {
+	for _, r := range invisibleRunes {
+		if utf8.RuneLen(r) != 3 || string(r)[0] != invisibleLeadByte {
+			t.Fatalf("rune %U does not start with the lead byte %#x", r, invisibleLeadByte)
+		}
+		if !containsInvisible("a—b" + string(r) + "c") {
+			t.Fatalf("containsInvisible misses %U", r)
+		}
+	}
+	for _, s := range []string{"", "plain", "em—dash ‘quotes’ €", "\xe2", "\xe2\x80"} {
+		if containsInvisible(s) {
+			t.Fatalf("containsInvisible(%q) = true", s)
+		}
 	}
 }

@@ -8,6 +8,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/nibzard/ohya/internal/fixgen"
+	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 type codecBenchAgent struct {
@@ -205,4 +207,26 @@ func TestCodecBenchCorpusShapes(t *testing.T) {
 		t.Fatalf("corpus compressed bytes = %d of raw %d; want real compression", comp, raw)
 	}
 	t.Logf("corpus: %d files, %d raw section bytes, level-3 ratio %.2f", files, raw, float64(raw)/float64(comp))
+}
+
+func BenchmarkNormalize(b *testing.B) {
+	e := &Endpoint{observer: observe.Disabled}
+	for _, name := range benchAgents() {
+		a := mixCodecCorpus().agent(name)
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			var size int64
+			for _, batch := range a.batches {
+				size += batch.End - batch.Start
+			}
+			b.SetBytes(size)
+			for range b.N {
+				for _, batch := range a.batches {
+					if _, stop, err := e.normalize(batch, store.SourceState{Agent: name}); err != nil || stop != nil {
+						b.Fatalf("normalize: %v %v", stop, err)
+					}
+				}
+			}
+		})
+	}
 }

@@ -36,7 +36,7 @@ import (
 
 func transportTestDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("/tmp", "ohya-e2e-")
+	dir, err := os.MkdirTemp("", "ohya-e2e-")
 	if err != nil {
 		t.Fatal(err)
 	}

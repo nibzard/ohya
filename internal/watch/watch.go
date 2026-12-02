@@ -82,6 +82,7 @@ type probe struct {
 	hasID    bool
 	identity string
 	size     int64
+	mode     fs.FileMode
 	modTime  time.Time
 	ctime    int64
 }
@@ -105,6 +106,7 @@ func (w *Watcher) buildProbe(norm string, info fs.FileInfo) probe {
 		hasID:    hasID,
 		identity: id,
 		size:     info.Size(),
+		mode:     info.Mode(),
 		modTime:  info.ModTime(),
 		ctime:    platformFileChangeTime(info),
 	}

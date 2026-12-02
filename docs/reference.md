@@ -191,9 +191,12 @@ sessions in SQLite, not in files. `--opencode-db` names its database
 `~/.local/share/opencode/opencode.db`), and ohya mirrors the sessions of
 OpenCode 2.x into append-only files under `<state>/opencode/`
 ([ADR 0021](adr/0021-opencode-source-mirror.md)). An `--exclude` glob that
-matches the database path skips OpenCode. A missing or
-unreadable index is reported once per process, and the sessions then stay
-without a working directory. A default directory that
+matches the database path skips OpenCode. An older hub can refuse OpenCode
+until you upgrade it and the device reconnects. Exporter errors and skipped
+sessions appear on stderr. They count as failures in `ingest --once`, and
+`ohya status` reports them from the last refresh of the capture service.
+A missing or unreadable Antigravity index leaves those sessions without a
+working directory. A default directory that
 does not exist holds no sessions, so an agent you do not use costs nothing.
 A directory you pass must exist. An empty value (`--claude-root ''`,
 `--codex-root ''`, `--pi-root ''`, `--antigravity-root ''`, `--opencode-db ''`) is the per-machine
@@ -552,6 +555,11 @@ as stored in `sessions.repo`) or one agent. A query with no matches prints
 failed FTS5 parse exits 1 with SQLite's message plus a hint that names the
 double-quote remedy.
 
+A single Chinese or Japanese term, with optional double quotes, uses the
+bigram index when the database has it. This matches a word inside a longer
+run of characters and centers the excerpt near the match. Other queries
+use normal FTS5 syntax. Older hubs keep their word-index behavior.
+
 `ohya show <session-id>` prints one session's header — agent, device,
 native id, repo, working directory, branch, model, first prompt, timing,
 and event count — followed by its `--last` newest events (default 20),
@@ -693,8 +701,12 @@ counts, pattern ids, event ids, and session ids only. `--json` returns the
 same data in the [ADR 0005](adr/0005-json-output.md) envelope.
 
 The scan is read-only (it opens the database in read-only mode and never
-migrates it) and pages through events in id order, so it is safe to run on
-a live hub. It is best effort: a fixed table without a classifier finds
+migrates it). It reads events in ID order up to the highest ID at the
+start of the scan. To include later events, run a new scan. A scan of a
+large hub takes minutes, so it prints a line on
+stderr at every further ten percent of the event ids, for example
+`ohya: secrets scan 40% (event 1160000 of 2900000)`. Stdout, and the JSON
+with `--json`, stay unchanged. It is best effort: a fixed table without a classifier finds
 only the shapes it knows, so a clean report is not proof that no secret is
 stored. Redaction and scanning change nothing on disk; removing stored
 secret material stays a separate owner action. To remove a credential that

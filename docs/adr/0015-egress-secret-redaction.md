@@ -57,9 +57,16 @@ re-matched; redaction is idempotent (pinned by table tests and a fuzz
 target that also pins determinism). Near-miss negatives are pinned so
 false positives cannot drift in: `MAX_TOKENS=4096`, `OLDPWD=/home`,
 `PUBLIC_KEY=…`, a `BEGIN PRIVATE KEY` header without its `END`, short or
-lower-case token shapes, and plain SQL text. An anchor prefilter skips
-strings that contain none of the literals every pattern requires, keeping
-secret-free results nearly free to redact.
+lower-case token shapes, and plain SQL text. Each pattern carries
+its own anchor prefilter: the literals that every match of that pattern
+must contain (for example `sk-ant-`, `PRIVATE KEY-----`, or `TOKEN=` for
+`env-assignment`), or a byte scan for the UTF-8 lead byte `0xE2` that
+all `invisible-unicode` runes share. A pattern runs its regular
+expression only when its anchor is present in the current string. One
+shared prefilter used to include `=`, which almost every transcript
+record contains, so nearly every string paid for all nine scans. A fuzz
+target pins that the anchored pipeline returns the same output and the
+same match sequence as running every pattern unconditionally.
 
 ### Wire compatibility
 

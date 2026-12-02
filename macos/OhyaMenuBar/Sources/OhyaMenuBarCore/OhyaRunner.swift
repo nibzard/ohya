@@ -119,7 +119,7 @@ public actor OhyaRunner {
     public func runJSON<T: Decodable & Sendable>(
         binaryPath: String,
         arguments: [String],
-        timeout: TimeInterval = 15,
+        timeout: TimeInterval? = 15,
         acceptDegradedExit3: Bool = false,
         environment: [String: String] = [:],
         acceptReportOnFailure: Bool = false
@@ -176,7 +176,7 @@ public actor OhyaRunner {
     private func execute(
         binaryPath: String,
         arguments: [String],
-        timeout: TimeInterval,
+        timeout: TimeInterval?,
         environment: [String: String]
     ) async throws -> (exitCode: Int32, stdout: Data, stderr: Data) {
         try await withCheckedThrowingContinuation { continuation in
@@ -197,15 +197,18 @@ public actor OhyaRunner {
             let completion = DispatchGroup()
             let ioQueue = DispatchQueue.global(qos: .utility)
 
-            let timer = DispatchSource.makeTimerSource(queue: ioQueue)
-            timer.schedule(deadline: .now() + timeout)
-            timer.setEventHandler {
-                if state.markFinished() {
-                    if process.isRunning {
-                        process.terminate()
+            let timer = timeout.map { seconds in
+                let source = DispatchSource.makeTimerSource(queue: ioQueue)
+                source.schedule(deadline: .now() + seconds)
+                source.setEventHandler {
+                    if state.markFinished() {
+                        if process.isRunning {
+                            process.terminate()
+                        }
+                        continuation.resume(throwing: OhyaRunnerError.timedOut(command: arguments, seconds: seconds))
                     }
-                    continuation.resume(throwing: OhyaRunnerError.timedOut(command: arguments, seconds: timeout))
                 }
+                return source
             }
 
             completion.enter()
@@ -214,12 +217,12 @@ public actor OhyaRunner {
                 completion.leave()
             }
 
-            timer.resume()
+            timer?.resume()
             do {
                 try process.run()
             } catch {
                 completion.leave()
-                timer.cancel()
+                timer?.cancel()
                 if state.markFinished() {
                     continuation.resume(throwing: OhyaRunnerError.processLaunchFailed(error.localizedDescription))
                 }
@@ -235,7 +238,7 @@ public actor OhyaRunner {
                 output.setStderr(stderrHandle.readDataToEndOfFile())
             }
             completion.notify(queue: ioQueue) {
-                timer.cancel()
+                timer?.cancel()
                 if state.markFinished() {
                     continuation.resume(returning: output.result())
                 }

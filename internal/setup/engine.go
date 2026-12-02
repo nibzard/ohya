@@ -65,6 +65,7 @@ type Options struct {
 	Verify           func(context.Context, Command) error
 	ProbePi          func(context.Context, string) error
 	Prepare          func(context.Context) error
+	InstallBinary    func(context.Context) error
 	Notify           func(Result)
 	Progress         func(string)
 
@@ -223,6 +224,11 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		}
 		if err != nil {
 			return report, err
+		}
+		if o.InstallBinary != nil {
+			if err := o.InstallBinary(ctx); err != nil {
+				return report, fmt.Errorf("install executable: %w", err)
+			}
 		}
 	}
 	if !report.Complete() {
@@ -463,7 +469,7 @@ func recoveryPoint(ctx context.Context, o Options) (Result, error) {
 	path := filepath.Join(staging, "hub.db")
 	result := Result{Component: "backup", Status: "saved", Detail: filepath.Join(point, recoveryFile), Changed: true}
 	o.progress(fmt.Sprintf("saving recovery point (about %s) to %s…", store.FormatBytes(int64(space.Size)), dir))
-	if err := store.Backup(ctx, database, path, recoveryProgress(o)); err != nil {
+	if err := store.Backup(ctx, database, path, decileProgress(o, "recovery point")); err != nil {
 		_ = os.RemoveAll(staging)
 		result.Status = "failed"
 		result.Detail = "could not create a consistent recovery point"
@@ -471,7 +477,7 @@ func recoveryPoint(ctx context.Context, o Options) (Result, error) {
 		return result, err
 	}
 	o.progress("compressing recovery point…")
-	if err := compressRecoveryCopy(ctx, path, filepath.Join(staging, recoveryFile)); err != nil {
+	if err := compressRecoveryCopy(ctx, o, path, filepath.Join(staging, recoveryFile)); err != nil {
 		_ = os.RemoveAll(staging)
 		result.Status = "failed"
 		result.Detail = "could not compress the recovery point"
@@ -484,6 +490,11 @@ func recoveryPoint(ctx context.Context, o Options) (Result, error) {
 		result.Detail = "could not publish the recovery point"
 		result.Changed = false
 		return result, err
+	}
+	for _, parent := range []string{dir, filepath.Dir(dir)} {
+		if err := syncDir(parent); err != nil {
+			return Result{Component: "backup", Status: "failed", Detail: "could not sync the recovery point directory"}, err
+		}
 	}
 	if cleanupErr != nil {
 		result.Detail += "; abandoned staging directories could not be removed: " + cleanupErr.Error()
@@ -541,7 +552,7 @@ func appliedSchemaVersion(ctx context.Context, database string) (int, error) {
 	return version, err
 }
 
-func recoveryProgress(o Options) func(done, total int64) {
+func decileProgress(o Options, label string) func(done, total int64) {
 	lastDecile := 0
 	return func(done, total int64) {
 		if total <= 0 {
@@ -553,16 +564,17 @@ func recoveryProgress(o Options) func(done, total int64) {
 			return
 		}
 		lastDecile = decile
-		o.progress(fmt.Sprintf("recovery point %d%% (%s of %s)", percent, store.FormatBytes(done), store.FormatBytes(total)))
+		o.progress(fmt.Sprintf("%s %d%% (%s of %s)", label, percent, store.FormatBytes(done), store.FormatBytes(total)))
 	}
 }
 
-func compressRecoveryCopy(ctx context.Context, plain, compressed string) error {
-	size, err := writeCompressed(ctx, plain, compressed)
+func compressRecoveryCopy(ctx context.Context, o Options, plain, compressed string) error {
+	size, err := writeCompressed(ctx, plain, compressed, decileProgress(o, "compressing recovery point"))
 	if err != nil {
 		return err
 	}
-	if err := verifyCompressed(ctx, compressed, size); err != nil {
+	o.progress("verifying recovery point…")
+	if err := verifyCompressed(ctx, compressed, size, decileProgress(o, "verifying recovery point")); err != nil {
 		return err
 	}
 	if err := os.Remove(plain); err != nil {
@@ -571,12 +583,16 @@ func compressRecoveryCopy(ctx context.Context, plain, compressed string) error {
 	return syncDir(filepath.Dir(compressed))
 }
 
-func writeCompressed(ctx context.Context, plain, compressed string) (size int64, err error) {
+func writeCompressed(ctx context.Context, plain, compressed string, progress func(done, total int64)) (size int64, err error) {
 	in, err := os.Open(plain)
 	if err != nil {
 		return 0, err
 	}
 	defer in.Close()
+	source, err := newProgressReader(ctx, in, progress)
+	if err != nil {
+		return 0, err
+	}
 	out, err := os.OpenFile(compressed, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return 0, err
@@ -590,7 +606,7 @@ func writeCompressed(ctx context.Context, plain, compressed string) (size int64,
 	if err != nil {
 		return 0, err
 	}
-	size, err = io.Copy(encoder, contextReader{ctx, in})
+	size, err = io.Copy(encoder, source)
 	if err != nil {
 		_ = encoder.Close()
 		return 0, fmt.Errorf("compress the recovery point: %w", err)
@@ -601,13 +617,17 @@ func writeCompressed(ctx context.Context, plain, compressed string) (size int64,
 	return size, out.Sync()
 }
 
-func verifyCompressed(ctx context.Context, compressed string, want int64) error {
+func verifyCompressed(ctx context.Context, compressed string, want int64, progress func(done, total int64)) error {
 	in, err := os.Open(compressed)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	decoder, err := zstd.NewReader(contextReader{ctx, in})
+	source, err := newProgressReader(ctx, in, progress)
+	if err != nil {
+		return err
+	}
+	decoder, err := zstd.NewReader(source)
 	if err != nil {
 		return err
 	}
@@ -622,16 +642,32 @@ func verifyCompressed(ctx context.Context, compressed string, want int64) error 
 	return nil
 }
 
-type contextReader struct {
-	ctx context.Context
-	r   io.Reader
+type progressReader struct {
+	ctx      context.Context
+	f        *os.File
+	read     int64
+	total    int64
+	progress func(done, total int64)
 }
 
-func (c contextReader) Read(p []byte) (int, error) {
-	if err := c.ctx.Err(); err != nil {
+func newProgressReader(ctx context.Context, f *os.File, progress func(done, total int64)) (*progressReader, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return &progressReader{ctx: ctx, f: f, total: info.Size(), progress: progress}, nil
+}
+
+func (r *progressReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
 		return 0, err
 	}
-	return c.r.Read(p)
+	n, err := r.f.Read(p)
+	r.read += int64(n)
+	if r.progress != nil {
+		r.progress(r.read, r.total)
+	}
+	return n, err
 }
 
 func syncDir(path string) error {
