@@ -513,6 +513,12 @@ space before you upgrade. Beyond that:
   Both services ran the published executable after the restart. Doctor
   exited 0 with two parser-version warnings and one warning for open
   agent sessions that still use older MCP processes.
+  The published installer also upgraded the joined Apple Silicon Mac
+  from v0.8.4. Setup with the user's tool path configured all four agent
+  integrations. Remote status reached the v0.8.6 hub on a direct path.
+  Doctor reported 15 passed checks and one warning for older MCP
+  processes. The menu bar app was updated from the verified disk image
+  and relaunched. The previous app bundle was retained for rollback.
   [Release](https://github.com/nibzard/ohya/releases/tag/v0.8.6)
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;

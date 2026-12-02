@@ -87,6 +87,9 @@ How to use this file:
   compressed recovery point. Doctor confirmed older Claude Code and
   Codex parser rows remain, so the hub re-derivation is still pending.
   The Mac checks used the existing account and temporary launchd labels.
+  The joined Mac now runs the v0.8.6 command and menu bar app. Setup
+  needs the user's tool path to find all four agent integrations over
+  SSH. The Mac reached the upgraded hub on a direct path.
   See /notes/2026-12-02-ohya-local-release-workflow.md.
 
 - Notes review (2026-12-02). The live hub still needs re-derivation, and
