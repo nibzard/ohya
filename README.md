@@ -317,9 +317,21 @@ on 2026-11-23:
 | Sharing | Single user. The "Threads for teams" beta uploads shared threads in plaintext to a hosted hub. | A hub that you run. One-time invitations, encrypted device sync, final revocation. |
 | Fidelity | Compressed payloads; tool input and output clipped at 64 KiB; secrets replaced at capture. | Every original record kept byte for byte; secrets redacted when results leave the hub ([ADR 0015](docs/adr/0015-egress-secret-redaction.md)). |
 | Recall surface | 6 fixed tools (about 16.9 KB of schema); needs a running daemon; no upper date bound, `OR`/`NOT`, model or device filters, or exact counts past 20 threads ([#4589](https://github.com/atuinsh/atuin/issues/4589)). | 2 tools (`sql`, `annotate`) under 8 KB; opens SQLite read-only with no daemon; dates, models, devices, and counts are one `WHERE` or `GROUP BY` ([recipes](DB.md#recall-recipes)). |
-| Harnesses | No Antigravity. | Claude Code, Codex, Pi, and Antigravity. |
+| Harnesses | No Antigravity. | Claude Code, Codex, Pi, Antigravity, and OpenCode. |
 | Retention | No delete or purge command ([#4434](https://github.com/atuinsh/atuin/issues/4434)). | Owner-decided purge with source tombstones. |
 | Verification | — | Sync and authorization model-checked with TLA+/TLC. |
+
+### sessions
+
+As of 2026-12-02, `sessions` indexes local Claude Code, Codex, Pi, and
+OpenCode history. It provides dedicated tools for digests and handoffs.
+Its handoff brief uses Git to report what changed since the session.
+[sessions documentation](https://github.com/nicknisi/sessions#continue-pick-up-where-a-session-left-off)
+
+ohya syncs history across devices to a hub that you run. Agents use SQL
+recipes to assemble digests and handoffs. The ohya skill tells the agent
+to check the current checkout before continuing.
+[Recall recipes](DB.md#recall-recipes)
 
 ## Build from source
 
@@ -447,7 +459,7 @@ To disable the reminder, remove the Ohya hook from the workspace file.
 | `ohya show SESSION_ID [--last N]` | Print one session's newest events, excerpted |
 | `ohya sessions [--limit N] [--repo] [--agent]` | List recent sessions and their settled state, locally or through a joined device |
 | `ohya serve` | Run the hub: Tailcat transport and sync endpoint, no open port |
-| `ohya join CODE` | Pair this device with a hub and upload its sessions |
+| `ohya join --join-code-env NAME` | Pair this device with a hub and upload its sessions |
 | `ohya devices invite\|list\|revoke` | Manage paired devices |
 | `ohya purge` | Plan or apply an owner-decided purge of stored sessions (dry run by default) |
 | `ohya sources reallow` | Re-admit a purged source so its device syncs again |

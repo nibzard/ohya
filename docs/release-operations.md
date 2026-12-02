@@ -466,7 +466,7 @@ space before you upgrade. Beyond that:
   uploader rename tests compared the hub path with the unresolved
   macOS temporary path; `9b8f2e7` fixed the tests. On the second run,
   macOS arm64 failed once in the racy
-  `TestReconnectProbesExistingSourceWithoutReRegistering` (NOTES.md), and
+  `TestReconnectProbesExistingSourceWithoutReRegistering`, and
   two reruns were cancelled because GitHub had no arm64 runner. The
   fourth attempt passed all eight jobs. The six published assets matched
   the verified files.

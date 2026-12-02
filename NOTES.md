@@ -28,7 +28,10 @@ How to use this file:
   - ChatGPT desktop: no reliable local transcripts; official export only — deferred.
   - Cowork local sessions may write JSONL under `~/Library/Application Support/Claude/local-agent-mode-sessions/` — absent on current install; check if usage starts.
 
-- ohya does not use Tailcat (verified 2026-11-16). ADR 0002 calls the embedded `tailscale.com/tsnet` node plus an in-process Headscale "Tailcat". The real Tailcat is `github.com/tailscale/tailcat` (BSD-3, v0.x, no API or wire-format stability promise). It needs no control plane: the server prints a `tc…` address with its WireGuard key, a pre-shared key, and DERP region data, and the client dials it. Rendezvous and fallback relay use Tailscale's public DERP map (`https://tailcat.dev/derpmap.json`, no account) or a self-hosted `derper`. The tsnet plus Headscale design is why a hub needs a reachable control URL and a trusted TLS certificate. Spike results (2026-11-16, `/tmp/tcspike`, library `Server.Listen` on the VM, CLI client on the MacBook with Tailscale quit): v0.7.0 builds and its tests pass against our `tailscale.com` v1.104.4 pin; the spike binary is 30 MB; a saved node key, pre-shared key, and region keep one 233-character address across restarts (`Server.Start` does not write back a generated key). Same LAN: direct path found automatically; one 32 MiB upload ran at 12.4 Mbit/s. Phone hotspot: no direct path in 30 s through the VM's double NAT (Proxmox, then UniFi); relay only, 3.1 to 3.3 Mbit/s, 65 to 265 ms. The MacBook's history is 4.46 GB of raw records, so a first upload over the relay takes about 3 hours. gzip shrinks a 20,000-record sample only 1.9 times. Tailcat v0.7.0 hardcodes a random UDP listen port and builds with `ts_omit_portmapper`, so a router port forward or UPnP cannot help without an upstream change. Sources: https://github.com/tailscale/tailcat, https://pkg.go.dev/github.com/tailscale/tailcat.
+- Tailcat replaced the tsnet plus Headscale transport on 2026-11-16.
+  [ADR 0011](docs/adr/0011-tailcat-address-transport.md) records the spike
+  results. Tailcat v0.7.0 picks a random UDP port and builds without the
+  port mapper. A fixed port or UPnP would need an upstream change.
 
 - Codex `archived_sessions/` ingestion gap (verified 2026-11-15): `~/.codex/archived_sessions` is a sibling of `sessions/` and holds rollouts moved out of it (6 plain-JSONL files, 1.5 MB, Feb–Sep 2026, none duplicated under `sessions/`; the directory was absent again on 2026-11-16 while `sessions/` remained). Resolved 2026-11-16 (T081): ohya now watches `$CODEX_HOME/archived_sessions` as a second default codex root on both ingest and join (one watcher per agent covers both roots, so a file moving between them keeps its checkpoint by file identity), and a watched source whose path stops being statable prints one diagnostic per disappearance on both paths instead of stopping silently. Watching all of `~/.codex` stays wrong: it would ingest `session_index.jsonl`, `history.jsonl`, and vendor JSONL.
 
@@ -70,6 +73,15 @@ How to use this file:
   A syntax error or a denied statement inside a block fails at execution;
   an opener that stops matching (for example a block rewritten to start
   with DELETE) trips the count pin instead.
+
+- Notes review (2026-12-02). The live hub still needs re-derivation, and
+  the off-hub backup has no verified schedule. The performance report
+  tracks checkpoint write volume and re-derivation progress. Reducing the
+  write-ahead log for re-derivation needs a design that keeps each
+  session, its events, and the search index consistent. The repository
+  fallback for historical sessions remains an open ADR 0009 decision.
+  See /notes/2026-12-02-ohya-notes-audit.md for verification and other
+  follow-ups.
 
 - End-to-end review follow-up (2026-12-01). The fixes cover installer
   rollback after recovery failure, source registration retries, OpenCode
@@ -132,9 +144,8 @@ How to use this file:
     (768,360 hub, 75,749 MacBook). 5,778 of them hold text that a version 3
     parse stores again on a sibling row (27.4 MB, about 3% of the text of
     these rows) and 16,721 rows have kind `unknown` and no text. Thus the
-    cost of the delay is small. `ohya rederive` is not run (see "Claude Code
-    request-log records" below), and `ohya doctor` reports no row below the
-    parser version of the build.
+    cost of the delay is small. See the latest hub entry below for the
+    pending re-derivation and current parser versions.
   - `sessions.repo` is NULL for 2,939 of 7,259 real sessions (40.5%; 41% on
     2026-11-24): 1,308 Claude Code sessions (70%) and 1,478 Codex sessions
     (29%). Of the 1,936 real sessions of the last 30 days, 1,274 (66%) have
@@ -612,29 +623,10 @@ How to use this file:
   task filed; the study lists candidate actions (recall-bench arm, dated
   comparison sections, a decision on a deterministic session-start index).
 
-- Competitive clock — sessions (verified 2026-11-27): nicknisi/sessions
-  (TypeScript/Bun, MIT, 53 stars, created 2026-05, pushed 2026-11-16, brew
-  tap, sessions.engineering) is the closest single-machine overlap: one BM25
-  index (bun:sqlite at ~/.cache/sessions, a rebuildable cache) over Claude
-  Code, Codex, Pi, and OpenCode (reads opencode.db directly), plus a durable
-  transcript vault and a mined, triaged memory store under
-  ~/.local/share/sessions. Thirteen fixed MCP tools and 8 skills ship the
-  recall flow: message-granular search hits (msg index, then targeted reads),
-  session digests (~2k tokens), a git-drift handoff brief ("continue": did
-  the work land, what changed since), read-only git↔session correlation
-  ("why"), and usage reports. Search runs porter stemming plus a CJK
-  two-character side index; an optional embedding lane (Ollama/openai/tei,
-  RRF fusion) degrades to lexical when absent. Content scanning withholds
-  secrets, injection phrasing, and invisible Unicode at every memory
-  boundary. An opt-in SessionStart hook can auto-inject a primer (Claude
-  Code only, off by default). Single machine, no sync, no formal
-  verification. ohya's wedge stays intact: cross-device sync, byte-for-byte
-  originals in the store of record, two bounded tools, checked sync. Gaps it
-  exposes: events_fts is unicode61 (no stemming, no CJK), no OpenCode source
-  yet, no derived digest or drift-aware handoff recipe on the pull path. Full
-  study: /notes/2026-11-27-sessions-vs-ohya.md. No follow-up task filed; the
-  study lists candidate actions (FTS upgrade, digest recipes in DB.md,
-  drift-aware handoff prompt, OpenCode source, annotate/egress scanning).
+- The sessions comparison is in the [README](README.md#sessions).
+  The 2026-11-27 study is in /notes/2026-11-27-sessions-vs-ohya.md.
+  [Plan 006](plans/006-pull-path-recall-upgrades.md) tracks the remaining
+  work from that study.
 
 - TLA+ tooling — everystate (verified 2026-11-29): mattzcarey/everystate is
   a TLA+ model checker in Rust with the command line, text output, and exit
@@ -666,9 +658,9 @@ How to use this file:
   messages of `session_v2`/`session_message` into append-only files under
   `<state>/opencode/` and reuses the file pipeline. That settles the open
   doctor and purge question for a non-file path. Open: F1f recall-bench
-  ohya-arm before/after (needs model runs); OpenCode legacy tables
-  (`session`, `message`, `part`) are not mirrored; a real-world first-poll
-  time on a large `opencode.db`; D1 README compare section.
+  ohya-arm before/after (needs model runs), and a first-poll measurement on
+  a large `opencode.db`. The legacy OpenCode tables (`session`, `message`,
+  `part`) are outside the source contract in ADR 0021.
 
 - Device-side exclude globs landed 2026-11-20 (T147): one repeatable
   `--exclude GLOB` flag on ingest, join, and setup; one enforcement point
@@ -681,10 +673,6 @@ How to use this file:
     absolute path or its symlink-resolved form; `*` never crosses `/`, so
     a deep tree needs a glob per level — deliberately no `**` (operator
     decision 2026-11-19).
-  - Flag-time validation calls filepath.Match(glob, "") — Go's matchChunk
-    keeps validating a chunk after a mismatch, so `ok[` is caught, but a
-    malformed post-star chunk only surfaces at runtime when an earlier
-    chunk matches; discovery then fails the pass loudly.
   - An exclusion arriving after registration: the watcher keeps reporting
     the source Missing (its checkpoint entry survives); ingest and the
     uploader print one exclusion-specific line instead of the
@@ -3101,8 +3089,7 @@ How to use this file:
   - `ohya join CODE` puts a pasted code into shell history and `ps`.
     `ohya join --join-code-env NAME`, the installer `--join` prompt, and the
     menu bar app's Join a hub field keep it out (verified 2026-11-23:
-    `--join-code-env` exists on join since v0.6.1). README still lists
-    `ohya join CODE` as the join command.
+    `--join-code-env` exists on join since v0.6.1).
   - A joined device needs two commands after an upgrade (`ohya join CODE`
     in the foreground, then `ohya setup`), and running both leaves two
     join processes on one state directory until setup replaces the
@@ -3238,10 +3225,6 @@ How to use this file:
   (`7332972`, `485ff43`, `c7cc98a`, `e6af32d`): terminal fitting, sessions/search
   layout, doctor remedies on passing checks, nested-style resets, setup
   rows, metrics counters, empty help sections. Still open:
-  - `ohya status --state DIR` without `--db` reports the default hub's
-    storage (`~/.ohya/hub.db`), not a database in DIR. Decide whether an
-    explicit `--state` should imply `DIR/hub.db` (`cmd/ohya/status.go`
-    `statusStorageSection`).
   - Long-running commands (`ingest`, `serve`, `join`) still print
     `ohya: …` log lines; the stop diagnostic is one 250-character line
     with an ADR path. Keep them log-shaped for journald, but consider a
@@ -3551,27 +3534,17 @@ How to use this file:
     its temporary directory first. Open: batch the re-derive pass, so its
     WAL stays bounded instead of one database size.
 
-- `TestReconnectProbesExistingSourceWithoutReRegistering`
-  (`internal/uploader`) failed once on the macOS arm64 runner (release
-  candidate run 46734289446, 2026-12-01): 0 round trips after the hub
-  restart, want 2. The same commit passed on macOS Intel, on Linux, and on
-  arm64 in run 46730319284. Hypothesis (unverified): `hubsync.ConnAlive`
-  peeks with `MSG_PEEK|MSG_DONTWAIT` right after `testHub.stop`, and the
-  peek can still see the old connection as alive, so the sync reuses it
-  and sends nothing. A later write fails and reconnects, so no data is at
-  risk. Under heavy local load (TLC running), two other uploader tests
-  time out (`TestHubWithoutTheSourceWorkspaceCapabilityGetsNoFrame`,
-  `TestIdleKeepalivePreventsReconnectProbeStorm`); both pass alone.
-
-- Hub on v0.8.5 since 2026-12-01 23:29 (schema 14; details in
-  `docs/release-operations.md`, v0.8.5). Open steps: `ohya rederive`
-  (Claude Code request-log text and Codex prompts; codex rows are at
-  parser 4, the build has 5) needs about two database sizes free on one
-  filesystem (about 50 GB; 56 GB free after the upgrade, with one
-  4.87 GB recovery point); the MacBook upgrade; and a check that the
-  MacBook syncs again. Migrations 012 to 014 took about 37 min on this
-  disk, not the 3.5 min of the MacBook rehearsal, so plan schema
-  upgrades of the hub as about 75 min of stopped ingestion.
+- Hub on v0.8.5 since 2026-12-01 23:29 (schema 14, see
+  [release operations](docs/release-operations.md)). A read-only check on
+  2026-12-02 found Claude Code events at parser versions 2 to 3 and Codex
+  events at versions 4 to 5. The hub database was 22.88 GB and its
+  filesystem had 55.74 GB available. The database and `/var/tmp` share
+  that filesystem. Reserve a quiet window for `ohya rederive`, which
+  holds the writer for its full pass. The registry and source cursor
+  updates confirm that the MacBook synced again on 2026-12-02. Its
+  installed version still needs verification. Migrations 012 to 014 took
+  about 37 min on the hub disk. The entire upgrade stopped ingestion for
+  about 75 min.
 
 - Performance report follow-up (2026-12-01, `docs/perf-report-2026-12-01.md`
   added in PR #9; code in PRs #2 to #7). Findings that hold
