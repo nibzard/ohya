@@ -1,0 +1,1 @@
+Found in PR #6 Linux CI. The fixture waits for procfs before removing the executable. The focused test passed 50 runs.
