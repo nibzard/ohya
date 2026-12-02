@@ -1,0 +1,1 @@
+The CLI reports stage changes immediately and limits repeat count output to one line per ten seconds. Counts come from completed record chunks. The Pi rebuild fixture verifies stage order and JSON output separation.
