@@ -194,6 +194,7 @@ func TestSecretsScanPagesBeyondOneBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer hub.Close()
 	if _, err := hub.Writer().Exec(
 		`INSERT INTO sessions(id,agent,device_id,native_id,first_prompt) VALUES('claude-code:dev1:s','claude-code','dev1','s','p')`); err != nil {
 		t.Fatal(err)
@@ -210,14 +211,68 @@ func TestSecretsScanPagesBeyondOneBatch(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	hub.Close()
-
 	var stdout, stderr bytes.Buffer
 	code := cliMain([]string{"secrets", "scan", "--db", dbPath}, &stdout, &stderr)
-	if code != 0 || stderr.String() != "" {
+	if code != 0 || stderr.String() != "ohya: secrets scan 98% (event 500 of 510)\n" {
 		t.Fatalf("exit %d, stderr %q", code, stderr.String())
 	}
 	if !strings.Contains(stdout.String(), "510 matches in 510 events across 1 sessions") {
 		t.Fatalf("paged scan output = %q", stdout.String())
+	}
+
+	reader, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	report, err := scanSecrets(t.Context(), reader, func(lastID, maxID int64) {
+		if lastID != secretsScanPageSize || maxID != secretsScanPageSize+10 {
+			t.Fatalf("scan progress = %d of %d", lastID, maxID)
+		}
+		if _, err := hub.Writer().Exec(
+			`INSERT INTO events(session_id,source_id,source_offset,kind,raw_json)
+			 SELECT session_id,source_id,source_offset+1,kind,raw_json FROM events WHERE id = ?`, maxID); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.events != secretsScanPageSize+10 {
+		t.Fatalf("scan included events added after it started: %d events", report.events)
+	}
+}
+
+func TestSecretsScanReportsProgressOnStderr(t *testing.T) {
+	db := seedSecretsDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := hub.Writer().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id := 5; id <= 1200; id++ {
+		if _, err := tx.Exec(`INSERT INTO events(id,session_id,source_id,source_offset,kind,raw_json)
+			VALUES(?,'claude-code:dev1:sess-1','src-1',?,'message','{"type":"user"}')`, id, id*100); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	hub.Close()
+
+	var stdout, stderr bytes.Buffer
+	if code := cliMain([]string{"secrets", "scan", "--db", db, "--json"}, &stdout, &stderr); code != 0 {
+		t.Fatalf("exit %d, stderr %q", code, stderr.String())
+	}
+	if env := decodeEnvelope(t, stdout.String()); env.Error != nil {
+		t.Fatalf("envelope = %+v", env)
+	}
+	want := "ohya: secrets scan 41% (event 500 of 1200)\nohya: secrets scan 83% (event 1000 of 1200)\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q; want %q", stderr.String(), want)
 	}
 }

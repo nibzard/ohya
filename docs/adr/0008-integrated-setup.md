@@ -129,6 +129,10 @@ file is a standard zstd stream, so `zstd -d` restores it without ohya. The
 cost is more stopped ingestion: 13 minutes for a 22.5 GB hub on a busy VM,
 which kept a 4.87 GB point (`docs/release-operations.md`, "Recovery point
 cost").
+Compression and the check each print a start line and a progress line at
+every further ten percent of the file they read ("compressing recovery
+point 40% (…)", then "verifying recovery point 40% (…)"), so those minutes
+are no longer silent.
 
 The copy reads one snapshot (2026-11-24). The copy loop holds a read transaction
 on the source database from the first step to the last. The destination shows
