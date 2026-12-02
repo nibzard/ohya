@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -520,6 +521,50 @@ func TestSessionsListsRecentExcludesSyntheticRedactsAndTracksSettled(t *testing.
 	code, _, errOut = runRecallCLI(t, "sessions", "--db", db, "--limit", "0")
 	if code != 2 || !strings.Contains(errOut, "--limit") {
 		t.Fatalf("limit 0 exit=%d stderr=%q", code, errOut)
+	}
+}
+
+func TestSessionsQueryWalksTheRecencyIndex(t *testing.T) {
+	db := seedRecallDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	cases := map[string]struct {
+		repo, agent string
+		indexes     []string
+	}{
+		"all sessions":   {"", "", []string{"sessions_recent"}},
+		"one agent":      {"", "codex", []string{"sessions_agent_recent"}},
+		"one repository": {"github.com/example/app", "", []string{"sessions_repo_recent"}},
+		"repo and agent": {"github.com/example/app", "pi", []string{"sessions_repo_recent", "sessions_agent_recent"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rows, err := hub.Writer().Query("EXPLAIN QUERY PLAN " + sessionsQuery(tc.repo, tc.agent, 20))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					t.Fatal(err)
+				}
+				plan = append(plan, detail)
+			}
+			got := strings.Join(plan, "\n")
+			words := strings.Fields(got)
+			walks := slices.ContainsFunc(tc.indexes, func(index string) bool {
+				return slices.Contains(words, index)
+			})
+			if !walks || strings.Contains(got, "TEMP B-TREE FOR ORDER BY") {
+				t.Fatalf("plan does not walk %v in recency order:\n%s", tc.indexes, got)
+			}
+		})
 	}
 }
 
