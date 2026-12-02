@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestServeArgsProblem(t *testing.T) {
@@ -197,10 +198,22 @@ func TestDoctorHubUnitRunningReplacedExecutable(t *testing.T) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	})
+	procExe := filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "exe")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		link, err := os.Readlink(procExe)
+		if err == nil && filepath.Base(link) == filepath.Base(replaced) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("fixture executable did not start: %q %v", link, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
 	if err := os.Remove(replaced); err != nil {
 		t.Fatal(err)
 	}
-	link, err := os.Readlink(filepath.Join("/proc", strconv.Itoa(cmd.Process.Pid), "exe"))
+	link, err := os.Readlink(procExe)
 	if err != nil || !strings.HasSuffix(link, " (deleted)") {
 		t.Fatalf("fixture does not show a replaced executable: %q %v", link, err)
 	}
