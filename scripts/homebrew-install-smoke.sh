@@ -4,6 +4,7 @@ set -eu
 artifacts=$(cd "$1" && pwd)
 [ -f "$artifacts/ohya.rb" ] || { printf 'missing generated formula\n' >&2; exit 1; }
 export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_FROM_API=1
+export HOMEBREW_NO_AUTOREMOVE=1 HOMEBREW_NO_INSTALL_CLEANUP=1
 tap=ohya/installer-check
 formula=$tap/ohya
 if brew list --formula ohya >/dev/null 2>&1; then
