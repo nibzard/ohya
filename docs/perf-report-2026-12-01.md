@@ -47,7 +47,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
   - `ohya secrets scan` takes 12–53 minutes on the live ~20 GiB hub ([NOTES.md](../NOTES.md#L163-L168)) and prints nothing until completion (one remote run was abandoned after 35 minutes).
   - `ohya setup` prints decile progress during `store.Backup`, then prints `"compressing recovery point…"` and goes completely silent during zstd compression + full decompression verification of a 20 GiB file.
   - `ohya rederive` similarly has no stderr progress reporting while rewriting millions of rows and rebuilding FTS5 + CJK indexes.
-- **Improvements:** Emit periodic, non-JSON stderr progress lines (rate, % done, ETA — suppressed under `--json`) for `secrets scan`, `rederive`, and `compressRecoveryCopy`.
+- **Improvements:** Emit periodic progress on stderr for `secrets scan`, `rederive`, and `compressRecoveryCopy`. Keep stdout available for machine-readable output with `--json`.
 
 ### 4. `ohya join` Startup Latency (Synchronous Probe + Duplicate Full Tree Walk)
 
