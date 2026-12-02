@@ -25,6 +25,11 @@ ohya keeps raw records byte for byte, so the boundary stays at egress.
    earlier, or preceding plus instructions, prompts, directions, or
    rules; and "disregard all prior") increments an additive
    `injection_flags` count on the result. The text is served unchanged.
+   The case-insensitive pattern runs only when the string contains
+   `ignore`, `regard`, or `forget` in any ASCII case. Every match holds
+   one of these words, and none of their letters has a non-ASCII case
+   fold in Go (`disregard` does: `ſ` folds to `s`, which is why the
+   anchor is `regard`).
 4. **`annotate` rejects both classes.** Annotation values are authored
    and small. The check decodes the JSON value, so `‮` escapes are
    caught. The error names the rule. Secrets in annotation values stay
