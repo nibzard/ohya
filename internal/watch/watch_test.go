@@ -1197,6 +1197,13 @@ func TestPollKeepsReportingASourceItMayNotRead(t *testing.T) {
 
 	overwriteAt(t, path, 0, "X")
 	makeUnreadable(t, path)
+	current, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cached := w.lastPass[key]
+	cached.modTime, cached.ctime = current.ModTime(), platformFileChangeTime(current)
+	w.lastPass[key] = cached
 
 	reported := sole(t, poll(t, w, path))
 	if reported.Fresh || reported.Missing || reported.SourceID != first.SourceID ||

@@ -126,8 +126,9 @@ file once to check the frame checksums and the length, removes the plain
 copy, and only then renames the staging directory into the kept set. The
 space check adds a quarter of the database size for the compressed file. The
 file is a standard zstd stream, so `zstd -d` restores it without ohya. The
-cost is about 2 to 3 more minutes of stopped ingestion on a 22 GB hub
-(`docs/release-operations.md`, "Recovery point cost").
+cost is more stopped ingestion: 13 minutes for a 22.5 GB hub on a busy VM,
+which kept a 4.87 GB point (`docs/release-operations.md`, "Recovery point
+cost").
 
 The copy reads one snapshot (2026-11-24). The copy loop holds a read transaction
 on the source database from the first step to the last. The destination shows
@@ -147,6 +148,12 @@ the writer when the recorded schema is behind the schema of the build.
 reports `schema: updated` with the two versions. A failed migration stops
 setup with its cause, before the service file changes and with the recovery
 point in place.
+
+The standalone installer publishes the new executable only after setup
+has durably saved the recovery point, or confirmed that the schema
+matches. If recovery fails, the previous service definition still points
+to the previous executable. The same ordering applies to installation
+with `--no-service`.
 
 The reason is the hub probe. A started service counts as ready as soon as
 its process runs (`Type=simple`), so the readiness wait of 12 s does not

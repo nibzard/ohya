@@ -55,6 +55,15 @@ final class FirstRunSetupTests: XCTestCase {
         XCTAssertEqual(installed, ["setup", "--json", "--join-code-env", "OHYA_JOIN_CODE"])
     }
 
+    func testRunnerWaitsForSetupWithoutAnAppDeadline() async throws {
+        let response: CLIResponse<SetupReport> = try await OhyaRunner().runJSON(
+            binaryPath: "/bin/sh",
+            arguments: ["-c", #"sleep 0.1; printf '%s' '{"schema_version":1,"command":"ohya setup","data":{"results":[]},"error":null}'"#],
+            timeout: nil
+        )
+        XCTAssertTrue(response.data.isComplete)
+    }
+
     func testRunnerPassesTheJoinCodeOnlyThroughTheEnvironmentAndKeepsAnIncompleteReport() async throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

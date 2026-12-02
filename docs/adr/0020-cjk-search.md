@@ -43,7 +43,9 @@ Adopt a bigram side table. Do not adopt trigram.
   insert trigger, the migration backfill, `ReDerive`, and the agent's query
   all call one definition.
 - **Query:** `MATCH '"' || cjk_bigrams('word') || '"'`, as in the recipe in
-  `DB.md` and the skill. English search stays on `events_fts`.
+  `DB.md` and the skill. The search command and the menu bar use the bigram
+  index for a single Chinese or Japanese term when the hub has the index.
+  English and FTS5 expressions stay on `events_fts`.
 - **Maintenance cost:** a database must be written through ohya, because
   the insert trigger calls the registered function. The delete trigger and
   the doctor snapshot use plain SQL. `ReDerive` rebuilds the table.

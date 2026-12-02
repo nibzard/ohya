@@ -230,11 +230,13 @@ func newFixture(t *testing.T, opts Options) *fixture {
 
 func (f *fixture) newUploader(opts Options) *Uploader {
 	f.t.Helper()
-	w, err := watch.New(f.stateDir, claudecode.AgentName, watch.Options{Observer: f.obs})
+	if opts.Agent == "" {
+		opts.Agent = claudecode.AgentName
+	}
+	w, err := watch.New(f.stateDir, opts.Agent, watch.Options{Observer: f.obs})
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	opts.Agent = claudecode.AgentName
 	opts.Log = f.log
 	opts.Observer = f.obs
 	if opts.RequestTimeout == 0 {
@@ -1229,17 +1231,18 @@ func TestCompressionDisabledUploadsPlainFrames(t *testing.T) {
 }
 
 type oldHub struct {
-	t               *testing.T
-	caps            hubsync.Capabilities
-	refuseWorkspace atomic.Bool
-	ln              net.Listener
-	mu              sync.Mutex
-	conns           map[net.Conn]struct{}
-	order           []byte
-	offered         atomic.Uint32
-	refused         atomic.Int32
-	plain           atomic.Int32
-	compressed      atomic.Int32
+	t                 *testing.T
+	caps              hubsync.Capabilities
+	refuseWorkspace   atomic.Bool
+	registrationError atomic.Uint32
+	ln                net.Listener
+	mu                sync.Mutex
+	conns             map[net.Conn]struct{}
+	order             []byte
+	offered           atomic.Uint32
+	refused           atomic.Int32
+	plain             atomic.Int32
+	compressed        atomic.Int32
 }
 
 func serveOldHub(t *testing.T, caps hubsync.Capabilities) *oldHub {
@@ -1326,6 +1329,10 @@ func (h *oldHub) serve(c net.Conn) {
 		h.saw(marker)
 		switch {
 		case frame.Registration != nil:
+			if code := hubsync.ErrorCode(h.registrationError.Load()); code != 0 {
+				_ = hubsync.WriteError(c, code, "registration refused")
+				continue
+			}
 			_ = hubsync.WriteAck(c, hubsync.Ack{})
 		case frame.SourceWorkspace != nil:
 			if h.refuseWorkspace.Load() {
@@ -1338,6 +1345,10 @@ func (h *oldHub) serve(c net.Conn) {
 			_ = hubsync.WriteWelcome(c, *frame.Capabilities&h.caps)
 		case frame.Batch != nil:
 			b := frame.Batch
+			if len(b.Records) == 0 && h.registrationError.Load() != 0 {
+				_ = hubsync.WriteError(c, hubsync.CodeUnknownSource, "registration did not commit")
+				continue
+			}
 			if len(b.Records) > 0 {
 				h.plain.Add(1)
 			}
@@ -1530,6 +1541,9 @@ func TestReconnectProbesExistingSourceWithoutReRegistering(t *testing.T) {
 	f.mustSync()
 
 	h.stop()
+	if err := f.up.Close(); err != nil {
+		t.Fatal(err)
+	}
 	h2 := serve(t, db, f.reg, hubsync.Options{})
 	f.dialer.point(h2.addr)
 
@@ -2049,5 +2063,39 @@ func TestSyncWithoutSourcesConnectsOnceThenStaysIdle(t *testing.T) {
 	}
 	if got, want := f.dialer.dials.Load(), int32(2); got != want {
 		t.Fatalf("dials = %d; want %d: the first source connects the uploader", got, want)
+	}
+}
+
+func TestRegistrationRetriesAfterTemporaryFailure(t *testing.T) {
+	f := newFixture(t, Options{})
+	hub := serveOldHub(t, hubsync.CapZstdBatches)
+	hub.registrationError.Store(uint32(hubsync.CodeInternal))
+	f.dialer.point(hub.ln.Addr().String())
+	writeFile(t, filepath.Join(f.dir, "a.jsonl"), line(sessA, "one"))
+	if got := f.mustSync(); got.Inserted != 0 || strings.Contains(hub.markers(), "B") {
+		t.Fatalf("sync after registration refusal = %+v, frames %q", got, hub.markers())
+	}
+	hub.registrationError.Store(0)
+	if got := f.mustSync(); got.Inserted != 1 {
+		t.Fatalf("sync after recovery = %+v", got)
+	}
+}
+
+func TestUnsupportedOpenCodeResumesAfterHubUpgrade(t *testing.T) {
+	f := newFixture(t, Options{Agent: "opencode"})
+	old := serveOldHub(t, hubsync.CapZstdBatches)
+	old.registrationError.Store(uint32(hubsync.CodeUnsupported))
+	f.dialer.point(old.ln.Addr().String())
+	writeFile(t, filepath.Join(f.dir, "a.jsonl"), `{"type":"session","sessionID":"review"}`+"\n")
+	if got := f.mustSync(); got.Inserted != 0 || strings.Contains(old.markers(), "B") {
+		t.Fatalf("sync against old hub = %+v, frames %q", got, old.markers())
+	}
+	if err := f.up.Close(); err != nil {
+		t.Fatal(err)
+	}
+	upgraded := serve(t, openHubDB(t, filepath.Join(t.TempDir(), "hub.db")), f.reg, hubsync.Options{})
+	f.dialer.point(upgraded.addr)
+	if got := f.mustSync(); got.Inserted != 1 {
+		t.Fatalf("sync after upgrade = %+v", got)
 	}
 }

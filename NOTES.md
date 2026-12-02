@@ -71,16 +71,11 @@ How to use this file:
   an opener that stops matching (for example a block rewritten to start
   with DELETE) trips the count pin instead.
 
-- End-to-end review (2026-12-01, `3fc39f6`). A simulated service rollback
-  migrated schema 9 to 14 after recovery-point creation failed. The
-  installed executable and the service definition share a path, so
-  restoring the definition can restart the new build.
-  An isolated uploader test also reproduced a source that stays blocked
-  after a temporary registration error. Reconnecting to an upgraded hub
-  did not clear an OpenCode parser refusal. A CLI fixture confirmed that
-  one-shot ingest can skip an OpenCode session and report exit code 0.
-  The macOS upgrade timeout also falls below recorded recovery copy times.
-  See /notes/2026-12-01-ohya-end-to-end-review.md.
+- End-to-end review follow-up (2026-12-01). The fixes cover installer
+  rollback after recovery failure, source registration retries, OpenCode
+  health, CJK search, watcher permission changes, setup verification, and
+  the menu bar setup deadline. Native macOS and a current-size hub upgrade
+  still need verification. See /notes/2026-12-01-ohya-review-fixes.md.
 - Hub measurements 2026-11-30 (a second read-only pass over the hub and the
   MacBook, both on v0.8.4; "Hub measurements 2026-11-24" below has the
   baseline; the changes of the same evening are in the sub-bullets and
@@ -2833,10 +2828,14 @@ How to use this file:
     unquoted value charset also stops at quotes, whitespace, `[`, `{`, `)`,
     `,`, `;` and refuses `$` as the first char (an env-var reference is not
     a secret).
-  - An anchor prefilter (strings.Contains over the literals every pattern
-    requires: AKIA, ASIA, ghp_, github_pat_, sk-, xox, AIza,
-    "PRIVATE KEY", =) keeps secret-free results nearly free; correctness
-    is pinned by the positive fixtures running through the same path.
+  - Each pattern has its own anchor prefilter (docs/adr/0015). The old
+    shared prefilter held `=`, so almost every record ran all nine
+    regexes. Per-pattern anchors, a `0xE2` byte scan instead of
+    `strings.ContainsAny` for invisible runes, and a word prefilter for
+    `InjectionFlags` made `Redact` 3.1x and `InjectionFlags` 9.4x faster
+    on the testdata corpus (`BenchmarkRedactCorpus`, 2026-12-01).
+    `FuzzAnchorsMatchUnfilteredScan` pins equality with an unfiltered
+    scan. Unmeasured: the speedup of `ohya secrets scan` on the live hub.
   - Count semantics are shared: `secrets.Count` runs the same sequential
     passes, so `ohya secrets scan` counts exactly what the engine would
     redact. The scan reads `raw_json` only (the derived `text` is a subset
@@ -3549,3 +3548,25 @@ How to use this file:
     `PRAGMA temp_store=MEMORY`. `ohya rederive` now checks the space of
     its temporary directory first. Open: batch the re-derive pass, so its
     WAL stays bounded instead of one database size.
+
+- `TestReconnectProbesExistingSourceWithoutReRegistering`
+  (`internal/uploader`) failed once on the macOS arm64 runner (release
+  candidate run 46734289446, 2026-12-01): 0 round trips after the hub
+  restart, want 2. The same commit passed on macOS Intel, on Linux, and on
+  arm64 in run 46730319284. Hypothesis (unverified): `hubsync.ConnAlive`
+  peeks with `MSG_PEEK|MSG_DONTWAIT` right after `testHub.stop`, and the
+  peek can still see the old connection as alive, so the sync reuses it
+  and sends nothing. A later write fails and reconnects, so no data is at
+  risk. Under heavy local load (TLC running), two other uploader tests
+  time out (`TestHubWithoutTheSourceWorkspaceCapabilityGetsNoFrame`,
+  `TestIdleKeepalivePreventsReconnectProbeStorm`); both pass alone.
+
+- Hub on v0.8.5 since 2026-12-01 23:29 (schema 14; details in
+  `docs/release-operations.md`, v0.8.5). Open steps: `ohya rederive`
+  (Claude Code request-log text and Codex prompts; codex rows are at
+  parser 4, the build has 5) needs about two database sizes free on one
+  filesystem (about 50 GB; 56 GB free after the upgrade, with one
+  4.87 GB recovery point); the MacBook upgrade; and a check that the
+  MacBook syncs again. Migrations 012 to 014 took about 37 min on this
+  disk, not the 3.5 min of the MacBook rehearsal, so plan schema
+  upgrades of the hub as about 75 min of stopped ingestion.

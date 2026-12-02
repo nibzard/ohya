@@ -710,3 +710,35 @@ func TestCommandsBeforeSetupNameTheSetupStep(t *testing.T) {
 		}
 	}
 }
+
+func TestSearchFindsJapaneseWordInsideText(t *testing.T) {
+	db := seedRecallDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = hub.Writer().Exec(`INSERT INTO events(id,session_id,source_id,source_offset,kind,raw_json,text)
+	  VALUES(7,'claude-code:dev1:sess-1','src-1',5,'message','{}',?)`,
+		strings.Repeat("x", 300)+"利用者の認証処理を確認する")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	for _, term := range []string{"認証処理", `"認証処理"`} {
+		code, out, errOut := runRecallCLI(t, "search", "--db", db, "--agent", "claude-code", term)
+		if code != 0 || !strings.Contains(out, "利用者の認証処理を確認する") {
+			t.Fatalf("search = %d, %q, %q", code, out, errOut)
+		}
+	}
+	code, out, errOut := runRecallCLI(t, "search", "--db", db, "--agent", "codex", "認証処理")
+	if code != 0 || !strings.Contains(out, "no matches") {
+		t.Fatalf("filtered search = %d, %q, %q", code, out, errOut)
+	}
+	if _, err := hub.Writer().Exec(`DROP TABLE events_cjk_fts`); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runRecallCLI(t, "search", "--db", db, "認証処理")
+	if code != 0 || !strings.Contains(out, "no matches") {
+		t.Fatalf("search on old schema = %d, %q, %q", code, out, errOut)
+	}
+}

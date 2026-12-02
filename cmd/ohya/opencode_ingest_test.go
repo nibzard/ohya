@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -193,8 +195,8 @@ func TestIngestOpenCodeReportsUnsupportedDatabaseAndKeepsGoing(t *testing.T) {
 		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
 		stdout: &stdout, stderr: &stderr,
 	})
-	if err != nil {
-		t.Fatalf("ingest: %v", err)
+	if err != errDegraded {
+		t.Fatalf("ingest = %v; want degraded", err)
 	}
 	if !bytes.Contains(stderr.Bytes(), []byte("session_message")) {
 		t.Fatalf("stderr = %q, want the unsupported table named", stderr.String())
@@ -217,5 +219,39 @@ func TestIngestOpenCodeHonorsExclude(t *testing.T) {
 	}
 	if _, statErr := os.Stat(filepath.Join(f.state, "opencode")); statErr == nil {
 		t.Fatal("an excluded database was mirrored")
+	}
+}
+
+func TestOpenCodeSkippedSessionDegradesIngestAndStatus(t *testing.T) {
+	f := newOpenCodeFixture(t)
+	f.message(0, "user", "invalid JSON")
+	f.exec(`INSERT INTO session_v2 VALUES('ses_b', 'prj', '/work/app', 901)`)
+	f.exec(`INSERT INTO session_message VALUES('msg_b', 'ses_b', 'user', 0, 1002, 1002, ?)`, ocUser)
+	var stdout, stderr bytes.Buffer
+	observer := observertest.New()
+	err := runIngest(t.Context(), ingestOptions{
+		dbPath: f.hub, stateDir: f.state, once: true, jsonOut: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+		roots:  []agentRoot{{agent: opencode.AgentName, database: f.path}},
+		stdout: &stdout, stderr: &stderr, observer: observer,
+	})
+	if err != errDegraded {
+		t.Fatalf("ingest error = %v; output %q", err, stdout.String())
+	}
+	var report struct{ Data ingestJSONData }
+	if err := json.Unmarshal(stdout.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Data.Failed != 1 || report.Data.Events != 2 {
+		t.Fatalf("ingest report = %+v", report.Data)
+	}
+	if got := observer.Gauge("source_refresh_failures", opencode.AgentName); got != 1 {
+		t.Fatalf("source refresh failures = %v", got)
+	}
+	findings := instanceFindings([]statusInstance{{
+		InstanceID: "review", Process: "running", Fresh: true, SampledWallMS: new(int64),
+		Gauges: map[string]float64{"source_refresh_failures{agent=opencode}": 1},
+	}}, 0)
+	if len(findings) != 1 || findings[0].Code != "source_refresh_failed" {
+		t.Fatalf("status findings = %+v", findings)
 	}
 }

@@ -96,6 +96,12 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 		if err != nil {
 			return results
 		}
+		if o.InstallBinary != nil {
+			if err = o.InstallBinary(ctx); err != nil {
+				err = fmt.Errorf("install executable: %w", err)
+				return results
+			}
+		}
 		migration, err = migrateDatabase(ctx, o)
 		if migration.Component != "" {
 			results = append(results, migration)
