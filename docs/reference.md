@@ -435,8 +435,13 @@ source checkpoints. Run it on the hub; use `--db` to select its database.
 It re-derives stale rows from the stored
 raw records — inside the hub, with no access to the original files — in one
 transaction, recomputing sessions and token totals and rebuilding the search
-index. Event IDs and annotations survive; an up-to-date hub is a no-op, so
-the command is safe to run any time.
+index. Event IDs and annotations survive. An up-to-date hub is a no-op.
+
+When there is work, progress goes to stderr, including with `--json`.
+The command reports each stage when it starts and prints cumulative event
+counts about every ten seconds while it re-parses records. The count
+measures work in the transaction. The final result on stdout reports
+completion after the commit and checkpoint step.
 
 Before a pass with work to do, `ohya rederive` checks free space and refuses
 with `insufficient_disk_space` when it is short. The write-ahead log grows to

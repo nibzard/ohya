@@ -41,6 +41,10 @@ type rebuiltSession struct {
 }
 
 func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveResult, error) {
+	return d.ReDeriveWithProgress(ctx, parsers, nil)
+}
+
+func (d *DB) ReDeriveWithProgress(ctx context.Context, parsers []ParserDeriver, progress func(stage string, events int)) (ReDeriveResult, error) {
 	byAgent := make(map[string]ParserDeriver, len(parsers))
 	for _, p := range parsers {
 		switch {
@@ -98,6 +102,10 @@ func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveRes
 		return ReDeriveResult{}, fmt.Errorf("store: re-derive: %w", err)
 	}
 
+	if progress == nil {
+		progress = func(string, int) {}
+	}
+	progress("preparing stale parser output", 0)
 	for _, agent := range rebuild {
 		if err := clearDerived(ctx, tx, agent); err != nil {
 			return ReDeriveResult{}, err
@@ -106,12 +114,17 @@ func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveRes
 	states := map[string]*rebuiltSession{}
 	result := ReDeriveResult{}
 	for _, agent := range rebuild {
-		walked, err := rederiveAgent(ctx, tx, byAgent[agent], states)
+		stage := "re-deriving " + agent + " events"
+		progress(stage, result.Events)
+		walked, err := rederiveAgent(ctx, tx, byAgent[agent], states, func(walked int) {
+			progress(stage, result.Events+walked)
+		})
 		if err != nil {
 			return ReDeriveResult{}, err
 		}
 		result.Events += walked
 	}
+	progress("updating session summaries", result.Events)
 	for _, sid := range slices.Sorted(maps.Keys(states)) {
 		if err := finalizeSession(ctx, tx, states[sid]); err != nil {
 			return ReDeriveResult{}, err
@@ -131,6 +144,7 @@ func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveRes
 		}
 	}
 
+	progress("rebuilding the full-text index", result.Events)
 	if _, err := tx.ExecContext(ctx, `INSERT INTO events_fts(events_fts) VALUES ('delete-all')`); err != nil {
 		return ReDeriveResult{}, fmt.Errorf("store: re-derive: clear events_fts: %w", err)
 	}
@@ -138,12 +152,15 @@ func (d *DB) ReDerive(ctx context.Context, parsers []ParserDeriver) (ReDeriveRes
 		`INSERT INTO events_fts(rowid, text) SELECT id, text FROM events WHERE text IS NOT NULL AND length(text) > 0`); err != nil {
 		return ReDeriveResult{}, fmt.Errorf("store: re-derive: rebuild events_fts: %w", err)
 	}
+	progress("rebuilding the CJK index", result.Events)
 	if err := rebuildCJKIndex(ctx, tx); err != nil {
 		return ReDeriveResult{}, err
 	}
+	progress("committing the rebuild", result.Events)
 	if err := tx.Commit(); err != nil {
 		return ReDeriveResult{}, fmt.Errorf("store: re-derive: commit: %w", err)
 	}
+	progress("checkpointing the write-ahead log", result.Events)
 	if err := d.truncateWAL(ctx); err != nil {
 		return result, fmt.Errorf("store: re-derive: the pass is committed, but the WAL checkpoint failed: %w", err)
 	}
@@ -248,7 +265,7 @@ type storedEvent struct {
 
 const rederiveChunk = 128
 
-func rederiveAgent(ctx context.Context, tx *sql.Tx, p ParserDeriver, states map[string]*rebuiltSession) (int, error) {
+func rederiveAgent(ctx context.Context, tx *sql.Tx, p ParserDeriver, states map[string]*rebuiltSession, progress func(int)) (int, error) {
 	w, err := prepareEventWriter(ctx, tx,
 		`UPDATE events SET
 		   session_id = ?, time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?,
@@ -353,6 +370,7 @@ func rederiveAgent(ctx context.Context, tx *sql.Tx, p ParserDeriver, states map[
 				}
 				walked++
 			}
+			progress(walked)
 			if len(chunk) < rederiveChunk {
 				break
 			}

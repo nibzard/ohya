@@ -171,8 +171,24 @@ func TestRederiveJSONGolden(t *testing.T) {
 			t.Fatal(err)
 		}
 		code, out, stderr := runCLI("rederive", "--json", "--db", dbPath)
-		if code != 0 || stderr != "" {
+		if code != 0 {
 			t.Fatalf("code %d, stderr %q", code, stderr)
+		}
+		remaining := stderr
+		for _, stage := range []string{
+			"preparing stale parser output (0 events processed)",
+			"re-deriving pi events (0 events processed)",
+			"updating session summaries (8 events processed)",
+			"rebuilding the full-text index",
+			"rebuilding the CJK index",
+			"committing the rebuild",
+			"checkpointing the write-ahead log",
+		} {
+			var ok bool
+			_, remaining, ok = strings.Cut(remaining, stage)
+			if !ok {
+				t.Fatalf("missing or out-of-order stage %q in %s", stage, stderr)
+			}
 		}
 		env := decodeEnvelope(t, out)
 		var report rederiveJSONData

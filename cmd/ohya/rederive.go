@@ -21,7 +21,7 @@ var rederiveSpec = commandSpec{
 	usageLine: "ohya rederive [flags]",
 	description: "Re-derives stale normalized event rows from the stored raw records — inside the hub, with no access to the original files — in one transaction, recomputing sessions and token totals and rebuilding the search index. " +
 		"The pass refuses to start without free space for a write-ahead log of about one database size next to the database and SQLite temporary files of about one database size in the temporary directory. " +
-		"Event IDs and annotations survive, and an up-to-date hub is a no-op, so the command is safe to run any time.",
+		"During a rebuild, stages and event counts go to stderr. Event IDs and annotations survive, and an up-to-date hub is a no-op.",
 	examples: []string{"ohya rederive", "ohya rederive --db ~/.ohya/hub.db", "ohya rederive --temp-dir /mnt/scratch"},
 }
 
@@ -57,7 +57,7 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	defer hub.Close()
 	start := time.Now()
-	res, err := hub.ReDerive(ctx, events.Derivers())
+	res, err := hub.ReDeriveWithProgress(ctx, events.Derivers(), rederiveProgress(stderr))
 	if errors.Is(err, store.ErrReDeriveSpace) {
 		err = classify(err, "insufficient_disk_space", "free space, or rerun with --temp-dir on a filesystem with more room")
 	}
@@ -83,6 +83,20 @@ type rederiveJSONData struct {
 	Events     int   `json:"events"`
 	Sessions   int   `json:"sessions"`
 	DurationMS int64 `json:"duration_ms"`
+}
+
+func rederiveProgress(stderr io.Writer) func(string, int) {
+	const interval = 10 * time.Second
+	var lastStage string
+	var lastReport time.Time
+	return func(stage string, events int) {
+		now := time.Now()
+		if stage == lastStage && now.Sub(lastReport) < interval {
+			return
+		}
+		lastStage, lastReport = stage, now
+		fmt.Fprintf(stderr, "rederive: %s (%d events processed)\n", stage, events)
+	}
 }
 
 func useSQLiteTempDir(dir string) error {

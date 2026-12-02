@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/nibzard/ohya/internal/events"
 	"github.com/nibzard/ohya/internal/store"
@@ -51,6 +53,9 @@ func TestRederiveCommandIsNoOpWhenCurrent(t *testing.T) {
 	if out := stdout.String(); !strings.Contains(out, "nothing re-derived") {
 		t.Fatalf("output = %q, want the no-op report", out)
 	}
+	if stderr.Len() != 0 {
+		t.Fatalf("up-to-date database reported progress: %s", &stderr)
+	}
 	if after := countRows(t, hub.Writer(), `SELECT count(*) FROM events`); after != before {
 		t.Fatalf("events after rederive = %d, want %d", after, before)
 	}
@@ -59,6 +64,24 @@ func TestRederiveCommandIsNoOpWhenCurrent(t *testing.T) {
 		`SELECT count(*) FROM events WHERE parser_version < ?`, eventsClaudeVersion()).Scan(&stale); err != nil || stale != 0 {
 		t.Fatalf("stale rows after rederive = %d, %v; want 0", stale, err)
 	}
+}
+
+func TestRederiveProgressLimitsUpdatesWithinAStage(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var stderr bytes.Buffer
+		report := rederiveProgress(&stderr)
+		report("re-deriving events", 0)
+		report("re-deriving events", 128)
+		time.Sleep(10 * time.Second)
+		report("re-deriving events", 256)
+		report("rebuilding the full-text index", 256)
+		want := "rederive: re-deriving events (0 events processed)\n" +
+			"rederive: re-deriving events (256 events processed)\n" +
+			"rederive: rebuilding the full-text index (256 events processed)\n"
+		if stderr.String() != want {
+			t.Fatalf("progress = %q, want %q", stderr.String(), want)
+		}
+	})
 }
 
 func TestRederiveCommandSendsSQLiteTempFilesToTempDir(t *testing.T) {

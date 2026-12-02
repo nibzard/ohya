@@ -41,9 +41,9 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 
 ### 3. Long-Running CLI Commands Lack Progress Feedback (`secrets scan`, `rederive`, `setup` Compression)
 
-> **Status (2026-12-01): partly done in [PR #4](https://github.com/nibzard/ohya/pull/4).** `ohya setup` prints decile progress for compression and the check, and `ohya secrets scan` prints decile progress on stderr. Deferred: `ohya rederive` progress (the pass computes no total today).
+> **Status (2026-12-02): implemented.** [PR #4](https://github.com/nibzard/ohya/pull/4) added progress to setup and secrets scanning. `ohya rederive` now reports stages and cumulative event counts on stderr.
 - **Where:** [secrets.go](../cmd/ohya/secrets.go#L120-L169), [engine.go](../internal/setup/engine.go#L473-L480), [rederive.go](../internal/store/rederive.go#L276-L353)
-- **What happens today:**
+- **Before these changes:**
   - `ohya secrets scan` takes 12–53 minutes on the live ~20 GiB hub ([NOTES.md](../NOTES.md#L163-L168)) and prints nothing until completion (one remote run was abandoned after 35 minutes).
   - `ohya setup` prints decile progress during `store.Backup`, then prints `"compressing recovery point…"` and goes completely silent during zstd compression + full decompression verification of a 20 GiB file.
   - `ohya rederive` similarly has no stderr progress reporting while rewriting millions of rows and rebuilding FTS5 + CJK indexes.

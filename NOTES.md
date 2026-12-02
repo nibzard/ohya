@@ -76,10 +76,10 @@ How to use this file:
 
 - Notes review (2026-12-02). The live hub still needs re-derivation, and
   the off-hub backup has no verified schedule. The performance report
-  tracks checkpoint write volume and re-derivation progress. Reducing the
-  write-ahead log for re-derivation needs a design that keeps each
-  session, its events, and the search index consistent. The repository
-  fallback for historical sessions remains an open ADR 0009 decision.
+  tracks checkpoint write volume. Reducing the write-ahead log for
+  re-derivation needs a design that keeps each session, its events, and
+  the search index consistent. The proposed repository fallback for
+  historical sessions remains an open decision under ADR 0009.
   See /notes/2026-12-02-ohya-notes-audit.md for verification and other
   follow-ups.
 
