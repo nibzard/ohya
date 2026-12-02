@@ -8,7 +8,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 
 ### 1. macOS Menu Bar App: Serial Subprocess Waterfalls, Uncancelled Searches & Remote Cold Dials
 
-> **Status (2026-12-01): not started.** It needs `xcrun swift build` and `xcrun swift test`, which this Linux machine cannot run. Do it on a Mac.
+> **Status (2026-12-02): mostly done (`perf/macos-app`, merged 2026-12-02).** Popover-open and startup fetches run concurrently; the `--remote` hub fetch runs apart from the local status and no longer sets the status error; a new Recall search cancels the previous one and terminates its process; the search field shows progress over existing results; previews are cached until the popover closes. PR #1 removes the 180 s setup and update deadline. Not changed: `ObserveWatcher` sees only instance directories under `observe/` (snapshots are written one level deeper, every 10 s), and `refreshStatus` already coalesces bursts, so a debounce has nothing to save. Deferred: streaming `ohya setup` progress to the app.
 - **Where:** [AppModel.swift](../macos/OhyaMenuBar/Sources/OhyaMenuBar/State/AppModel.swift#L162-L200), [AppModel.swift](../macos/OhyaMenuBar/Sources/OhyaMenuBar/State/AppModel.swift#L377-L510), [RecallView.swift](../macos/OhyaMenuBar/Sources/OhyaMenuBar/Views/RecallView.swift#L35-L44), [ObserveWatcher.swift](../macos/OhyaMenuBar/Sources/OhyaMenuBar/State/ObserveWatcher.swift#L26-L28), [OhyaRunner.swift](../macos/OhyaMenuBar/Sources/OhyaMenuBarCore/OhyaRunner.swift#L176-L244)
 - **What happens today:**
   - **Popover open waterfall:** `setPopoverVisible(true)` awaits `refreshStatus()` (up to 18 s on `--remote`), then `refreshSecondaryIfStale()` (which runs `usage`, `doctor`, and `purge` sequentially), and only then starts `refreshRecall()` or `refreshDevices()`. `refreshAll()` runs 7 CLI subprocesses strictly one after another.
@@ -79,7 +79,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 
 ### 6. Checkpoint Write Amplification (25.1 GB/day on Hub SSD)
 
-> **Status (2026-12-01): not started; needs a design decision.** Any coalescing lets a crash roll back the local `ackCursor`. `tla/Sync.tla` does not model that rollback, and AGENTS.md requires TLC model checking for changes to the sync state machine. Extend the model first.
+> **Status (2026-12-02): done (`perf/checkpoint-coalescing`, merged 2026-12-02).** Acknowledgments are saved at most once a minute and on shutdown; registrations and rewinds are saved at once. `tla/Sync.tla` now models the in-memory cursor, the save, and the crash rollback; TLC passes all three Sync configurations, and a mutation that saves the sent cursor is caught. A rollback sends no bytes again, because ingest reconciles with the store cursor and the uploader with the probed hub cursor. Expected on the hub: about 3.2 GB a day instead of 25.1 GB (not measured yet). Cost: `SyncLiveness` takes about 11 min instead of 68 s. Not done: the per-chunk prefix re-hash in `ReadPending`/`Acknowledge`.
 - **Where:** [state.go](../internal/watch/state.go#L101-L115), [watch.go](../internal/watch/watch.go#L386-L398)
 - **What happens today:**
   - Every poll pass (default 2 s) that advances even one active session marshals *all* sources for that agent into a ~2.2 MiB JSON file, writes a temp file, `fsync`s it, renames it, and `fsync`s the directory. [NOTES.md](../NOTES.md#L155-L158) measured **25.1 GB/day** (11,449 full saves) on the hub alone.
