@@ -1777,6 +1777,15 @@ func hubSourceColumn(t *testing.T, db *store.DB, column string) string {
 	return value.String
 }
 
+func watchedPath(t *testing.T, path string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return filepath.Join(dir, filepath.Base(path))
+}
+
 func renameAndSync(t *testing.T, f *fixture, from, to string) {
 	t.Helper()
 	if err := os.Rename(from, to); err != nil {
@@ -1799,8 +1808,8 @@ func TestRenamedSourceIsRegisteredAtItsNewPath(t *testing.T) {
 	}
 
 	renameAndSync(t, f, a, b)
-	if got := hubSourceColumn(t, db, "path"); got != b {
-		t.Fatalf("hub path after the rename = %s; want %s\nlog:\n%s", got, b, f.log)
+	if got, want := hubSourceColumn(t, db, "path"), watchedPath(t, b); got != want {
+		t.Fatalf("hub path after the rename = %s; want %s\nlog:\n%s", got, want, f.log)
 	}
 
 	appendFile(t, b, line(sessA, "two"))
@@ -1837,8 +1846,8 @@ func TestRenameIsRegisteredAfterAFailedPass(t *testing.T) {
 	h2 := serve(t, db, f.reg, hubsync.Options{})
 	f.dialer.point(h2.addr)
 	f.mustSync()
-	if got := hubSourceColumn(t, db, "path"); got != b {
-		t.Fatalf("hub path after the failed pass = %s; want %s\nlog:\n%s", got, b, f.log)
+	if got, want := hubSourceColumn(t, db, "path"), watchedPath(t, b); got != want {
+		t.Fatalf("hub path after the failed pass = %s; want %s\nlog:\n%s", got, want, f.log)
 	}
 }
 
@@ -1858,8 +1867,8 @@ func TestRenameBetweenProcessesIsRegisteredAtStartup(t *testing.T) {
 
 	f.up = f.newUploader(Options{})
 	renameAndSync(t, f, a, b)
-	if got := hubSourceColumn(t, db, "path"); got != b {
-		t.Fatalf("hub path after a rename between processes = %s; want %s\nlog:\n%s", got, b, f.log)
+	if got, want := hubSourceColumn(t, db, "path"), watchedPath(t, b); got != want {
+		t.Fatalf("hub path after a rename between processes = %s; want %s\nlog:\n%s", got, want, f.log)
 	}
 	if got, want := f.dialer.registrations.Load(), int32(2); got != want {
 		t.Fatalf("registrations = %d; want %d, one in each process", got, want)

@@ -1,10 +1,11 @@
 # Release and recovery operations
 
-The newest release is v0.8.4, published on 2026-11-27 from commit `18eab6f`.
-All eight candidate jobs passed on the first attempt. The macOS archives
-are unsigned, and the menu bar app disk image is ad-hoc signed. Apple
-signing and notarization are required for a Developer ID signed release.
-[Release](https://github.com/nibzard/ohya/releases/tag/v0.8.4)
+The newest release is v0.8.5, published on 2026-12-01 from commit `9b8f2e7`.
+All eight candidate jobs passed, after reruns of the macOS jobs. The macOS
+archives are unsigned, and the menu bar app disk image is ad-hoc signed.
+Apple signing and notarization are required for a Developer ID signed
+release.
+[Release](https://github.com/nibzard/ohya/releases/tag/v0.8.5)
 
 ## Prepare a candidate
 
@@ -161,9 +162,11 @@ or run setup with `--state` on a disk with more room.
 
 Compression adds to the stop of ingestion. On 1 GiB of the hub's recovery
 point (2026-12-01), zstd at the default level made the copy 5.3 times smaller
-at about 196 MB/s; the best level gained 10 percent more at 56 MB/s. A
-22 GB hub therefore keeps a point of about 4.2 GB in place of 22 GB, and
-the compression and the read-back add about 2 to 3 minutes.
+at about 196 MB/s; the best level gained 10 percent more at 56 MB/s. During
+the upgrade to v0.8.5 on the same busy VM, the 22.5 GB copy became a 4.87 GB
+`hub.db.zst` (4.6 times smaller). The compression and the read-back took
+13 minutes, while the load average was up to 27, so budget about 30 s per GB
+on a busy disk.
 
 Budget the copy itself from the database size, because the copy writes about
 one database in pages:
@@ -458,6 +461,25 @@ space before you upgrade. Beyond that:
   Anyway**, was not tested.
   First launch on a graphical Mac remains unmeasured.
   [Candidate run](https://github.com/nibzard/ohya/actions/runs/45914898304)
+- v0.8.5 (commit `9b8f2e7`, schema 14) passed local `make check` and
+  `make tla`. The first candidate run on `1493814` failed: three new
+  uploader rename tests compared the hub path with the unresolved
+  macOS temporary path; `9b8f2e7` fixed the tests. On the second run,
+  macOS arm64 failed once in the racy
+  `TestReconnectProbesExistingSourceWithoutReRegistering` (NOTES.md), and
+  two reruns were cancelled because GitHub had no arm64 runner. The
+  fourth attempt passed all eight jobs. The six published assets matched
+  the verified files.
+  On the live Linux hub (22.5 GB, 6,724 watched sources), the released
+  `install.sh --hub --json` exited 0 after 74 min: the recovery copy took
+  24 min, compression and the read-back 13 min (4.87 GB `hub.db.zst`),
+  and migrations 012 to 014 about 37 min at about 6 MB/s of reads. The
+  load average was up to 27 because of other jobs. Local ingestion was
+  stopped for that time; `ohya serve` ran and restarted at the end.
+  `ohya doctor` reported only an `mcp_build` warning. The MacBook had not
+  synced again 30 s after the hub restart; its reconnection was not
+  checked. The macOS device and the app were not upgraded.
+  [Candidate run](https://github.com/nibzard/ohya/actions/runs/46734289446)
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;
   preserve it"). A copy installed by hand outside `install.sh` triggers this

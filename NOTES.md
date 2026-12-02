@@ -3544,3 +3544,25 @@ How to use this file:
     `PRAGMA temp_store=MEMORY`. `ohya rederive` now checks the space of
     its temporary directory first. Open: batch the re-derive pass, so its
     WAL stays bounded instead of one database size.
+
+- `TestReconnectProbesExistingSourceWithoutReRegistering`
+  (`internal/uploader`) failed once on the macOS arm64 runner (release
+  candidate run 46734289446, 2026-12-01): 0 round trips after the hub
+  restart, want 2. The same commit passed on macOS Intel, on Linux, and on
+  arm64 in run 46730319284. Hypothesis (unverified): `hubsync.ConnAlive`
+  peeks with `MSG_PEEK|MSG_DONTWAIT` right after `testHub.stop`, and the
+  peek can still see the old connection as alive, so the sync reuses it
+  and sends nothing. A later write fails and reconnects, so no data is at
+  risk. Under heavy local load (TLC running), two other uploader tests
+  time out (`TestHubWithoutTheSourceWorkspaceCapabilityGetsNoFrame`,
+  `TestIdleKeepalivePreventsReconnectProbeStorm`); both pass alone.
+
+- Hub on v0.8.5 since 2026-12-01 23:29 (schema 14; details in
+  `docs/release-operations.md`, v0.8.5). Open steps: `ohya rederive`
+  (Claude Code request-log text and Codex prompts; codex rows are at
+  parser 4, the build has 5) needs about two database sizes free on one
+  filesystem (about 50 GB; 56 GB free after the upgrade, with one
+  4.87 GB recovery point); the MacBook upgrade; and a check that the
+  MacBook syncs again. Migrations 012 to 014 took about 37 min on this
+  disk, not the 3.5 min of the MacBook rehearsal, so plan schema
+  upgrades of the hub as about 75 min of stopped ingestion.
