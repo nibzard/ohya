@@ -74,6 +74,11 @@ struct RecallView: View {
                     Task { await model.refreshRecall() }
                 }
 
+            if model.isLoadingRecall && !displayedIsEmpty {
+                ProgressView()
+                    .controlSize(.mini)
+            }
+
             if !model.searchQuery.isEmpty {
                 Button {
                     model.searchQuery = ""

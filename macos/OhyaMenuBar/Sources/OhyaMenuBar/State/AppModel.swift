@@ -107,6 +107,7 @@ final class AppModel {
     var expandedSessionID: String?
     private(set) var expandedShowData: ShowData?
     private(set) var isLoadingPreview = false
+    private var previewCache: [String: ShowData] = [:]
 
     private(set) var devicesData: DevicesListData?
     private(set) var activeInvite: DeviceInviteData?
@@ -124,6 +125,7 @@ final class AppModel {
     private var messageTask: Task<Void, Never>?
     private var lastSecondaryFetch: Date = .distantPast
     private var lastRemoteHubFetch: Date = .distantPast
+    private var isFetchingRemoteHub = false
     private var previousSummary: StatusSummary?
 
     init() {
@@ -136,7 +138,7 @@ final class AppModel {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             guard let self else { return }
-            await self.refreshAll()
+            await Task { await self.refreshAll() }.value
             await self.runPollLoop()
         }
     }
@@ -155,22 +157,33 @@ final class AppModel {
             let delay: Duration = self.isPopoverVisible ? .seconds(4) : .seconds(60)
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { break }
-            await self.refreshStatus()
+            await Task { await self.refreshStatus() }.value
         }
     }
 
     func setPopoverVisible(_ visible: Bool) {
         isPopoverVisible = visible
         restartPollCadence()
-        guard visible else { return }
+        guard visible else {
+            previewCache = [:]
+            return
+        }
         Task {
-            await refreshStatus()
-            await refreshSecondaryIfStale()
-            if selectedSection == .recall {
-                await refreshRecall()
-            } else if selectedSection == .devices {
-                await refreshDevices()
-            }
+            async let currentStatus: Void = refreshStatus()
+            async let secondary: Void = refreshSecondaryIfStale()
+            async let section: Void = refreshSelectedSection()
+            _ = await (currentStatus, secondary, section)
+        }
+    }
+
+    private func refreshSelectedSection() async {
+        switch selectedSection {
+        case .status:
+            return
+        case .recall:
+            await refreshRecall()
+        case .devices:
+            await refreshDevices()
         }
     }
 
@@ -188,13 +201,18 @@ final class AppModel {
 
     func refreshAll() async {
         resolveBinary()
-        await refreshVersion()
-        await refreshBundledUpdate()
-        await refreshSetupNeeded()
-        await refreshStatus()
+        async let versions: Void = refreshVersionAndBundledUpdate()
+        async let setup: Void = refreshSetupNeeded()
+        async let currentStatus: Void = refreshStatus()
+        _ = await (versions, setup, currentStatus)
         if !setupNeeded {
             await refreshSecondary(force: true)
         }
+    }
+
+    private func refreshVersionAndBundledUpdate() async {
+        await refreshVersion()
+        await refreshBundledUpdate()
     }
 
     private func refreshBundledUpdate() async {
@@ -334,24 +352,21 @@ final class AppModel {
         }
 
         do {
-            var statusArgs = ["status", "--json"]
-            let fetchRemote = isPopoverVisible && status?.topology.mode == "remote" && Date().timeIntervalSince(lastRemoteHubFetch) >= 15
-            if fetchRemote {
-                statusArgs.append("--remote")
-                lastRemoteHubFetch = Date()
-            }
             let statusResp: CLIResponse<StatusData> = try await runner.runJSON(
                 binaryPath: binary,
-                arguments: statusArgs,
-                timeout: fetchRemote ? 18 : 10,
+                arguments: ["status", "--json"],
+                timeout: 10,
                 acceptDegradedExit3: true
             )
             var next = statusResp.data
-            if !fetchRemote, next.remoteHub == nil {
+            if next.remoteHub == nil {
                 next.remoteHub = status?.remoteHub
             }
             status = next
             lastError = nil
+            if isPopoverVisible, next.topology.mode == "remote" {
+                Task { await refreshRemoteHubIfDue(binary: binary) }
+            }
 
             let observeDir = (statusResp.data.topology.stateDir as NSString).appendingPathComponent("observe")
             watcher.watch(directory: observeDir) { [weak self] in
@@ -359,6 +374,8 @@ final class AppModel {
                     await self?.refreshStatus()
                 }
             }
+        } catch is CancellationError {
+            return
         } catch let err as OhyaRunnerError {
             lastError = err
         } catch {
@@ -366,6 +383,21 @@ final class AppModel {
         }
 
         updateSummary()
+    }
+
+    private func refreshRemoteHubIfDue(binary: String) async {
+        guard !isFetchingRemoteHub, Date().timeIntervalSince(lastRemoteHubFetch) >= 15 else { return }
+        isFetchingRemoteHub = true
+        defer { isFetchingRemoteHub = false }
+        lastRemoteHubFetch = Date()
+        if let response: CLIResponse<StatusData> = try? await runner.runJSON(
+            binaryPath: binary,
+            arguments: ["status", "--json", "--remote"],
+            timeout: 18,
+            acceptDegradedExit3: true
+        ), let remoteHub = response.data.remoteHub {
+            status?.remoteHub = remoteHub
+        }
     }
 
     private func refreshSecondaryIfStale() async {
@@ -381,6 +413,13 @@ final class AppModel {
         }
         lastSecondaryFetch = Date()
 
+        async let usageRefresh: Void = refreshUsage(binary: binary)
+        async let doctorRefresh: Void = refreshDoctor(binary: binary)
+        async let purgeRefresh: Void = refreshPurgePlan(binary: binary)
+        _ = await (usageRefresh, doctorRefresh, purgeRefresh)
+    }
+
+    private func refreshUsage(binary: String) async {
         if let usageResp: CLIResponse<UsageData> = try? await runner.runJSON(
             binaryPath: binary,
             arguments: ["usage", "--since", "24h", "--json"],
@@ -388,9 +427,9 @@ final class AppModel {
         ) {
             usage = usageResp.data
         }
+    }
 
-        await refreshDoctor(binary: binary)
-
+    private func refreshPurgePlan(binary: String) async {
         if !summary.isRemote {
             if let purgeResp: CLIResponse<PurgeData> = try? await runner.runJSON(
                 binaryPath: binary,
@@ -441,11 +480,21 @@ final class AppModel {
         searchTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(220))
             guard !Task.isCancelled else { return }
-            await self?.refreshRecall()
+            await self?.loadRecall()
         }
     }
 
     func refreshRecall() async {
+        searchTask?.cancel()
+        let task = Task { [weak self] in
+            guard let self else { return }
+            await self.loadRecall()
+        }
+        searchTask = task
+        await task.value
+    }
+
+    private func loadRecall() async {
         guard let binary = resolvedBinaryPath else { return }
         recallGeneration += 1
         let generation = recallGeneration
@@ -476,6 +525,8 @@ final class AppModel {
                 guard generation == recallGeneration else { return }
                 searchHits = resp.data.matches
             }
+        } catch is CancellationError {
+            return
         } catch let err as OhyaRunnerError {
             guard generation == recallGeneration else { return }
             recallError = err.copyableText
@@ -494,6 +545,10 @@ final class AppModel {
         }
         guard let binary = resolvedBinaryPath else { return }
         expandedSessionID = sessionID
+        if let cached = previewCache[sessionID] {
+            expandedShowData = cached
+            return
+        }
         expandedShowData = nil
         isLoadingPreview = true
         defer { isLoadingPreview = false }
@@ -503,6 +558,7 @@ final class AppModel {
             arguments: ["show", sessionID, "--last", "6", "--json"],
             timeout: 10
         ) {
+            previewCache[sessionID] = resp.data
             if expandedSessionID == sessionID {
                 expandedShowData = resp.data
             }
