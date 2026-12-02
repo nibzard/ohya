@@ -240,9 +240,9 @@ save on shutdown provide. The owner can leave a source purged.
 
 | Configuration | Bounds | What it exercises | Measured state count and duration |
 |---|---|---|---|
-| `SyncConcurrent.cfg` | 2 sources, `MaxLen` 5, `MaxBatch` 2, 1 purge per source, loss and crashes | Cross-device interleaving under every failure action, including purge and reallow against a still-syncing neighbor | 929,296 states, ~30 s |
-| `SyncFailures.cfg` | 1 source, `MaxLen` 12, `MaxBatch` 3, 1 purge, loss and crashes | Long retry chains, many partial batches, every loss/crash window, purge between commit and acknowledgment | 13,711 states, <1 s |
-| `SyncLiveness.cfg` | 2 sources, `MaxLen` 4, `MaxBatch` 2, 1 purge per source, reliable network | `EventualSync` under fairness through purge and reallow, plus all invariants | 163,216 states, 2 min 45 s (2026-11-27) |
+| `SyncConcurrent.cfg` | 2 sources, `MaxLen` 5, `MaxBatch` 2, 1 purge per source, loss and crashes | Cross-device interleaving under every failure action, including purge and reallow against a still-syncing neighbor | 11,628,100 states, 79 s (2026-12-02, Apple silicon, all cores) |
+| `SyncFailures.cfg` | 1 source, `MaxLen` 12, `MaxBatch` 3, 1 purge, loss and crashes | Long retry chains, many partial batches, every loss/crash window, purge between commit and acknowledgment | 102,154 states, 1 s (2026-12-02) |
+| `SyncLiveness.cfg` | 2 sources, `MaxLen` 4, `MaxBatch` 2, 1 purge per source, reliable network | `EventualSync` under fairness through purge and reallow, plus all invariants | 1,069,156 states, 11 min 24 s (2026-12-02; 163,216 states and 68 s before the in-memory cursor) |
 
 All runs use `-deadlock`: the drained system legitimately reaches a
 quiescent fixed point where no action changes state, and that is not an
@@ -275,6 +275,15 @@ the purge actions were added (ADR 0013), were each caught:
   reports the violation first and `HubCursorNeverRegresses` holds the same
   step — the modeled equivalent of restoring a reallowed source at cursor
   0, which would invite a full replay.
+
+One mutation, run 2026-12-02 against `SyncFailures.cfg` when the
+in-memory cursor and `FlushCheckpoint` were added, was caught:
+
+- `FlushCheckpoint` saves the end of the batch in flight instead of the
+  acknowledged cursor (a save of the sent cursor): `CheckpointLeAck`
+  violated. Without that invariant, `AckLeCommit` reports it after a
+  crash, because the restarted device then skips records the hub never
+  committed.
 
 ## Not proved here
 
