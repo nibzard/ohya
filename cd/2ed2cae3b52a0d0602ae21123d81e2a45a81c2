@@ -1,0 +1,1 @@
+Merge PR #1 after local make check passed on cf10102. The implementation revision passed Linux and macOS CI. GitHub had no required checks on main and the final-revision CI was still running at merge time.
