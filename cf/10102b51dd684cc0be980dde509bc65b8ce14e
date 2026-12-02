@@ -1,0 +1,1 @@
+The published v0.8.5 tag carries schema 14. Build released fixtures with the production writer driver so migration 013 can use cjk_bigrams.
