@@ -3585,9 +3585,6 @@ How to use this file:
   - Ingest benchmarks on the shared VM disk vary by ±300% while other
     processes write. Compare CPU-path changes with
     `TMPDIR=/dev/shm` and alternate the base and branch test binaries.
-  - `TestReleasedSchemasMatchPublishedTags` fails on `main` since the
-    v0.8.5 tag (schema 14): v0.8.5 is missing from `releasedSchemas` and
-    from the DB.md upgrade policy.
   - `json.Marshal` for row sizing in `mcpserver.Engine.query` is below 1%
     of CPU in a `BenchmarkQuery` profile; redaction dominates the query
     step.
