@@ -102,7 +102,9 @@ when the app is closed.
 **Mac with ohya already installed:** open the app. It uses the installed
 `ohya` (`~/.local/bin`, Homebrew, or `/usr/local/bin`) and needs no setup.
 When the app holds a newer `ohya` release than the installed one, the Status
-tab offers **Update**, which installs it and restarts capture.
+tab offers **Update**, which installs it and restarts capture. The app waits
+for setup to finish. A large database can take several minutes to back up
+and migrate.
 
 Until the app is signed with a Developer ID, macOS blocks its first launch.
 Open **System Settings → Privacy & Security** and click **Open Anyway** for
@@ -117,8 +119,8 @@ ohya, once. To build the app from source, see
 </picture>
 
 1. **Capture:** `ohya ingest` (on the hub) or `ohya join` (on a device)
-   tails `~/.claude`, `~/.codex`, `~/.pi`, and `~/.gemini/antigravity-cli/brain`
-   session files.
+   tails Claude Code, Codex, Pi, and Antigravity session files. It also mirrors
+   OpenCode 2.x session records from SQLite.
 2. **Sync:** batches go to the hub over an embedded Tailcat tailnet. The hub
    deduplicates records and acknowledges a cursor only after a durable
    commit. Offline devices replay when they reconnect.
@@ -483,7 +485,8 @@ exit codes, and failure behavior.
 
 ## Status and roadmap
 
-- **Works now:** Claude Code, Codex, Pi, and Antigravity (`agy`) ingestion;
+- **Works now on this branch:** Claude Code, Codex, Pi, Antigravity (`agy`),
+  and OpenCode 2.x ingestion;
   `sql`, `annotate`, on-demand MCP guide resources, and `ohya sql` CLI;
   pairing, sync, and revocation; remote MCP; integrated setup (including
   owned `ohya` agent skill); owner-scoped purge with source tombstones.
@@ -491,7 +494,6 @@ exit codes, and failure behavior.
   packaged as a universal DMG with its own `ohya`.
 - **Open:** Developer ID signing and notarization for the macOS archives and
   app; a Homebrew tap for the formula and the app cask.
-- **Next:** an OpenCode source (OpenCode stores sessions in SQLite).
 - **Not planned:** embeddings, vector search, built-in AI classification,
   third-party AI processing.
 

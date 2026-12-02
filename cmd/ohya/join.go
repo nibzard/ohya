@@ -338,14 +338,12 @@ func reportJoinTransport(ctx context.Context, node *address.Device, hubAddr stri
 	}
 }
 
-func joinDiscover(ctx context.Context, refresh func(context.Context), dirs []agentDir, agent string, excludes excludeGlobs, allowEmpty bool, observer observe.Observer, stderr io.Writer) (func() ([]string, error), func(string) bool) {
+func joinDiscover(ctx context.Context, refresh func(context.Context) int, dirs []agentDir, agent string, excludes excludeGlobs, allowEmpty bool, observer observe.Observer, stderr io.Writer) (func() ([]string, error), func(string) bool) {
 	excludedPaths := map[string]bool{}
 	lastExcluded := -1
 	cache := newDiscoveryCache()
 	discover := func() ([]string, error) {
-		if refresh != nil {
-			refresh(ctx)
-		}
+		refreshSource(ctx, agent, refresh, observer)
 		discoveryStart := time.Now()
 		candidates, excluded, err := discoverAgentSessionFilesCached(cache, agent, dirs, excludes, allowEmpty)
 		if err != nil {

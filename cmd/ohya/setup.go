@@ -73,6 +73,7 @@ type setupRuntime struct {
 	runners       func() (func(context.Context, []string) error, func(context.Context, []string) error)
 	buildRevision string
 	buildDirty    bool
+	installBinary func(context.Context) error
 }
 
 type setupFlags struct {
@@ -252,6 +253,7 @@ func runSetupCommandWith(args []string, stdout, stderr io.Writer, rt setupRuntim
 			return checkHubSetup(ctx, absState)
 		}
 	}
+	options.InstallBinary = rt.installBinary
 	options.Prepare = func(ctx context.Context) error {
 		if err := setup.SavePreferences(absState, preferences); err != nil {
 			return err

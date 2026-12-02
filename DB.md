@@ -78,10 +78,24 @@ The migration does not read `events`. On a synthetic database with 100,000
 sources, 200,000 sessions, and 300,000 annotations, more than ten times the
 sources and the sessions of the deployed hub, it took 2.4 s to 8.3 s across
 three runs and grew the file by 19 MB.
+[015_sessions_agent_recent.sql](internal/store/migrations/015_sessions_agent_recent.sql)
+adds `sessions(agent, last_event_at_ms DESC)`. `ohya sessions --agent`, and
+the Recall tab of `Ohya.app` when you filter by agent, read the newest
+sessions through it instead of a full scan of `sessions` and a sort. On a
+copy of the 8,208 sessions of the deployed hub, a cold run of the
+filtered query took 5.6 s without the index under disk load, and a warm
+run took 7 ms; the walk through an index took under 1 ms. Building the
+index on that copy took 0.4 s. The migration does not read `events`.
+`ohya sessions` orders by `last_event_at_ms DESC, id DESC`, so that
+`sessions_recent`, `sessions_repo_recent`, and this index serve it. The
+order is the same as the earlier `COALESCE(last_event_at_ms,
+started_at_ms, 0)`, because ingest and re-derive set `started_at_ms` and
+`last_event_at_ms` from the same timed events: one is NULL exactly when
+the other is NULL, and a NULL sorts last in a descending order.
 Do not duplicate the DDL here.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
-v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, and v0.8.4 ships schema 11
+v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, v0.8.4 ships schema 11, and v0.8.5 ships schema 14
 ([release-operations](docs/release-operations.md)), so databases at released schemas exist outside
 this repository and can arrive for upgrade at any time. Migrations 001 and 002 were the pre-release
 baseline; every schema change after a release arrives as a new migration file.
@@ -113,7 +127,7 @@ Upgrade policy:
 4. Migration file names match `NNN_name.sql` with a unique three-digit version. `store.SchemaVersion`
    reports the newest embedded version without opening a database.
 5. Databases ship with every release, so released schemas exist in the wild: v0.1.0 and v0.1.1
-   ship schema 6; v0.1.2 and v0.2.0 ship schema 7; v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8; v0.8.0 ships schema 9; v0.8.1 through v0.8.3 ship schema 10; v0.8.4 ships schema 11. Test every new migration by upgrading a database from
+   ship schema 6; v0.1.2 and v0.2.0 ship schema 7; v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8; v0.8.0 ships schema 9; v0.8.1 through v0.8.3 ship schema 10; v0.8.4 ships schema 11; and v0.8.5 ships schema 14. Test every new migration by upgrading a database from
    each released schema, not only by fresh creation. `internal/store/migrate_released_test.go`
    owns that test: it builds a database at each schema listed in `releasedSchemas` from the
    embedded migration bytes, seeds rows a released write path could have written, and upgrades

@@ -657,3 +657,38 @@ func TestMigrateV1ToAddsLastSyncColumns(t *testing.T) {
 		t.Fatalf("list after record = %+v; want the recorded path and time", devices)
 	}
 }
+
+func TestConcurrentOpenInitializesRegistryOnce(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	plain, err := sql.Open("sqlite3", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	if err := plain.Ping(); err != nil {
+		t.Fatal(err)
+	}
+	const openers = 12
+	start := make(chan struct{})
+	results := make(chan error, openers)
+	for range openers {
+		go func() {
+			<-start
+			db, err := Open(path)
+			if err == nil {
+				err = db.Close()
+			}
+			results <- err
+		}()
+	}
+	close(start)
+	for range openers {
+		if err := <-results; err != nil {
+			t.Error(err)
+		}
+	}
+	var version int
+	if err := plain.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil || version != schemaVersion {
+		t.Fatalf("registry version = %d, %v; want %d", version, err, schemaVersion)
+	}
+}

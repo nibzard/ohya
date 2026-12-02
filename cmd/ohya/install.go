@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os/exec"
 	"path/filepath"
 
 	"github.com/nibzard/ohya/internal/buildinfo"
@@ -42,29 +41,22 @@ func runInstallCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	target := filepath.Join(dir, "ohya")
+	rt := setupRuntime{}
 	if !dry {
-		result, err := install.Binary(context.Background(), source, dir)
-		if err != nil {
-			return err
+		rt.installBinary = func(ctx context.Context) error {
+			result, err := install.Binary(ctx, source, dir)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(stderr, "ohya: executable installed at %s\n", result.Path)
+			if result.Recovery != "" {
+				fmt.Fprintf(stderr, "ohya: previous executable saved at %s\n", result.Recovery)
+			}
+			return nil
 		}
-		fmt.Fprintf(stderr, "ohya: executable installed at %s\n", result.Path)
-		if result.Recovery != "" {
-			fmt.Fprintf(stderr, "ohya: previous executable saved at %s\n", result.Recovery)
-		}
 	}
-	setupArgs = append([]string{"setup", "--binary", target}, setupArgs...)
-	executable := target
-	if dry {
-		executable = source
-	}
-	cmd := exec.Command(executable, setupArgs...)
-	cmd.Stdin = nil
-	cmd.Stdout = stdout
-	cmd.Stderr = stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("integrated setup did not complete: %w; the setup output above names the next step", err)
-	}
-	return nil
+	setupArgs = append([]string{"--binary", target}, setupArgs...)
+	return runSetupCommandWith(setupArgs, stdout, stderr, rt)
 }
 
 func parseInstallArgs(args []string, defaultDir string) (dir, version string, dry bool, setupArgs []string, err error) {

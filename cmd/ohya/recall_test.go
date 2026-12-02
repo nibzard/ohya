@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -523,6 +524,50 @@ func TestSessionsListsRecentExcludesSyntheticRedactsAndTracksSettled(t *testing.
 	}
 }
 
+func TestSessionsQueryWalksTheRecencyIndex(t *testing.T) {
+	db := seedRecallDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	cases := map[string]struct {
+		repo, agent string
+		indexes     []string
+	}{
+		"all sessions":   {"", "", []string{"sessions_recent"}},
+		"one agent":      {"", "codex", []string{"sessions_agent_recent"}},
+		"one repository": {"github.com/example/app", "", []string{"sessions_repo_recent"}},
+		"repo and agent": {"github.com/example/app", "pi", []string{"sessions_repo_recent", "sessions_agent_recent"}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			rows, err := hub.Writer().Query("EXPLAIN QUERY PLAN " + sessionsQuery(tc.repo, tc.agent, 20))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer rows.Close()
+			var plan []string
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					t.Fatal(err)
+				}
+				plan = append(plan, detail)
+			}
+			got := strings.Join(plan, "\n")
+			words := strings.Fields(got)
+			walks := slices.ContainsFunc(tc.indexes, func(index string) bool {
+				return slices.Contains(words, index)
+			})
+			if !walks || strings.Contains(got, "TEMP B-TREE FOR ORDER BY") {
+				t.Fatalf("plan does not walk %v in recency order:\n%s", tc.indexes, got)
+			}
+		})
+	}
+}
+
 func TestRecallFloat64WireNumbersDecodeCleanly(t *testing.T) {
 	ts := float64(1763000002000)
 	if got := recallTime(ts); got != time.UnixMilli(1763000002000).UTC().Format(time.RFC3339) {
@@ -708,5 +753,37 @@ func TestCommandsBeforeSetupNameTheSetupStep(t *testing.T) {
 				t.Fatalf("%v stderr = %q; must not say %q", args, errOut, stale)
 			}
 		}
+	}
+}
+
+func TestSearchFindsJapaneseWordInsideText(t *testing.T) {
+	db := seedRecallDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = hub.Writer().Exec(`INSERT INTO events(id,session_id,source_id,source_offset,kind,raw_json,text)
+	  VALUES(7,'claude-code:dev1:sess-1','src-1',5,'message','{}',?)`,
+		strings.Repeat("x", 300)+"利用者の認証処理を確認する")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	for _, term := range []string{"認証処理", `"認証処理"`} {
+		code, out, errOut := runRecallCLI(t, "search", "--db", db, "--agent", "claude-code", term)
+		if code != 0 || !strings.Contains(out, "利用者の認証処理を確認する") {
+			t.Fatalf("search = %d, %q, %q", code, out, errOut)
+		}
+	}
+	code, out, errOut := runRecallCLI(t, "search", "--db", db, "--agent", "codex", "認証処理")
+	if code != 0 || !strings.Contains(out, "no matches") {
+		t.Fatalf("filtered search = %d, %q, %q", code, out, errOut)
+	}
+	if _, err := hub.Writer().Exec(`DROP TABLE events_cjk_fts`); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errOut = runRecallCLI(t, "search", "--db", db, "認証処理")
+	if code != 0 || !strings.Contains(out, "no matches") {
+		t.Fatalf("search on old schema = %d, %q, %q", code, out, errOut)
 	}
 }

@@ -92,6 +92,12 @@ func (c *RemoteClient) Alive() bool {
 	return ConnAlive(c.conn, c.br)
 }
 
+func (c *RemoteClient) hasUnreadBytes() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.br != nil && c.br.Buffered() > 0
+}
+
 func (c *RemoteClient) Keepalive(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

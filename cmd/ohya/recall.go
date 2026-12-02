@@ -57,7 +57,7 @@ var searchSpec = commandSpec{
 	usageLine: "ohya search <query> [flags]",
 	description: "Runs one bounded read-only FTS5 query with BM25 ranking over stored events and prints the best " +
 		strconv.Itoa(searchHitLimit) + " matches, each with its event id, session id, agent, repo, time, and a text excerpt. " +
-		"The query is SQLite FTS5 syntax, for example 'auth AND refresh' or '\"exact phrase\"'. " +
+		"The query is SQLite FTS5 syntax, for example 'auth AND refresh' or '\"exact phrase\"'. A single Chinese or Japanese term uses the bigram index when available. " +
 		"A term with punctuation — an apostrophe, or a hyphenated directory or branch name — must sit inside double quotes, as in '\"auth-refresh\"'. " +
 		"FTS5 parses '-name' as a column filter, so a bare hyphenated term fails with a no-such-column error; other bare punctuation fails with a syntax error. " +
 		"Without --remote the command reads the local hub database and never writes or migrates it; with --remote it queries the joined hub through the saved pairing credential. " +
@@ -256,7 +256,19 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	defer closeBackend()
 	ftsQuery := c.fs.Arg(0)
-	res, err := recallQuery(ctx, backend, searchQuery(ftsQuery, *repo, *agent))
+	term := strings.TrimSpace(ftsQuery)
+	if strings.HasPrefix(term, `"`) && strings.HasSuffix(term, `"`) && len(term) > 2 {
+		term = term[1 : len(term)-1]
+	}
+	useCJK := store.IsCJKWord(term)
+	query := searchQuery(ftsQuery, *repo, *agent, "")
+	if useCJK {
+		query = searchQuery(ftsQuery, *repo, *agent, term)
+	}
+	res, err := recallQuery(ctx, backend, query)
+	if useCJK && err != nil && strings.Contains(err.Error(), "no such table: events_cjk_fts") {
+		res, err = recallQuery(ctx, backend, searchQuery(ftsQuery, *repo, *agent, ""))
+	}
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, ftsQuotingHint(err, ftsQuery))
 	}
@@ -564,19 +576,28 @@ func sqlString(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
 }
 
-func searchQuery(ftsQuery, repo, agent string) string {
-	query := "SELECT e.id, s.id, s.agent, s.repo, e.time_ms, substr(snippet(events_fts, 0, '', '', '...', 32), 1, " +
+func searchQuery(ftsQuery, repo, agent, cjkTerm string) string {
+	index := "events_fts"
+	excerpt := "snippet(events_fts, 0, '', '', '...', 32)"
+	start := "1"
+	if cjkTerm != "" {
+		index = "events_cjk_fts"
+		excerpt = "e.text"
+		start = "max(1, instr(e.text, '" + sqlString(cjkTerm) + "') - 40)"
+		ftsQuery = `"` + store.CJKBigrams(cjkTerm) + `"`
+	}
+	query := "SELECT e.id, s.id, s.agent, s.repo, e.time_ms, substr(" + excerpt + ", " + start + ", " +
 		strconv.Itoa(recallExcerptChars) + ") AS excerpt " +
-		"FROM events_fts JOIN events e ON e.id = events_fts.rowid " +
+		"FROM " + index + " JOIN events e ON e.id = " + index + ".rowid " +
 		"JOIN sessions s ON s.id = e.session_id " +
-		"WHERE events_fts MATCH '" + sqlString(ftsQuery) + "'"
+		"WHERE " + index + " MATCH '" + sqlString(ftsQuery) + "'"
 	if repo != "" {
 		query += " AND s.repo = '" + sqlString(repo) + "'"
 	}
 	if agent != "" {
 		query += " AND s.agent = '" + sqlString(agent) + "'"
 	}
-	return query + " ORDER BY events_fts.rank LIMIT " + strconv.Itoa(searchHitLimit)
+	return query + " ORDER BY " + index + ".rank LIMIT " + strconv.Itoa(searchHitLimit)
 }
 
 func showSessionQuery(sessionID string) string {
@@ -604,7 +625,7 @@ func sessionsQuery(repo, agent string, limit int) string {
 	if agent != "" {
 		query += " AND s.agent = '" + sqlString(agent) + "'"
 	}
-	return query + " ORDER BY COALESCE(s.last_event_at_ms, s.started_at_ms, 0) DESC, s.id DESC LIMIT " + strconv.Itoa(limit)
+	return query + " ORDER BY s.last_event_at_ms DESC, s.id DESC LIMIT " + strconv.Itoa(limit)
 }
 
 func buildSearchJSON(ftsQuery string, res mcpserver.Result) searchJSONData {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -433,5 +434,86 @@ func TestConnAliveDetectsClosedAndUnsolicitedStreams(t *testing.T) {
 	c2.Close()
 	if ConnAlive(c1, nil) {
 		t.Fatal("closed pipe reports alive")
+	}
+}
+
+type opRecordingConn struct {
+	net.Conn
+	mu  sync.Mutex
+	ops []string
+}
+
+func (c *opRecordingConn) Read(p []byte) (int, error) {
+	c.record("read")
+	return c.Conn.Read(p)
+}
+
+func (c *opRecordingConn) Write(p []byte) (int, error) {
+	c.record("write")
+	return c.Conn.Write(p)
+}
+
+func (c *opRecordingConn) record(op string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.ops = append(c.ops, op)
+}
+
+func (c *opRecordingConn) take() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ops := c.ops
+	c.ops = nil
+	return ops
+}
+
+func TestRemoteSessionProbesOnlyAnIdleConnection(t *testing.T) {
+	db := newTestDB(t)
+	readers, err := db.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readers.Close() })
+	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	auth := &helloAuth{secret: "cred-1", device: deviceB}
+	s := startEndpoint(t, db, auth, Options{Remote: engine})
+
+	var conns []*opRecordingConn
+	session := NewRemoteSession(
+		func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			c, err := d.DialContext(ctx, "tcp", s.addr)
+			if err != nil {
+				return nil, err
+			}
+			rc := &opRecordingConn{Conn: c}
+			conns = append(conns, rc)
+			return rc, nil
+		}, "cred-1", RemoteSessionOptions{})
+	t.Cleanup(func() { session.Close() })
+
+	ctx := context.Background()
+	if _, err := session.Query(ctx, "SELECT 1"); err != nil {
+		t.Fatalf("first query: %v", err)
+	}
+	conns[0].take()
+	if _, err := session.Query(ctx, "SELECT 1"); err != nil {
+		t.Fatalf("warm query: %v", err)
+	}
+	if ops := conns[0].take(); len(ops) == 0 || ops[0] != "write" {
+		t.Fatalf("warm query ops = %v; want the request written before any read", ops)
+	}
+
+	session.mu.Lock()
+	session.lastUsed = time.Now().Add(-probeAfterIdle)
+	session.mu.Unlock()
+	if _, err := session.Query(ctx, "SELECT 1"); err != nil {
+		t.Fatalf("query after idle: %v", err)
+	}
+	if ops := conns[0].take(); len(ops) == 0 || ops[0] != "read" {
+		t.Fatalf("idle query ops = %v; want an alive probe read before the request", ops)
+	}
+	if len(conns) != 1 {
+		t.Fatalf("session dialed %d times; want 1 for a live connection", len(conns))
 	}
 }

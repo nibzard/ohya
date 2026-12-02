@@ -318,7 +318,10 @@ The uploader (`internal/uploader`) implements the `SendBatch` and
   registration follows. `CodeUnknownSource` means that the hub has no row for
   the source, for example after the hub was set up again: the uploader
   registers the source and probes again. A source without a checkpoint is
-  registered first and probed after the acknowledgment. A hub cursor ahead of
+  registered first and probed after the acknowledgment. A temporary
+  registration refusal leaves the source awaiting registration on the next
+  pass. A parser refusal lasts for the connection, so a reconnect after a
+  hub upgrade can register the source. A hub cursor ahead of
   the checkpoint is a lost acknowledgment and is persisted. A hub cursor
   behind it is a regression, for example after a backup restore:
   `watch.Rewind` replays the retained file, or the uploader reports an
@@ -342,8 +345,8 @@ The uploader (`internal/uploader`) implements the `SendBatch` and
 - A record above 32 MiB, or an incomplete tail already above it, stops the
   source locally, because sending it would close the connection. A parse
   stop is not sent again until the file grows. A source refused for a
-  reason retrying cannot fix is blocked for the rest of the process; a
-  changed file is a new source and starts clean. A purge refusal pauses
+  permanent ownership or content conflict is blocked for the rest of the
+  process. A changed file is a new source and starts clean. A purge refusal pauses
   only that source. The uploader records the refusal and preserves the
   device's file and checkpoint. It probes again on reconnect, when the file
   changes, or on the first poll after 30 seconds. After re-admission, the

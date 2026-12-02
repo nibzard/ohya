@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -250,6 +249,15 @@ type storedEvent struct {
 const rederiveChunk = 128
 
 func rederiveAgent(ctx context.Context, tx *sql.Tx, p ParserDeriver, states map[string]*rebuiltSession) (int, error) {
+	w, err := prepareEventWriter(ctx, tx,
+		`UPDATE events SET
+		   session_id = ?, time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?,
+		   metadata = ?, ordinal = ?, duplicate_of = ?, parser_version = ?
+		 WHERE id = ?`)
+	if err != nil {
+		return 0, fmt.Errorf("store: re-derive agent %s: %w", p.Agent, err)
+	}
+	defer w.Close()
 	srcRows, err := tx.QueryContext(ctx,
 		`SELECT id, device_id, path, first_native_id, workspace_path FROM sources WHERE agent = ? ORDER BY id`, p.Agent)
 	if err != nil {
@@ -340,7 +348,7 @@ func rederiveAgent(ctx context.Context, tx *sql.Tx, p ParserDeriver, states map[
 				}
 				native = ev.NativeID
 				lastOffset = e.offset
-				if err := rewriteEvent(ctx, tx, src, p, e.id, ev, states); err != nil {
+				if err := rewriteEvent(ctx, w, src, p, e.id, ev, states); err != nil {
 					return 0, err
 				}
 				walked++
@@ -375,24 +383,14 @@ func checkDerived(p ParserDeriver, ev Event, id, offset int64, raw string) error
 	return nil
 }
 
-func rewriteEvent(ctx context.Context, tx *sql.Tx, src rederiveSource, p ParserDeriver, storedID int64, ev Event, states map[string]*rebuiltSession) error {
+func rewriteEvent(ctx context.Context, w *eventWriter, src rederiveSource, p ParserDeriver, storedID int64, ev Event, states map[string]*rebuiltSession) error {
 	sid := SessionID(src.device, p.Agent, ev.NativeID)
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO sessions (id, agent, device_id, native_id) VALUES (?, ?, ?, ?)
-		 ON CONFLICT (id) DO NOTHING`,
-		sid, p.Agent, src.device, ev.NativeID); err != nil {
+	if err := w.ensureSessionRow(ctx, sid, p.Agent, src.device, ev.NativeID); err != nil {
 		return fmt.Errorf("store: re-derive source %s: ensure session: %w", src.id, err)
 	}
-
-	var duplicateOf sql.NullInt64
-	if ev.HasOrdinal {
-		err := tx.QueryRowContext(ctx,
-			`SELECT id FROM events
-			 WHERE session_id = ? AND ordinal = ? AND raw_json = ? AND duplicate_of IS NULL`,
-			sid, ev.Ordinal, ev.RawJSON).Scan(&duplicateOf)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("store: re-derive source %s: look up ordinal at offset %d: %w", src.id, ev.Offset, err)
-		}
+	duplicateOf, err := w.originalOf(ctx, sid, &ev)
+	if err != nil {
+		return fmt.Errorf("store: re-derive source %s: look up ordinal at offset %d: %w", src.id, ev.Offset, err)
 	}
 	text := nullString(ev.Text)
 	var dup any
@@ -412,11 +410,7 @@ func rewriteEvent(ctx context.Context, tx *sql.Tx, src rederiveSource, p ParserD
 	if ev.HasOrdinal {
 		ordinal = ev.Ordinal
 	}
-	if _, err := tx.ExecContext(ctx,
-		`UPDATE events SET
-		   session_id = ?, time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?,
-		   metadata = ?, ordinal = ?, duplicate_of = ?, parser_version = ?
-		 WHERE id = ?`,
+	if _, err := w.write.ExecContext(ctx,
 		sid, timeMS, ev.Kind, nullString(ev.Role), nullString(ev.ToolName), text,
 		metadata, ordinal, dup, p.OutputVersion, storedID); err != nil {
 		return fmt.Errorf("store: re-derive source %s: rewrite record at offset %d: %w", src.id, ev.Offset, err)
@@ -441,7 +435,7 @@ func rewriteEvent(ctx context.Context, tx *sql.Tx, src rederiveSource, p ParserD
 			st.hasPrompt, st.prompt, st.promptOffset, st.promptSource = true, ev.Prompt, ev.Offset, src.id
 		}
 	}
-	if err := insertUsage(ctx, tx, sid, &ev); err != nil {
+	if err := w.insertUsage(ctx, sid, &ev); err != nil {
 		return fmt.Errorf("store: re-derive source %s: count usage at offset %d: %w", src.id, ev.Offset, err)
 	}
 	return nil

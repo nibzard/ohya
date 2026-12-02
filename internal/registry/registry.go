@@ -107,12 +107,6 @@ func (d *DB) ensureSchema(ctx context.Context) error {
 	if err := d.writer.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
 		return fmt.Errorf("registry: read schema version: %w", err)
 	}
-	if version == 0 && d.tablesExist(ctx) {
-		return fmt.Errorf("registry: %s holds tables but no schema version; refusing to guess", d.path)
-	}
-	if version > schemaVersion {
-		return fmt.Errorf("registry: %s has schema version %d, newer than this binary's %d", d.path, version, schemaVersion)
-	}
 	if version == schemaVersion {
 		return nil
 	}
@@ -121,6 +115,24 @@ func (d *DB) ensureSchema(ctx context.Context) error {
 		return fmt.Errorf("registry: migrate schema: %w", err)
 	}
 	defer tx.Rollback()
+	if err := tx.QueryRowContext(ctx, `PRAGMA user_version`).Scan(&version); err != nil {
+		return fmt.Errorf("registry: read schema version for migration: %w", err)
+	}
+	switch {
+	case version == schemaVersion:
+		return nil
+	case version > schemaVersion:
+		return fmt.Errorf("registry: %s has schema version %d, newer than this binary's %d", d.path, version, schemaVersion)
+	case version == 0:
+		var tables int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('invitations', 'devices')`).Scan(&tables); err != nil {
+			return fmt.Errorf("registry: read existing schema: %w", err)
+		}
+		if tables != 0 {
+			return fmt.Errorf("registry: %s holds tables but no schema version; refusing to guess", d.path)
+		}
+	}
 	if version < 1 {
 		for _, stmt := range []string{
 			`CREATE TABLE invitations (
@@ -162,14 +174,6 @@ func (d *DB) ensureSchema(ctx context.Context) error {
 		return fmt.Errorf("registry: migrate schema: commit: %w", err)
 	}
 	return nil
-}
-
-func (d *DB) tablesExist(ctx context.Context) bool {
-	var n int
-	err := d.writer.QueryRowContext(ctx,
-		`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('invitations', 'devices')`).
-		Scan(&n)
-	return err == nil && n > 0
 }
 
 func (d *DB) Issue(ctx context.Context, ttl time.Duration) (Invitation, error) {

@@ -1,6 +1,6 @@
 # TLA+ protocol models
 
-Two executable specifications live here. `Sync.tla` specifies the sync
+`Sync.tla` specifies the sync
 cursor and acknowledgment protocol from the "Sync contract" in
 [ARCHITECTURE.md](../ARCHITECTURE.md); `Auth.tla` specifies the
 authorization, pairing, and revocation rules from its "Authorization and
@@ -36,6 +36,16 @@ To upgrade TLC, download the new release jar out of band, place it at
 `tla/vendor/tla2tools-<version>.jar`, update `TLA_VERSION` and `TLA_SHA256`
 in `tla/run-tlc.sh`, delete the superseded jar, and commit jar and pin
 together.
+
+## Source registration
+
+`Registration.tla` models one source that needs registration. A temporary
+storage failure leaves it eligible for another registration attempt. An
+unsupported parser holds the source until the device reconnects. A device
+can probe only after the hub acknowledges registration. The liveness
+property assumes the store recovers, the hub supports the parser after an
+upgrade, and the device reconnects to a stable hub. Ownership conflicts,
+purges, and cursor reconciliation stay in the sync and authorization models.
 
 # Sync protocol model
 

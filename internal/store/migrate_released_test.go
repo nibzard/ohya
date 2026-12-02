@@ -39,6 +39,7 @@ var releasedSchemas = []releasedSchema{
 	{"v0.8.2", 10},
 	{"v0.8.3", 10},
 	{"v0.8.4", 11},
+	{"v0.8.5", 14},
 }
 
 const releasedSeedMs = 1731800000000
@@ -155,7 +156,7 @@ func seedReleasedDatabase(t *testing.T, db *sql.DB, schema int) {
 func buildReleasedDatabase(t *testing.T, schema int) string {
 	t.Helper()
 	dbPath := filepath.Join(t.TempDir(), "released.db")
-	db, err := sql.Open("sqlite3", writerDSN(dbPath))
+	db, err := sql.Open(writerDriverName, writerDSN(dbPath))
 	if err != nil {
 		t.Fatal(err)
 	}
