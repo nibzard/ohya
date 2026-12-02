@@ -138,7 +138,7 @@ final class AppModel {
         pollTask?.cancel()
         pollTask = Task { [weak self] in
             guard let self else { return }
-            await self.refreshAll()
+            await Task { await self.refreshAll() }.value
             await self.runPollLoop()
         }
     }
@@ -157,7 +157,7 @@ final class AppModel {
             let delay: Duration = self.isPopoverVisible ? .seconds(4) : .seconds(60)
             try? await Task.sleep(for: delay)
             guard !Task.isCancelled else { break }
-            await self.refreshStatus()
+            await Task { await self.refreshStatus() }.value
         }
     }
 
@@ -374,6 +374,8 @@ final class AppModel {
                     await self?.refreshStatus()
                 }
             }
+        } catch is CancellationError {
+            return
         } catch let err as OhyaRunnerError {
             lastError = err
         } catch {
