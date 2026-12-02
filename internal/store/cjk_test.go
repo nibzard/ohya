@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/nibzard/ohya/internal/claudecode"
@@ -23,6 +24,59 @@ func TestCJKBigrams(t *testing.T) {
 		if got := CJKBigrams(in); got != want {
 			t.Errorf("CJKBigrams(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func cjkBigramsByRuns(text string) string {
+	var out, run []string
+	flush := func() {
+		switch {
+		case len(run) == 1:
+			out = append(out, run[0])
+		case len(run) > 1:
+			var grams []string
+			for i := 0; i+1 < len(run); i++ {
+				grams = append(grams, run[i]+run[i+1])
+			}
+			out = append(out, strings.Join(grams, " "))
+		}
+		run = run[:0]
+	}
+	for _, r := range text {
+		if isCJK(r) {
+			run = append(run, string(r))
+			continue
+		}
+		flush()
+	}
+	flush()
+	return strings.Join(out, cjkRunJoin)
+}
+
+func FuzzCJKBigramsMatchesRunSplitting(f *testing.F) {
+	for _, s := range []string{"認証処理", "a認証b", "認 x 証", "認証 テスト", "\U00020000\U00020001", "x\xff認\xe8", "데이터"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		if got, want := CJKBigrams(s), cjkBigramsByRuns(s); got != want {
+			t.Fatalf("CJKBigrams(%q) = %q, want %q", s, got, want)
+		}
+	})
+}
+
+func BenchmarkCJKBigrams(b *testing.B) {
+	inputs := map[string]string{
+		"ascii": strings.Repeat("func main() { fmt.Println(\"hello\") } // code and prose ", 64),
+		"mixed": strings.Repeat("認証処理を テスト する code 데이터 ", 64),
+	}
+	for name, in := range inputs {
+		b.Run(name, func(b *testing.B) {
+			b.SetBytes(int64(len(in)))
+			b.ReportAllocs()
+			for range b.N {
+				CJKBigrams(in)
+			}
+		})
 	}
 }
 

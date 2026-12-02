@@ -3,6 +3,7 @@ package store
 import (
 	"database/sql"
 	"strings"
+	"unicode/utf8"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
 )
@@ -47,28 +48,48 @@ func IsCJKWord(text string) bool {
 }
 
 func CJKBigrams(text string) string {
-	var out []string
-	var run []rune
-	flush := func() {
-		switch {
-		case len(run) == 1:
-			out = append(out, string(run))
-		case len(run) > 1:
-			grams := make([]string, 0, len(run)-1)
-			for i := 0; i+1 < len(run); i++ {
-				grams = append(grams, string(run[i:i+2]))
-			}
-			out = append(out, strings.Join(grams, " "))
-		}
-		run = run[:0]
+	first := firstNonASCII(text)
+	if first < 0 {
+		return ""
 	}
-	for _, r := range text {
-		if isCJK(r) {
-			run = append(run, r)
+	var b strings.Builder
+	var prev rune
+	runLen, runs := 0, 0
+	for _, r := range text[first:] {
+		if !isCJK(r) {
+			if runLen == 1 {
+				b.WriteRune(prev)
+			}
+			runLen = 0
 			continue
 		}
-		flush()
+		switch {
+		case runLen == 0:
+			if runs > 0 {
+				b.WriteString(cjkRunJoin)
+			}
+			runs++
+		case runLen > 1:
+			b.WriteByte(' ')
+			fallthrough
+		default:
+			b.WriteRune(prev)
+			b.WriteRune(r)
+		}
+		prev = r
+		runLen++
 	}
-	flush()
-	return strings.Join(out, cjkRunJoin)
+	if runLen == 1 {
+		b.WriteRune(prev)
+	}
+	return b.String()
+}
+
+func firstNonASCII(s string) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= utf8.RuneSelf {
+			return i
+		}
+	}
+	return -1
 }

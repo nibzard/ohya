@@ -590,6 +590,14 @@ func (d *sessionDelta) add(e *Event) {
 }
 
 func insertEvents(ctx context.Context, tx *sql.Tx, b Batch, cursor int64, deviceID, agent string) (int, int, map[string]*sessionDelta, error) {
+	w, err := prepareEventWriter(ctx, tx,
+		`INSERT INTO events (session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of, parser_version)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT (source_id, source_offset) DO NOTHING`)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("store: ingest source %s: %w", b.SourceID, err)
+	}
+	defer w.Close()
 	deltas := make(map[string]*sessionDelta)
 	inserted := 0
 	duplicates := 0
@@ -599,10 +607,7 @@ func insertEvents(ctx context.Context, tx *sql.Tx, b Batch, cursor int64, device
 			continue
 		}
 		sid := SessionID(deviceID, agent, e.NativeID)
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO sessions (id, agent, device_id, native_id) VALUES (?, ?, ?, ?)
-			 ON CONFLICT (id) DO NOTHING`,
-			sid, agent, deviceID, e.NativeID); err != nil {
+		if err := w.ensureSessionRow(ctx, sid, agent, deviceID, e.NativeID); err != nil {
 			return 0, 0, nil, fmt.Errorf("store: ingest source %s: ensure session: %w", b.SourceID, err)
 		}
 		metadata := e.Metadata
@@ -613,25 +618,18 @@ func insertEvents(ctx context.Context, tx *sql.Tx, b Batch, cursor int64, device
 		if e.HasTime {
 			timeMS = e.TimeMS
 		}
-		var duplicateOf sql.NullInt64
 		if e.HasOrdinal {
 			ordinal = e.Ordinal
-			err := tx.QueryRowContext(ctx,
-				`SELECT id FROM events
-				 WHERE session_id = ? AND ordinal = ? AND raw_json = ? AND duplicate_of IS NULL`,
-				sid, e.Ordinal, e.RawJSON).Scan(&duplicateOf)
-			if err != nil && !errors.Is(err, sql.ErrNoRows) {
-				return 0, 0, nil, fmt.Errorf("store: ingest source %s: look up ordinal at offset %d: %w", b.SourceID, e.Offset, err)
-			}
+		}
+		duplicateOf, err := w.originalOf(ctx, sid, e)
+		if err != nil {
+			return 0, 0, nil, fmt.Errorf("store: ingest source %s: look up ordinal at offset %d: %w", b.SourceID, e.Offset, err)
 		}
 		text := nullString(e.Text)
 		if duplicateOf.Valid {
 			text = nil
 		}
-		res, err := tx.ExecContext(ctx,
-			`INSERT INTO events (session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of, parser_version)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-			 ON CONFLICT (source_id, source_offset) DO NOTHING`,
+		res, err := w.write.ExecContext(ctx,
 			sid, b.SourceID, e.Offset, timeMS, e.Kind, nullString(e.Role),
 			nullString(e.ToolName), text, e.RawJSON, metadata, ordinal, duplicateOf, e.ParserVersion)
 		if err != nil {
@@ -660,25 +658,11 @@ func insertEvents(ctx context.Context, tx *sql.Tx, b Batch, cursor int64, device
 		if !d.hasPrompt && e.Prompt != "" {
 			d.hasPrompt, d.prompt, d.promptOffset = true, e.Prompt, e.Offset
 		}
-		if err := insertUsage(ctx, tx, sid, e); err != nil {
+		if err := w.insertUsage(ctx, sid, e); err != nil {
 			return 0, 0, nil, fmt.Errorf("store: ingest source %s: count usage at offset %d: %w", b.SourceID, e.Offset, err)
 		}
 	}
 	return inserted, duplicates, deltas, nil
-}
-
-func insertUsage(ctx context.Context, tx *sql.Tx, sid string, e *Event) error {
-	if !e.HasUsage || e.MessageID == "" {
-		return nil
-	}
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO session_token_usage
-		   (session_id, message_id, input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens)
-		 VALUES (?, ?, ?, ?, ?, ?)
-		 ON CONFLICT (session_id, message_id) DO NOTHING`,
-		sid, e.MessageID, e.Usage.InputTokens, e.Usage.CacheCreationInputTokens,
-		e.Usage.CacheReadInputTokens, e.Usage.OutputTokens)
-	return err
 }
 
 type promptRef struct {
