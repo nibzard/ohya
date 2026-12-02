@@ -1,0 +1,1 @@
+Regression tests cover explicit status database precedence, malformed glob suffixes, and mixed parser versions. The parser check uses the existing covering index and keeps newer versions as errors.
