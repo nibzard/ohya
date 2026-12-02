@@ -2181,8 +2181,10 @@ How to use this file:
     so a long-lived client never re-meows, and a restarted hub forgets every
     peer — handshakes then die against the old direct UDP endpoint and the
     first dial after a restart times out. The adapter now (a) sends one
-    meow (`Client.Ping`) before every dial — after the first success the
-    library returns immediately, so this costs one relay packet — and (b)
+    meow (`Client.Ping`) before every dial — this costs one relay round
+    trip per new connection, because in tailcat v0.7.0 `Client.Ping`
+    always waits for the meowed ack and only `Client.up` returns early
+    (verified in the source 2026-12-01) — and (b)
     replaces the tailcat client after a failed dial, because the client key
     carries no identity (ADR 0011); the retry then connects in ~4 s. The
     uploader's backoff and RemoteSession's single retry absorb the failed
@@ -3570,3 +3572,18 @@ How to use this file:
   MacBook syncs again. Migrations 012 to 014 took about 37 min on this
   disk, not the 3.5 min of the MacBook rehearsal, so plan schema
   upgrades of the hub as about 75 min of stopped ingestion.
+
+- Performance report follow-up (2026-12-01, `docs/perf-report-2026-12-01.md`
+  added in PR #9; code in PRs #2 to #7). Findings that hold
+  beyond those PRs:
+  - A `json_extract(e.metadata, …)` prefilter does not spare `raw_json`
+    reads: `metadata` is stored after `raw_json` in the `events` row, so
+    SQLite walks the overflow pages of `raw_json` to reach it. On the 400
+    newest Codex sessions of the live hub the `ohya usage` call query took
+    0.46 to 0.50 s warm with or without it.
+  - Ingest benchmarks on the shared VM disk vary by ±300% while other
+    processes write. Compare CPU-path changes with
+    `TMPDIR=/dev/shm` and alternate the base and branch test binaries.
+  - `json.Marshal` for row sizing in `mcpserver.Engine.query` is below 1%
+    of CPU in a `BenchmarkQuery` profile; redaction dominates the query
+    step.
