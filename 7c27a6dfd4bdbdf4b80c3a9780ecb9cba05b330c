@@ -1,0 +1,1 @@
+Hosted macOS capacity blocked the v0.8.6 release. Local qualification now binds platform and app test evidence to artifact checksums and the source revision. The Apple Silicon Mac can exercise the Intel archive and Homebrew under Rosetta.
