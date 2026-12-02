@@ -170,7 +170,7 @@ func (s *RemoteSession) call(ctx context.Context, exchange func(*RemoteClient) e
 	if s.closed {
 		return errors.New("hubsync: remote session is closed")
 	}
-	if s.client != nil && !s.client.Alive() {
+	if s.client != nil && !s.reusableLocked() {
 		_ = s.dropLocked()
 	}
 	if s.client == nil {
@@ -201,6 +201,15 @@ func (s *RemoteSession) call(ctx context.Context, exchange func(*RemoteClient) e
 		_ = s.dropLocked()
 	}
 	return mapped
+}
+
+const probeAfterIdle = time.Minute
+
+func (s *RemoteSession) reusableLocked() bool {
+	if time.Since(s.lastUsed) < probeAfterIdle {
+		return !s.client.hasUnreadBytes()
+	}
+	return s.client.Alive()
 }
 
 func (s *RemoteSession) finishAttemptLocked(ctx context.Context, err error) (retry bool, mapped error) {

@@ -465,6 +465,13 @@ one retry on transport failure, and a terminal error on a refused
 credential or oversized frame (`ErrTooLarge`). The end-to-end tests (`cmd/ohya/serve_e2e_test.go`,
 `cmd/ohya/tailcat_join_test.go`) drive real serve, join, and remote-MCP
 child processes over a local DERP relay.
+A call on a connection used less than one minute before skips the alive
+probe and checks only for unread bytes. On a Tailcat connection the probe
+is a 20 ms timed read, because the userspace network stack exposes no
+socket for a non-blocking peek. One minute is well below the hub's
+5-minute idle timeout. If the hub closed the connection in that minute
+(for example, a hub restart), the hub never read the request, and the
+reconnect and one retry deliver the call.
 
 Each device process dials the hub independently with its own fresh
 transport key ([ADR 0011](docs/adr/0011-tailcat-address-transport.md)):
