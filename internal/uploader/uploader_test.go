@@ -2099,3 +2099,53 @@ func TestUnsupportedOpenCodeResumesAfterHubUpgrade(t *testing.T) {
 		t.Fatalf("sync after upgrade = %+v", got)
 	}
 }
+
+func TestRunSavesDeferredAcknowledgmentsOnShutdown(t *testing.T) {
+	f := newFixture(t, Options{})
+	w, err := watch.New(f.stateDir, claudecode.AgentName, watch.Options{CheckpointInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := New(w, f.cred, f.dialer.dial, Options{
+		Agent: claudecode.AgentName, Log: f.log, Observer: f.obs,
+		RequestTimeout: 10 * time.Second, Interval: 10 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { up.Close() })
+	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
+	h := serve(t, db, f.reg, hubsync.Options{})
+	f.dialer.point(h.addr)
+	a := filepath.Join(f.dir, "a.jsonl")
+	writeFile(t, a, line(sessA, "one")+line(sessA, "two"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- up.Run(ctx, func() ([]string, error) { return []string{a}, nil })
+	}()
+	want := size(t, a)
+	deadline := time.Now().Add(10 * time.Second)
+	for f.obs.Counter("upload_ack_bytes") != uint64(want) {
+		if time.Now().After(deadline) {
+			cancel()
+			<-done
+			t.Fatalf("acknowledged %d bytes, want %d; log:\n%s", f.obs.Counter("upload_ack_bytes"), want, f.log)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if got := f.checkpoint(a); got != 0 {
+		cancel()
+		<-done
+		t.Fatalf("checkpoint = %d inside the interval, want the acknowledgment deferred at 0", got)
+	}
+
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatalf("Run = %v; want nil after cancel", err)
+	}
+	if got := f.checkpoint(a); got != want {
+		t.Fatalf("checkpoint after shutdown = %d; want %d", got, want)
+	}
+}

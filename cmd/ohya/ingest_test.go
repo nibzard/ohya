@@ -1435,3 +1435,31 @@ func TestLocalIngestReallowReconcilesLostFirstAcknowledgment(t *testing.T) {
 		t.Fatalf("cursor after reallow = %d, want %d", cursor, len(first+next))
 	}
 }
+
+func TestIngestSavesDeferredCheckpointsWhenCanceled(t *testing.T) {
+	e := newSliceEnv(t)
+	path := e.session("main-session.jsonl")
+	copyFixture(t, path, "main-session.jsonl")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	err := runIngest(ctx, ingestOptions{
+		dbPath: e.dbPath, stateDir: e.stateDir, roots: e.claudeRoots(),
+		interval: 10 * time.Millisecond,
+		stdout:   firstWriteCanceler{w: io.Discard, cancel: cancel},
+		stderr:   io.Discard,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps, err := watch.InspectSources(e.stateDir, claudecode.AgentName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snaps) != 1 || snaps[0].CursorBytes != info.Size() {
+		t.Fatalf("saved checkpoints = %+v, want one at %d", snaps, info.Size())
+	}
+}

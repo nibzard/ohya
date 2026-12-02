@@ -19,11 +19,15 @@ import (
 	"github.com/nibzard/ohya/internal/observe"
 )
 
-const DefaultFingerprintWindow int64 = 4096
+const (
+	DefaultFingerprintWindow  int64 = 4096
+	DefaultCheckpointInterval       = time.Minute
+)
 
 type Options struct {
-	FingerprintWindow int64
-	Observer          observe.Observer
+	FingerprintWindow  int64
+	CheckpointInterval time.Duration
+	Observer           observe.Observer
 }
 
 type Watcher struct {
@@ -37,6 +41,10 @@ type Watcher struct {
 	dirCache     map[string]resolvedDir
 	dirAncestors map[string]resolvedDir
 	dirty        bool
+	acksPending  bool
+	interval     time.Duration
+	lastSave     time.Time
+	now          func() time.Time
 	observer     observe.Observer
 }
 
@@ -73,7 +81,7 @@ func New(stateDir, agent string, o Options) (*Watcher, error) {
 	return &Watcher{stateDir: stateDir, agent: agent, window: window, state: state,
 		lastPass: map[string]probe{}, missing: map[string]bool{},
 		probes: map[string]probe{}, dirCache: map[string]resolvedDir{}, dirAncestors: map[string]resolvedDir{},
-		observer: observer}, nil
+		interval: max(o.CheckpointInterval, 0), now: time.Now, observer: observer}, nil
 }
 
 type probe struct {
@@ -378,7 +386,7 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 	if changed {
 		w.dirty = true
 	}
-	if err := w.Flush(); err != nil {
+	if err := w.FlushDue(); err != nil {
 		return abort(err)
 	}
 	slices.SortFunc(outcomes, func(a, b Outcome) int { return strings.Compare(a.Path, b.Path) })
@@ -386,7 +394,7 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 }
 
 func (w *Watcher) Flush() error {
-	if !w.dirty {
+	if !w.dirty && !w.acksPending {
 		return nil
 	}
 	written, err := saveState(w.stateDir, w.agent, w.state)
@@ -396,6 +404,15 @@ func (w *Watcher) Flush() error {
 	w.observer.Add("watch_checkpoint_saves", 1)
 	w.observer.Add("watch_checkpoint_bytes_written", uint64(written))
 	w.dirty = false
+	w.acksPending = false
+	w.lastSave = w.now()
+	return nil
+}
+
+func (w *Watcher) FlushDue() error {
+	if w.dirty || (w.acksPending && w.now().Sub(w.lastSave) >= w.interval) {
+		return w.Flush()
+	}
 	return nil
 }
 
@@ -486,7 +503,11 @@ func (w *Watcher) Acknowledge(path, sourceID string, end int64) error {
 	if end == entry.CursorBytes {
 		return nil
 	}
-	return w.checkpoint(p, entry, end)
+	if err := w.checkpoint(p, entry, end); err != nil {
+		return err
+	}
+	w.acksPending = true
+	return nil
 }
 
 func (w *Watcher) Rewind(path, sourceID string, cursor int64) error {
@@ -507,7 +528,11 @@ func (w *Watcher) Rewind(path, sourceID string, cursor int64) error {
 	if cursor == entry.CursorBytes {
 		return nil
 	}
-	return w.checkpoint(p, entry, cursor)
+	if err := w.checkpoint(p, entry, cursor); err != nil {
+		return err
+	}
+	w.dirty = true
+	return nil
 }
 
 func (w *Watcher) entry(path, sourceID string) (string, sourceCheckpoint, error) {
@@ -551,7 +576,6 @@ func (w *Watcher) checkpoint(p string, entry sourceCheckpoint, end int64) error 
 	entry.FingerprintSHA256 = sum
 	w.state.Sources[p] = entry
 	w.lastPass[p] = w.buildProbe(p, info)
-	w.dirty = true
 	return nil
 }
 

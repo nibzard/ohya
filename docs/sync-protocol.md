@@ -298,17 +298,19 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 
 ## Device side
 
-The uploader (`internal/uploader`) implements the `SendBatch` and
-`DeliverAck` actions of `tla/Sync.tla`:
+The uploader (`internal/uploader`) implements the `SendBatch`,
+`DeliverAck`, and `FlushCheckpoint` actions of `tla/Sync.tla`:
 
 - A batch always starts at the checkpoint. One connection carries strictly
   sequential exchanges, so each source has at most one batch in flight.
   Only an acknowledgment moves the checkpoint; a timeout, reset, or lost
   acknowledgment leaves it, and the next pass sends the same bytes. The
-  move happens in memory immediately and reaches disk once, at the end of
-  the `Sync` call that made it — a crash before that flush loses only the
-  unflushed acknowledgment, equivalent to one that never reached the
-  device, and the retained file replays it.
+  move happens in memory immediately (`memAck` in the model). It reaches
+  disk (`ackCursor`) at the end of a `Sync` call when the checkpoint
+  interval has passed since the last save, and when `Run` stops. A crash
+  rolls the cursor back to the last saved checkpoint. On the next
+  connection the probe returns the hub cursor, and the uploader moves its
+  checkpoint forward to it, so the rollback sends no bytes again.
 - Offline catch-up needs no queue, because the retained source files are the
   backlog. On every new connection, the uploader prepares each source once.
   When the hub's `welcome` offered `CapBatchProbes`, the uploader probes all

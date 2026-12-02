@@ -170,7 +170,12 @@ How to use this file:
   - Checkpoint writes: `watch.saveState` writes the file of one agent whole
     (`<state>/sources/<agent>.json`, all sources of the agent). Hub ingest
     wrote 25.1 GB in 24 h (11,449 saves of a 2.2 MiB file); the MacBook
-    writes 16.8 MB an hour (104 saves of 161 KB).
+    writes 16.8 MB an hour (104 saves of 161 KB). Since 2026-12-02
+    (`perf/checkpoint-coalescing`), acknowledgments are saved at most once
+    a minute (`watch.DefaultCheckpointInterval`) and on shutdown;
+    registrations and rewinds are saved at once. Expected on the hub: at
+    most about 1,440 acknowledgment saves a day (about 3.2 GB). Not yet
+    measured on the hub: compare `watch_checkpoint_saves` after a day.
   - One copy: Claude Code removes transcripts that are older than about 30
     days on each device (oldest file on the hub: 2026-10-29). 170 real
     Claude Code sessions (85,936 events; 118 hub, 52 MacBook) are now only

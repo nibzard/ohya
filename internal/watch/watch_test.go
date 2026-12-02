@@ -1629,7 +1629,7 @@ func TestPollKeepsEarlierAcknowledgmentsWhenTheFlushFails(t *testing.T) {
 	if got := w.state.Sources[keyA]; got != acknowledged {
 		t.Fatalf("checkpoint = %+v, want the unflushed acknowledgment kept at %+v", got, acknowledged)
 	}
-	if !w.dirty {
+	if !w.acksPending {
 		t.Fatal("the failed poll forgot the pending acknowledgment")
 	}
 	if _, kept := w.state.Sources[normalizePath(fresh)]; kept {

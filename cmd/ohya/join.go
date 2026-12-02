@@ -208,7 +208,7 @@ func runJoin(ctx context.Context, o joinOptions) error {
 	}()
 	for _, root := range o.roots {
 		agentObserver := gaugeGroup.Slot(root.agent)
-		w, err := watch.New(o.stateDir, root.agent, watch.Options{Observer: agentObserver})
+		w, err := watch.New(o.stateDir, root.agent, watch.Options{CheckpointInterval: watch.DefaultCheckpointInterval, Observer: agentObserver})
 		if err != nil {
 			return err
 		}

@@ -73,7 +73,8 @@ Extend the model only if a capability changes the state machine itself.
 | Hub committed cursor (`sources.cursor_bytes`) | `hubCursor[s]` |
 | Hub event storage | `stored[s]` (record indices) |
 | Aggregate event count (inserts only) | `eventCount[s]` |
-| Device's durable checkpoint (acknowledgment) | `ackCursor[s]` |
+| Device's acknowledged cursor in memory | `memAck[s]` |
+| Device's durable checkpoint (saved state file) | `ackCursor[s]` |
 | Acknowledgment on the wire | `wireAck[s]` (highest value only; acks are monotone) |
 | Purge tombstone (ADR 0013) | `purged[s]`, with the eviction mark `purgeMark[s]` and the owner action counters `purgeCount[s]`, `reallowCount[s]` |
 
@@ -104,17 +105,18 @@ Actions and the failure scenarios they cover:
 | `AppendRecord` | The agent appends records; appends interleave with sync arbitrarily |
 | `SendBatch` | Batch upload from the durable checkpoint; one in-flight batch per source |
 | `HubCommit` | One durable transaction: insert new records, count them once, advance the hub cursor, emit the ack; a repeated batch is a no-op that returns the existing cursor; refused (no transition) while the source is tombstoned |
-| `DeliverAck` | The device durably persists the acknowledged cursor; a stale ack that arrives late changes nothing |
+| `DeliverAck` | The device moves its in-memory cursor to the acknowledged cursor; a stale ack that arrives late changes nothing |
+| `FlushCheckpoint` | The device saves its in-memory cursor as the durable checkpoint; it never saves while an acknowledgment is on the wire, and it may wait any number of steps (coalesced saves) |
 | `PurgeSource` | The owner purges a source (ADR 0013): storage empties, the eviction mark freezes at the committed cursor, the tombstone is set; the cursor itself never moves |
 | `ReallowSource` | The owner re-admits a purged source: the tombstone clears, storage stays empty, sync resumes from the frozen cursor |
 | `DropBatch` | Batch lost in transit, or connection timeout and reset; the device retries from its checkpoint |
 | `DropAck` | Lost acknowledgment; the device retries, the hub replays the overlap |
-| `CrashClient` | Device crash: durable checkpoint survives, in-flight messages for its source vanish — the window between hub commit and local persistence |
+| `CrashClient` | Device crash: the durable checkpoint survives, the in-memory cursor rolls back to it, and in-flight messages for its source vanish — the window between hub commit and local persistence |
 | `CrashHub` | Hub crash: committed state survives, all connections reset, no cursor rolls back |
 
 `HubCommit` requires `lo =< hubCursor[s]`. This guard restates the
 contract rule "reject gaps ahead of the stored cursor". Batches start at
-`ackCursor`, which never passes `hubCursor`, so the guard always holds in
+`memAck`, which never passes `hubCursor`, so the guard always holds in
 the model. The hub checks it anyway.
 
 `PurgeSource` and `ReallowSource` model the owner actions of ADR 0013.
@@ -133,6 +135,9 @@ Every configuration checks all of these.
 - `AckLeCommit` — no acknowledged cursor passes the hub's committed
   cursor. Cursor advancement never precedes durable storage. Holds for
   purged sources too, because purge never lowers the hub cursor.
+- `CheckpointLeAck` — the durable checkpoint never passes the in-memory
+  cursor. The device saves only acknowledged cursors, never the end of a
+  batch it sent, so a crash rolls the cursor back, never forward.
 - `AckedRecordsStored` — every record below an acknowledged cursor is
   durably stored at the hub, or lies below a purge mark: the owner's purge
   is the only way an acknowledged record stops being stored. Events are
@@ -155,17 +160,19 @@ Every configuration checks all of these.
 - `EventsCountedOnce` — aggregates count each stored record exactly once.
   Retries and reconnections create no duplicate events.
 - `HubWithinFile` — the hub never commits records the file does not hold.
-- `InflightFromAck` — a batch in flight never starts ahead of the durable
-  checkpoint. The device never infers success from having sent a batch.
+- `InflightFromAck` — a batch in flight never starts ahead of the
+  acknowledged cursor. The device never infers success from having sent a batch.
   A batch may start at an older checkpoint than the current one, because
   an earlier ack can arrive while the next batch is already on the wire.
 - `WireAckLeCommit` — an acknowledgment on the wire never passes the
   committed cursor.
 
-Two action properties hold as well: `HubCursorNeverRegresses` (no cursor
-regression — not even a purge moves the hub cursor) and
+Three action properties hold as well: `HubCursorNeverRegresses` (no cursor
+regression — not even a purge moves the hub cursor),
 `PurgeMarkNeverRegresses` (the eviction mark only grows, so re-purging
-after a reallow can only widen the purged range, never shrink it).
+after a reallow can only widen the purged range, never shrink it), and
+`CheckpointNeverRegresses` (a crash rolls back only the in-memory cursor,
+never the saved checkpoint).
 
 ## Liveness property
 
@@ -174,7 +181,9 @@ eventually reaches the hub or the owner purges the source. If the owner
 re-admits it, pending records at or above the purge mark are subject to
 the same condition again. Each stored record is eventually acknowledged.
 TLC checks this under weak fairness per source for `SendBatch`,
-`HubCommit`, and `DeliverAck`. The owner can leave a source purged.
+`HubCommit`, `DeliverAck`, and `FlushCheckpoint`; the last one states that
+a deferred save happens eventually, which the checkpoint interval and the
+save on shutdown provide. The owner can leave a source purged.
 
 ## Assumptions
 
@@ -187,15 +196,18 @@ TLC checks this under weak fairness per source for `SendBatch`,
   outside this model; the uploader (T019, `internal/uploader`) detects it
   by probing every source on each new connection, then replays the retained
   file or reports the unrecoverable gap.
-- **Durable local checkpoints.** The device persists its acknowledged
-  cursor atomically (`internal/durablefile`). An acknowledgment the device
-  has processed but not yet flushed (`internal/watch.Watcher.Flush`,
-  called once per upload pass) is exactly `wireAck` above, not `ackCursor`:
-  a crash before that flush loses it as if it had never left the wire, and
-  `DeliverAck` never ran. The device re-sends the batch, and the hub's
-  replay is idempotent. A crash after a flush loses only in-flight
-  messages, never the flushed checkpoint; the device keeps no other
-  volatile protocol state beyond what is on the wire.
+- **Durable local checkpoints.** The device persists its checkpoint
+  atomically (`internal/durablefile`), and `FlushCheckpoint` models each
+  save. The implementation saves pending acknowledgments when the
+  checkpoint interval has passed (`internal/watch.Watcher.FlushDue`, at
+  the end of an upload or ingest pass) and on shutdown
+  (`Watcher.Flush`), so a crash can lose the acknowledgments of one
+  interval: `CrashClient` rolls `memAck` back to `ackCursor`. The device
+  then re-sends from the older cursor, and the hub's replay is
+  idempotent. The model does not include the probe on a new connection,
+  which moves the device cursor forward to the hub cursor before any
+  batch; that step only shortens the replay. Registrations and rewinds
+  are saved at once; the model has no action for them.
 - **Immutable record content.** A record's bytes never change, so an
   overlapping retry always matches stored content. The hub's
   conflicting-content rejection (`internal/store` validation) guards the
@@ -228,9 +240,9 @@ TLC checks this under weak fairness per source for `SendBatch`,
 
 | Configuration | Bounds | What it exercises | Measured state count and duration |
 |---|---|---|---|
-| `SyncConcurrent.cfg` | 2 sources, `MaxLen` 5, `MaxBatch` 2, 1 purge per source, loss and crashes | Cross-device interleaving under every failure action, including purge and reallow against a still-syncing neighbor | 929,296 states, ~30 s |
-| `SyncFailures.cfg` | 1 source, `MaxLen` 12, `MaxBatch` 3, 1 purge, loss and crashes | Long retry chains, many partial batches, every loss/crash window, purge between commit and acknowledgment | 13,711 states, <1 s |
-| `SyncLiveness.cfg` | 2 sources, `MaxLen` 4, `MaxBatch` 2, 1 purge per source, reliable network | `EventualSync` under fairness through purge and reallow, plus all invariants | 163,216 states, 2 min 45 s (2026-11-27) |
+| `SyncConcurrent.cfg` | 2 sources, `MaxLen` 5, `MaxBatch` 2, 1 purge per source, loss and crashes | Cross-device interleaving under every failure action, including purge and reallow against a still-syncing neighbor | 11,628,100 states, 79 s (2026-12-02, Apple silicon, all cores) |
+| `SyncFailures.cfg` | 1 source, `MaxLen` 12, `MaxBatch` 3, 1 purge, loss and crashes | Long retry chains, many partial batches, every loss/crash window, purge between commit and acknowledgment | 102,154 states, 1 s (2026-12-02) |
+| `SyncLiveness.cfg` | 2 sources, `MaxLen` 4, `MaxBatch` 2, 1 purge per source, reliable network | `EventualSync` under fairness through purge and reallow, plus all invariants | 1,069,156 states, 11 min 24 s (2026-12-02; 163,216 states and 68 s before the in-memory cursor) |
 
 All runs use `-deadlock`: the drained system legitimately reaches a
 quiescent fixed point where no action changes state, and that is not an
@@ -263,6 +275,15 @@ the purge actions were added (ADR 0013), were each caught:
   reports the violation first and `HubCursorNeverRegresses` holds the same
   step — the modeled equivalent of restoring a reallowed source at cursor
   0, which would invite a full replay.
+
+One mutation, run 2026-12-02 against `SyncFailures.cfg` when the
+in-memory cursor and `FlushCheckpoint` were added, was caught:
+
+- `FlushCheckpoint` saves the end of the batch in flight instead of the
+  acknowledged cursor (a save of the sent cursor): `CheckpointLeAck`
+  violated. Without that invariant, `AckLeCommit` reports it after a
+  crash, because the restarted device then skips records the hub never
+  committed.
 
 ## Not proved here
 

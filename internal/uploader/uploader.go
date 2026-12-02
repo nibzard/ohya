@@ -196,8 +196,16 @@ func (u *Uploader) Close() error {
 	return err
 }
 
-func (u *Uploader) Run(ctx context.Context, discover func() ([]string, error)) error {
+func (u *Uploader) Run(ctx context.Context, discover func() ([]string, error)) (err error) {
 	defer u.Close()
+	defer func() {
+		if ferr := u.watcher.Flush(); ferr != nil {
+			u.logf("persist acknowledgments on shutdown: %v", ferr)
+			u.observer.Add("upload_failures", 1, "checkpoint")
+			u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
+			err = errors.Join(err, ferr)
+		}
+	}()
 	failures := 0
 	for {
 		candidates, err := discover()
@@ -238,7 +246,7 @@ func (u *Uploader) Sync(ctx context.Context, candidates []string) (stats Stats, 
 	defer func() {
 		u.observer.Set("watch_sources", float64(len(u.stops)), "stopped")
 		u.observer.Set("watch_sources", float64(len(u.blocked)+len(u.purged)), "blocked")
-		if ferr := u.watcher.Flush(); ferr != nil {
+		if ferr := u.watcher.FlushDue(); ferr != nil {
 			u.logf("persist acknowledgments: %v", ferr)
 			u.observer.Add("upload_failures", 1, "checkpoint")
 			u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)

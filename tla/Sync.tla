@@ -11,6 +11,7 @@ CONSTANTS
 
 VARIABLES
   fileLen,
+  memAck,
   ackCursor,
   hubCursor,
   stored,
@@ -22,7 +23,7 @@ VARIABLES
   purgeCount,
   reallowCount
 
-vars == <<fileLen, ackCursor, hubCursor, stored, eventCount, inflight, wireAck,
+vars == <<fileLen, memAck, ackCursor, hubCursor, stored, eventCount, inflight, wireAck,
           purged, purgeMark, purgeCount, reallowCount>>
 
 NoBatch == <<>>
@@ -40,6 +41,7 @@ AckMax(a, b) == IF a = NoAck THEN b ELSE IF b = NoAck THEN a ELSE Max2(a, b)
 
 Init ==
   /\ fileLen     = [s \in Sources |-> 0]
+  /\ memAck      = [s \in Sources |-> 0]
   /\ ackCursor   = [s \in Sources |-> 0]
   /\ hubCursor   = [s \in Sources |-> 0]
   /\ stored      = [s \in Sources |-> {}]
@@ -54,18 +56,18 @@ Init ==
 AppendRecord(s) ==
   /\ fileLen[s] < MaxLen
   /\ fileLen' = [fileLen EXCEPT ![s] = fileLen[s] + 1]
-  /\ UNCHANGED <<ackCursor, hubCursor, stored, eventCount, inflight, wireAck,
+  /\ UNCHANGED <<memAck, ackCursor, hubCursor, stored, eventCount, inflight, wireAck,
                  purged, purgeMark, purgeCount, reallowCount>>
 
 SendBatch(s) ==
   /\ inflight[s] = NoBatch
-  /\ ackCursor[s] < fileLen[s]
+  /\ memAck[s] < fileLen[s]
   /\ inflight' = [inflight EXCEPT ![s] =
-       <<ackCursor[s],
-         IF fileLen[s] - ackCursor[s] =< MaxBatch
+       <<memAck[s],
+         IF fileLen[s] - memAck[s] =< MaxBatch
            THEN fileLen[s]
-           ELSE ackCursor[s] + MaxBatch>>]
-  /\ UNCHANGED <<fileLen, ackCursor, hubCursor, stored, eventCount, wireAck,
+           ELSE memAck[s] + MaxBatch>>]
+  /\ UNCHANGED <<fileLen, memAck, ackCursor, hubCursor, stored, eventCount, wireAck,
                  purged, purgeMark, purgeCount, reallowCount>>
 
 HubCommit(s) ==
@@ -80,13 +82,20 @@ HubCommit(s) ==
         /\ hubCursor'  = [hubCursor EXCEPT ![s] = Max2(hubCursor[s], hi)]
         /\ inflight'   = [inflight EXCEPT ![s] = NoBatch]
         /\ wireAck'    = [wireAck EXCEPT ![s] = AckMax(wireAck[s], hi)]
-        /\ UNCHANGED <<fileLen, ackCursor, purged, purgeMark, purgeCount, reallowCount>>
+        /\ UNCHANGED <<fileLen, memAck, ackCursor, purged, purgeMark, purgeCount, reallowCount>>
 
 DeliverAck(s) ==
   /\ wireAck[s] # NoAck
-  /\ ackCursor' = [ackCursor EXCEPT ![s] = Max2(ackCursor[s], wireAck[s])]
-  /\ wireAck'   = [wireAck EXCEPT ![s] = NoAck]
-  /\ UNCHANGED <<fileLen, hubCursor, stored, eventCount, inflight,
+  /\ memAck'  = [memAck EXCEPT ![s] = Max2(memAck[s], wireAck[s])]
+  /\ wireAck' = [wireAck EXCEPT ![s] = NoAck]
+  /\ UNCHANGED <<fileLen, ackCursor, hubCursor, stored, eventCount, inflight,
+                 purged, purgeMark, purgeCount, reallowCount>>
+
+FlushCheckpoint(s) ==
+  /\ wireAck[s] = NoAck
+  /\ ackCursor[s] # memAck[s]
+  /\ ackCursor' = [ackCursor EXCEPT ![s] = memAck[s]]
+  /\ UNCHANGED <<fileLen, memAck, hubCursor, stored, eventCount, inflight, wireAck,
                  purged, purgeMark, purgeCount, reallowCount>>
 
 PurgeSource(s) ==
@@ -98,33 +107,34 @@ PurgeSource(s) ==
   /\ purgeCount'   = [purgeCount EXCEPT ![s] = purgeCount[s] + 1]
   /\ stored'       = [stored EXCEPT ![s] = {}]
   /\ eventCount'   = [eventCount EXCEPT ![s] = 0]
-  /\ UNCHANGED <<fileLen, ackCursor, hubCursor, inflight, wireAck, reallowCount>>
+  /\ UNCHANGED <<fileLen, memAck, ackCursor, hubCursor, inflight, wireAck, reallowCount>>
 
 ReallowSource(s) ==
   /\ purged[s]
   /\ reallowCount[s] < purgeCount[s]
   /\ purged'       = [purged EXCEPT ![s] = FALSE]
   /\ reallowCount' = [reallowCount EXCEPT ![s] = reallowCount[s] + 1]
-  /\ UNCHANGED <<fileLen, ackCursor, hubCursor, stored, eventCount, inflight,
+  /\ UNCHANGED <<fileLen, memAck, ackCursor, hubCursor, stored, eventCount, inflight,
                  wireAck, purgeMark, purgeCount>>
 
 DropBatch(s) ==
   /\ ReliableNet = FALSE
   /\ IsBatch(inflight[s])
   /\ inflight' = [inflight EXCEPT ![s] = NoBatch]
-  /\ UNCHANGED <<fileLen, ackCursor, hubCursor, stored, eventCount, wireAck,
+  /\ UNCHANGED <<fileLen, memAck, ackCursor, hubCursor, stored, eventCount, wireAck,
                  purged, purgeMark, purgeCount, reallowCount>>
 
 DropAck(s) ==
   /\ ReliableNet = FALSE
   /\ wireAck[s] # NoAck
   /\ wireAck'   = [wireAck EXCEPT ![s] = NoAck]
-  /\ UNCHANGED <<fileLen, ackCursor, hubCursor, stored, eventCount, inflight,
+  /\ UNCHANGED <<fileLen, memAck, ackCursor, hubCursor, stored, eventCount, inflight,
                  purged, purgeMark, purgeCount, reallowCount>>
 
 CrashClient(s) ==
   /\ ReliableNet = FALSE
-  /\ IsBatch(inflight[s]) \/ wireAck[s] # NoAck
+  /\ IsBatch(inflight[s]) \/ wireAck[s] # NoAck \/ memAck[s] # ackCursor[s]
+  /\ memAck'   = [memAck EXCEPT ![s] = ackCursor[s]]
   /\ inflight' = [inflight EXCEPT ![s] = NoBatch]
   /\ wireAck'  = [wireAck EXCEPT ![s] = NoAck]
   /\ UNCHANGED <<fileLen, ackCursor, hubCursor, stored, eventCount,
@@ -135,7 +145,7 @@ CrashHub ==
   /\ \E s \in Sources : IsBatch(inflight[s]) \/ wireAck[s] # NoAck
   /\ inflight' = [t \in Sources |-> NoBatch]
   /\ wireAck'  = [t \in Sources |-> NoAck]
-  /\ UNCHANGED <<fileLen, ackCursor, hubCursor, stored, eventCount,
+  /\ UNCHANGED <<fileLen, memAck, ackCursor, hubCursor, stored, eventCount,
                  purged, purgeMark, purgeCount, reallowCount>>
 
 Next ==
@@ -144,6 +154,7 @@ Next ==
        \/ SendBatch(s)
        \/ HubCommit(s)
        \/ DeliverAck(s)
+       \/ FlushCheckpoint(s)
        \/ PurgeSource(s)
        \/ ReallowSource(s)
        \/ DropBatch(s)
@@ -153,6 +164,7 @@ Next ==
 
 TypeOK ==
   /\ fileLen      \in [Sources -> 0..MaxLen]
+  /\ memAck       \in [Sources -> 0..MaxLen]
   /\ ackCursor    \in [Sources -> 0..MaxLen]
   /\ hubCursor    \in [Sources -> 0..MaxLen]
   /\ stored       \in [Sources -> SUBSET 0..(MaxLen - 1)]
@@ -164,7 +176,9 @@ TypeOK ==
   /\ purgeCount   \in [Sources -> 0..MaxPurges]
   /\ reallowCount \in [Sources -> 0..MaxPurges]
 
-AckLeCommit == \A s \in Sources : ackCursor[s] =< hubCursor[s]
+AckLeCommit == \A s \in Sources : memAck[s] =< hubCursor[s]
+
+CheckpointLeAck == \A s \in Sources : ackCursor[s] =< memAck[s]
 
 StoredPrefixContiguous ==
   \A s \in Sources : stored[s] = purgeMark[s]..(hubCursor[s] - 1)
@@ -183,12 +197,12 @@ EventsCountedOnce ==
 
 AckedRecordsStored ==
   \A s \in Sources :
-    \A i \in 0..(ackCursor[s] - 1) : i \in stored[s] \/ i < purgeMark[s]
+    \A i \in 0..(memAck[s] - 1) : i \in stored[s] \/ i < purgeMark[s]
 
 HubWithinFile == \A s \in Sources : hubCursor[s] =< fileLen[s]
 
 InflightFromAck ==
-  \A s \in Sources : IsBatch(inflight[s]) => inflight[s][1] =< ackCursor[s]
+  \A s \in Sources : IsBatch(inflight[s]) => inflight[s][1] =< memAck[s]
 
 WireAckLeCommit ==
   \A s \in Sources : wireAck[s] # NoAck => wireAck[s] =< hubCursor[s]
@@ -198,6 +212,9 @@ HubCursorNeverRegresses ==
 
 PurgeMarkNeverRegresses ==
   [][\A s \in Sources : purgeMark'[s] >= purgeMark[s]]_vars
+
+CheckpointNeverRegresses ==
+  [][\A s \in Sources : ackCursor'[s] >= ackCursor[s]]_vars
 
 EventualSync ==
   /\ \A s \in Sources, i \in 0..(MaxLen - 1) :
@@ -209,6 +226,7 @@ Fairness ==
   /\ \A s \in Sources : WF_vars(SendBatch(s))
   /\ \A s \in Sources : WF_vars(HubCommit(s))
   /\ \A s \in Sources : WF_vars(DeliverAck(s))
+  /\ \A s \in Sources : WF_vars(FlushCheckpoint(s))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -216,6 +234,7 @@ Quiescent ==
   \A s \in Sources :
     /\ inflight[s] = NoBatch
     /\ wireAck[s] = NoAck
+    /\ memAck[s] = fileLen[s]
     /\ ackCursor[s] = fileLen[s]
     /\ hubCursor[s] = fileLen[s]
 
