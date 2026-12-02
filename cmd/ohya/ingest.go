@@ -29,7 +29,7 @@ type agentRoot struct {
 	flag     string
 	dirs     []agentDir
 	database string
-	refresh  func(context.Context)
+	refresh  func(context.Context) int
 }
 
 type agentDir struct {
@@ -70,17 +70,16 @@ func runIngest(ctx context.Context, o ingestOptions) error {
 	if len(o.roots) == 0 {
 		return errors.New("no agent session directory to watch")
 	}
-	for _, root := range o.roots {
-		if root.refresh != nil {
-			root.refresh(ctx)
-		}
-	}
 	present := 0
 	for _, root := range o.roots {
 		if !events.Supported(root.agent) {
 			return fmt.Errorf("agent %q has no parser", root.agent)
 		}
 		rootPresent := false
+		if root.database != "" {
+			_, err := os.Stat(root.database)
+			rootPresent = !errors.Is(err, os.ErrNotExist)
+		}
 		for _, d := range root.dirs {
 			_, err := os.Stat(d.dir)
 			switch {
@@ -162,9 +161,7 @@ func runIngest(ctx context.Context, o ingestOptions) error {
 		var stats passStats
 		passStart := time.Now()
 		for i, r := range runners {
-			if o.roots[i].refresh != nil {
-				o.roots[i].refresh(ctx)
-			}
+			stats.failed += refreshSource(ctx, o.roots[i].agent, o.roots[i].refresh, r.observer)
 			s, err := r.poll(ctx, o.roots[i].dirs, o.allowEmpty)
 			if err != nil {
 				if ctx.Err() != nil {

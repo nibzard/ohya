@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nibzard/ohya/internal/mcpserver"
 )
 
 func VerifyCommand(ctx context.Context, command Command) error {
@@ -34,13 +36,40 @@ func VerifyCommand(ctx context.Context, command Command) error {
 	if !names["sql"] || !names["annotate"] {
 		return errors.New("MCP server does not expose sql and annotate")
 	}
-	result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "sql", Arguments: map[string]any{"query": "SELECT 1 AS ohya_setup_check"}})
-	if err != nil {
-		return fmt.Errorf("query MCP: %w", err)
+	return verifySetupQuery(ctx, session)
+}
+
+func verifySetupQuery(ctx context.Context, session *mcp.ClientSession) error {
+	params := &mcp.CallToolParams{Name: "sql", Arguments: map[string]any{"query": "SELECT 1 AS ohya_setup_check"}}
+	for {
+		result, err := session.CallTool(ctx, params)
+		if err != nil {
+			return fmt.Errorf("query MCP: %w", err)
+		}
+		if !result.IsError {
+			return checkSetupQueryResult(result)
+		}
+		detail := "the tool returned an error without a message"
+		for _, content := range result.Content {
+			if message, ok := content.(*mcp.TextContent); ok {
+				detail = strings.TrimPrefix(message.Text, "sql tool: ")
+				break
+			}
+		}
+		if detail != mcpserver.ErrOpening.Error() && detail != mcpserver.ErrBusy.Error() {
+			return fmt.Errorf("MCP setup query failed: %s", detail)
+		}
+		timer := time.NewTimer(100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("MCP setup query failed: %s: %w", detail, ctx.Err())
+		case <-timer.C:
+		}
 	}
-	if result.IsError {
-		return errors.New("MCP setup query failed; run ohya doctor")
-	}
+}
+
+func checkSetupQueryResult(result *mcp.CallToolResult) error {
 	raw, err := json.Marshal(result.StructuredContent)
 	if err != nil {
 		return err

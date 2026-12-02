@@ -47,6 +47,7 @@ var Catalog = []Metric{
 	{Name: "discovery_scans", Kind: Counter, Help: "completed source discovery scans"},
 	{Name: "discovery_candidates", Kind: Counter, Help: "candidate files found by discovery scans; not a valid-source count"},
 	{Name: "discovery_errors", Kind: Counter, Labels: []string{"failure_kind"}, Help: "discovery stat and read failures"},
+	{Name: "source_refresh_failures", Kind: Gauge, Labels: []string{"agent"}, Help: "sources skipped or exporter failures in the latest refresh"},
 	{Name: "discovery_duration", Kind: Duration, Help: "discovery scan wall time"},
 	{Name: "discovery_last_scan_ms", Kind: Gauge, Help: "monotonic milliseconds of the last completed scan"},
 	{Name: "discovery_excluded", Kind: Gauge, Labels: []string{"agent"}, Help: "candidate files dropped by --exclude globs in the last discovery scan; published only while exclusions are configured"},

@@ -34,6 +34,18 @@ func isCJK(r rune) bool {
 	return false
 }
 
+func IsCJKWord(text string) bool {
+	if text == "" {
+		return false
+	}
+	for _, r := range text {
+		if !isCJK(r) {
+			return false
+		}
+	}
+	return true
+}
+
 func CJKBigrams(text string) string {
 	var out []string
 	var run []rune

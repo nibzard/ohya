@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/opencode"
 )
 
@@ -29,7 +30,7 @@ func bindOpenCode(roots []agentRoot, stateDir string, excludes excludeGlobs, std
 		exporter := &opencode.Exporter{DBPath: root.database, MirrorDir: mirror}
 		var lastProblem []string
 		root.dirs = []agentDir{{dir: mirror, optional: true}}
-		root.refresh = func(ctx context.Context) {
+		root.refresh = func(ctx context.Context) int {
 			stats, err := exporter.Sync(ctx)
 			var problems []string
 			if err != nil && ctx.Err() == nil {
@@ -42,8 +43,18 @@ func bindOpenCode(roots []agentRoot, stateDir string, excludes excludeGlobs, std
 				}
 				lastProblem = problems
 			}
+			return len(problems)
 		}
 		bound = append(bound, root)
 	}
 	return bound, nil
+}
+
+func refreshSource(ctx context.Context, agent string, refresh func(context.Context) int, observer observe.Observer) int {
+	if refresh == nil {
+		return 0
+	}
+	failures := refresh(ctx)
+	observer.Set("source_refresh_failures", float64(failures), agent)
+	return failures
 }

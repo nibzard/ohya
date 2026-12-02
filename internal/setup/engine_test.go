@@ -709,3 +709,65 @@ func TestSetupReportsResultsAsTheyFinish(t *testing.T) {
 		t.Fatalf("notified %+v, reported %+v", seen, report.Results)
 	}
 }
+
+func TestFailedRecoveryRestartsThePreviousExecutable(t *testing.T) {
+	ctx := context.Background()
+	o := serviceOptionsWithDatabase(t)
+	o.RunService = func(context.Context, []string) error { return nil }
+	if report, err := Run(ctx, o); err != nil || !report.Complete() {
+		t.Fatalf("first setup: %+v %v", report, err)
+	}
+	createSchema9Database(t, o.Database)
+	if err := os.WriteFile(filepath.Join(o.Clients.State, "setup", "backups"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	published, restarted := false, false
+	o.InstallBinary = func(context.Context) error { published = true; return nil }
+	o.LoadedService = func(context.Context, []string) error { return nil }
+	o.RunService = func(ctx context.Context, args []string) error {
+		if slices.Contains(args, "restart") {
+			restarted = true
+			if published {
+				hub, err := store.Open(ctx, o.Database)
+				if err != nil {
+					return err
+				}
+				return hub.Close()
+			}
+		}
+		return nil
+	}
+	if report, err := Run(ctx, o); err != nil || report.Complete() || published || !restarted {
+		t.Fatalf("failed recovery: report=%+v err=%v published=%v restarted=%v", report, err, published, restarted)
+	}
+	if schema, err := appliedSchemaVersion(ctx, o.Database); schema != 9 || err != nil {
+		t.Fatalf("schema after rollback = %d, %v; want 9", schema, err)
+	}
+}
+
+func TestInstallPublishesAfterRecoveryAndBeforeMigration(t *testing.T) {
+	ctx := context.Background()
+	o := serviceOptionsWithDatabase(t)
+	createSchema9Database(t, o.Database)
+	published := false
+	o.InstallBinary = func(ctx context.Context) error {
+		if points := recoveryPoints(t, o.Clients.State); len(points) != 1 {
+			t.Fatalf("recovery points at publication = %v", points)
+		}
+		if schema, err := appliedSchemaVersion(ctx, o.Database); schema != 9 || err != nil {
+			t.Fatalf("schema at publication = %d, %v; want 9", schema, err)
+		}
+		published = true
+		return nil
+	}
+	o.RunService = func(context.Context, []string) error {
+		if !published {
+			t.Fatal("service started before publication")
+		}
+		return nil
+	}
+	if report, err := Run(ctx, o); err != nil || !report.Complete() || !published {
+		t.Fatalf("setup: %+v %v, published=%v", report, err, published)
+	}
+}

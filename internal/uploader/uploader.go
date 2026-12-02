@@ -83,7 +83,7 @@ type Uploader struct {
 	conn           *conn
 	ready          map[string]bool
 	unregistered   map[string]bool
-	blocked        map[string]bool
+	blocked        map[string]hubsync.ErrorCode
 	purged         map[string]purgedState
 	stops          map[string]stopMark
 	idle           map[string]stopMark
@@ -171,7 +171,7 @@ func New(w *watch.Watcher, cred device.Credential, dial Dialer, opts Options) (*
 	return &Uploader{
 		watcher: w, credential: cred, dial: dial, opts: opts, log: log, observer: observer,
 		events: opts.Events,
-		ready:  map[string]bool{}, unregistered: map[string]bool{}, blocked: map[string]bool{},
+		ready:  map[string]bool{}, unregistered: map[string]bool{}, blocked: map[string]hubsync.ErrorCode{},
 		purged: map[string]purgedState{},
 		stops:  map[string]stopMark{}, idle: map[string]stopMark{}, seen: map[string]int64{},
 		lossReported: map[string]bool{}, gapReported: map[string]int64{},
@@ -410,7 +410,7 @@ func (u *Uploader) reportMissingAtStartup(paths []string) {
 }
 
 func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats) error {
-	if u.blocked[o.SourceID] {
+	if _, blocked := u.blocked[o.SourceID]; blocked {
 		if !o.Missing {
 			stats.Sources++
 		}
@@ -427,7 +427,7 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 		return nil
 	}
 	if u.registeredPath[o.SourceID] != o.Path {
-		if err := u.register(ctx, o); err != nil {
+		if registered, err := u.register(ctx, o); err != nil || !registered {
 			return err
 		}
 		if err := u.sendSourceWorkspace(ctx, o); err != nil {
@@ -536,7 +536,7 @@ func (u *Uploader) prepare(ctx context.Context, o watch.Outcome) (int64, bool, e
 		delete(u.sourceTold, o.SourceID)
 	}
 	delete(u.unregistered, o.SourceID)
-	if err := u.register(ctx, o); err != nil {
+	if registered, err := u.register(ctx, o); err != nil || !registered {
 		return 0, false, err
 	}
 	if err := u.sendSourceWorkspace(ctx, o); err != nil {
@@ -553,19 +553,19 @@ func (u *Uploader) prepare(ctx context.Context, o watch.Outcome) (int64, bool, e
 	return cursor, ok, nil
 }
 
-func (u *Uploader) register(ctx context.Context, o watch.Outcome) error {
+func (u *Uploader) register(ctx context.Context, o watch.Outcome) (bool, error) {
 	_, perr, err := u.exchange(ctx, func(w io.Writer) error {
 		return hubsync.WriteRegistration(w, hubsync.Registration{
 			DeviceID: u.credential.DeviceID, SourceID: o.SourceID, Agent: u.opts.Agent, Path: o.Path})
 	})
 	if err != nil {
-		return err
+		return false, err
 	}
 	if perr != nil {
-		return u.sourceRefused(o, perr)
+		return false, u.sourceRefused(o, perr)
 	}
 	u.registeredPath[o.SourceID] = o.Path
-	return nil
+	return true, nil
 }
 
 func (u *Uploader) resume(ctx context.Context, o watch.Outcome, hub int64) (int64, bool, error) {
@@ -633,7 +633,7 @@ func (u *Uploader) probeSources(ctx context.Context, outcomes []watch.Outcome) e
 	var pending []int
 	for i := range outcomes {
 		o := outcomes[i]
-		if u.blocked[o.SourceID] || u.ready[o.SourceID] {
+		if _, blocked := u.blocked[o.SourceID]; blocked || u.ready[o.SourceID] {
 			continue
 		}
 		if p, isPurged := u.purged[o.SourceID]; isPurged {
@@ -741,7 +741,7 @@ func (u *Uploader) reconcile(o watch.Outcome, hub int64) (int64, bool) {
 		if err := u.watcher.Acknowledge(o.Path, o.SourceID, hub); err != nil {
 			u.observer.Add("upload_failures", 1, "checkpoint")
 			u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
-			u.block(o, fmt.Sprintf("hub cursor %d is ahead of the checkpoint %d but cannot be acknowledged: %v",
+			u.block(o, hubsync.CodeRejected, fmt.Sprintf("hub cursor %d is ahead of the checkpoint %d but cannot be acknowledged: %v",
 				hub, o.Cursor, err))
 			return 0, false
 		}
@@ -754,7 +754,7 @@ func (u *Uploader) reconcile(o watch.Outcome, hub int64) (int64, bool) {
 		u.logf("%s: hub cursor of source %s regressed from %d to %d (hub restored from a backup?); replaying the retained file",
 			o.Path, o.SourceID, o.Cursor, hub)
 		if err := u.watcher.Rewind(o.Path, o.SourceID, hub); err != nil {
-			u.block(o, fmt.Sprintf("unrecoverable gap: the hub lost bytes [%d, %d) and the retained file cannot replay them: %v",
+			u.block(o, hubsync.CodeRejected, fmt.Sprintf("unrecoverable gap: the hub lost bytes [%d, %d) and the retained file cannot replay them: %v",
 				hub, o.Cursor, err))
 			return 0, false
 		}
@@ -867,19 +867,24 @@ func (u *Uploader) sourceRefused(o watch.Outcome, perr *hubsync.Error) error {
 			u.markPurged(o, perr.Error())
 			return nil
 		}
-		u.block(o, perr.Error())
+		u.block(o, perr.Code, perr.Error())
 		return nil
-	case hubsync.CodeOwnership, hubsync.CodeUnsupported, hubsync.CodeUnknownSource:
-		u.block(o, perr.Error())
+	case hubsync.CodeUnknownSource:
+		delete(u.ready, o.SourceID)
+		delete(u.sourceTold, o.SourceID)
+		u.unregistered[o.SourceID] = true
+		return nil
+	case hubsync.CodeOwnership, hubsync.CodeUnsupported:
+		u.block(o, perr.Code, perr.Error())
 		return nil
 	default:
 		return connError(perr)
 	}
 }
 
-func (u *Uploader) block(o watch.Outcome, reason string) {
+func (u *Uploader) block(o watch.Outcome, code hubsync.ErrorCode, reason string) {
 	delete(u.purged, o.SourceID)
-	u.blocked[o.SourceID] = true
+	u.blocked[o.SourceID] = code
 	u.logf("%s: source %s stops uploading: %s", o.Path, o.SourceID, reason)
 }
 
@@ -1031,6 +1036,12 @@ func (u *Uploader) dialHello(ctx context.Context) error {
 	u.hubCaps = 0
 	u.ready = map[string]bool{}
 	u.unregistered = map[string]bool{}
+	for id, code := range u.blocked {
+		if code == hubsync.CodeUnsupported {
+			delete(u.blocked, id)
+			u.workspacesOff = false
+		}
+	}
 	for id, p := range u.purged {
 		p.recheckDue = true
 		u.purged[id] = p
@@ -1201,7 +1212,7 @@ func (u *Uploader) logf(format string, args ...any) {
 func (u *Uploader) updateBacklog(outcomes []watch.Outcome) {
 	var pending int64
 	for _, o := range outcomes {
-		if o.Missing || u.blocked[o.SourceID] || u.isPurged(o.SourceID) {
+		if _, blocked := u.blocked[o.SourceID]; o.Missing || blocked || u.isPurged(o.SourceID) {
 			continue
 		}
 		if s, ok := u.stops[o.SourceID]; ok && s.offset == o.Cursor && s.end == o.End && s.modTime.Equal(o.ModTime) {
