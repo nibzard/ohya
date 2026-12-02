@@ -179,6 +179,25 @@ public actor OhyaRunner {
         timeout: TimeInterval?,
         environment: [String: String]
     ) async throws -> (exitCode: Int32, stdout: Data, stderr: Data) {
+        let launch = CancellableLaunch()
+        let result = try await withTaskCancellationHandler {
+            try await run(binaryPath: binaryPath, arguments: arguments, timeout: timeout, environment: environment, launch: launch)
+        } onCancel: {
+            launch.cancel()
+        }
+        if launch.isCancelled {
+            throw CancellationError()
+        }
+        return result
+    }
+
+    private func run(
+        binaryPath: String,
+        arguments: [String],
+        timeout: TimeInterval?,
+        environment: [String: String],
+        launch: CancellableLaunch
+    ) async throws -> (exitCode: Int32, stdout: Data, stderr: Data) {
         try await withCheckedThrowingContinuation { continuation in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: binaryPath)
@@ -218,13 +237,22 @@ public actor OhyaRunner {
             }
 
             timer?.resume()
+            let launched: Bool
             do {
-                try process.run()
+                launched = try launch.start(process)
             } catch {
                 completion.leave()
                 timer?.cancel()
                 if state.markFinished() {
                     continuation.resume(throwing: OhyaRunnerError.processLaunchFailed(error.localizedDescription))
+                }
+                return
+            }
+            guard launched else {
+                completion.leave()
+                timer?.cancel()
+                if state.markFinished() {
+                    continuation.resume(throwing: CancellationError())
                 }
                 return
             }
@@ -268,6 +296,38 @@ public actor OhyaRunner {
             }
         }
         return filtered
+    }
+}
+
+private final class CancellableLaunch: @unchecked Sendable {
+    private let lock = NSLock()
+    private var process: Process?
+    private var cancelled = false
+
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+
+    func start(_ process: Process) throws -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if cancelled {
+            return false
+        }
+        try process.run()
+        self.process = process
+        return true
+    }
+
+    func cancel() {
+        lock.lock()
+        defer { lock.unlock() }
+        cancelled = true
+        if let process, process.isRunning {
+            process.terminate()
+        }
     }
 }
 
