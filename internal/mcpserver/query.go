@@ -86,6 +86,8 @@ type Result struct {
 	TruncationReason string   `json:"truncation_reason,omitempty"`
 	Redactions       int      `json:"redactions,omitempty"`
 	InjectionFlags   int      `json:"injection_flags,omitempty"`
+	ElapsedMS        int64    `json:"elapsed_ms"`
+	OutputBytes      int      `json:"output_bytes"`
 }
 
 const (
@@ -136,10 +138,14 @@ func (e *Engine) Query(ctx context.Context, query string) (Result, error) {
 	trace := newQueryTrace()
 	start := time.Now()
 	result, err := e.query(ctx, query, trace)
+	elapsed := time.Since(start)
 	trace.mu.Lock()
-	trace.phases.TotalMS = elapsedMS(time.Since(start))
+	trace.phases.TotalMS = elapsedMS(elapsed)
 	trace.mu.Unlock()
 	trace.finish()
+	if err == nil {
+		result.ElapsedMS = elapsed.Milliseconds()
+	}
 	if e.traced {
 		if e.options.Usage != nil {
 			e.options.Usage.Record(trace.usageRecord(e, origin, result, err, nil))
@@ -236,14 +242,33 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 		result.Rows = append(result.Rows, row)
 	}
 	trace.phases.IterationMS = elapsedMS(time.Since(iterStart))
-	trace.resultBytes = int64(bytes)
 	if err := rows.Err(); err != nil {
 		return Result{}, queryError(err, e.options.Deadline, trace)
 	}
 	result.RowCount = len(result.Rows)
 	result.Redactions, result.InjectionFlags = screenCells(result.Rows)
+	if result.Redactions > 0 {
+		bytes, err = encodedRowsBytes(result.Rows)
+		if err != nil {
+			return Result{}, err
+		}
+	}
+	result.OutputBytes = bytes
+	trace.resultBytes = int64(bytes)
 	trace.rows = int64(result.RowCount)
 	return result, nil
+}
+
+func encodedRowsBytes(rows [][]any) (int, error) {
+	total := 0
+	for _, row := range rows {
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			return 0, fmt.Errorf("encode row: %w", err)
+		}
+		total += len(encoded)
+	}
+	return total, nil
 }
 
 func screenCells(rows [][]any) (redactions, injectionFlags int) {

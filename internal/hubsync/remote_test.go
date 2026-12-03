@@ -338,6 +338,8 @@ func TestRemoteResultJSONShape(t *testing.T) {
 		Truncated:        true,
 		TruncationReason: "row_limit",
 		Redactions:       3,
+		ElapsedMS:        42,
+		OutputBytes:      23,
 	}
 	if err := WriteQueryResult(&buf, want); err != nil {
 		t.Fatal(err)
@@ -360,4 +362,108 @@ func TestRemoteResultJSONShape(t *testing.T) {
 	if err != nil || perr != nil || counts != (store.AnnotateResult{Applied: 2, Unchanged: 3}) {
 		t.Fatalf("annotate result round trip = %+v, %+v, %v", counts, perr, err)
 	}
+}
+
+func TestRemoteResultMeterAndWireCompatibility(t *testing.T) {
+	t.Run("old hub omitting meter fields decodes cleanly", func(t *testing.T) {
+		legacy := []byte(`{"columns":["n"],"rows":[[7]],"row_count":1,"truncated":false}`)
+		var frame bytes.Buffer
+		if err := writePayload(&frame, markerQueryResult, legacy); err != nil {
+			t.Fatal(err)
+		}
+		got, perr, err := ReadQueryReply(&frame)
+		if err != nil || perr != nil {
+			t.Fatalf("read legacy reply = %+v, %+v, %v", got, perr, err)
+		}
+		if got.RowCount != 1 || got.ElapsedMS != 0 || got.OutputBytes != 0 {
+			t.Fatalf("legacy decoded = %+v, want row_count=1 elapsed_ms=0 output_bytes=0", got)
+		}
+	})
+
+	t.Run("old client ignores new meter fields", func(t *testing.T) {
+		var buf bytes.Buffer
+		in := mcpserver.Result{
+			Columns:     []string{"n"},
+			Rows:        [][]any{{float64(7)}},
+			RowCount:    1,
+			ElapsedMS:   15,
+			OutputBytes: 3,
+		}
+		if err := WriteQueryResult(&buf, in); err != nil {
+			t.Fatal(err)
+		}
+		raw := buf.Bytes()[6:]
+		var legacy struct {
+			Columns   []string `json:"columns"`
+			Rows      [][]any  `json:"rows"`
+			RowCount  int      `json:"row_count"`
+			Truncated bool     `json:"truncated"`
+		}
+		if err := json.Unmarshal(raw, &legacy); err != nil {
+			t.Fatalf("legacy client unmarshal %s: %v", raw, err)
+		}
+		if legacy.RowCount != 1 || len(legacy.Rows) != 1 {
+			t.Fatalf("legacy client decoded = %+v", legacy)
+		}
+	})
+
+	t.Run("remote query round-trips elapsed_ms and output_bytes", func(t *testing.T) {
+		s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{MaxOutputBytes: 2048})
+		auth := s.ep.auth.(*peerAuth)
+		b := dialDevice(t, s, auth, deviceB)
+		ctx := context.Background()
+
+		res, err := b.Query(ctx, `SELECT count(*) FROM events`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.RowCount != 1 || res.OutputBytes != len("[16]") || res.ElapsedMS < 0 {
+			t.Fatalf("remote count result = %+v, want output_bytes=%d elapsed_ms>=0", res, len("[16]"))
+		}
+
+		empty, err := b.Query(ctx, `SELECT id FROM events WHERE id < 0`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if empty.RowCount != 0 || empty.OutputBytes != 0 || empty.ElapsedMS < 0 {
+			t.Fatalf("remote empty result = %+v", empty)
+		}
+
+		trunc, err := b.Query(ctx, `SELECT raw_json FROM events ORDER BY id`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBytes := 0
+		for _, row := range trunc.Rows {
+			enc, err := json.Marshal(row)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantBytes += len(enc)
+		}
+		if !trunc.Truncated || trunc.OutputBytes != wantBytes || trunc.OutputBytes > 2048 {
+			t.Fatalf("remote truncated result = %+v, want output_bytes=%d <= 2048", trunc, wantBytes)
+		}
+	})
+
+	t.Run("remote session preserves meter fields", func(t *testing.T) {
+		s := startUsageSessionHub(t, mcpserver.EngineOptions{})
+		session := NewRemoteSession(
+			func(ctx context.Context) (net.Conn, error) {
+				var d net.Dialer
+				return d.DialContext(ctx, "tcp", s.addr)
+			}, "cred-1", RemoteSessionOptions{})
+		t.Cleanup(func() { session.Close() })
+		res, err := session.Query(clientContext(), `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 100000) SELECT sum(n) FROM c`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantBytes, err := json.Marshal(res.Rows[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.RowCount != 1 || res.OutputBytes != len(wantBytes) || res.ElapsedMS <= 0 {
+			t.Fatalf("remote session result = %+v, want output_bytes=%d elapsed_ms>0", res, len(wantBytes))
+		}
+	})
 }

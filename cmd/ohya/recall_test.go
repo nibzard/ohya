@@ -652,6 +652,39 @@ func TestSQLQueryTextJSONRedactionAndSafeguards(t *testing.T) {
 	if strings.Contains(gotText, token) || !strings.Contains(gotText, "[redacted:github-token]") {
 		t.Fatalf("redacted cell = %q", gotText)
 	}
+	wantRowBytes, err := json.Marshal(res.Rows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.OutputBytes != len(wantRowBytes) || res.ElapsedMS < 0 {
+		t.Fatalf("json sql meter = elapsed_ms:%d output_bytes:%d, want output_bytes:%d", res.ElapsedMS, res.OutputBytes, len(wantRowBytes))
+	}
+	var rawData map[string]any
+	if err := json.Unmarshal(env.Data, &rawData); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := rawData["elapsed_ms"]; !ok {
+		t.Fatalf("ohya sql --json lacks elapsed_ms: %s", env.Data)
+	}
+	if _, ok := rawData["output_bytes"]; !ok {
+		t.Fatalf("ohya sql --json lacks output_bytes: %s", env.Data)
+	}
+
+	code, out, errOut = runRecallCLI(t, "sql", "--db", db, "--json", "SELECT id FROM events WHERE id = 999")
+	if code != 0 || errOut != "" {
+		t.Fatalf("empty json sql = %d, %q, %q", code, out, errOut)
+	}
+	env = decodeEnvelope(t, out)
+	var emptyData map[string]any
+	if err := json.Unmarshal(env.Data, &emptyData); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := emptyData["elapsed_ms"]; !ok {
+		t.Fatalf("empty ohya sql --json omits elapsed_ms: %s", env.Data)
+	}
+	if got, ok := emptyData["output_bytes"].(float64); !ok || got != 0 {
+		t.Fatalf("empty ohya sql --json output_bytes = %v (%s), want 0", emptyData["output_bytes"], env.Data)
+	}
 
 	code, out, errOut = runRecallCLI(t, "sql", "--db", db, "SELECT id FROM events WHERE id = 999")
 	if code != 0 || errOut != "" || !strings.Contains(out, "no rows") {

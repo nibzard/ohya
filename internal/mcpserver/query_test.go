@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -477,4 +479,156 @@ func TestQuerySettledViewExcludesFreshSessions(t *testing.T) {
 	if hidden.Rows[0][0] != int64(0) {
 		t.Fatalf("live session in events_settled = %v, want 0", hidden.Rows)
 	}
+}
+
+func sumEncodedRowBytes(t *testing.T, rows [][]any) int {
+	t.Helper()
+	total := 0
+	for _, row := range rows {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += len(raw)
+	}
+	return total
+}
+
+func TestQueryMeterReportsElapsedAndOutputBytes(t *testing.T) {
+	t.Run("matches encoded rows and usage record", func(t *testing.T) {
+		e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+		before := time.Now()
+		r := mustQuery(t, e, `SELECT id, text FROM events ORDER BY id`)
+		wall := time.Since(before)
+
+		if want := sumEncodedRowBytes(t, r.Rows); r.OutputBytes != want || r.OutputBytes != 55 {
+			t.Fatalf("output_bytes = %d, want %d (55)", r.OutputBytes, want)
+		}
+		if r.ElapsedMS < 0 || r.ElapsedMS > wall.Milliseconds() {
+			t.Fatalf("elapsed_ms = %d, want in [0, %d]", r.ElapsedMS, wall.Milliseconds())
+		}
+		record := mustRecord(t, sink, 1)
+		if int64(r.OutputBytes) != record.ResultBytes {
+			t.Fatalf("result output_bytes = %d, usage result_bytes = %d", r.OutputBytes, record.ResultBytes)
+		}
+		if r.ElapsedMS != int64(record.PhaseMS.TotalMS) {
+			t.Fatalf("result elapsed_ms = %d, usage floor(total_ms) = %d", r.ElapsedMS, int64(record.PhaseMS.TotalMS))
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := obj["elapsed_ms"]; !ok {
+			t.Fatalf("json missing elapsed_ms: %s", raw)
+		}
+		if got, ok := obj["output_bytes"].(float64); !ok || int(got) != 55 {
+			t.Fatalf("json output_bytes = %v (%s), want 55", obj["output_bytes"], raw)
+		}
+	})
+
+	t.Run("empty result emits zero meter fields", func(t *testing.T) {
+		e := newTestEngine(t, EngineOptions{})
+		r := mustQuery(t, e, `SELECT id FROM events WHERE id > 100`)
+		if r.RowCount != 0 || r.OutputBytes != 0 || r.ElapsedMS < 0 {
+			t.Fatalf("empty result = %+v", r)
+		}
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var obj map[string]any
+		if err := json.Unmarshal(raw, &obj); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := obj["elapsed_ms"]; !ok {
+			t.Fatalf("empty result json omits elapsed_ms: %s", raw)
+		}
+		if got, ok := obj["output_bytes"].(float64); !ok || got != 0 {
+			t.Fatalf("empty result json output_bytes = %v (%s), want 0", obj["output_bytes"], raw)
+		}
+	})
+
+	t.Run("truncation reports returned row bytes only", func(t *testing.T) {
+		e := newTestEngine(t, EngineOptions{MaxOutputBytes: 30})
+		r := mustQuery(t, e, `SELECT 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AS wide`)
+		if !r.Truncated || r.RowCount != 0 || r.OutputBytes != 0 {
+			t.Fatalf("wide row result = %+v, want 0 output_bytes", r)
+		}
+
+		e2 := newTestEngine(t, EngineOptions{MaxOutputBytes: 30})
+		r = mustQuery(t, e2, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 10)
+			SELECT 'aaaaaaaaaa' FROM c`)
+		if !r.Truncated || r.RowCount != 2 || r.OutputBytes != 28 {
+			t.Fatalf("byte-truncated result = %+v, want 2 rows and 28 output_bytes", r)
+		}
+
+		e3 := newTestEngine(t, EngineOptions{MaxRows: 5})
+		r = mustQuery(t, e3, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 20) SELECT n FROM c`)
+		if want := sumEncodedRowBytes(t, r.Rows); !r.Truncated || r.RowCount != 5 || r.OutputBytes != want {
+			t.Fatalf("row-truncated result = %+v, want output_bytes %d", r, want)
+		}
+	})
+
+	t.Run("redacted rows report post-redaction output_bytes", func(t *testing.T) {
+		e := seedSecretEvent(t)
+		r := mustQuery(t, e, `SELECT id, text, raw_json FROM events WHERE id = 3`)
+		if r.Redactions != 4 {
+			t.Fatalf("redactions = %d, want 4", r.Redactions)
+		}
+		want := sumEncodedRowBytes(t, r.Rows)
+		if r.OutputBytes != want {
+			t.Fatalf("redacted output_bytes = %d, want post-redaction %d", r.OutputBytes, want)
+		}
+	})
+
+	t.Run("measurable query reports positive elapsed_ms", func(t *testing.T) {
+		e := newTestEngine(t, EngineOptions{})
+		r := mustQuery(t, e, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 100000) SELECT sum(n) FROM c`)
+		if r.RowCount != 1 || r.ElapsedMS <= 0 {
+			t.Fatalf("slowish query result = %+v, want elapsed_ms > 0", r)
+		}
+	})
+
+	t.Run("local MCP tool returns meter in structured and text content", func(t *testing.T) {
+		session := connect(t, EngineOptions{WriterID: "dev1"})
+
+		res := call(t, session, `SELECT id, text FROM events ORDER BY id`)
+		var payload Result
+		if err := redecode(res, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.OutputBytes != 55 || payload.ElapsedMS < 0 {
+			t.Fatalf("mcp structured payload = %+v", payload)
+		}
+		if len(res.Content) == 0 {
+			t.Fatal("mcp result has no text content")
+		}
+		tc, ok := res.Content[0].(*mcp.TextContent)
+		if !ok {
+			t.Fatalf("mcp content[0] = %T, want *mcp.TextContent", res.Content[0])
+		}
+		var obj map[string]any
+		if err := json.Unmarshal([]byte(tc.Text), &obj); err != nil {
+			t.Fatalf("decode mcp text content %q: %v", tc.Text, err)
+		}
+		if _, ok := obj["elapsed_ms"]; !ok {
+			t.Fatalf("mcp text content lacks elapsed_ms: %s", tc.Text)
+		}
+		if got, ok := obj["output_bytes"].(float64); !ok || int(got) != 55 {
+			t.Fatalf("mcp text content output_bytes = %v (%s), want 55", obj["output_bytes"], tc.Text)
+		}
+
+		emptyRes := call(t, session, `SELECT id FROM events WHERE id > 99`)
+		var emptyPayload Result
+		if err := redecode(emptyRes, &emptyPayload); err != nil {
+			t.Fatal(err)
+		}
+		if emptyPayload.OutputBytes != 0 || emptyPayload.ElapsedMS < 0 {
+			t.Fatalf("mcp empty payload = %+v", emptyPayload)
+		}
+	})
 }
