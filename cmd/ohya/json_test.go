@@ -409,6 +409,30 @@ func TestIngestOnceJSONGolden(t *testing.T) {
 	})
 }
 
+func TestAnnotateJSONGolden(t *testing.T) {
+	dbPath := seedRecallDatabase(t)
+
+	t.Run("success", func(t *testing.T) {
+		code, out, stderr := runCLI("annotate", "--json", "--db", dbPath,
+			`{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"golden","value":true},{"op":"delete","event_id":1,"namespace":"tags","key":"absent"}]}`)
+		if code != 0 || stderr != "" {
+			t.Fatalf("code %d, stderr %q", code, stderr)
+		}
+		goldenCompare(t, out,
+			`{"schema_version":1,"command":"ohya annotate","data":{"applied":1,"unchanged":1},"error":null}`+"\n")
+	})
+
+	t.Run("failure rejected", func(t *testing.T) {
+		code, out, _ := runCLI("annotate", "--json", "--db", dbPath,
+			`{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"bad","value":1,"writer_id":"spoof"}]}`)
+		if code != 1 {
+			t.Fatalf("exit code %d; want 1", code)
+		}
+		goldenCompare(t, scrubJSONKeys(t, out, "message"),
+			`{"schema_version":1,"command":"ohya annotate","data":null,"error":{"code":"annotate_rejected","message":"<message>","hint":""}}`+"\n")
+	})
+}
+
 func TestJSONSharedEnvelopeDecoder(t *testing.T) {
 	const deviceID = "0123456789abcdef0123456789abcdef"
 
@@ -441,6 +465,8 @@ func TestJSONSharedEnvelopeDecoder(t *testing.T) {
 		{"doctor", []string{"doctor", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state")}, "ohya doctor", false},
 		{"sql", []string{"sql", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "SELECT count(*) FROM events"}, "ohya sql", false},
 		{"sql denied", []string{"sql", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "DELETE FROM events"}, "ohya sql", true},
+		{"annotate", []string{"annotate", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), `{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"envelope","value":true}]}`}, "ohya annotate", false},
+		{"annotate rejected", []string{"annotate", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), `{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"bad","value":1,"writer_id":"spoof"}]}`}, "ohya annotate", true},
 		{"rederive failure", []string{"rederive", "--json", "--db", filepath.Join(blocker, "hub.db")}, "ohya rederive", true},
 		{"devices list failure", []string{"devices", "list", "--json", "--state", blocker}, "ohya devices list", true},
 		{"devices invite failure", []string{"devices", "invite", "--json", "--state", t.TempDir()}, "ohya devices invite", true},

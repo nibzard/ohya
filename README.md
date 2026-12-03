@@ -164,18 +164,19 @@ WHERE events_fts MATCH 'authentication AND refresh'
 ORDER BY events_fts.rank LIMIT 10;
 ```
 
-Agents use the MCP `sql` tool for interactive recall: it needs no shell
-quoting, its result never mixes with stderr, it sits next to `annotate`,
-and each call writes a usage record. For multi-step shell pipelines,
-agents and operators can also run `ohya sql --json '<query>'` (or `-` for
-stdin, `--remote` on a joined device), which routes through the exact same
-read-only authorizer, row/byte bounds, and egress secret redaction as the
-MCP tool.
+Agents use the MCP `sql` and `annotate` tools for interactive recall: they
+need no shell quoting, their results never mix with stderr, and each call
+writes a usage record. For multi-step shell pipelines and shell-first
+harnesses, agents and operators can also run `ohya sql --json '<query>'` and
+`ohya annotate --json '{"operations":[...]}'` (or `-` for stdin, `--remote`
+on a joined device), which route through the exact same engine, read-only
+authorizer, row/byte bounds, egress secret redaction, ADR 0019 content
+policy, and hub-derived `writer_id` as the MCP tools.
 
 | Surface | Does | Bounds |
 | --- | --- | --- |
 | `sql(query)` / `ohya sql` | One `SELECT` or read-only `PRAGMA` on a read-only connection | 5 s, 500 rows, 256 KiB, explicit truncation |
-| `annotate(operations)` | Upserts or deletes JSON annotations on events; originals stay unchanged | 100 operations, 64 KiB per value, atomic |
+| `annotate(operations)` / `ohya annotate` | Upserts or deletes JSON annotations on events; originals stay unchanged | 100 operations, 64 KiB per value, atomic |
 | `ohya://guides/*` | On-demand MCP guide resources for garbage-audit and analytics/review | Loaded only when requested |
 
 `events_settled` omits sessions that were active in the last 10 minutes, so
@@ -454,6 +455,7 @@ To disable the reminder, remove the Ohya hook from the workspace file.
 | `ohya mcp [--remote]` | Serve `sql`, `annotate`, and on-demand guide resources on stdio, locally or through a joined device |
 | `ohya session-start --harness codex\|claude` | Emit the fixed recall reminder for a workspace hook |
 | `ohya sql QUERY [--remote] [--json]` | Run one bounded read-only SQL query (or `-` for stdin) through the `sql` tool engine |
+| `ohya annotate JSON [--remote] [--json]` | Atomically upsert or delete JSON event annotations (or `-` for stdin) through the `annotate` tool engine |
 | `ohya search QUERY [--repo] [--agent]` | Find sessions by keyword (BM25) and print excerpts, locally or through a joined device |
 | `ohya show SESSION_ID [--last N]` | Print one session's newest events, excerpted |
 | `ohya sessions [--limit N] [--repo] [--agent]` | List recent sessions and their settled state, locally or through a joined device |
@@ -498,7 +500,7 @@ exit codes, and failure behavior.
 
 - **Works now on this branch:** Claude Code, Codex, Pi, Antigravity (`agy`),
   and OpenCode 2.x ingestion;
-  `sql`, `annotate`, on-demand MCP guide resources, and `ohya sql` CLI;
+  `sql`, `annotate`, on-demand MCP guide resources, and `ohya sql` / `ohya annotate` CLI;
   pairing, sync, and revocation; remote MCP; integrated setup (including
   owned `ohya` agent skill); owner-scoped purge with source tombstones.
 - **Works now on macOS:** the menu bar app with first-run setup and join,

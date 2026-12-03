@@ -57,7 +57,7 @@ description: >-
 ## Querying ohya
 
 - **Interactive recall (default):** call the MCP ` + "`sql`" + ` and ` + "`annotate`" + ` tools.
-- **Scripted / multi-step pipelines:** run ` + "`ohya sql --json '<query>'`" + ` or ` + "`ohya sql --json - < query.sql`" + ` (add ` + "`--remote`" + ` on a joined device). It runs through the same read-only SQLite authorizer, 500-row / 256 KiB / 5 s bounds, and egress secret redaction as the MCP tool. Never open ` + "`hub.db`" + ` directly with ` + "`sqlite3`" + `.
+- **Scripted / shell-first pipelines:** run ` + "`ohya sql --json '<query>'`" + ` (or ` + "`-`" + ` for stdin) for queries and ` + "`ohya annotate --json '{\"operations\":[...]}'`" + ` (or ` + "`-`" + ` for stdin) to upsert or delete event annotations (add ` + "`--remote`" + ` on a joined device). Both route through the same engine, read-only SQLite authorizer, 500-row / 256 KiB / 5 s query bounds, egress secret redaction, ADR 0019 content policy, and hub-derived ` + "`writer_id`" + ` as the MCP tools. Never open ` + "`hub.db`" + ` directly with ` + "`sqlite3`" + `.
 - **Keep results small & fast:** use ` + "`snippet(events_fts, 0, '[', ']', '...', 24)`" + ` for FTS matches, ` + "`substr(first_prompt, 1, 160)`" + ` for session lists, ` + "`datetime(col/1000, 'unixepoch')`" + ` for readable UTC times, ` + "`session_id = '...'`" + ` (indexed; never ` + "`LIKE '%...'`" + `), and covering subqueries over ` + "`events_settled`" + ` before sorting by ` + "`time_ms`" + `.
 - **FTS5 quoting:** wrap punctuation-bearing terms (hyphens, slashes, apostrophes) in double quotes such as ` + "`'\"auth-refresh\"'`" + `.
 

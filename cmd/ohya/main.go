@@ -32,6 +32,7 @@ join       pair a device with a hub and upload its agent sessions
 mcp        serve the sql and annotate MCP tools on stdio
 session-start  provide an opt-in recall reminder to an agent hook
 sql        run one bounded read-only SQL query against stored history
+annotate   atomically upsert or delete JSON annotations on stored events
 search     find sessions by keyword in the stored events
 show       print one session's newest events
 sessions   list recent sessions
@@ -86,6 +87,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runSessionStartCommand(rest, os.Stdin, stdout)
 	case "sql":
 		return runSQLCommand(rest, os.Stdin, stdout, stderr)
+	case "annotate":
+		return runAnnotateCommand(rest, os.Stdin, stdout, stderr)
 	case "search":
 		return runSearchCommand(rest, stdout, stderr)
 	case "show":

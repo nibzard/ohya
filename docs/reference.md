@@ -16,6 +16,8 @@ make build
 ./bin/ohya ingest --once       # one pass, then exit
 ./bin/ohya mcp                 # serve the sql and annotate MCP tools on stdio
 ./bin/ohya mcp --remote        # same tools, through the joined device
+./bin/ohya sql "SELECT count(*) FROM sessions"   # run one bounded read-only SQL query
+./bin/ohya annotate '{"operations":[...]}'       # upsert or delete event annotations
 ./bin/ohya search "auth AND refresh"   # find sessions by keyword, print excerpts
 ./bin/ohya show SESSION_ID     # print one session's newest events
 ./bin/ohya sessions            # list recent sessions across agents and devices
@@ -68,7 +70,8 @@ A bare `--` ends flag parsing; every argument after it is positional. No
 command prompts for input: ohya is non-interactive by design.
 
 The commands that report facts also print machine-readable output:
-`ingest --once`, `devices list`, `devices invite`, `devices revoke`,
+`ingest --once`, `sql`, `annotate`, `search`, `show`, `sessions`,
+`devices list`, `devices invite`, `devices revoke`,
 `purge`, `sources reallow`, `rederive`, `doctor`, `usage`,
 `secrets scan`, and `version`
 take `--json` (text stays the default)
@@ -523,16 +526,20 @@ change nothing, not even timestamps. Agents query annotations through the
 
 ### Operator recall
 
-`ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` give a human,
-script, or companion UI
-the same recall the `sql` tool gives an agent, without sqlite3, an agent
-session, or MCP wiring. An agent that has the MCP `sql` tool uses it for
-interactive recall, and keeps `ohya sql --json` for scripts. All four are print-only, never prompt, and take
+`ohya sql`, `ohya annotate`, `ohya search`, `ohya show`, and `ohya sessions`
+give a human, script, shell-first agent harness, or companion UI
+the same recall and annotation surface the MCP tools provide, without sqlite3,
+an agent session, or MCP wiring. An agent that has the MCP `sql` and
+`annotate` tools uses them for interactive recall, and keeps `ohya sql --json`
+and `ohya annotate --json` for scripts and shell pipelines. All five are
+print-only, never prompt, and take
 `--json` for versioned structured output ([ADR 0005](adr/0005-json-output.md)).
 
 ```sh
 ohya sql "SELECT agent, count(*) FROM sessions GROUP BY agent"
 ohya sql --remote --json - < query.sql
+ohya annotate --json '{"operations":[{"op":"upsert","event_id":42,"namespace":"tags","key":"garbage","value":{"reason":"aborted start"}}]}'
+ohya annotate --remote --json - < batch.json
 ohya search "auth AND refresh" --repo github.com/owner/name --agent claude-code
 ohya show claude-code:dev1:sess-1 --last 50
 ohya sessions --limit 10 --agent claude-code --json
@@ -549,6 +556,22 @@ read-only connection, authorizer (`purged_sources` denied), single statement,
 redaction — making `ohya sql --json` the sanctioned path for shell or Python
 pipelines over local or `--remote` hubs. When a query exceeds the deadline,
 the error names its cause, as it does in the MCP tool.
+
+`ohya annotate <json | ->` atomically applies a batch of annotation operations
+in `event_annotations` through the `annotate` MCP tool's engine without
+modifying original transcripts, and prints `applied N, unchanged M` (or with
+`--json`, `{"applied": N, "unchanged": M}` inside the standard JSON envelope).
+Pass one JSON object matching `{"operations":[...]}` as the positional argument,
+or `-` to read it from stdin (capped at 1 MiB before decoding). Without
+`--remote` it opens the local hub database for writing and sets `writer_id`
+from the local device identity in `--state` (defaulting to the database
+directory, matching `ohya mcp`); with `--remote` it sends the batch to the
+joined hub through the saved pairing credential, and the hub assigns
+`writer_id` from the authenticated device. Callers can never supply or override
+`writer_id`: unknown JSON fields are rejected, along with all other `annotate`
+tool invariants (atomic batch, 100-operation limit, 64 KiB value limit, and
+[ADR 0019](adr/0019-content-policy.md) content policy checks). A missing local
+hub database fails without creating an empty database or device identity.
 
 `ohya search <query>` runs one bounded read-only FTS5 query with BM25
 ranking over stored events (the `events` table, so live sessions are
@@ -588,8 +611,10 @@ settled state (`settled` when idle at least 10 minutes, `active` otherwise,
 matching `events_settled`), and excerpted first prompt. `--limit` defaults to
 20 (1–500); `--repo` and `--agent` filter as in `ohya search`.
 
-All four commands query one path: the local hub database (opened read-only;
-they never write or migrate it) or, with `--remote`, the joined hub through
+All five commands follow one target rule: the local hub database (`ohya sql`,
+`ohya search`, `ohya show`, and `ohya sessions` open it read-only and never
+write or migrate it; `ohya annotate` opens it with the writer connection) or,
+with `--remote`, the joined hub through
 the saved pairing credential and the tailcat transport, following
 `ohya mcp --remote`. A setup state whose saved connection selects remote
 memory switches the default to `--remote` on its own unless `--db` names a
@@ -599,9 +624,10 @@ bounds, its 5 second deadline, and ADR 0015 egress secret redaction apply
 unchanged; excerpts are clipped to 200 characters and control bytes are
 neutralized before printing. Flags: `--db` for the database (ignored with
 `--remote`), `--state` for the join state with `--remote` or the setup state
-root otherwise, `--remote`, and `--json`. Exit codes follow the CLI contract:
-0 for a printed report, 1 for a failed query or unknown session, 2 for a
-usage error.
+root otherwise (and local device identity directory for `ohya annotate`),
+`--remote`, and `--json`. Exit codes follow the CLI contract:
+0 for a printed report, 1 for a failed query, rejected annotation, or unknown
+session, 2 for a usage error.
 
 ### Owned background service control
 
@@ -647,9 +673,10 @@ on either side of a remote call. The writer is a bounded asynchronous
 queue: full queues drop and count records rather than block a call, files
 rotate at 8 MiB with two rotated files kept, directories are `0700` and
 files `0600`, and nothing is written on the query path itself. The command
-line commands `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions`
-share the query engine without a usage sink, so they write no record. For
-that reason `ohya usage` counts MCP calls only.
+line commands `ohya sql`, `ohya annotate`, `ohya search`, `ohya show`, and `ohya sessions`
+share the engine without a usage sink, so local runs write no record (`--remote`
+calls are still recorded on the hub). For
+that reason `ohya usage` counts MCP calls and remote hub calls only.
 
 ### The usage report
 

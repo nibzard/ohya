@@ -39,6 +39,7 @@ func TestSkillInstallIdempotencePreserveAndRemove(t *testing.T) {
 				"events_settled",
 				"snippet(events_fts",
 				"ohya sql --json",
+				"ohya annotate --json",
 				"ohya purge --marked tags.garbage",
 				"session_token_usage",
 			} {
