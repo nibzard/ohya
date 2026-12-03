@@ -492,7 +492,11 @@ device's writer ID, and steers agents to the `events_settled` view —
 agent does not read its own live session. Lower-frequency playbooks
 (`ohya://guides/garbage-audit` and `ohya://guides/analytics-and-review`) are
 served on demand as MCP resources instead of being loaded upfront on every
-session. Results also carry `injection_flags`, the count of instruction-like
+session. Passing `--slim-schema` to `ohya mcp` (opt-in, off by default) shrinks
+the upfront `sql` tool description to schema, invariants, and guide pointers and
+serves the core recall SQL recipes on demand through `ohya://guides/recipes`.
+Results also report `elapsed_ms` and `output_bytes` as a runtime query meter
+alongside `injection_flags`, the count of instruction-like
 phrases in served text; the text stays unchanged
 ([ADR 0019](adr/0019-content-policy.md)). To connect an agent, register
 the command, for example
@@ -548,7 +552,8 @@ ohya sessions --limit 10 --agent claude-code --json
 `ohya sql <query | ->` runs one bounded read-only SQL statement (`SELECT` or
 allow-listed read-only `PRAGMA`) through the `sql` MCP tool's engine and prints
 a formatted table, or with `--json` returns the exact `sql` tool result shape
-(`columns`, `rows`, `row_count`, `truncated`, `truncation_reason`, `redactions`)
+(`columns`, `rows`, `row_count`, `truncated`, `truncation_reason`, `redactions`,
+`injection_flags`, `elapsed_ms`, `output_bytes`)
 inside the standard JSON envelope. Pass `-` to read one SQL statement from
 stdin (capped at 64 KiB). Every `sql` tool safeguard applies unchanged —
 read-only connection, authorizer (`purged_sources` denied), single statement,
