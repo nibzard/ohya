@@ -8,15 +8,16 @@ import (
 )
 
 func buildReport(records []runRecord, questions []Question, opts benchOptions) string {
-	byKey := map[string]Question{}
-	for _, q := range questions {
-		byKey[q.Key] = q
-	}
+	arms := reportArms(records, opts.arms)
 	now := time.Now().UTC().Format("2006-01-02 15:04 UTC")
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Recall bench report\n\n")
 	fmt.Fprintf(&b, "- date: %s\n", now)
-	fmt.Fprintf(&b, "- runs: %d (%d questions x 2 arms x %d repeats)\n", len(records), len(questions), opts.repeats)
+	fmt.Fprintf(&b, "- runs: %d (%d questions x %d arms x %d repeats)\n", len(records), len(questions), len(arms), opts.repeats)
+	fmt.Fprintf(&b, "- arms: %s\n", strings.Join(arms, ", "))
+	if opts.model != "" {
+		fmt.Fprintf(&b, "- requested model: %s\n", opts.model)
+	}
 	fmt.Fprintf(&b, "- models seen: %s\n", strings.Join(uniqueModels(records), ", "))
 	timeoutNote := opts.timeout.String()
 	if opts.timeout == 0 {
@@ -45,7 +46,7 @@ func buildReport(records []runRecord, questions []Question, opts benchOptions) s
 	fmt.Fprintf(&b, "| arm | runs | wall (s) | input tok | output tok | cache read tok | tool result KB | cost $ |\n")
 	fmt.Fprintf(&b, "|---|---|---|---|---|---|---|---|\n")
 	var unbilledNotes []string
-	for _, arm := range []string{armRaw, armOhya} {
+	for _, arm := range arms {
 		t := perArm[arm]
 		costCell := fmt.Sprintf("%.2f", t.cost)
 		if t.unbilled > 0 {
@@ -64,7 +65,7 @@ func buildReport(records []runRecord, questions []Question, opts benchOptions) s
 	fmt.Fprintf(&b, "|---|---|---|---|---|---|---|---|\n")
 	var invalid []runRecord
 	for _, q := range questions {
-		for _, arm := range []string{armRaw, armOhya} {
+		for _, arm := range arms {
 			rs := filter(records, q.Key, arm)
 			if len(rs) == 0 {
 				continue
@@ -88,10 +89,18 @@ func buildReport(records []runRecord, questions []Question, opts benchOptions) s
 
 	fmt.Fprintf(&b, "\n## Tier summary (success fraction over all repeats)\n\n")
 	tiers := uniqueTiers(questions)
-	fmt.Fprintf(&b, "| tier | raw | ohya |\n|---|---|---|\n")
+	fmt.Fprintf(&b, "| tier | %s |\n", strings.Join(arms, " | "))
+	seps := make([]string, len(arms)+1)
+	for i := range seps {
+		seps[i] = "---"
+	}
+	fmt.Fprintf(&b, "|%s|\n", strings.Join(seps, "|"))
 	for _, tier := range tiers {
-		raw, ohya := tierFractions(records, questions, tier, armRaw), tierFractions(records, questions, tier, armOhya)
-		fmt.Fprintf(&b, "| %s | %s | %s |\n", tier, raw, ohya)
+		cells := make([]string, 0, len(arms))
+		for _, arm := range arms {
+			cells = append(cells, tierFractions(records, questions, tier, arm))
+		}
+		fmt.Fprintf(&b, "| %s | %s |\n", tier, strings.Join(cells, " | "))
 	}
 
 	if len(invalid) > 0 {
@@ -115,6 +124,18 @@ func buildReport(records []runRecord, questions []Question, opts benchOptions) s
 		}
 	}
 	return b.String()
+}
+
+func reportArms(records []runRecord, configured []string) []string {
+	var seen []string
+	for _, r := range records {
+		seen = append(seen, r.Arm)
+	}
+	arms := orderedArms(configured, seen)
+	if len(arms) == 0 {
+		return defaultArms()
+	}
+	return arms
 }
 
 type armTotals struct {

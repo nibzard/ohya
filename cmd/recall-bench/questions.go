@@ -118,14 +118,53 @@ const (
 		"of agent sessions and events. The tool description documents the schema and recall recipes. " +
 		"Use only that tool."
 
+	ohyaSlimPreamble = "You are recalling facts recorded in past coding-agent sessions through the ohya " +
+		"shared-memory server, available as the mcp__ohya__sql tool: read-only SQL over a database " +
+		"of agent sessions and events. The tool description documents the schema, invariants, and " +
+		"on-demand MCP guide resources (including ohya://guides/recipes). Use only that server."
+
+	ohyaBashPreamble = "You are recalling facts recorded in past coding-agent sessions through the ohya CLI via Bash. " +
+		"Run bounded read-only SQL queries with: %s sql --db %s --json '<query>' (or pass - to read SQL from stdin). " +
+		"The ohya skill and recall recipes are at %s if you need schema or query examples " +
+		"(also exported as $OHYA_BIN, $OHYA_DB, and $OHYA_SKILL). " +
+		"Query ohya only through that CLI; do not open hub.db with sqlite3 and do not search raw transcript files."
+
 	answerShape = " Answer concisely, in at most three sentences."
 )
 
+type armPromptConfig struct {
+	roots     []string
+	ohya      string
+	hubDB     string
+	skillPath string
+}
+
 func armPrompt(q Question, arm string, roots []string) string {
+	return armPromptFor(q, arm, armPromptConfig{roots: roots})
+}
+
+func armPromptFor(q Question, arm string, cfg armPromptConfig) string {
 	var body string
-	if arm == armRaw {
-		body = fmt.Sprintf(rawPreamble, roots[0], roots[1], roots[2])
-	} else {
+	switch arm {
+	case armRaw:
+		body = fmt.Sprintf(rawPreamble, cfg.roots[0], cfg.roots[1], cfg.roots[2])
+	case armOhyaSlim:
+		body = ohyaSlimPreamble
+	case armOhyaBash:
+		ohya := cfg.ohya
+		if ohya == "" {
+			ohya = "ohya"
+		}
+		hubDB := cfg.hubDB
+		if hubDB == "" {
+			hubDB = "$OHYA_DB"
+		}
+		skill := cfg.skillPath
+		if skill == "" {
+			skill = "$OHYA_SKILL"
+		}
+		body = fmt.Sprintf(ohyaBashPreamble, ohya, hubDB, skill)
+	default:
 		body = ohyaPreamble
 	}
 	instructions := instructionsFor(q, arm)

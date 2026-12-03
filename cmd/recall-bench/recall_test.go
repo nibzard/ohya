@@ -214,10 +214,35 @@ func TestWriteMCPConfigsUsesAbsolutePathsForChildDir(t *testing.T) {
 	if err := writeMCPConfigs(opts, "/bin/ohya"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"mcp-empty.json", "mcp-ohya.json"} {
+	for _, name := range []string{"mcp-empty.json", "mcp-ohya.json", "mcp-ohya-slim.json"} {
 		if _, err := os.Stat(filepath.Join(absOut, name)); err != nil {
 			t.Fatalf("missing %s: %v", name, err)
 		}
+	}
+	fullCfg, err := os.ReadFile(filepath.Join(absOut, "mcp-ohya.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(fullCfg), "--slim-schema") {
+		t.Fatalf("mcp-ohya.json must not pass --slim-schema: %s", fullCfg)
+	}
+	slimCfg, err := os.ReadFile(filepath.Join(absOut, "mcp-ohya-slim.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(slimCfg), "--slim-schema") {
+		t.Fatalf("mcp-ohya-slim.json must pass --slim-schema: %s", slimCfg)
+	}
+	skillPath, err := writeBashSkill(absOut)
+	if err != nil {
+		t.Fatal(err)
+	}
+	skillBytes, err := os.ReadFile(skillPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(skillBytes), "ohya sql --json") {
+		t.Fatalf("written SKILL.md missing ohya sql --json")
 	}
 }
 
@@ -249,5 +274,80 @@ func TestReportAndCompareFlagUnbilledTimedOutCost(t *testing.T) {
 	}
 	if got := costPerCorrect(selectArm(recs, armOhya)); got != "$0.050" {
 		t.Fatalf("billed ohya costPerCorrect = %q, want $0.050", got)
+	}
+}
+
+func TestMultiArmReportAndModelTaggedCompare(t *testing.T) {
+	q1 := Question{Key: "q1", Tier: "needle", Prompt: "p", AnswerContains: []string{"a"}, EvidenceMarker: "m m m", ExpectedSessions: 1, ExpectedFiles: 1}
+	dirA := t.TempDir()
+	writeRunTree(t, dirA, []Question{q1}, []runRecord{
+		{Question: "q1", Arm: armOhya, Repeat: 1, Verdict: "correct", Model: "claude-opus-4-6", WallSeconds: 6, InputTokens: 500, CostUSD: 0.09},
+		{Question: "q1", Arm: armOhyaSlim, Repeat: 1, Verdict: "correct", Model: "claude-opus-4-6", WallSeconds: 5, InputTokens: 300, CostUSD: 0.06},
+		{Question: "q1", Arm: armOhyaBash, Repeat: 1, Verdict: "correct", Model: "claude-opus-4-6", WallSeconds: 4, InputTokens: 200, CostUSD: 0.04},
+	})
+	if err := writeJSON(manifestPath(dirA), manifest{
+		StartedAt:   "2026-12-04T00:00:00Z",
+		OhyaVersion: "v0.8.6",
+		Model:       "opus",
+		Arms:        []string{armOhya, armOhyaSlim, armOhyaBash},
+		HubSessions: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	dirB := t.TempDir()
+	writeRunTree(t, dirB, []Question{q1}, []runRecord{
+		{Question: "q1", Arm: armOhya, Repeat: 1, Verdict: "correct", Model: "claude-sonnet-4-6", WallSeconds: 8, InputTokens: 520, CostUSD: 0.03},
+		{Question: "q1", Arm: armOhyaSlim, Repeat: 1, Verdict: "wrong-answer", Model: "claude-sonnet-4-6", WallSeconds: 7, InputTokens: 310, CostUSD: 0.02},
+	})
+	if err := writeJSON(manifestPath(dirB), manifest{
+		StartedAt:   "2026-12-04T01:00:00Z",
+		OhyaVersion: "v0.8.6",
+		Model:       "claude-sonnet-4-6",
+		Arms:        []string{armOhya, armOhyaSlim},
+		HubSessions: 100,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	recsA, err := loadRecords(dirA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := buildReport(recsA, []Question{q1}, benchOptions{
+		repeats: 1,
+		model:   "opus",
+		arms:    []string{armOhya, armOhyaSlim, armOhyaBash},
+	})
+	for _, want := range []string{
+		"1 questions x 3 arms x 1 repeats",
+		"- arms: ohya, ohya-slim, ohya-bash",
+		"- requested model: opus",
+		"- models seen: claude-opus-4-6",
+		"| tier | ohya | ohya-slim | ohya-bash |",
+		"| needle | 1/1 | 1/1 | 1/1 |",
+	} {
+		if !strings.Contains(rep, want) {
+			t.Fatalf("multi-arm report missing %q:\n%s", want, rep)
+		}
+	}
+
+	cmp, err := compareRuns(dirA, dirB, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"arms ohya+ohya-slim+ohya-bash",
+		"model claude-opus-4-6 (requested opus)",
+		"model claude-sonnet-4-6",
+		"| needle | ohya | 1/1 | 1/1 |",
+		"| needle | ohya-slim | 1/1 | 0/1 |",
+		"| needle | ohya-bash | 1/1 | - |",
+		"| ohya-slim | $0.060 | - |",
+		"| ohya-bash | $0.040 | - |",
+		"arms only in A: ohya-bash",
+	} {
+		if !strings.Contains(cmp, want) {
+			t.Fatalf("multi-arm compare missing %q:\n%s", want, cmp)
+		}
 	}
 }

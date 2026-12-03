@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -44,12 +45,14 @@ func compareRuns(aDir, bDir string, extraQuestions []string) (string, error) {
 	}
 	sort.Strings(keys)
 
+	arms := compareArms(aRecords, bRecords)
+
 	fmt.Fprintf(&b, "\n## Per tier and arm\n\n")
 	fmt.Fprintf(&b, "| tier | arm | success A | success B | wall med A (s) | wall med B (s) | Δwall | in tok med A | in tok med B |\n")
 	fmt.Fprintf(&b, "|---|---|---|---|---|---|---|---|---|\n")
 	tiers := tierOrder(aQuestions, bQuestions)
 	for _, tier := range tiers {
-		for _, arm := range []string{armRaw, armOhya} {
+		for _, arm := range arms {
 			a := selectRecords(aRecords, tierOf, tier, arm)
 			bRS := selectRecords(bRecords, tierOf, tier, arm)
 			if len(a) == 0 && len(bRS) == 0 {
@@ -66,19 +69,26 @@ func compareRuns(aDir, bDir string, extraQuestions []string) (string, error) {
 
 	fmt.Fprintf(&b, "\n## Cost per correct answer\n\n")
 	fmt.Fprintf(&b, "| arm | A | B |\n|---|---|---|\n")
-	for _, arm := range []string{armRaw, armOhya} {
+	for _, arm := range arms {
 		fmt.Fprintf(&b, "| %s | %s | %s |\n", arm,
 			costPerCorrect(selectArm(aRecords, arm)), costPerCorrect(selectArm(bRecords, arm)))
 	}
 
 	onlyA, onlyB := keyDiff(aRecords, bRecords)
-	if len(onlyA) > 0 || len(onlyB) > 0 {
+	armsOnlyA, armsOnlyB := armDiff(aRecords, bRecords)
+	if len(onlyA) > 0 || len(onlyB) > 0 || len(armsOnlyA) > 0 || len(armsOnlyB) > 0 {
 		fmt.Fprintf(&b, "\n## Coverage differences\n\n")
 		if len(onlyA) > 0 {
 			fmt.Fprintf(&b, "- only in A: %s\n", strings.Join(onlyA, ", "))
 		}
 		if len(onlyB) > 0 {
 			fmt.Fprintf(&b, "- only in B: %s\n", strings.Join(onlyB, ", "))
+		}
+		if len(armsOnlyA) > 0 {
+			fmt.Fprintf(&b, "- arms only in A: %s\n", strings.Join(armsOnlyA, ", "))
+		}
+		if len(armsOnlyB) > 0 {
+			fmt.Fprintf(&b, "- arms only in B: %s\n", strings.Join(armsOnlyB, ", "))
 		}
 	}
 	return b.String(), nil
@@ -92,12 +102,67 @@ func describeSide(b *strings.Builder, label, dir string, records []runRecord) {
 		if m.HarnessDirty {
 			fmt.Fprintf(b, ", dirty")
 		}
+		if len(m.Arms) > 0 {
+			fmt.Fprintf(b, ", arms %s", strings.Join(m.Arms, "+"))
+		}
 		fmt.Fprintf(b, ", %d hub sessions)", m.HubSessions)
 	} else {
 		fmt.Fprintf(b, " (no manifest)")
 	}
 	models := uniqueModels(records)
+	if ok && m.Model != "" {
+		if len(models) == 1 && models[0] == "(none recorded)" {
+			fmt.Fprintf(b, " — model %s\n", m.Model)
+			return
+		}
+		if !slices.Contains(models, m.Model) {
+			fmt.Fprintf(b, " — model %s (requested %s)\n", strings.Join(models, ", "), m.Model)
+			return
+		}
+	}
 	fmt.Fprintf(b, " — model %s\n", strings.Join(models, ", "))
+}
+
+func compareArms(aRecords, bRecords []runRecord) []string {
+	var a, b []string
+	for _, r := range aRecords {
+		a = append(a, r.Arm)
+	}
+	for _, r := range bRecords {
+		b = append(b, r.Arm)
+	}
+	arms := orderedArms(a, b)
+	if len(arms) == 0 {
+		return defaultArms()
+	}
+	return arms
+}
+
+func armDiff(aRecords, bRecords []runRecord) (onlyA, onlyB []string) {
+	aArms := recordArms(aRecords)
+	bArms := recordArms(bRecords)
+	var aList, bList []string
+	for arm := range aArms {
+		if !bArms[arm] {
+			aList = append(aList, arm)
+		}
+	}
+	for arm := range bArms {
+		if !aArms[arm] {
+			bList = append(bList, arm)
+		}
+	}
+	return orderedArms(aList), orderedArms(bList)
+}
+
+func recordArms(records []runRecord) map[string]bool {
+	arms := map[string]bool{}
+	for _, r := range records {
+		if r.Arm != "" {
+			arms[r.Arm] = true
+		}
+	}
+	return arms
 }
 
 func tierOrder(questionSets ...[]Question) []string {

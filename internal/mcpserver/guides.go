@@ -12,14 +12,15 @@ const (
 	GuideAnalyticsReviewURI = "ohya://guides/analytics-and-review"
 )
 
-func addGuides(server *mcp.Server, o EngineOptions) {
-	guides := []struct {
+func addGuides(server *mcp.Server, o EngineOptions, slim bool) {
+	type guide struct {
 		uri         string
 		name        string
 		title       string
 		description string
 		text        string
-	}{
+	}
+	guides := []guide{
 		{
 			uri:         GuideGarbageAuditURI,
 			name:        "garbage-audit",
@@ -34,6 +35,17 @@ func addGuides(server *mcp.Server, o EngineOptions) {
 			description: "SQL recipes for session digests, handoffs with git drift checks, model and device scoping, session token totals, and paginated security-review annotation loops.",
 			text:        AnalyticsReviewGuide(o),
 		},
+	}
+	if slim {
+		guides = append([]guide{
+			{
+				uri:         GuideRecipesURI,
+				name:        "recipes",
+				title:       "Core recall SQL recipes",
+				description: "Core SQL recipes for recent sessions, project/agent/date scoping, session resume, FTS5 BM25 search, context around a hit, matching counts, and inspecting raw records.",
+				text:        RecipesGuide(),
+			},
+		}, guides...)
 	}
 	for _, g := range guides {
 		uri, text := g.uri, g.text

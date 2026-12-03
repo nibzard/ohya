@@ -20,6 +20,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/buildinfo"
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/mcpserver"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -51,7 +52,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if db := os.Getenv("OHYA_MCP_TEST_DB"); db != "" {
-		if err := runMcp(context.Background(), db, os.Getenv("OHYA_MCP_TEST_STATE"), true); err != nil {
+		if err := runMcp(context.Background(), db, os.Getenv("OHYA_MCP_TEST_STATE"), true, false); err != nil {
 			fmt.Fprintln(os.Stderr, "ohya mcp test server:", err)
 			os.Exit(1)
 		}
@@ -325,12 +326,64 @@ func TestMCPStdioAnnotateEndToEnd(t *testing.T) {
 
 func TestMcpRemoteUnpairedLeavesNoDeviceFile(t *testing.T) {
 	stateDir := t.TempDir()
-	err := runMcpRemote(context.Background(), stateDir, false)
+	err := runMcpRemote(context.Background(), stateDir, false, false)
 	if err == nil || !strings.Contains(err.Error(), "no pairing credential") {
 		t.Fatalf("runMcpRemote err = %v, want no pairing credential", err)
 	}
 	if _, statErr := os.Stat(filepath.Join(stateDir, "device.json")); !os.IsNotExist(statErr) {
 		t.Fatalf("unpaired runMcpRemote created device.json (stat err=%v)", statErr)
+	}
+}
+
+func TestMCPStdioSlimSchemaFlag(t *testing.T) {
+	dbPath, stateDir := seedMcpDatabase(t)
+	cmd := exec.Command(os.Args[0], "child-mcp", "--db", dbPath, "--state", stateDir, "--observe", "off", "--slim-schema")
+	session := connectMcpProcess(t, cmd)
+
+	tools, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	descriptions := map[string]string{}
+	for _, tl := range tools.Tools {
+		descriptions[tl.Name] = tl.Description
+	}
+	if len(descriptions["sql"]) > 2200 {
+		t.Fatalf("slim sql description over stdio = %d bytes, want <= 2200", len(descriptions["sql"]))
+	}
+	upfront := len(mcpserver.MemoryInstructions) + len(descriptions["sql"]) + len(descriptions["annotate"])
+	if upfront > 3200 {
+		t.Fatalf("slim upfront prompt over stdio = %d bytes, want <= 3200", upfront)
+	}
+	if !strings.Contains(descriptions["sql"], mcpserver.GuideRecipesURI) {
+		t.Fatalf("slim sql description over stdio misses %s", mcpserver.GuideRecipesURI)
+	}
+
+	resources, err := session.ListResources(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resources.Resources) != 3 {
+		t.Fatalf("slim resources = %+v, want 3 guide resources", resources.Resources)
+	}
+	recipes, err := session.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: mcpserver.GuideRecipesURI})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recipes.Contents) != 1 || !strings.Contains(recipes.Contents[0].Text, "events_fts MATCH") {
+		t.Fatalf("recipes guide over stdio = %+v", recipes.Contents)
+	}
+
+	result := callSql(t, session, `SELECT id FROM events WHERE id = 7`)
+	if result.IsError {
+		t.Fatalf("slim stdio query failed: %+v", result)
+	}
+}
+
+func TestMcpSlimSchemaRemoteFlagParses(t *testing.T) {
+	err := runMcpCommand([]string{"--remote", "--slim-schema", "--state", t.TempDir()}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "pairing credential") {
+		t.Fatalf("err = %v; want unpaired state directory error", err)
 	}
 }
 

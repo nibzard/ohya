@@ -19,6 +19,8 @@ type manifest struct {
 	HarnessDirty  bool               `json:"harness_dirty,omitempty"`
 	OhyaBinary    string             `json:"ohya_binary"`
 	OhyaVersion   string             `json:"ohya_version,omitempty"`
+	Model         string             `json:"model,omitempty"`
+	Arms          []string           `json:"arms,omitempty"`
 	HubDB         string             `json:"hub_db"`
 	LocalDeviceID string             `json:"local_device_id,omitempty"`
 	HubSessions   int                `json:"hub_sessions"`
@@ -46,6 +48,8 @@ func writeManifestFor(ctx context.Context, opts benchOptions, ohya string, res *
 	m := manifest{
 		StartedAt:     time.Now().UTC().Format(time.RFC3339),
 		OhyaBinary:    ohya,
+		Model:         opts.model,
+		Arms:          selectedArms(opts.arms),
 		HubDB:         opts.hubDB,
 		LocalDeviceID: opts.localDevice,
 		Repeats:       opts.repeats,

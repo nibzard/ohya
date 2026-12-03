@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -433,5 +434,148 @@ func TestGradeRunRejectsLocalEchoOnRemoteOnlyQuestion(t *testing.T) {
 	}
 	if got := gradeRun(context.Background(), res, q, armOhya, traceMetrics{Answer: "301\nevidence: 20"}); got != "correct" {
 		t.Fatalf("ohya remote-device citation = %q, want correct", got)
+	}
+	for _, arm := range []string{armOhyaSlim, armOhyaBash} {
+		if got := gradeRun(context.Background(), res, q, arm, traceMetrics{Answer: "301\nevidence: 10"}); got != "local-echo" {
+			t.Fatalf("%s local-device citation = %q, want local-echo", arm, got)
+		}
+		if got := gradeRun(context.Background(), res, q, arm, traceMetrics{Answer: "301\nevidence: 20"}); got != "correct" {
+			t.Fatalf("%s remote-device citation = %q, want correct", arm, got)
+		}
+	}
+}
+
+func TestParseAndRotateArms(t *testing.T) {
+	got, err := parseArms(nil)
+	if err != nil || !slices.Equal(got, []string{armRaw, armOhya}) {
+		t.Fatalf("default arms = %v, %v", got, err)
+	}
+	got, err = parseArms([]string{"ohya,ohya-slim", "ohya-bash"})
+	if err != nil || !slices.Equal(got, []string{armOhya, armOhyaSlim, armOhyaBash}) {
+		t.Fatalf("multi arms = %v, %v", got, err)
+	}
+	if _, err := parseArms([]string{"ohya,unknown"}); err == nil || !strings.Contains(err.Error(), "unknown arm") {
+		t.Fatalf("unknown arm err = %v", err)
+	}
+	if _, err := parseArms([]string{"ohya,ohya"}); err == nil || !strings.Contains(err.Error(), "duplicate") {
+		t.Fatalf("duplicate arm err = %v", err)
+	}
+	if _, err := parseArms([]string{","}); err == nil {
+		t.Fatalf("empty arm list succeeded")
+	}
+
+	three := []string{armOhya, armOhyaSlim, armOhyaBash}
+	if !slices.Equal(rotateArms(three, 1), []string{armOhya, armOhyaSlim, armOhyaBash}) {
+		t.Fatalf("rotate r1 = %v", rotateArms(three, 1))
+	}
+	if !slices.Equal(rotateArms(three, 2), []string{armOhyaSlim, armOhyaBash, armOhya}) {
+		t.Fatalf("rotate r2 = %v", rotateArms(three, 2))
+	}
+	if !slices.Equal(rotateArms(three, 3), []string{armOhyaBash, armOhya, armOhyaSlim}) {
+		t.Fatalf("rotate r3 = %v", rotateArms(three, 3))
+	}
+}
+
+func TestSlimAndBashPromptAndAuditRules(t *testing.T) {
+	q := Question{
+		Key: "k", Tier: "needle", Prompt: "Find the retry ceiling.",
+		AnswerContains: []string{"40ms"}, EvidenceMarker: "retry ceiling",
+		ExpectedSessions: 1, ExpectedFiles: 1,
+	}
+	cfg := armPromptConfig{
+		roots:     []string{"/r/claude", "/r/codex", "/r/pi"},
+		ohya:      "/opt/ohya",
+		hubDB:     "/data/hub.db",
+		skillPath: "/run/SKILL.md",
+	}
+
+	slimPrompt := armPromptFor(q, armOhyaSlim, cfg)
+	for _, want := range []string{"mcp__ohya__sql", "ohya://guides/recipes", "events.id", q.Prompt} {
+		if !strings.Contains(slimPrompt, want) {
+			t.Errorf("ohya-slim prompt missing %q", want)
+		}
+	}
+	if strings.Contains(slimPrompt, "/r/claude") {
+		t.Errorf("ohya-slim prompt must not name transcript roots")
+	}
+
+	bashPrompt := armPromptFor(q, armOhyaBash, cfg)
+	for _, want := range []string{"/opt/ohya sql --db /data/hub.db --json", "/run/SKILL.md", "$OHYA_BIN", "$OHYA_DB", "$OHYA_SKILL", "events.id", q.Prompt} {
+		if !strings.Contains(bashPrompt, want) {
+			t.Errorf("ohya-bash prompt missing %q", want)
+		}
+	}
+	for _, banned := range []string{"/r/claude", "mcp__ohya__sql"} {
+		if strings.Contains(bashPrompt, banned) {
+			t.Errorf("ohya-bash prompt must not mention %q", banned)
+		}
+	}
+
+	cases := []struct {
+		name string
+		arm  string
+		m    traceMetrics
+		want string
+	}{
+		{"slim allows sql and mcp resource tools", armOhyaSlim, traceMetrics{Answer: "40ms", ToolCalls: []string{"ToolSearch", "ListMcpResourcesTool", "ReadMcpResourceTool", "mcp__ohya__sql"}}, "no-citation"},
+		{"slim rejects bash", armOhyaSlim, traceMetrics{Answer: "40ms", ToolCalls: []string{"mcp__ohya__sql", "Bash"}}, "invalid"},
+		{"slim rejects read", armOhyaSlim, traceMetrics{Answer: "40ms", ToolCalls: []string{"Read"}}, "invalid"},
+		{"bash allows bash and read", armOhyaBash, traceMetrics{Answer: "40ms", ToolCalls: []string{"Read", "Bash"}}, "no-citation"},
+		{"bash rejects mcp", armOhyaBash, traceMetrics{Answer: "40ms", ToolCalls: []string{"Bash", "mcp__ohya__sql"}}, "invalid"},
+		{"bash rejects grep", armOhyaBash, traceMetrics{Answer: "40ms", ToolCalls: []string{"Grep"}}, "invalid"},
+	}
+	for _, tc := range cases {
+		if got := gradeRun(context.Background(), nil, q, tc.arm, tc.m); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestClaudeArmArgsAndModelPropagation(t *testing.T) {
+	out := t.TempDir()
+	opts := benchOptions{
+		out:   out,
+		hubDB: "/data/hub.db",
+		state: "/data/state",
+		model: "claude-sonnet-4-6",
+		roots: []string{"/r/claude", "/r/codex", "/r/pi"},
+	}
+	q := Question{Key: "q1", Tier: "needle", Prompt: "Find x"}
+
+	slimArgs, slimEnv := claudeArmArgs(opts, q, armOhyaSlim, "/opt/bin/ohya", "/run/SKILL.md")
+	if len(slimEnv) != 0 {
+		t.Fatalf("slim extra env = %v, want empty", slimEnv)
+	}
+	joined := strings.Join(slimArgs, " ")
+	for _, want := range []string{
+		"--model claude-sonnet-4-6",
+		"mcp-ohya-slim.json",
+		"mcp__ohya__sql,ReadMcpResourceTool,ListMcpResourcesTool",
+	} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("slim args missing %q: %s", want, joined)
+		}
+	}
+
+	bashArgs, bashEnv := claudeArmArgs(opts, q, armOhyaBash, "/opt/bin/ohya", "/run/SKILL.md")
+	joinedBash := strings.Join(bashArgs, " ")
+	for _, want := range []string{
+		"--model claude-sonnet-4-6",
+		"mcp-empty.json",
+		"--allowed-tools Bash,Read",
+	} {
+		if !strings.Contains(joinedBash, want) {
+			t.Fatalf("bash args missing %q: %s", want, joinedBash)
+		}
+	}
+	for _, want := range []string{"OHYA_BIN=/opt/bin/ohya", "OHYA_DB=/data/hub.db", "OHYA_SKILL=/run/SKILL.md"} {
+		if !slices.Contains(bashEnv, want) {
+			t.Fatalf("bash extra env missing %q: %v", want, bashEnv)
+		}
+	}
+
+	env := claudeRunEnv("/tmp/h", "/tmp/c", "/opt/bin", bashEnv)
+	if !strings.HasPrefix(env[0], "PATH=/opt/bin") {
+		t.Fatalf("PATH not prepended with ohya bin dir: %s", env[0])
 	}
 }

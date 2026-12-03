@@ -36,11 +36,23 @@ func gradeRun(ctx context.Context, res evidenceResolver, q Question, arm string,
 		if metaTools[call] {
 			continue
 		}
-		if arm == armOhya && !strings.HasPrefix(call, "mcp__ohya__") {
-			return "invalid"
-		}
-		if arm == armRaw && strings.HasPrefix(call, "mcp__") {
-			return "invalid"
+		switch arm {
+		case armOhya:
+			if !strings.HasPrefix(call, "mcp__ohya__") {
+				return "invalid"
+			}
+		case armOhyaSlim:
+			if !strings.HasPrefix(call, "mcp__ohya__") && call != "ReadMcpResourceTool" && call != "ListMcpResourcesTool" {
+				return "invalid"
+			}
+		case armOhyaBash:
+			if strings.HasPrefix(call, "mcp__") || (call != "Bash" && call != "Read") {
+				return "invalid"
+			}
+		case armRaw:
+			if strings.HasPrefix(call, "mcp__") {
+				return "invalid"
+			}
 		}
 	}
 	answer := m.Answer

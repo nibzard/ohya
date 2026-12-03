@@ -7,22 +7,108 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/setup"
 )
 
 const (
-	armRaw  = "raw"
-	armOhya = "ohya"
+	armRaw      = "raw"
+	armOhya     = "ohya"
+	armOhyaSlim = "ohya-slim"
+	armOhyaBash = "ohya-bash"
 )
+
+var canonicalArms = []string{armRaw, armOhya, armOhyaSlim, armOhyaBash}
+
+func defaultArms() []string {
+	return []string{armRaw, armOhya}
+}
+
+func parseArms(raw []string) ([]string, error) {
+	if len(raw) == 0 {
+		return defaultArms(), nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, entry := range raw {
+		for _, part := range strings.Split(entry, ",") {
+			arm := strings.TrimSpace(part)
+			if arm == "" {
+				continue
+			}
+			if !slices.Contains(canonicalArms, arm) {
+				return nil, fmt.Errorf("unknown arm %q; want one of %s", arm, strings.Join(canonicalArms, ", "))
+			}
+			if seen[arm] {
+				return nil, fmt.Errorf("duplicate arm %q", arm)
+			}
+			seen[arm] = true
+			out = append(out, arm)
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("-arms must name at least one arm from %s", strings.Join(canonicalArms, ", "))
+	}
+	return out, nil
+}
+
+func selectedArms(arms []string) []string {
+	if len(arms) == 0 {
+		return defaultArms()
+	}
+	return arms
+}
+
+func rotateArms(arms []string, rep int) []string {
+	if len(arms) <= 1 {
+		return slices.Clone(arms)
+	}
+	shift := (rep - 1) % len(arms)
+	if shift < 0 {
+		shift += len(arms)
+	}
+	out := make([]string, 0, len(arms))
+	out = append(out, arms[shift:]...)
+	out = append(out, arms[:shift]...)
+	return out
+}
+
+func orderedArms(sets ...[]string) []string {
+	present := map[string]bool{}
+	for _, set := range sets {
+		for _, arm := range set {
+			if arm != "" {
+				present[arm] = true
+			}
+		}
+	}
+	var out []string
+	for _, arm := range canonicalArms {
+		if present[arm] {
+			out = append(out, arm)
+			delete(present, arm)
+		}
+	}
+	var extras []string
+	for arm := range present {
+		extras = append(extras, arm)
+	}
+	sort.Strings(extras)
+	return append(out, extras...)
+}
 
 type benchOptions struct {
 	out         string
 	questions   []string
 	ohya        string
 	claude      string
+	model       string
+	arms        []string
 	hubDB       string
 	state       string
 	localDevice string
@@ -39,6 +125,7 @@ type runRecord struct {
 	Verdict         string         `json:"verdict"`
 	WallSeconds     float64        `json:"wall_seconds"`
 	Model           string         `json:"model"`
+	RequestedModel  string         `json:"requested_model,omitempty"`
 	InputTokens     int64          `json:"input_tokens"`
 	OutputTokens    int64          `json:"output_tokens"`
 	CacheReadTokens int64          `json:"cache_read_tokens"`
@@ -119,6 +206,7 @@ func bench(ctx context.Context, opts benchOptions) error {
 	opts.localDevice = resolveLocalDeviceID(opts.localDevice, opts.out, opts.hubDB)
 	resolver.localDeviceID = opts.localDevice
 
+	opts.arms = selectedArms(opts.arms)
 	if err := writeManifestFor(ctx, opts, ohya, resolver, questions, paths); err != nil {
 		return err
 	}
@@ -130,18 +218,18 @@ func bench(ctx context.Context, opts benchOptions) error {
 	if err := writeMCPConfigs(opts, ohya); err != nil {
 		return err
 	}
+	skillPath, err := writeBashSkill(opts.out)
+	if err != nil {
+		return err
+	}
 
 	var records []runRecord
 	for rep := 1; rep <= opts.repeats; rep++ {
 		for _, q := range questions {
-			arms := []string{armRaw, armOhya}
-			if rep%2 == 0 {
-				arms = []string{armOhya, armRaw}
-			}
-			for _, arm := range arms {
-				rec := runArm(ctx, opts, claude, resolver, q, arm, rep)
+			for _, arm := range rotateArms(opts.arms, rep) {
+				rec := runArm(ctx, opts, claude, ohya, skillPath, resolver, q, arm, rep)
 				records = append(records, rec)
-				fmt.Printf("%-4s %-22s %-5s %-22s %6.1fs calls=%d in=%d out=%d\n",
+				fmt.Printf("%-4s %-22s %-9s %-22s %6.1fs calls=%d in=%d out=%d\n",
 					fmt.Sprintf("r%d", rep), q.Key, arm, rec.Verdict, rec.WallSeconds,
 					rec.ToolCalls, rec.InputTokens, rec.OutputTokens)
 				if ctx.Err() != nil {
@@ -190,6 +278,14 @@ func regrade(ctx context.Context, opts benchOptions) error {
 	defer res.close()
 	opts.localDevice = resolveLocalDeviceID(opts.localDevice, opts.out, opts.hubDB)
 	res.localDeviceID = opts.localDevice
+	if m, ok := readManifest(opts.out); ok {
+		if len(opts.arms) == 0 && len(m.Arms) > 0 {
+			opts.arms = m.Arms
+		}
+		if opts.model == "" && m.Model != "" {
+			opts.model = m.Model
+		}
+	}
 
 	traces, err := traceDirsOf(opts.out)
 	if err != nil {
@@ -207,7 +303,11 @@ func regrade(ctx context.Context, opts benchOptions) error {
 			return fmt.Errorf("%s: %w", metaPath, err)
 		}
 		m := parseClaudeStream(filepath.Join(dir, "stream.jsonl"))
-		rec.Model = m.Model
+		if m.Model != "" {
+			rec.Model = m.Model
+		} else if rec.Model == "" && rec.RequestedModel != "" {
+			rec.Model = rec.RequestedModel
+		}
 		rec.InputTokens, rec.OutputTokens = m.InputTokens, m.OutputTokens
 		rec.CacheReadTokens, rec.CacheNewTokens = m.CacheReadTokens, m.CacheNewTokens
 		rec.ToolCalls = len(m.ToolCalls)
@@ -258,12 +358,87 @@ func writeMCPConfigs(opts benchOptions, ohya string) error {
 			},
 		},
 	}
-	return writeJSON(filepath.Join(opts.out, "mcp-ohya.json"), ohyaCfg)
+	if err := writeJSON(filepath.Join(opts.out, "mcp-ohya.json"), ohyaCfg); err != nil {
+		return err
+	}
+	slimCfg := map[string]any{
+		"mcpServers": map[string]any{
+			"ohya": map[string]any{
+				"command": ohya,
+				"args":    []string{"mcp", "--slim-schema", "--db", opts.hubDB, "--state", opts.state},
+			},
+		},
+	}
+	return writeJSON(filepath.Join(opts.out, "mcp-ohya-slim.json"), slimCfg)
 }
 
-func runArm(ctx context.Context, opts benchOptions, claude string, res *resolver, q Question, arm string, rep int) runRecord {
+func writeBashSkill(outDir string) (string, error) {
+	path := filepath.Join(outDir, "SKILL.md")
+	if err := os.WriteFile(path, setup.SkillContent(), 0o600); err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return path, nil
+	}
+	return abs, nil
+}
+
+func claudeArmArgs(opts benchOptions, q Question, arm, ohya, skillPath string) ([]string, []string) {
+	prompt := armPromptFor(q, arm, armPromptConfig{
+		roots:     opts.roots,
+		ohya:      ohya,
+		hubDB:     opts.hubDB,
+		skillPath: skillPath,
+	})
+	args := []string{
+		"-p", prompt,
+		"--strict-mcp-config",
+		"--output-format", "stream-json",
+		"--verbose",
+	}
+	if opts.model != "" {
+		args = append(args, "--model", opts.model)
+	}
+	var mcpFile, allowed string
+	var extraEnv []string
+	switch arm {
+	case armOhya:
+		mcpFile = "mcp-ohya.json"
+		allowed = "mcp__ohya__sql"
+	case armOhyaSlim:
+		mcpFile = "mcp-ohya-slim.json"
+		allowed = "mcp__ohya__sql,ReadMcpResourceTool,ListMcpResourcesTool"
+	case armOhyaBash:
+		mcpFile = "mcp-empty.json"
+		allowed = "Bash,Read"
+		extraEnv = []string{
+			"OHYA_BIN=" + ohya,
+			"OHYA_DB=" + opts.hubDB,
+			"OHYA_SKILL=" + skillPath,
+		}
+	default:
+		mcpFile = "mcp-empty.json"
+		allowed = "Bash,Grep,Read,Glob,LS"
+	}
+	mcpPath := filepath.Join(opts.out, mcpFile)
+	if absMCP, err := filepath.Abs(mcpPath); err == nil {
+		mcpPath = absMCP
+	}
+	args = append(args, "--mcp-config", mcpPath, "--allowed-tools", allowed)
+	return args, extraEnv
+}
+
+func runArm(ctx context.Context, opts benchOptions, claude, ohya, skillPath string, res *resolver, q Question, arm string, rep int) runRecord {
 	dir := filepath.Join(opts.out, "runs", arm, q.Key, fmt.Sprintf("r%d", rep))
-	rec := runRecord{Question: q.Key, Arm: arm, Repeat: rep, TraceDir: dir, ToolKinds: map[string]int{}}
+	rec := runRecord{
+		Question:       q.Key,
+		Arm:            arm,
+		Repeat:         rep,
+		RequestedModel: opts.model,
+		TraceDir:       dir,
+		ToolKinds:      map[string]int{},
+	}
 	for _, sub := range []string{"cwd", filepath.Join("home", ".claude"), "config"} {
 		if err := os.MkdirAll(filepath.Join(dir, sub), 0o700); err != nil {
 			rec.Verdict = "error"
@@ -289,38 +464,17 @@ func runArm(ctx context.Context, opts benchOptions, claude string, res *resolver
 	devnull, _ := os.Open(os.DevNull)
 	defer devnull.Close()
 
-	args := []string{
-		"-p", armPrompt(q, arm, opts.roots),
-		"--strict-mcp-config",
-		"--output-format", "stream-json",
-		"--verbose",
-	}
-	var mcpPath string
-	if arm == armOhya {
-		mcpPath = filepath.Join(opts.out, "mcp-ohya.json")
-	} else {
-		mcpPath = filepath.Join(opts.out, "mcp-empty.json")
-	}
-	if absMCP, err := filepath.Abs(mcpPath); err == nil {
-		mcpPath = absMCP
-	}
-	if arm == armOhya {
-		args = append(args,
-			"--mcp-config", mcpPath,
-			"--allowed-tools", "mcp__ohya__sql",
-		)
-	} else {
-		args = append(args,
-			"--mcp-config", mcpPath,
-			"--allowed-tools", "Bash,Grep,Read,Glob,LS",
-		)
+	args, extraEnv := claudeArmArgs(opts, q, arm, ohya, skillPath)
+	binDir := ""
+	if arm == armOhyaBash && ohya != "" {
+		binDir = filepath.Dir(ohya)
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, opts.timeout)
 	defer cancel()
 	cmd := exec.CommandContext(runCtx, claude, args...)
 	cmd.Dir = filepath.Join(dir, "cwd")
-	cmd.Env = claudeRunEnv(filepath.Join(dir, "home"), filepath.Join(dir, "config"))
+	cmd.Env = claudeRunEnv(filepath.Join(dir, "home"), filepath.Join(dir, "config"), binDir, extraEnv)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, stream, stderr
 	cmd.WaitDelay = 15 * time.Second
 
@@ -333,6 +487,9 @@ func runArm(ctx context.Context, opts benchOptions, claude string, res *resolver
 	m := parseClaudeStream(streamPath)
 	rec.WallSeconds = wall
 	rec.Model = m.Model
+	if rec.Model == "" {
+		rec.Model = opts.model
+	}
 	rec.InputTokens, rec.OutputTokens = m.InputTokens, m.OutputTokens
 	rec.CacheReadTokens, rec.CacheNewTokens = m.CacheReadTokens, m.CacheNewTokens
 	rec.ToolCalls = len(m.ToolCalls)
@@ -358,15 +515,24 @@ func runArm(ctx context.Context, opts benchOptions, claude string, res *resolver
 	return rec
 }
 
-func claudeRunEnv(home, config string) []string {
+func claudeRunEnv(home, config, prependPath string, extra []string) []string {
+	pathVal := os.Getenv("PATH")
+	if prependPath != "" {
+		if pathVal != "" {
+			pathVal = prependPath + string(os.PathListSeparator) + pathVal
+		} else {
+			pathVal = prependPath
+		}
+	}
 	env := []string{
-		"PATH=" + os.Getenv("PATH"),
+		"PATH=" + pathVal,
 		"HOME=" + home,
 		"TERM=dumb",
 		"LANG=C.UTF-8",
 		"CLAUDE_CONFIG_DIR=" + config,
 		"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
 	}
+	env = append(env, extra...)
 	for _, kv := range os.Environ() {
 		if strings.HasPrefix(kv, "ANTHROPIC_") {
 			env = append(env, kv)
