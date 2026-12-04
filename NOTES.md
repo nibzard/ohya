@@ -3625,3 +3625,20 @@ How to use this file:
     `no such column: a`.
   - The `events_settled` view selects `raw_json`, so the deadline hint
     returns `hintRawJSON` for any query on the view.
+
+- `netem` on this Linux host (2026-12-04, ADR 0022, rejected for now):
+  unprivileged user namespaces are blocked (`unshare -rn` fails to write
+  `/proc/self/uid_map`). A working recipe is `sudo unshare --net setpriv
+  --reuid=$(id -u) --regid=$(id -g) --init-groups --inh-caps=+net_admin
+  --ambient-caps=+net_admin`, then `ip link set lo up`. `tc qdisc change`
+  keeps earlier netem options; use `replace` with the full option list.
+  Reuse it for a future slow-link (`netem rate`) or Tailcat test.
+
+- Watcher state machine (2026-12-04, ADR 0023): on Linux the kernel often
+  gives a new file the inode of a just-deleted one. The watcher then reads
+  `delete a; create b` as "a moved to b" and replaces the source through
+  the size or fingerprint check, so a's disappearance is never reported as
+  missing. Safe under the contract; worth knowing when a diagnostic names
+  an unexpected path. Next state machine candidates (same fuzz pattern):
+  hub ingest idempotency in `internal/store`, then the registry against
+  `tla/Auth.tla`.

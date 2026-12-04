@@ -114,7 +114,8 @@ Local state files:
   re-import is retry-safe but duplicates history, because deduplication
   keys cannot merge two incarnations.
 
-Watcher rules (`internal/watch`):
+Watcher rules (`internal/watch`; `FuzzWatcherStateMachine` checks them
+against a byte model, [ADR 0023](docs/adr/0023-watcher-state-machine-test.md)):
 
 - The platform file identity is the device and inode numbers on Unix. An
   empty identity means the platform has none; then size and fingerprint
