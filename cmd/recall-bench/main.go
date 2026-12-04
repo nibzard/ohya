@@ -82,13 +82,15 @@ func runBench(args []string) error {
 	claude := fs.String("claude", "claude", "`command` of the Claude Code client under test")
 	model := fs.String("model", "", "Claude `model` name or alias passed via --model and recorded in manifest and records")
 	var arms stringSliceFlag
-	fs.Var(&arms, "arms", "arms to run, comma-separated or repeatable: raw, ohya, ohya-slim, ohya-bash (default raw,ohya)")
+	fs.Var(&arms, "arms", "arms to run, comma-separated or repeatable: raw, ohya, ohya-slim, ohya-bash, atuin (default raw,ohya)")
 	hubDB := fs.String("hub-db", "", "path to the hub `database` the ohya mcp tool opens (default the production ~/.ohya/hub.db)")
 	state := fs.String("state", "", "`directory` for the mcp resolver state (default DIR/resolver-state)")
 	localDevice := fs.String("local-device", "", "local device `id` rejected when grading remote-only questions (default from hub device.json)")
 	repeats := fs.Int("repeats", 3, "repeats per question per arm")
 	timeout := fs.Duration("timeout", 3*time.Minute, "per-run `timeout` for one agent run")
 	settleWait := fs.Duration("settle-wait", 15*time.Minute, "budget for preflight to wait out the ingest pipeline and the 10-minute settle gate")
+	atuin := fs.String("atuin", "atuin", "`path` to the Atuin binary the atuin arm runs; its directory is prepended to PATH")
+	skipPreflight := fs.Bool("skip-preflight", false, "run without the canary session-count preflight, for questions over live history")
 	var roots stringSliceFlag
 	roots.values = defaultRoots()
 	fs.Var(&roots, "roots", "transcript root `directory` named to the raw arm; give three in claude,codex,pi order (defaults to the standard home locations)")
@@ -109,19 +111,21 @@ func runBench(args []string) error {
 		return err
 	}
 	return bench(context.Background(), benchOptions{
-		out:         *out,
-		questions:   questions.values,
-		ohya:        *ohya,
-		claude:      *claude,
-		model:       *model,
-		arms:        selected,
-		hubDB:       *hubDB,
-		state:       *state,
-		localDevice: *localDevice,
-		repeats:     *repeats,
-		timeout:     *timeout,
-		settleWait:  *settleWait,
-		roots:       roots.values,
+		out:           *out,
+		questions:     questions.values,
+		ohya:          *ohya,
+		claude:        *claude,
+		model:         *model,
+		arms:          selected,
+		hubDB:         *hubDB,
+		state:         *state,
+		localDevice:   *localDevice,
+		repeats:       *repeats,
+		timeout:       *timeout,
+		settleWait:    *settleWait,
+		roots:         roots.values,
+		atuin:         *atuin,
+		skipPreflight: *skipPreflight,
 	})
 }
 

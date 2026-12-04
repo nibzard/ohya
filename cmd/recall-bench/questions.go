@@ -10,17 +10,32 @@ import (
 )
 
 type Question struct {
-	Key              string   `json:"key"`
-	Tier             string   `json:"tier"`
-	Scope            string   `json:"scope"`
-	Prompt           string   `json:"prompt"`
-	AnswerContains   []string `json:"answer_contains"`
-	CountValue       int      `json:"count_value,omitempty"`
-	Negative         bool     `json:"negative,omitempty"`
-	EvidenceMarker   string   `json:"evidence_marker,omitempty"`
-	ExpectedSessions int      `json:"expected_sessions,omitempty"`
-	ExpectedSettled  int      `json:"expected_settled,omitempty"`
-	ExpectedFiles    int      `json:"expected_files,omitempty"`
+	Key               string   `json:"key"`
+	Tier              string   `json:"tier"`
+	Scope             string   `json:"scope"`
+	Prompt            string   `json:"prompt"`
+	AnswerContains    []string `json:"answer_contains"`
+	AnswerContainsAny []string `json:"answer_contains_any,omitempty"`
+	CountValue        int      `json:"count_value,omitempty"`
+	Negative          bool     `json:"negative,omitempty"`
+	EvidenceMarker    string   `json:"evidence_marker,omitempty"`
+	EvidenceMarkerAny []string `json:"evidence_marker_any,omitempty"`
+	ExpectedSessions  int      `json:"expected_sessions,omitempty"`
+	ExpectedSettled   int      `json:"expected_settled,omitempty"`
+	ExpectedFiles     int      `json:"expected_files,omitempty"`
+}
+
+func (q Question) evidenceMarkers() []string {
+	var markers []string
+	if q.EvidenceMarker != "" {
+		markers = append(markers, q.EvidenceMarker)
+	}
+	for _, m := range q.EvidenceMarkerAny {
+		if m != "" {
+			markers = append(markers, m)
+		}
+	}
+	return markers
 }
 
 var knownTiers = map[string]bool{
@@ -73,11 +88,13 @@ func validateQuestion(q Question) error {
 	if q.Prompt == "" {
 		return errors.New("empty prompt")
 	}
-	if strings.ContainsAny(q.EvidenceMarker, "\"'`\n;") {
-		return fmt.Errorf("evidence marker %q contains a character the graders or FTS quoting cannot carry", q.EvidenceMarker)
+	for _, marker := range q.evidenceMarkers() {
+		if strings.ContainsAny(marker, "\"'`\n;") {
+			return fmt.Errorf("evidence marker %q contains a character the graders or FTS quoting cannot carry", marker)
+		}
 	}
 	if q.Negative {
-		if len(q.AnswerContains) > 0 {
+		if len(q.AnswerContains) > 0 || len(q.AnswerContainsAny) > 0 {
 			return errors.New("negative question must not define answer_contains")
 		}
 		if q.ExpectedSessions != 0 || q.ExpectedFiles != 0 {
@@ -91,10 +108,10 @@ func validateQuestion(q Question) error {
 		}
 		return nil
 	}
-	if len(q.AnswerContains) == 0 {
+	if len(q.AnswerContains) == 0 && len(q.AnswerContainsAny) == 0 {
 		return errors.New("non-negative question needs answer_contains")
 	}
-	if q.EvidenceMarker == "" {
+	if len(q.evidenceMarkers()) == 0 {
 		return errors.New("non-negative question needs an evidence marker")
 	}
 	if q.ExpectedSessions < 1 {
@@ -129,6 +146,12 @@ const (
 		"(also exported as $OHYA_BIN, $OHYA_DB, and $OHYA_SKILL). " +
 		"Query ohya only through that CLI; do not open hub.db with sqlite3 and do not search raw transcript files."
 
+	atuinPreamble = "You are recalling facts recorded in past coding-agent sessions through a local Atuin " +
+		"history index built from those transcripts. Each row holds one user or assistant message in the " +
+		"command column, and the transcript file path in the directory column. Search it with: " +
+		"atuin search --search-mode fulltext --format '{directory} {command}' <terms> (the atuin binary is on PATH, " +
+		"and ATUIN_DB_PATH and ATUIN_CONFIG_DIR are set). Use only atuin search; do not open transcript files directly."
+
 	answerShape = " Answer concisely, in at most three sentences."
 )
 
@@ -148,6 +171,8 @@ func armPromptFor(q Question, arm string, cfg armPromptConfig) string {
 	switch arm {
 	case armRaw:
 		body = fmt.Sprintf(rawPreamble, cfg.roots[0], cfg.roots[1], cfg.roots[2])
+	case armAtuin:
+		body = atuinPreamble
 	case armOhyaSlim:
 		body = ohyaSlimPreamble
 	case armOhyaBash:
@@ -173,7 +198,7 @@ func armPromptFor(q Question, arm string, cfg armPromptConfig) string {
 
 func instructionsFor(q Question, arm string) string {
 	var evidence string
-	if arm == armRaw {
+	if arm == armRaw || arm == armAtuin {
 		evidence = "End your reply with exactly one line of the form 'evidence: <path>' where <path> " +
 			"is the absolute path of the transcript file that contains the deciding record."
 	} else {

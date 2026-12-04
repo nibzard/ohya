@@ -53,6 +53,10 @@ func gradeRun(ctx context.Context, res evidenceResolver, q Question, arm string,
 			if strings.HasPrefix(call, "mcp__") {
 				return "invalid"
 			}
+		case armAtuin:
+			if call != "Bash" {
+				return "invalid"
+			}
 		}
 	}
 	answer := m.Answer
@@ -84,20 +88,40 @@ func gradeRun(ctx context.Context, res evidenceResolver, q Question, arm string,
 			return "wrong-answer"
 		}
 	}
-	if q.EvidenceMarker == "" {
+	if len(q.AnswerContainsAny) > 0 {
+		matchedAny := false
+		for _, want := range q.AnswerContainsAny {
+			if strings.Contains(answer, want) {
+				matchedAny = true
+				break
+			}
+		}
+		if !matchedAny {
+			return "wrong-answer"
+		}
+	}
+	markers := q.evidenceMarkers()
+	if len(markers) == 0 {
 		return "correct"
 	}
-	if arm == armRaw {
+	if arm == armRaw || arm == armAtuin {
 		matches := fileEvidenceRe.FindAllStringSubmatch(answer, -1)
 		if len(matches) == 0 {
 			return "no-citation"
 		}
 		path := matches[len(matches)-1][1]
-		ok, err := fileContains(path, q.EvidenceMarker)
-		if err != nil {
-			return "bad-evidence"
+		matched := false
+		for _, marker := range markers {
+			ok, err := fileContains(path, marker)
+			if err != nil {
+				return "bad-evidence"
+			}
+			if ok {
+				matched = true
+				break
+			}
 		}
-		if !ok {
+		if !matched {
 			return "bad-evidence"
 		}
 		if q.Scope == "remote-only" {
@@ -113,13 +137,24 @@ func gradeRun(ctx context.Context, res evidenceResolver, q Question, arm string,
 	if err != nil || !found {
 		return "bad-evidence"
 	}
-	matched := strings.Contains(text, q.EvidenceMarker)
-	if !matched {
-		inSession, err := res.sessionHasText(ctx, sessionID, q.EvidenceMarker)
-		if err != nil {
-			return "bad-evidence"
+	matched := false
+	for _, marker := range markers {
+		if strings.Contains(text, marker) {
+			matched = true
+			break
 		}
-		matched = inSession
+	}
+	if !matched {
+		for _, marker := range markers {
+			inSession, err := res.sessionHasText(ctx, sessionID, marker)
+			if err != nil {
+				return "bad-evidence"
+			}
+			if inSession {
+				matched = true
+				break
+			}
+		}
 	}
 	if !matched {
 		return "bad-evidence"

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/setup"
 )
 
@@ -21,9 +24,10 @@ const (
 	armOhya     = "ohya"
 	armOhyaSlim = "ohya-slim"
 	armOhyaBash = "ohya-bash"
+	armAtuin    = "atuin"
 )
 
-var canonicalArms = []string{armRaw, armOhya, armOhyaSlim, armOhyaBash}
+var canonicalArms = []string{armRaw, armOhya, armOhyaSlim, armOhyaBash, armAtuin}
 
 func defaultArms() []string {
 	return []string{armRaw, armOhya}
@@ -103,43 +107,47 @@ func orderedArms(sets ...[]string) []string {
 }
 
 type benchOptions struct {
-	out         string
-	questions   []string
-	ohya        string
-	claude      string
-	model       string
-	arms        []string
-	hubDB       string
-	state       string
-	localDevice string
-	repeats     int
-	timeout     time.Duration
-	settleWait  time.Duration
-	roots       []string
+	out           string
+	questions     []string
+	ohya          string
+	claude        string
+	model         string
+	arms          []string
+	hubDB         string
+	state         string
+	localDevice   string
+	repeats       int
+	timeout       time.Duration
+	settleWait    time.Duration
+	roots         []string
+	atuin         string
+	skipPreflight bool
 }
 
 type runRecord struct {
-	Question        string         `json:"question"`
-	Arm             string         `json:"arm"`
-	Repeat          int            `json:"repeat"`
-	Verdict         string         `json:"verdict"`
-	WallSeconds     float64        `json:"wall_seconds"`
-	Model           string         `json:"model"`
-	RequestedModel  string         `json:"requested_model,omitempty"`
-	InputTokens     int64          `json:"input_tokens"`
-	OutputTokens    int64          `json:"output_tokens"`
-	CacheReadTokens int64          `json:"cache_read_tokens"`
-	CacheNewTokens  int64          `json:"cache_new_tokens"`
-	ToolCalls       int            `json:"tool_calls"`
-	ToolKinds       map[string]int `json:"tool_kinds"`
-	EmptyResults    int            `json:"empty_results"`
-	ErrorResults    int            `json:"error_results"`
-	ToolResultBytes int64          `json:"tool_result_bytes"`
-	DurationMS      int64          `json:"duration_ms"`
-	NumTurns        int            `json:"num_turns"`
-	CostUSD         float64        `json:"cost_usd"`
-	TraceDir        string         `json:"trace_dir"`
-	Problems        []string       `json:"problems,omitempty"`
+	Question        string                `json:"question"`
+	Arm             string                `json:"arm"`
+	Repeat          int                   `json:"repeat"`
+	Verdict         string                `json:"verdict"`
+	WallSeconds     float64               `json:"wall_seconds"`
+	Model           string                `json:"model"`
+	RequestedModel  string                `json:"requested_model,omitempty"`
+	InputTokens     int64                 `json:"input_tokens"`
+	OutputTokens    int64                 `json:"output_tokens"`
+	CacheReadTokens int64                 `json:"cache_read_tokens"`
+	CacheNewTokens  int64                 `json:"cache_new_tokens"`
+	ToolCalls       int                   `json:"tool_calls"`
+	ToolKinds       map[string]int        `json:"tool_kinds"`
+	EmptyResults    int                   `json:"empty_results"`
+	ErrorResults    int                   `json:"error_results"`
+	ToolResultBytes int64                 `json:"tool_result_bytes"`
+	DurationMS      int64                 `json:"duration_ms"`
+	NumTurns        int                   `json:"num_turns"`
+	CostUSD         float64               `json:"cost_usd"`
+	UsageRecords    int                   `json:"usage_records,omitempty"`
+	DeadlinePhases  []observe.UsagePhases `json:"deadline_phases,omitempty"`
+	TraceDir        string                `json:"trace_dir"`
+	Problems        []string              `json:"problems,omitempty"`
 }
 
 func bench(ctx context.Context, opts benchOptions) error {
@@ -211,8 +219,10 @@ func bench(ctx context.Context, opts benchOptions) error {
 		return err
 	}
 
-	if err := preflightWithSettle(ctx, resolver, questions, opts); err != nil {
-		return err
+	if !opts.skipPreflight {
+		if err := preflightWithSettle(ctx, resolver, questions, opts); err != nil {
+			return err
+		}
 	}
 
 	if err := writeMCPConfigs(opts, ohya); err != nil {
@@ -318,6 +328,10 @@ func regrade(ctx context.Context, opts benchOptions) error {
 		rec.EmptyResults, rec.ErrorResults = m.EmptyResults, m.ErrorResults
 		rec.ToolResultBytes = m.ToolResultBytes
 		rec.DurationMS, rec.NumTurns, rec.CostUSD = m.DurationMS, m.NumTurns, m.CostUSD
+		if count, deadlines, err := readUsageFile(filepath.Join(dir, "usage.jsonl")); err == nil && count > 0 {
+			rec.UsageRecords = count
+			rec.DeadlinePhases = deadlines
+		}
 		switch rec.Verdict {
 		case "timeout", "error":
 		default:
@@ -384,7 +398,135 @@ func writeBashSkill(outDir string) (string, error) {
 	return abs, nil
 }
 
+func writeRunMCPConfig(dir, arm, ohya, hubDB string) (cfgPath, stateDir string, err error) {
+	if arm != armOhya && arm != armOhyaSlim {
+		return "", "", nil
+	}
+	stateDir = absPath(filepath.Join(dir, "mcp-state"))
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return "", "", err
+	}
+	mcpArgs := []string{"mcp"}
+	if arm == armOhyaSlim {
+		mcpArgs = append(mcpArgs, "--slim-schema")
+	}
+	mcpArgs = append(mcpArgs, "--db", hubDB, "--state", stateDir)
+	cfg := map[string]any{
+		"mcpServers": map[string]any{
+			"ohya": map[string]any{
+				"command": ohya,
+				"args":    mcpArgs,
+			},
+		},
+	}
+	cfgPath = absPath(filepath.Join(dir, "mcp-config.json"))
+	if err := writeJSON(cfgPath, cfg); err != nil {
+		return "", "", err
+	}
+	return cfgPath, stateDir, nil
+}
+
+func collectRunUsage(mcpStateDir, destPath string) (int, []observe.UsagePhases, error) {
+	if mcpStateDir == "" {
+		return 0, nil, nil
+	}
+	observeDir := filepath.Join(mcpStateDir, "observe")
+	entries, err := os.ReadDir(observeDir)
+	if os.IsNotExist(err) {
+		return 0, nil, nil
+	}
+	if err != nil {
+		return 0, nil, err
+	}
+	var records []observe.UsageRecord
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		instDir := filepath.Join(observeDir, entry.Name())
+		files, err := filepath.Glob(filepath.Join(instDir, "usage.jsonl*"))
+		if err != nil {
+			return 0, nil, err
+		}
+		sort.Strings(files)
+		for _, f := range files {
+			recs, err := parseUsageJSONL(f)
+			if err != nil {
+				return 0, nil, err
+			}
+			records = append(records, recs...)
+		}
+	}
+	if len(records) == 0 {
+		return 0, nil, nil
+	}
+	sort.SliceStable(records, func(i, j int) bool {
+		return records[i].TimeMS < records[j].TimeMS
+	})
+	var buf bytes.Buffer
+	var deadlines []observe.UsagePhases
+	for _, rec := range records {
+		line, err := json.Marshal(rec)
+		if err != nil {
+			return 0, nil, err
+		}
+		buf.Write(line)
+		buf.WriteByte('\n')
+		if rec.Outcome == observe.UsageOutcomeTimeout {
+			deadlines = append(deadlines, rec.PhaseMS)
+		}
+	}
+	if err := os.WriteFile(destPath, buf.Bytes(), 0o600); err != nil {
+		return 0, nil, err
+	}
+	return len(records), deadlines, nil
+}
+
+func readUsageFile(path string) (int, []observe.UsagePhases, error) {
+	records, err := parseUsageJSONL(path)
+	if err != nil {
+		return 0, nil, err
+	}
+	var deadlines []observe.UsagePhases
+	for _, rec := range records {
+		if rec.Outcome == observe.UsageOutcomeTimeout {
+			deadlines = append(deadlines, rec.PhaseMS)
+		}
+	}
+	return len(records), deadlines, nil
+}
+
+func parseUsageJSONL(path string) ([]observe.UsageRecord, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var records []observe.UsageRecord
+	scanner := bufio.NewScanner(f)
+	scanner.Buffer(make([]byte, 64<<10), 4<<20)
+	for scanner.Scan() {
+		line := bytes.TrimSpace(scanner.Bytes())
+		if len(line) == 0 {
+			continue
+		}
+		var rec observe.UsageRecord
+		if err := json.Unmarshal(line, &rec); err != nil {
+			continue
+		}
+		records = append(records, rec)
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return records, nil
+}
+
 func claudeArmArgs(opts benchOptions, q Question, arm, ohya, skillPath string) ([]string, []string) {
+	return claudeArmArgsWithMCP(opts, q, arm, ohya, skillPath, "")
+}
+
+func claudeArmArgsWithMCP(opts benchOptions, q Question, arm, ohya, skillPath, mcpConfigOverride string) ([]string, []string) {
 	prompt := armPromptFor(q, arm, armPromptConfig{
 		roots:     opts.roots,
 		ohya:      ohya,
@@ -417,16 +559,49 @@ func claudeArmArgs(opts benchOptions, q Question, arm, ohya, skillPath string) (
 			"OHYA_DB=" + opts.hubDB,
 			"OHYA_SKILL=" + skillPath,
 		}
+	case armAtuin:
+		mcpFile = "mcp-empty.json"
+		allowed = "Bash"
+		extraEnv = []string{
+			"ATUIN_DB_PATH=" + absPath(filepath.Join(opts.out, "atuin", "history.db")),
+			"ATUIN_CONFIG_DIR=" + absPath(filepath.Join(opts.out, "atuin", "config")),
+			"ATUIN_SESSION=" + atuinSessionID,
+		}
 	default:
 		mcpFile = "mcp-empty.json"
 		allowed = "Bash,Grep,Read,Glob,LS"
 	}
-	mcpPath := filepath.Join(opts.out, mcpFile)
+	mcpPath := mcpConfigOverride
+	if mcpPath == "" {
+		mcpPath = filepath.Join(opts.out, mcpFile)
+	}
 	if absMCP, err := filepath.Abs(mcpPath); err == nil {
 		mcpPath = absMCP
 	}
-	args = append(args, "--mcp-config", mcpPath, "--allowed-tools", allowed)
+	args = append(args, "--mcp-config", mcpPath, "--tools", builtinToolsFor(arm), "--allowed-tools", allowed)
 	return args, extraEnv
+}
+
+const atuinSessionID = "recallbench"
+
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+func builtinToolsFor(arm string) string {
+	switch arm {
+	case armOhya, armOhyaSlim:
+		return ""
+	case armOhyaBash:
+		return "Bash,Read"
+	case armAtuin:
+		return "Bash"
+	default:
+		return "Bash,Grep,Read,Glob,LS"
+	}
 }
 
 func runArm(ctx context.Context, opts benchOptions, claude, ohya, skillPath string, res *resolver, q Question, arm string, rep int) runRecord {
@@ -464,10 +639,22 @@ func runArm(ctx context.Context, opts benchOptions, claude, ohya, skillPath stri
 	devnull, _ := os.Open(os.DevNull)
 	defer devnull.Close()
 
-	args, extraEnv := claudeArmArgs(opts, q, arm, ohya, skillPath)
+	mcpCfgPath, mcpStateDir, err := writeRunMCPConfig(dir, arm, ohya, opts.hubDB)
+	if err != nil {
+		stream.Close()
+		stderr.Close()
+		rec.Verdict = "error"
+		rec.Problems = append(rec.Problems, "prepare mcp config: "+err.Error())
+		return rec
+	}
+
+	args, extraEnv := claudeArmArgsWithMCP(opts, q, arm, ohya, skillPath, mcpCfgPath)
 	binDir := ""
 	if arm == armOhyaBash && ohya != "" {
 		binDir = filepath.Dir(ohya)
+	}
+	if arm == armAtuin && opts.atuin != "" {
+		binDir = filepath.Dir(absPath(opts.atuin))
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, opts.timeout)
@@ -483,6 +670,16 @@ func runArm(ctx context.Context, opts benchOptions, claude, ohya, skillPath stri
 	wall := time.Since(start).Seconds()
 	stream.Close()
 	stderr.Close()
+
+	if mcpStateDir != "" {
+		count, deadlines, usageErr := collectRunUsage(mcpStateDir, filepath.Join(dir, "usage.jsonl"))
+		if usageErr != nil {
+			rec.Problems = append(rec.Problems, "collect mcp usage: "+usageErr.Error())
+		} else {
+			rec.UsageRecords = count
+			rec.DeadlinePhases = deadlines
+		}
+	}
 
 	m := parseClaudeStream(streamPath)
 	rec.WallSeconds = wall
