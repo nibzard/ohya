@@ -98,7 +98,7 @@ func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema 
 			stopServer()
 		}
 	}()
-	runErr := mcpserver.Run(serverCtx, mcpserver.New(opening, memory.Options{WriterID: deviceID}, mcpserver.WithSlimSchema(slimSchema)))
+	runErr := mcpserver.Run(serverCtx, mcpserver.New(opening, memory.Options{WriterID: deviceID}, slimSchema))
 	openErr := opening.Close()
 	if openErr != nil && !errors.Is(openErr, context.Canceled) {
 		return openErr
@@ -149,7 +149,7 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 		func(ctx context.Context) (net.Conn, error) { return node.Dial(ctx, hubAddr) },
 		cred.Secret, remoteMCPSessionOptions(cred, telem))
 	defer session.Close()
-	server := mcpserver.New(session, memory.Options{WriterID: cred.DeviceID}, mcpserver.WithSlimSchema(slimSchema))
+	server := mcpserver.New(session, memory.Options{WriterID: cred.DeviceID}, slimSchema)
 	err = mcpserver.Run(ctx, server)
 	drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	_ = node.Drain(drainCtx)

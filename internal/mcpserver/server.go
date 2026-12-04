@@ -28,26 +28,10 @@ type Backend interface {
 
 var _ Backend = (*memory.Engine)(nil)
 
-type ServerOption func(*serverConfig)
-
-type serverConfig struct {
-	slimSchema bool
-}
-
-func WithSlimSchema(slim bool) ServerOption {
-	return func(c *serverConfig) { c.slimSchema = slim }
-}
-
-func New(backend Backend, o memory.Options, opts ...ServerOption) *mcp.Server {
+func New(backend Backend, o memory.Options, slimSchema bool) *mcp.Server {
 	o = o.WithDefaults()
-	var cfg serverConfig
-	for _, opt := range opts {
-		if opt != nil {
-			opt(&cfg)
-		}
-	}
 	toolDescription := ToolDescription(o)
-	if cfg.slimSchema {
+	if slimSchema {
 		toolDescription = SlimToolDescription(o)
 	}
 	version, _, _, _ := buildinfo.Identity()
@@ -80,7 +64,7 @@ func New(backend Backend, o memory.Options, opts ...ServerOption) *mcp.Server {
 		}
 		return nil, result, nil
 	})
-	addGuides(server, o, cfg.slimSchema)
+	addGuides(server, o, slimSchema)
 	return server
 }
 

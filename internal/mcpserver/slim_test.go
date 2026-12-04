@@ -11,11 +11,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func connectWithOptions(t *testing.T, o memory.Options, opts ...ServerOption) *mcp.ClientSession {
+func connectWithOptions(t *testing.T, o memory.Options, slimSchema bool) *mcp.ClientSession {
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	hub, readers := memorytest.SeededHub(t)
-	server := New(memory.New(readers, hub.Writer(), o), o, opts...)
+	server := New(memory.New(readers, hub.Writer(), o), o, slimSchema)
 	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -35,7 +35,7 @@ func TestSlimServerPromptBudgetAndResources(t *testing.T) {
 	const maxSlimToolBytes = 2200
 	const maxSlimUpfrontBytes = 3200
 
-	session := connectWithOptions(t, memory.Options{WriterID: releaseWriterID}, WithSlimSchema(true))
+	session := connectWithOptions(t, memory.Options{WriterID: releaseWriterID}, true)
 	ctx := context.Background()
 
 	tools, err := session.ListTools(ctx, nil)
@@ -152,27 +152,29 @@ func TestSlimRecipesGuideRunsVerbatim(t *testing.T) {
 	}
 }
 
-func TestDefaultServerLeavesSlimOff(t *testing.T) {
-	defaultSession := connectWithOptions(t, memory.Options{WriterID: "dev1"})
-	explicitOffSession := connectWithOptions(t, memory.Options{WriterID: "dev1"}, WithSlimSchema(false))
+func TestServerWithoutSlimSchemaKeepsFullDescription(t *testing.T) {
+	o := memory.Options{WriterID: "dev1"}
+	session := connectWithOptions(t, o, false)
 	ctx := context.Background()
 
-	defTools, err := defaultSession.ListTools(ctx, nil)
+	tools, err := session.ListTools(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	offTools, err := explicitOffSession.ListTools(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
+	var sqlDescription string
+	for _, tl := range tools.Tools {
+		if tl.Name == ToolName {
+			sqlDescription = tl.Description
+		}
 	}
-	if defTools.Tools[0].Description != offTools.Tools[0].Description {
-		t.Fatalf("WithSlimSchema(false) changed default sql description")
+	if sqlDescription != ToolDescription(o.WithDefaults()) {
+		t.Fatalf("sql description without slim schema is not the full description")
 	}
-	res, err := explicitOffSession.ListResources(ctx, nil)
+	res, err := session.ListResources(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(res.Resources) != 2 {
-		t.Fatalf("WithSlimSchema(false) listed %d resources, want 2", len(res.Resources))
+		t.Fatalf("server without slim schema listed %d resources, want 2", len(res.Resources))
 	}
 }

@@ -140,7 +140,7 @@ func TestServerAnswersWhileTheDatabaseOpens(t *testing.T) {
 		opening.Close()
 	})
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	serverSession, err := New(opening, o).Connect(context.Background(), serverTransport, nil)
+	serverSession, err := New(opening, o, false).Connect(context.Background(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

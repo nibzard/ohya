@@ -53,7 +53,7 @@ func TestVerifySetupQueryKeepsPermanentError(t *testing.T) {
 func setupQuerySession(t *testing.T, query verifyQuery) *mcp.ClientSession {
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	server := mcpserver.New(query, memory.Options{})
+	server := mcpserver.New(query, memory.Options{}, false)
 	serverSession, err := server.Connect(t.Context(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
