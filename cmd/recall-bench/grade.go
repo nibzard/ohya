@@ -53,6 +53,10 @@ func gradeRun(ctx context.Context, res evidenceResolver, q Question, arm string,
 			if strings.HasPrefix(call, "mcp__") {
 				return "invalid"
 			}
+		case armAtuin:
+			if call != "Bash" {
+				return "invalid"
+			}
 		}
 	}
 	answer := m.Answer
@@ -87,7 +91,7 @@ func gradeRun(ctx context.Context, res evidenceResolver, q Question, arm string,
 	if q.EvidenceMarker == "" {
 		return "correct"
 	}
-	if arm == armRaw {
+	if arm == armRaw || arm == armAtuin {
 		matches := fileEvidenceRe.FindAllStringSubmatch(answer, -1)
 		if len(matches) == 0 {
 			return "no-citation"

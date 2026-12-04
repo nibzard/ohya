@@ -21,9 +21,10 @@ const (
 	armOhya     = "ohya"
 	armOhyaSlim = "ohya-slim"
 	armOhyaBash = "ohya-bash"
+	armAtuin    = "atuin"
 )
 
-var canonicalArms = []string{armRaw, armOhya, armOhyaSlim, armOhyaBash}
+var canonicalArms = []string{armRaw, armOhya, armOhyaSlim, armOhyaBash, armAtuin}
 
 func defaultArms() []string {
 	return []string{armRaw, armOhya}
@@ -103,19 +104,21 @@ func orderedArms(sets ...[]string) []string {
 }
 
 type benchOptions struct {
-	out         string
-	questions   []string
-	ohya        string
-	claude      string
-	model       string
-	arms        []string
-	hubDB       string
-	state       string
-	localDevice string
-	repeats     int
-	timeout     time.Duration
-	settleWait  time.Duration
-	roots       []string
+	out           string
+	questions     []string
+	ohya          string
+	claude        string
+	model         string
+	arms          []string
+	hubDB         string
+	state         string
+	localDevice   string
+	repeats       int
+	timeout       time.Duration
+	settleWait    time.Duration
+	roots         []string
+	atuin         string
+	skipPreflight bool
 }
 
 type runRecord struct {
@@ -211,8 +214,10 @@ func bench(ctx context.Context, opts benchOptions) error {
 		return err
 	}
 
-	if err := preflightWithSettle(ctx, resolver, questions, opts); err != nil {
-		return err
+	if !opts.skipPreflight {
+		if err := preflightWithSettle(ctx, resolver, questions, opts); err != nil {
+			return err
+		}
 	}
 
 	if err := writeMCPConfigs(opts, ohya); err != nil {
@@ -417,6 +422,14 @@ func claudeArmArgs(opts benchOptions, q Question, arm, ohya, skillPath string) (
 			"OHYA_DB=" + opts.hubDB,
 			"OHYA_SKILL=" + skillPath,
 		}
+	case armAtuin:
+		mcpFile = "mcp-empty.json"
+		allowed = "Bash"
+		extraEnv = []string{
+			"ATUIN_DB_PATH=" + absPath(filepath.Join(opts.out, "atuin", "history.db")),
+			"ATUIN_CONFIG_DIR=" + absPath(filepath.Join(opts.out, "atuin", "config")),
+			"ATUIN_SESSION=" + atuinSessionID,
+		}
 	default:
 		mcpFile = "mcp-empty.json"
 		allowed = "Bash,Grep,Read,Glob,LS"
@@ -425,8 +438,30 @@ func claudeArmArgs(opts benchOptions, q Question, arm, ohya, skillPath string) (
 	if absMCP, err := filepath.Abs(mcpPath); err == nil {
 		mcpPath = absMCP
 	}
-	args = append(args, "--mcp-config", mcpPath, "--allowed-tools", allowed)
+	args = append(args, "--mcp-config", mcpPath, "--tools", builtinToolsFor(arm), "--allowed-tools", allowed)
 	return args, extraEnv
+}
+
+const atuinSessionID = "recallbench"
+
+func absPath(p string) string {
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
+}
+
+func builtinToolsFor(arm string) string {
+	switch arm {
+	case armOhya, armOhyaSlim:
+		return ""
+	case armOhyaBash:
+		return "Bash,Read"
+	case armAtuin:
+		return "Bash"
+	default:
+		return "Bash,Grep,Read,Glob,LS"
+	}
 }
 
 func runArm(ctx context.Context, opts benchOptions, claude, ohya, skillPath string, res *resolver, q Question, arm string, rep int) runRecord {
@@ -468,6 +503,9 @@ func runArm(ctx context.Context, opts benchOptions, claude, ohya, skillPath stri
 	binDir := ""
 	if arm == armOhyaBash && ohya != "" {
 		binDir = filepath.Dir(ohya)
+	}
+	if arm == armAtuin && opts.atuin != "" {
+		binDir = filepath.Dir(absPath(opts.atuin))
 	}
 
 	runCtx, cancel := context.WithTimeout(ctx, opts.timeout)
