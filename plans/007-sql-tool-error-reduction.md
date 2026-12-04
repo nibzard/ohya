@@ -1,0 +1,300 @@
+# Plan 007 — Reduce SQL tool failures for agents
+
+Written 2026-12-04. Revised 2026-12-04 after a review of the run traces.
+
+Baseline run: `recall-runs/20261204T0015Z-ohya` (local, not committed).
+
+- Harness: `bf3371a` with uncommitted changes (see E4).
+- Server: `ohya` v0.8.6 (`7c27a6d`), schema 15.
+- Model: `glm-5.4`. Arm: ohya only. 7 questions × 6 repeats = 42 runs,
+  run in sequence, 10-minute timeout.
+- Hub: the live `~/.ohya/hub.db`, about 3.59 million events and 8,397
+  sessions at the time of the run.
+
+## Evidence
+
+Each error below is matched to the query that caused it in the run's
+`stream.jsonl` files. The run had 83 errors in 42 runs, about 2 per run.
+
+| Class | Count | Notes |
+| --- | --- | --- |
+| Execution deadline (5 s) | 48 | 31 have FTS `MATCH` in the query |
+| FTS term errors | 16 | 8 `syntax error near "/"`; 8 reported as `no such column` |
+| Bad column or alias | 14 | see E1 |
+| `snippet()` column index out of range | 4 | `snippet(events_fts, 5, ...)` |
+| `no such function: strfmt` | 1 | not in scope |
+
+The hardest question (`l2-interrupt-bug`) averaged 36 calls and 22 errors
+over six runs. It also had the only ohya timeout.
+
+### Deadline errors
+
+The main shape is an FTS lookup that sorts outside the FTS subquery:
+
+```sql
+SELECT e.id, substr(e.text, 1, 400) FROM events e
+WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'reservation')
+ORDER BY e.time_ms DESC LIMIT 40
+```
+
+The query plan has no full scan:
+
+```text
+SEARCH e USING INTEGER PRIMARY KEY (rowid=?)
+LIST SUBQUERY 1
+  SCAN events_fts VIRTUAL TABLE INDEX 0:M1
+USE TEMP B-TREE FOR ORDER BY
+```
+
+The cost comes from the sort. SQLite reads one `events` row for each FTS hit
+before it can apply `LIMIT`. Measured on the hub with the `sqlite3` CLI
+(2026-12-04, cold page cache unless noted):
+
+| FTS term | Hits | Sort outside subquery | `ORDER BY rowid DESC LIMIT 40` inside | `ORDER BY rank LIMIT 40` inside |
+| --- | --- | --- | --- | --- |
+| `T113` | 3,227 | 0.01 s | — | — |
+| `reservation` | 26,472 | 9.40 s | — | — |
+| `deep` | 92,724 | 22.67 s | 0.00 s | 1.52 s |
+| `the` | — | stopped after more than 80 s | 0.00 s | 1.49 s |
+
+A second `reservation AND (...)` query with 18,862 hits took 0.12 s with a
+warm cache. Page-cache state changes timings by about two orders of
+magnitude.
+
+Other deadline shapes: `LIKE` on `events.text` (17), joins of `sessions` to
+`events_settled` filtered on `s.repo` (7), and one `count()`.
+
+The existing deadline hint misfires on `events_settled`. The view selects
+`e.raw_json` (`internal/store/migrations/006_events_settled_view.sql`), so
+the authorizer reports a `raw_json` read for every query on the view.
+`deadlineHint()` then returns `hintRawJSON`, even for a plain `count(*)`.
+Seven errors got this wrong hint.
+
+The 2026-12-03 census in `NOTES.md` records a second shape: paging `events`
+with `session_id IN (...) AND time_ms >= ... ORDER BY id LIMIT n` picks
+`events_session_time` and a temporary B-tree sort, and hits the deadline.
+
+### FTS term errors
+
+FTS5 reports some punctuation errors as column errors. Verified with the
+`sqlite3` CLI:
+
+| `MATCH` argument | Error |
+| --- | --- |
+| `'auth/refresh'` | `fts5: syntax error near "/"` |
+| `'a.b'` | `fts5: syntax error near "."` |
+| `'auth-refresh'` | `no such column: refresh` |
+| `'foo:bar'` | `no such column: foo` |
+| `'"auth/refresh"'` | matches |
+
+In the run, `MATCH 'deep-sprinter'` produced `no such column: sprinter` six
+times. `twice-counted` and `run-tlc` produced the other two.
+
+### Bad column or alias errors
+
+| Name | Count | Cause |
+| --- | --- | --- |
+| `first_event_at_ms`, `s.first_event_at_ms` | 4 | guessed name; the real column is `sessions.started_at_ms` |
+| `e.device_id`, `e.first_prompt` | 4 | real columns of `sessions`, not `events` |
+| `e.text`, `session_id` | 2 | column of `events` used in a query on `sessions` only |
+| `s.id` | 1 | alias `s` not defined in `FROM` |
+| `events_fts` | 1 | `events_fts MATCH` without `events_fts` in `FROM` |
+| `pos` | 2 | recursive CTE written without `FROM p` |
+
+### Gaps in the evidence
+
+- The run has no server usage records (`usage.jsonl` phase timings) for
+  the 42 agent runs. Only the resolver's 16 records exist. So the run cannot
+  show whether a deadline came from query work or from waiting for a reader.
+- The hub is live. FTS hit counts grow between runs, and the cost of the
+  main deadline shape grows with them.
+
+### Result size
+
+In this run, ohya returned about as many result bytes as the raw arm
+(4.2 MB against 4.3 MB). Result size is not a lever for this bench. Outside
+the bench, the 2026-12-03 census in `NOTES.md` shows 21 result-too-big
+errors in 7 days. This plan does not address them.
+
+## Goal
+
+Cut SQL errors per run, and deadline errors in particular, on the same
+question set. Keep the answers correct. Add no new MCP tools, no model
+calls, and no new dependencies.
+
+## Non-goals
+
+- No automatic rewriting of agent SQL. The tool reports errors and hints;
+  it does not change query meaning.
+- No new output caps. The existing 256 KiB cap stays.
+- No changes to the read-only authorizer or the deadline value.
+- No SQL parser for `FROM` and `JOIN` clauses.
+- No hints for alias mistakes (`s.id`, `pos`) or unknown functions.
+
+## Workstreams
+
+### E4 — Harness fixes before the re-measure
+
+Already done in the working tree, not yet committed:
+
+- `--tools` per arm, so the ohya arm cannot call `Read` or `Write`.
+- `-skip-preflight` for live questions.
+- The `atuin` arm for `-arms`.
+
+Still to do:
+
+1. Commit these harness changes with tests.
+2. Capture the MCP server's usage records for each run, so each deadline
+   has its phase timings (admission wait, reader wait, first row,
+   iteration).
+3. Record the hub event count and session count in `manifest.json`, or run
+   against a fixed hub snapshot. Use the same choice for the baseline and
+   the re-measure.
+4. Fix the grader for `l3-book-location` so it accepts both valid book
+   paths. Record the change in the question file and note it in the report.
+5. Run one arm at a time, with the same model, for timing.
+
+### E2 — FTS term hints (`internal/mcpserver/query.go`)
+
+When the query uses `MATCH` and the error is either:
+
+- `fts5: syntax error near "<c>"`, or
+- `no such column: <name>` where `<name>` appears inside a `MATCH` string
+  literal,
+
+append one line that names the failing term and its quoted form. For
+example: `FTS term deep-sprinter: write MATCH '"deep-sprinter"'; FTS5 reads
+- and : as operators`. Do not change the match semantics.
+
+The `no such column` branch must take precedence over E1.
+
+Tests:
+
+- Regression tests for `/`, `.`, `-`, and `:` in terms, with the real error
+  text of each case as listed in the evidence.
+- A test that a real bad column next to a `MATCH` clause still gets the E1
+  hint.
+- A fuzz target for the term extractor on random punctuation and quoting.
+  It checks for no panic and that the original SQLite text stays in the
+  error.
+
+### E3a — Correct the `events_settled` deadline hint
+
+Make `deadlineHint()` treat a `raw_json` read that comes only from the
+`events_settled` projection as no `raw_json` read. Choose the mechanism from
+what the authorizer reports for view columns. Do not match on query text.
+
+Test: a deadline on `SELECT count(*) FROM events_settled ...` gets the count
+hint, not `hintRawJSON`.
+
+### E3b — Bounded FTS recipe and sort hint
+
+1. Change the FTS recipes in `internal/setup/skill.go`,
+   `internal/mcpserver/slim.go`, and `DB.md` to apply the `LIMIT` inside the
+   FTS subquery:
+
+   ```sql
+   SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time,
+          substr(e.text, 1, 400) AS excerpt
+   FROM events_settled e
+   WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'reservation'
+                  ORDER BY rowid DESC LIMIT 200)
+   ORDER BY e.time_ms DESC LIMIT 40;
+   ```
+
+   `rowid` follows ingest order, not `time_ms`. Events from a device that
+   syncs late can be out of order. The recipe text must say that the
+   subquery returns the newest ingested hits, and the outer `ORDER BY
+   time_ms` sorts only that bounded set. Keep the `ORDER BY rank` recipe for
+   relevance.
+2. Add a deadline hint for queries that read `events_fts` and sort or join
+   `events` outside the FTS subquery: "sort inside the FTS subquery: `ORDER
+   BY rowid DESC LIMIT n` or `ORDER BY rank LIMIT n`".
+3. Add a recipe for paging one or more sessions by `id` that avoids the
+   temporary B-tree shape in the `NOTES.md` census. Capture its `EXPLAIN
+   QUERY PLAN` first.
+4. Add an index only if a captured plan shows a full scan on a hot filter.
+   An index cannot fix the main deadline shape, because its cost is the
+   per-hit row read. Each new index needs a migration, a schema note in
+   `DB.md`, an ADR (architecture decision record) entry, and an ingest-time
+   measurement.
+
+Tests:
+
+- A recipe test that each published FTS recipe puts a `LIMIT` inside the
+  `events_fts` subquery or orders by `rank`. A query-plan test cannot catch
+  this shape, because its plan has no full scan.
+- A perf test with `perf/recallduration` on a fixture with many hits for
+  one term (at least 50,000). The bounded recipe must finish well under the
+  deadline. Measure before and after.
+- A test for the new hint branch.
+
+### E1 — Actionable column errors (`internal/mcpserver/query.go`)
+
+When SQLite reports `no such column: X` and E2 does not apply, look up the
+unqualified name of `X` across the queryable schema with `pragma_table_info`
+(tables and views that the read-only authorizer permits). Then append one
+line:
+
+- If the name exists in other tables, name them. For example:
+  `device_id is a column of sessions; join sessions s ON s.id = e.session_id`.
+- Otherwise, name the closest column by edit distance, if one is close. For
+  example: `first_event_at_ms: did you mean sessions.started_at_ms?`
+
+Also add a one-line hint for `snippet()` and `highlight()` column-index
+errors: `events_fts has one column; use index 0`.
+
+Tests:
+
+- A table-driven test for each name in the evidence table that has a real
+  column to name. The hint must name that column and its table.
+- A test that alias mistakes (`s.id` without alias `s`) give no misleading
+  hint.
+- A fuzz target that feeds random identifiers. It checks for no panic and
+  that the original SQLite text stays in the error.
+
+## Acceptance
+
+Run the ohya arm on the same seven questions, six repeats, one arm at a
+time, with the same model and a 10-minute timeout. Use the hub choice from
+E4 step 3. Compare with run `20261204T0015Z-ohya`.
+
+- SQL errors per run fall by at least 50%.
+- Deadline errors fall by at least 50%.
+- FTS term errors fall to at most 2.
+- Correct answers do not fall (baseline 40 of 42, or 41 of 42 after the
+  `l3` grader fix).
+- Median wall time does not rise on any question.
+- Each remaining deadline has phase timings from E4 step 2.
+
+Report the numbers in the run's `report.md`, including runs that fail.
+
+## Order
+
+1. E4, so the measurement is clean and has phase timings.
+2. E2, because E1 depends on its precedence rule.
+3. E3a, a small fix to an existing hint.
+4. E3b, the largest expected effect on deadlines.
+5. E1.
+
+Measure after steps 3, 4, and 5.
+
+## Risks
+
+- Hints add tokens to every error. Keep each hint to one line.
+- `rowid` order is not time order. A bounded recipe can miss an older event
+  that a late sync inserted with a high `rowid`, or a newer event with a
+  low one. Tell agents to widen the inner `LIMIT` or use `rank` when the
+  order matters.
+- An index adds write cost on sync. Measure ingest time before merging one.
+- Benchmark noise: six repeats for each question can miss small changes.
+  Treat differences under one correct answer as noise. Page-cache state
+  changes query time by up to two orders of magnitude, so do not compare
+  single timings.
+
+## Documentation and tests
+
+Each workstream needs parser or SQLite tests as the repo rules require, and
+a fuzz target for the risky parsing. Update `DB.md`, the skill text, the
+slim recipes, and the reference docs in the same change as the behavior.
+Add an ADR only if E3b adds an index.

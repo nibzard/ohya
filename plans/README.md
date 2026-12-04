@@ -8,6 +8,7 @@
 | [004: Storage efficiency](004-storage-efficiency.md) | P2 cheap items; rest deferred | S1–S3 none; D1–D3 need the 002 acceptance gate | IN DELIVERY — S1–S3 done (T100–T102); D1–D3 (T110–T112) open, deferred |
 | [005: macOS menu bar app](005-macos-menubar.md) | P2 | M1/M5.1 none; M5.2 needs Apple Developer ID signing on macOS | IN DELIVERY — M1 and remote-hub data plane done; M2–M4 SwiftPM app implemented under `macos/OhyaMenuBar/` (macOS compile/signing deferred) |
 | [006: Pull-path recall upgrades](006-pull-path-recall-upgrades.md) | P2 | none; O1 gated on its spike | PROPOSED 2026-11-27 — response to nicknisi/sessions (study: /notes/2026-11-27-sessions-vs-ohya.md); R1/C1/F1 ready, F2 and O1 gated on decisions |
+| [007: SQL tool error reduction](007-sql-tool-error-reduction.md) | P1 | E4 harness commit and usage capture first; E1 after E2 | PROPOSED 2026-12-04, revised after trace review — 83 SQL errors in 42 ohya bench runs (48 deadline, 31 of them FTS sorts outside the subquery; 16 FTS term; 14 bad column) |
 
 Plan 001 was written against `33df75d` on 2026-11-15. Implement local collection before remote aggregates; measure overhead before optimizing product behavior. Its milestones 1–4 shipped on 2026-11-16 and 2026-11-17.
 
