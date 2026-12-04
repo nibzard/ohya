@@ -360,7 +360,7 @@ func (t *queryTrace) deadlineHint() string {
 	switch {
 	case t.usedFunction("like") && t.readTable("events"):
 		return hintLike
-	case t.readColumn("events", "raw_json"):
+	case t.readRawJSON():
 		return hintRawJSON
 	case t.usedFunction("count") && t.readTable("events") && !t.readTable("events_fts"):
 		return hintCount
