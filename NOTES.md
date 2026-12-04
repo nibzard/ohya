@@ -3642,3 +3642,14 @@ How to use this file:
   an unexpected path. Next state machine candidates (same fuzz pattern):
   hub ingest idempotency in `internal/store`, then the registry against
   `tla/Auth.tla`.
+
+- Package coupling audit (2026-12-05). Fixed: the sync layer imported the
+  MCP adapter (now `internal/memory`, ADR 0003 amendment), and the uploader
+  read `OHYA_UPLOAD_COMPRESSION` itself (now
+  `uploader.Options.DisableCompression`). Kept on purpose:
+  `hubsync.MaxRecordBytes` aliases `claudecode.DefaultMaxRecordBytes`
+  (ADR 0004 says the wire bound follows the parser default; five parsers
+  repeat the same 32 MiB literal, a candidate for one shared constant);
+  `registry` → `hubsync` (it implements the protocol authenticator);
+  `store.SQLiteTempDir` reads `SQLITE_TMPDIR`/`TMPDIR` to mirror SQLite.
+  Check with `go list -deps ./internal/uploader | grep go-sdk` (want none).
