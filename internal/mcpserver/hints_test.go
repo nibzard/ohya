@@ -68,6 +68,210 @@ func TestFTSTermHintSkipsRealBadColumnNextToMatch(t *testing.T) {
 			t.Fatalf("query %q got unexpected FTS term hint: %v", q, err)
 		}
 	}
+	_, err := e.Query(context.Background(),
+		`SELECT e.device_id FROM events e JOIN events_fts ON e.id = events_fts.rowid WHERE events_fts MATCH 'authentication'`)
+	if err == nil || !strings.Contains(err.Error(), "device_id is a column of sessions") {
+		t.Fatalf("real bad column next to MATCH = %v, want E1 hint naming sessions", err)
+	}
+}
+
+func TestColumnErrorHintsForEvidenceCases(t *testing.T) {
+	e := newTestEngine(t, EngineOptions{})
+	cases := []struct {
+		name      string
+		query     string
+		wantSQL   string
+		wantHints []string
+	}{
+		{
+			"first_event_at_ms",
+			`SELECT first_event_at_ms FROM sessions`,
+			"no such column: first_event_at_ms",
+			[]string{"sessions", "started_at_ms"},
+		},
+		{
+			"qualified_first_event_at_ms",
+			`SELECT s.first_event_at_ms FROM sessions s`,
+			"no such column: s.first_event_at_ms",
+			[]string{"sessions", "started_at_ms"},
+		},
+		{
+			"e_device_id",
+			`SELECT e.device_id FROM events e`,
+			"no such column: e.device_id",
+			[]string{"device_id", "sessions", "join sessions s ON s.id = e.session_id"},
+		},
+		{
+			"e_first_prompt",
+			`SELECT e.first_prompt FROM events e`,
+			"no such column: e.first_prompt",
+			[]string{"first_prompt", "sessions", "join sessions s ON s.id = e.session_id"},
+		},
+		{
+			"e_text_on_sessions",
+			`SELECT e.text FROM sessions e`,
+			"no such column: e.text",
+			[]string{"text", "events", "join events_settled e ON e.session_id = s.id"},
+		},
+		{
+			"session_id_on_sessions",
+			`SELECT session_id FROM sessions`,
+			"no such column: session_id",
+			[]string{"session_id", "events", "join events_settled e ON e.session_id = s.id"},
+		},
+		{
+			"events_fts_not_in_from",
+			`SELECT id FROM events WHERE events_fts MATCH 'authentication'`,
+			"no such column: events_fts",
+			[]string{"events_fts", "table", "FROM"},
+		},
+		{
+			"typo_first_promt",
+			`SELECT first_promt FROM sessions`,
+			"no such column: first_promt",
+			[]string{"sessions.first_prompt"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := e.Query(context.Background(), tc.query)
+			if err == nil {
+				t.Fatalf("query %q succeeded, want error", tc.query)
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, tc.wantSQL) {
+				t.Fatalf("error %q missing original SQLite text %q", msg, tc.wantSQL)
+			}
+			parts := strings.Split(msg, "\n")
+			if len(parts) != 2 {
+				t.Fatalf("error %q: want original error plus one hint line, got %d lines", msg, len(parts))
+			}
+			hint := parts[1]
+			for _, want := range tc.wantHints {
+				if !strings.Contains(hint, want) {
+					t.Fatalf("hint %q missing %q", hint, want)
+				}
+			}
+		})
+	}
+}
+
+func TestColumnErrorHintSkipsAliasMistakesAndUnknownCTEColumns(t *testing.T) {
+	e := newTestEngine(t, EngineOptions{})
+	for _, q := range []string{
+		`SELECT s.id FROM events e`,
+		`SELECT s.id FROM sessions`,
+		`SELECT x.cwd FROM sessions`,
+		`WITH RECURSIVE p(x) AS (VALUES(1) UNION ALL SELECT pos+1 FROM p WHERE pos < 5) SELECT x FROM p`,
+		`SELECT totally_unrelated_xyz FROM sessions`,
+	} {
+		_, err := e.Query(context.Background(), q)
+		if err == nil {
+			t.Fatalf("query %q succeeded, want error", q)
+		}
+		if strings.Contains(err.Error(), "\n") {
+			t.Fatalf("query %q got unexpected hint: %q", q, err.Error())
+		}
+	}
+}
+
+func TestSnippetAndHighlightColumnIndexHint(t *testing.T) {
+	e := newTestEngine(t, EngineOptions{})
+	_, err := e.Query(context.Background(),
+		`SELECT snippet(events_fts, 5, '[', ']', '...', 24) FROM events_fts WHERE events_fts MATCH 'authentication'`)
+	if err == nil {
+		t.Fatal("out-of-range snippet succeeded, want error")
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "column index out of range") || !strings.Contains(msg, hintSnippetColumnIndex) {
+		t.Fatalf("snippet error = %q, want original error and %q", msg, hintSnippetColumnIndex)
+	}
+	trace := newQueryTrace()
+	trace.functions["highlight"] = true
+	if got := snippetColumnHint("column index out of range", trace); got != hintSnippetColumnIndex {
+		t.Fatalf("highlight hint = %q, want %q", got, hintSnippetColumnIndex)
+	}
+	if got := snippetColumnHint("column index out of range", newQueryTrace()); got != "" {
+		t.Fatalf("unrelated column index error got hint %q", got)
+	}
+}
+
+func TestColumnErrorHintRespectsDeniedTablesAndDoesNotPolluteUsage(t *testing.T) {
+	e, sink := newUsageTestEngine(t, EngineOptions{DenyTables: []string{"workspaces"}}, nil)
+	_, err := e.Query(context.Background(), `SELECT purged_at_ms FROM sessions`)
+	if err == nil {
+		t.Fatal("expected error for purged_at_ms")
+	}
+	if strings.Contains(err.Error(), "purged_sources") {
+		t.Fatalf("denied table purged_sources leaked into hint: %v", err)
+	}
+	_, err = e.Query(context.Background(), `SELECT observed_at_ms FROM sessions`)
+	if err == nil {
+		t.Fatal("expected error for observed_at_ms")
+	}
+	if strings.Contains(err.Error(), "workspaces") {
+		t.Fatalf("denied table workspaces leaked into hint: %v", err)
+	}
+	rec := mustRecord(t, sink, 2)
+	for _, fn := range rec.Functions {
+		if fn == "pragma_table_info" {
+			t.Fatalf("schema lookup polluted usage functions: %v", rec.Functions)
+		}
+	}
+}
+
+func FuzzColumnErrorHint(f *testing.F) {
+	schema := queryableSchema{
+		tables: map[string]map[string]bool{
+			"sessions": {"id": true, "agent": true, "device_id": true, "first_prompt": true, "started_at_ms": true, "last_event_at_ms": true},
+			"events":   {"id": true, "session_id": true, "time_ms": true, "text": true, "raw_json": true},
+		},
+		tableList: []string{"sessions", "events"},
+		colTables: map[string][]string{
+			"id":               {"sessions", "events"},
+			"agent":            {"sessions"},
+			"device_id":        {"sessions"},
+			"first_prompt":     {"sessions"},
+			"started_at_ms":    {"sessions"},
+			"last_event_at_ms": {"sessions"},
+			"session_id":       {"events"},
+			"time_ms":          {"events"},
+			"text":             {"events"},
+			"raw_json":         {"events"},
+		},
+	}
+	seeds := []string{
+		"first_event_at_ms",
+		"s.first_event_at_ms",
+		"e.device_id",
+		"s.id",
+		"pos",
+		"events_fts",
+		"",
+		"...",
+		`a."b".c`,
+		"very_long_identifier_that_matches_nothing_at_all",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, ident string) {
+		if strings.ContainsAny(ident, "\x00\n\r") {
+			return
+		}
+		errMsg := "no such column: " + ident
+		q := "SELECT " + ident + " FROM events e"
+		hint := columnErrorHint(q, ident, schema)
+		if strings.Contains(hint, "\n") {
+			t.Fatalf("hint must stay one line: %q", hint)
+		}
+		wrapped := queryErrorWithSchema(errors.New(errMsg), q, time.Second, newQueryTrace(), func() (queryableSchema, bool) {
+			return schema, true
+		})
+		if !strings.Contains(wrapped.Error(), errMsg) {
+			t.Fatalf("wrapped error %q lost original text %q", wrapped.Error(), errMsg)
+		}
+	})
 }
 
 func FuzzFTSTermHint(f *testing.F) {

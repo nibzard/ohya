@@ -205,7 +205,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	rows, err := conn.QueryContext(ctx, query)
 	trace.phases.FirstRowMS = elapsedMS(time.Since(execStart))
 	if err != nil {
-		return Result{}, queryError(err, query, e.options.Deadline, trace)
+		return Result{}, e.queryError(ctx, conn, err, query, trace)
 	}
 	defer rows.Close()
 
@@ -243,7 +243,8 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	}
 	trace.phases.IterationMS = elapsedMS(time.Since(iterStart))
 	if err := rows.Err(); err != nil {
-		return Result{}, queryError(err, query, e.options.Deadline, trace)
+		rows.Close()
+		return Result{}, e.queryError(ctx, conn, err, query, trace)
 	}
 	result.RowCount = len(result.Rows)
 	result.Redactions, result.InjectionFlags = screenCells(result.Rows)
@@ -374,7 +375,28 @@ func (t *queryTrace) deadlineHint() string {
 	}
 }
 
+func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, err error, query string, trace *queryTrace) error {
+	loadSchema := func() (queryableSchema, bool) {
+		if conn == nil {
+			return queryableSchema{}, false
+		}
+		trace.finish()
+		lookupCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		schema, serr := loadQueryableSchema(lookupCtx, conn, e.deniedTbls)
+		if serr != nil {
+			return queryableSchema{}, false
+		}
+		return schema, true
+	}
+	return queryErrorWithSchema(err, query, e.options.Deadline, trace, loadSchema)
+}
+
 func queryError(err error, query string, deadline time.Duration, trace *queryTrace) error {
+	return queryErrorWithSchema(err, query, deadline, trace, nil)
+}
+
+func queryErrorWithSchema(err error, query string, deadline time.Duration, trace *queryTrace, loadSchema func() (queryableSchema, bool)) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w (%s per call): %w; %s", ErrDeadline, deadline, err, trace.deadlineHint())
 	}
@@ -382,13 +404,24 @@ func queryError(err error, query string, deadline time.Duration, trace *queryTra
 	if errors.As(err, &serr) && serr.Code == sqlite3.ErrAuth {
 		return fmt.Errorf("%w: %w", ErrDenied, err)
 	}
-	if msg := err.Error(); strings.Contains(msg, "not authorized") ||
+	msg := err.Error()
+	if strings.Contains(msg, "not authorized") ||
 		strings.Contains(msg, "is prohibited") ||
 		strings.Contains(msg, "authorization denied") {
 		return fmt.Errorf("%w: %w", ErrDenied, err)
 	}
-	if hint := ftsTermHint(query, err.Error()); hint != "" {
+	if hint := ftsTermHint(query, msg); hint != "" {
 		return fmt.Errorf("query failed: %w\n%s", err, hint)
+	}
+	if hint := snippetColumnHint(msg, trace); hint != "" {
+		return fmt.Errorf("query failed: %w\n%s", err, hint)
+	}
+	if colRef, ok := extractMissingColumn(msg); ok && loadSchema != nil {
+		if schema, ok := loadSchema(); ok {
+			if hint := columnErrorHint(query, colRef, schema); hint != "" {
+				return fmt.Errorf("query failed: %w\n%s", err, hint)
+			}
+		}
 	}
 	return fmt.Errorf("query failed: %w", err)
 }
