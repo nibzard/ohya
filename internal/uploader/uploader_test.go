@@ -1205,8 +1205,7 @@ func TestCompressedUploadNegotiated(t *testing.T) {
 }
 
 func TestCompressionDisabledUploadsPlainFrames(t *testing.T) {
-	t.Setenv("OHYA_UPLOAD_COMPRESSION", "off")
-	f := newFixture(t, Options{})
+	f := newFixture(t, Options{DisableCompression: true})
 	h := serve(t, openHubDB(t, filepath.Join(t.TempDir(), "hub.db")), f.reg, hubsync.Options{})
 	f.dialer.point(h.addr)
 	a := filepath.Join(f.dir, "a.jsonl")
@@ -1737,8 +1736,7 @@ func TestReconcileClearsStopsOnCursorRegression(t *testing.T) {
 }
 
 func TestCompressionOffStillNegotiatesBatchProbes(t *testing.T) {
-	t.Setenv("OHYA_UPLOAD_COMPRESSION", "off")
-	f := newFixture(t, Options{})
+	f := newFixture(t, Options{DisableCompression: true})
 	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
 	h := serve(t, db, f.reg, hubsync.Options{})
 	f.dialer.point(h.addr)

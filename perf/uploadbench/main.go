@@ -138,11 +138,6 @@ func runRelay(root string, mbits, rttMS float64, stateDir, out string, started t
 	sides := []string{"compressed", "plain"}
 	runs := make([]relayRun, len(sides))
 	for i, side := range sides {
-		if side == "plain" {
-			if err := os.Setenv("OHYA_UPLOAD_COMPRESSION", "off"); err != nil {
-				return err
-			}
-		}
 		runs[i], err = relayDrain(side, filepath.Join(scratch, side), byAgent, total, mbits, rttMS)
 		if err != nil {
 			return err
@@ -255,11 +250,12 @@ func relayDrain(side, dir string, byAgent map[string][]corpusFile, total int64, 
 			return r, err
 		}
 		up, err := uploader.New(w, cred, dial, uploader.Options{
-			Agent:          agent,
-			Interval:       250 * time.Millisecond,
-			RequestTimeout: 60 * time.Second,
-			Log:            logBuf,
-			Observer:       obs,
+			Agent:              agent,
+			Interval:           250 * time.Millisecond,
+			RequestTimeout:     60 * time.Second,
+			Log:                logBuf,
+			Observer:           obs,
+			DisableCompression: side == "plain",
 		})
 		if err != nil {
 			return r, err

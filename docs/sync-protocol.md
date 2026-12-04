@@ -374,7 +374,9 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   protocol version 1, and `ohya mcp --remote` sends no keepalive (see
   `hubsync.RemoteSession` below). Setting the environment
   variable `OHYA_UPLOAD_COMPRESSION=off` in the joining process removes the
-  zstd bit from the `caps` offer for its lifetime, so the device sends plain
+  zstd bit from the `caps` offer for its lifetime (`ohya join` reads it once
+  and sets `uploader.Options.DisableCompression`; the uploader reads no
+  environment), so the device sends plain
   frames even against a compression-capable hub — the escape hatch for
   diagnosis and A/B measurement. A process that reports no source workspace
   then sends no `caps` offer at all, the same behavior an old device shows.

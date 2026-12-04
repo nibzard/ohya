@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -44,10 +43,6 @@ var ErrUnauthorized = errors.New("uploader: the hub refused this device's creden
 
 var ErrIncompatible = errors.New("uploader: the hub refused the wire protocol")
 
-func compressionDisabled() bool {
-	return strings.EqualFold(os.Getenv("OHYA_UPLOAD_COMPRESSION"), "off")
-}
-
 type Dialer func(ctx context.Context) (net.Conn, error)
 
 type Options struct {
@@ -63,6 +58,7 @@ type Options struct {
 	Observer             observe.Observer
 	Events               observe.EventSink
 	Excluded             func(path string) bool
+	DisableCompression   bool
 }
 
 type Stats struct {
@@ -1015,7 +1011,7 @@ func (u *Uploader) connect(ctx context.Context) error {
 
 func (u *Uploader) offer() hubsync.Capabilities {
 	caps := hubsync.CapSourceWorkspace | hubsync.CapBatchProbes
-	if !compressionDisabled() {
+	if !u.opts.DisableCompression {
 		caps |= hubsync.CapZstdBatches
 	}
 	return caps

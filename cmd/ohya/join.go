@@ -220,13 +220,14 @@ func runJoin(ctx context.Context, o joinOptions) error {
 			sourceWorkspace = antigravitySourceWorkspace(root.dirs[0].dir, o.stderr)
 		}
 		up, err := uploader.New(w, cred, dial, uploader.Options{
-			Agent:           root.agent,
-			Interval:        o.interval,
-			Observer:        agentObserver,
-			Events:          eventGate.sink(root.agent),
-			Log:             o.stderr,
-			Excluded:        excluded,
-			SourceWorkspace: sourceWorkspace,
+			Agent:              root.agent,
+			Interval:           o.interval,
+			Observer:           agentObserver,
+			Events:             eventGate.sink(root.agent),
+			Log:                o.stderr,
+			Excluded:           excluded,
+			SourceWorkspace:    sourceWorkspace,
+			DisableCompression: uploadCompressionDisabled(os.Getenv),
 		})
 		if err != nil {
 			return err
@@ -336,6 +337,10 @@ func reportJoinTransport(ctx context.Context, node *address.Device, hubAddr stri
 		fmt.Fprintf(stderr, "ohya: hub answers through a %s path, round trip %.1f ms; sync protocol %d\n",
 			report.Path, report.RoundTripMS, hubsync.ProtocolVersion)
 	}
+}
+
+func uploadCompressionDisabled(getenv func(string) string) bool {
+	return strings.EqualFold(getenv("OHYA_UPLOAD_COMPRESSION"), "off")
 }
 
 func joinDiscover(ctx context.Context, refresh func(context.Context) int, dirs []agentDir, agent string, excludes excludeGlobs, allowEmpty bool, observer observe.Observer, stderr io.Writer) (func() ([]string, error), func(string) bool) {

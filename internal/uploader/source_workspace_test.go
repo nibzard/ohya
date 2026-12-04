@@ -188,8 +188,7 @@ func TestSourceWorkspaceTheWireRefusesStaysLocal(t *testing.T) {
 }
 
 func TestCompressionOffKeepsTheSourceWorkspaceOffer(t *testing.T) {
-	t.Setenv("OHYA_UPLOAD_COMPRESSION", "off")
-	f := newFixture(t, Options{SourceWorkspace: workspaceAt("/work/agy")})
+	f := newFixture(t, Options{SourceWorkspace: workspaceAt("/work/agy"), DisableCompression: true})
 	old := serveOldHub(t, hubsync.CapZstdBatches|hubsync.CapSourceWorkspace)
 	f.dialer.point(old.ln.Addr().String())
 	a := filepath.Join(f.dir, "a.jsonl")

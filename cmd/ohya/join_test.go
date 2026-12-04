@@ -252,3 +252,18 @@ func TestRejoinWithoutHubAddressNamesTheInviteAndInstallerSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadCompressionDisabledReadsTheEnvironmentValue(t *testing.T) {
+	cases := map[string]bool{"": false, "on": false, "off": true, "OFF": true, "Off": true, "no": false}
+	for value, want := range cases {
+		getenv := func(name string) string {
+			if name != "OHYA_UPLOAD_COMPRESSION" {
+				t.Fatalf("read %s, want OHYA_UPLOAD_COMPRESSION", name)
+			}
+			return value
+		}
+		if got := uploadCompressionDisabled(getenv); got != want {
+			t.Errorf("OHYA_UPLOAD_COMPRESSION=%q: disabled = %v, want %v", value, got, want)
+		}
+	}
+}
