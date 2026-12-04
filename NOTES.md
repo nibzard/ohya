@@ -3653,3 +3653,12 @@ How to use this file:
   `registry` → `hubsync` (it implements the protocol authenticator);
   `store.SQLiteTempDir` reads `SQLITE_TMPDIR`/`TMPDIR` to mirror SQLite.
   Check with `go list -deps ./internal/uploader | grep go-sdk` (want none).
+
+- Cohesion audit (2026-12-05). Fixed: session file discovery left
+  `cmd/ohya/ingest.go` for `discovery.go`, and the Antigravity layout
+  rules moved to `internal/antigravity/layout.go`; `hubsync/protocol.go`
+  is split by message family; CLI findings live in `cmd/ohya/findings.go`
+  with one `findingsDegraded`; `usage.go` is split by data source. Kept
+  on purpose: `uploader.go` (one sync state machine) and `status.go`
+  (one command). Adding an agent still needs edits in many places (see
+  `docs/audit-2026-12-01.md`); a per-agent descriptor is a candidate.
