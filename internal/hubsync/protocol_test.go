@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/device"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/workspace"
 )
@@ -1166,7 +1166,7 @@ func TestPayloadFramesWireFormatAndWriteErrors(t *testing.T) {
 	}{
 		{"query", func(w io.Writer) error { return WriteQuery(w, "SELECT 1") }, 'Q', "SELECT 1"},
 		{"annotate", func(w io.Writer) error { return WriteAnnotate(w, []byte("{}")) }, 'N', "{}"},
-		{"result", func(w io.Writer) error { return WriteQueryResult(w, mcpserver.Result{}) }, 'S', `{"columns":null,"rows":null,"row_count":0,"truncated":false,"elapsed_ms":0,"output_bytes":0}`},
+		{"result", func(w io.Writer) error { return WriteQueryResult(w, memory.Result{}) }, 'S', `{"columns":null,"rows":null,"row_count":0,"truncated":false,"elapsed_ms":0,"output_bytes":0}`},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

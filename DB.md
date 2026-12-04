@@ -231,7 +231,7 @@ registered --ohya purge --apply--> purged --ohya sources reallow--> registered (
   purge transaction, the purged session's native ID, the source's offset-0
   `first_native_id`, the source's `workspace_path` when it has one, the
   purge scope, and the timestamp. `purged_sources` is
-  denied to the MCP `sql` tool by default (`EngineOptions.DenyTables`).
+  denied to the MCP `sql` tool by default (`memory.Options.DenyTables`).
   Registration and batches for the tombstoned source ID are refused
   deterministically with the purge date and the `ohya sources reallow` remedy
   (`store.ErrSourcePurged`), for any device: the tombstone keeps the freed

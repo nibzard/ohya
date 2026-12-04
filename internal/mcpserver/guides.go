@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"github.com/nibzard/ohya/internal/memory"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -12,7 +13,7 @@ const (
 	GuideAnalyticsReviewURI = "ohya://guides/analytics-and-review"
 )
 
-func addGuides(server *mcp.Server, o EngineOptions, slim bool) {
+func addGuides(server *mcp.Server, o memory.Options, slim bool) {
 	type guide struct {
 		uri         string
 		name        string
@@ -128,7 +129,7 @@ The dry run prints the affected sessions, sources, event counts, and bytes; --ap
 `
 }
 
-func AnalyticsReviewGuide(o EngineOptions) string {
+func AnalyticsReviewGuide(o memory.Options) string {
 	return fmt.Sprintf(`Analytics, filtering, and review pagination recipes for the ohya sql tool.
 
 One hit per session (dedupes noisy multi-mention sessions; keep ORDER BY + LIMIT inside the CTE so snippet() stays valid):

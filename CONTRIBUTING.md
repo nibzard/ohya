@@ -68,7 +68,7 @@ Fuzz targets run their seed corpus in `make check`. For deep fuzzing, run one
 target at a time, for example
 `go test -tags sqlite_fts5 -run '^$' -fuzz=FuzzReadFrame ./internal/hubsync`.
 The targets are `FuzzParse` in `internal/claudecode`, `internal/codex`, and
-`internal/pi`; `FuzzSingleStatement` in `internal/mcpserver`; and
+`internal/pi`; `FuzzSingleStatement` in `internal/memory`; and
 `FuzzReadFrame` and `FuzzReadAuthFrame` in `internal/hubsync`.
 Do not commit session transcripts or credentials. See BACKLOG.md for work order.
 
@@ -180,7 +180,7 @@ Approved exceptions:
 | `internal/store/migrate.go` | `//go:embed migrations/*.sql` | Embeds the migration files in the binary |
 | `internal/store/migrations/*.sql` | SQL comments | Applied migrations are immutable, and their checksums cover the comment bytes |
 | `testdata/` | Comment text in fixtures | Fixtures are parser input |
-| `internal/mcpserver/*_test.go` | SQL comments inside string literals | Test input for the statement scanner |
+| `internal/memory/*_test.go` | SQL comments inside string literals | Test input for the statement scanner |
 
 To approve a new directive, add its exact prefix to `approvedDirectives` in
 `cmd/commentcheck/main.go` and add a row to this table with the reason.

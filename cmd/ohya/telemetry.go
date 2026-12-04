@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/nibzard/ohya/internal/buildinfo"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 )
 
@@ -102,7 +102,7 @@ func (t *telemetry) eventsSink() observe.EventSink {
 	return t.logs
 }
 
-func (t *telemetry) usageSink() mcpserver.UsageSink {
+func (t *telemetry) usageSink() memory.UsageSink {
 	if t == nil || t.usage == nil {
 		return nil
 	}

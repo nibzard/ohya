@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -19,7 +19,7 @@ var ErrRemoteUnauthorized = errors.New("hubsync: the hub refused this device's c
 
 type RemoteSessionOptions struct {
 	DeviceID          string
-	Usage             mcpserver.UsageSink
+	Usage             memory.UsageSink
 	Observer          observe.Observer
 	KeepaliveInterval time.Duration
 }
@@ -31,7 +31,7 @@ type RemoteSession struct {
 	keepaliveInterval time.Duration
 	record            bool
 	deviceID          string
-	usage             mcpserver.UsageSink
+	usage             memory.UsageSink
 	observer          observe.Observer
 
 	loopCtx    context.Context
@@ -69,9 +69,9 @@ func NewRemoteSession(dial func(ctx context.Context) (net.Conn, error), credenti
 	return s
 }
 
-func (s *RemoteSession) Query(ctx context.Context, query string) (mcpserver.Result, error) {
+func (s *RemoteSession) Query(ctx context.Context, query string) (memory.Result, error) {
 	start := time.Now()
-	var result mcpserver.Result
+	var result memory.Result
 	err := s.call(ctx, func(c *RemoteClient) error {
 		var cerr error
 		result, cerr = c.Query(ctx, query)
@@ -92,7 +92,7 @@ func (s *RemoteSession) AnnotateAs(ctx context.Context, _ string, raw json.RawMe
 		return cerr
 	})
 	if s.record {
-		s.reportUsage(ctx, observe.UsageToolAnnotate, start, mcpserver.Result{}, err)
+		s.reportUsage(ctx, observe.UsageToolAnnotate, start, memory.Result{}, err)
 	}
 	return result, err
 }
@@ -270,11 +270,11 @@ func (s *RemoteSession) dropLocked() error {
 	return err
 }
 
-func (s *RemoteSession) reportUsage(ctx context.Context, tool string, start time.Time, result mcpserver.Result, err error) {
+func (s *RemoteSession) reportUsage(ctx context.Context, tool string, start time.Time, result memory.Result, err error) {
 	outcome := remoteUsageOutcome(err, result)
 	elapsed := time.Since(start)
 	if s.usage != nil {
-		origin := mcpserver.OriginFromContext(ctx)
+		origin := memory.OriginFromContext(ctx)
 		timeMS := time.Now().UnixMilli()
 		record := observe.UsageRecord{
 			SchemaVersion: observe.UsageFormatVersion,
@@ -319,11 +319,11 @@ func (s *RemoteSession) reportUsage(ctx context.Context, tool string, start time
 	}
 }
 
-func remoteUsageOutcome(err error, result mcpserver.Result) string {
+func remoteUsageOutcome(err error, result memory.Result) string {
 	switch {
 	case err == nil:
 		switch {
-		case result.Truncated && result.TruncationReason == mcpserver.TruncationReasonBytes:
+		case result.Truncated && result.TruncationReason == memory.TruncationReasonBytes:
 			return observe.UsageOutcomeTruncatedBytes
 		case result.Truncated:
 			return observe.UsageOutcomeTruncatedRows

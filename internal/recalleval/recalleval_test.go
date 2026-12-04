@@ -5,13 +5,13 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 )
 
 const fixtureDir = "../../testdata/recall"
 
-func buildHub(t *testing.T) (*store.DB, *mcpserver.Engine) {
+func buildHub(t *testing.T) (*store.DB, *memory.Engine) {
 	t.Helper()
 	ctx := context.Background()
 	hub, err := store.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
@@ -27,8 +27,8 @@ func buildHub(t *testing.T) (*store.DB, *mcpserver.Engine) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	return hub, mcpserver.NewEngine(readers, hub.Writer(),
-		mcpserver.EngineOptions{WriterID: DeviceID})
+	return hub, memory.New(readers, hub.Writer(),
+		memory.Options{WriterID: DeviceID})
 }
 
 func TestRecallSetHitsEveryKnownAnswer(t *testing.T) {

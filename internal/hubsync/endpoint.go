@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/events"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -48,7 +48,7 @@ func (a StaticAuthenticator) Authenticate(context.Context, net.Conn) (string, er
 }
 
 type RemoteEngine interface {
-	Query(ctx context.Context, query string) (mcpserver.Result, error)
+	Query(ctx context.Context, query string) (memory.Result, error)
 	AnnotateAs(ctx context.Context, writerID string, raw json.RawMessage) (store.AnnotateResult, error)
 }
 
@@ -575,7 +575,7 @@ func (e *Endpoint) handleQuery(ctx context.Context, w io.Writer, deviceID string
 		return WriteError(w, CodeNoRemote,
 			"this endpoint serves the upload protocol only; query and annotate frames are not enabled") != nil
 	}
-	ctx = mcpserver.WithOrigin(ctx, mcpserver.Origin{
+	ctx = memory.WithOrigin(ctx, memory.Origin{
 		Path:     observe.UsagePathRemote,
 		DeviceID: deviceID,
 	})
@@ -599,7 +599,7 @@ func (e *Endpoint) handleAnnotate(ctx context.Context, w io.Writer, deviceID str
 		return WriteError(w, CodeNoRemote,
 			"this endpoint serves the upload protocol only; query and annotate frames are not enabled") != nil
 	}
-	ctx = mcpserver.WithOrigin(ctx, mcpserver.Origin{
+	ctx = memory.WithOrigin(ctx, memory.Origin{
 		Path:     observe.UsagePathRemote,
 		DeviceID: deviceID,
 	})
@@ -649,12 +649,12 @@ func (e *Endpoint) handleWorkspaces(ctx context.Context, wr io.Writer, deviceID 
 
 func queryErrorCode(err error) ErrorCode {
 	switch {
-	case errors.Is(err, mcpserver.ErrBusy):
+	case errors.Is(err, memory.ErrBusy):
 		return CodeBusy
-	case errors.Is(err, mcpserver.ErrDenied),
-		errors.Is(err, mcpserver.ErrMultipleStatements),
-		errors.Is(err, mcpserver.ErrEmptyQuery),
-		errors.Is(err, mcpserver.ErrDeadline),
+	case errors.Is(err, memory.ErrDenied),
+		errors.Is(err, memory.ErrMultipleStatements),
+		errors.Is(err, memory.ErrEmptyQuery),
+		errors.Is(err, memory.ErrDeadline),
 		errors.Is(err, context.Canceled),
 		errors.Is(err, context.DeadlineExceeded):
 		return CodeRejected
@@ -665,11 +665,11 @@ func queryErrorCode(err error) ErrorCode {
 
 func annotateErrorCode(err error) ErrorCode {
 	switch {
-	case errors.Is(err, mcpserver.ErrBusy):
+	case errors.Is(err, memory.ErrBusy):
 		return CodeBusy
-	case errors.Is(err, mcpserver.ErrAnnotateRejected),
+	case errors.Is(err, memory.ErrAnnotateRejected),
 		errors.Is(err, store.ErrAnnotationRejected),
-		errors.Is(err, mcpserver.ErrDeadline),
+		errors.Is(err, memory.ErrDeadline),
 		errors.Is(err, context.Canceled),
 		errors.Is(err, context.DeadlineExceeded):
 		return CodeRejected

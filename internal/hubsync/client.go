@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -126,10 +126,10 @@ func (c *RemoteClient) Keepalive(ctx context.Context) error {
 	return nil
 }
 
-func (c *RemoteClient) Query(ctx context.Context, query string) (mcpserver.Result, error) {
+func (c *RemoteClient) Query(ctx context.Context, query string) (memory.Result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var result mcpserver.Result
+	var result memory.Result
 	var perr *Error
 	err := c.roundTrip(ctx,
 		func(w io.Writer) error { return WriteQuery(w, query) },
@@ -139,10 +139,10 @@ func (c *RemoteClient) Query(ctx context.Context, query string) (mcpserver.Resul
 			return rerr
 		})
 	if err != nil {
-		return mcpserver.Result{}, fmt.Errorf("hubsync: remote query: %w", err)
+		return memory.Result{}, fmt.Errorf("hubsync: remote query: %w", err)
 	}
 	if perr != nil {
-		return mcpserver.Result{}, perr
+		return memory.Result{}, perr
 	}
 	return result, nil
 }

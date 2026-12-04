@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"fmt"
+	"github.com/nibzard/ohya/internal/memory"
 	"strings"
 )
 
@@ -73,8 +74,8 @@ WHERE events_fts MATCH 'authentication AND refresh';
 Inspect one record by id:
 SELECT id, kind, role, tool_name, datetime(time_ms/1000, 'unixepoch') AS utc_time, raw_json FROM events WHERE id = 42;`
 
-func SlimToolDescription(o EngineOptions) string {
-	o = o.withDefaults()
+func SlimToolDescription(o memory.Options) string {
+	o = o.WithDefaults()
 	var b strings.Builder
 	fmt.Fprintf(&b, `Run one read-only SQL statement (SELECT or read-only PRAGMA; writes/DDL/ATTACH/extensions denied); returns JSON rows.
 

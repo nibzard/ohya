@@ -1137,14 +1137,14 @@ How to use this file:
   internal/mcpserver + internal/store, T036; ADR 0003):
   - Query ('Q') and annotate ('N') frames ride the sync connection; the
     endpoint serves them through hubsync.RemoteEngine, implemented by the
-    mcpserver engine, so bounds and read-only policy live in one place.
-    The import direction hubsync → mcpserver is deliberate: the sync
-    protocol carries the remote MCP surface, and mcpserver stays free of
-    sync concerns (no cycle; registry already imported hubsync).
+    internal/memory engine, so bounds and read-only policy live in one
+    place. Since 2026-12-05 hubsync imports internal/memory, not
+    internal/mcpserver, so the sync layer, uploader, and registry build
+    without the MCP SDK (ADR 0003 amendment).
   - Writer derivation is structural: the annotate frame has no writer
     field at all, so nothing can be spoofed.
   - Deterministic annotate rejections needed sentinels for truthful wire
-    codes: mcpserver.ErrAnnotateRejected and store.ErrAnnotationRejected.
+    codes: memory.ErrAnnotateRejected and store.ErrAnnotationRejected.
     Their text equals the historic error prefix ("annotate tool",
     "store: annotate"), so every error message stayed byte-identical while
     errors.Is now classifies CodeRejected vs CodeInternal at the endpoint.
@@ -2794,7 +2794,7 @@ How to use this file:
   read classifies it — the capability negotiation initially missed that
   branch and lost the busy classification (found by `TestBusyHubRetries`
   under load; every new post-hello exchange must mirror the recovery read).
-  The busy tests of `internal/mcpserver` probe only after the slow query
+  The busy tests of `internal/memory` probe only after the slow query
   holds its slot (`startSlowQuery`); see "Time budgets of tests on loaded
   runners (2026-11-25)".
 

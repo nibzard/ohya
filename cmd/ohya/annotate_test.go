@@ -15,7 +15,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
@@ -183,7 +183,7 @@ func TestAnnotateReadsStdinAndBoundsSize(t *testing.T) {
 
 	stdout.Reset()
 	oversized := `{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"big","value":"` +
-		strings.Repeat("a", mcpserver.DefaultMaxAnnotateRequestBytes+10) + `"}]}`
+		strings.Repeat("a", memory.DefaultMaxAnnotateRequestBytes+10) + `"}]}`
 	err = runAnnotateCommand([]string{"--db", db, "--json", "-"}, strings.NewReader(oversized), &stdout, &stderr)
 	if err == nil {
 		t.Fatal("oversized stdin succeeded, want error")
@@ -413,7 +413,7 @@ func TestAnnotateRemoteInProcessHub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	engine := mcpserver.NewEngine(readers, hub.Writer(), mcpserver.EngineOptions{WriterID: "hub-local-device"})
+	engine := memory.New(readers, hub.Writer(), memory.Options{WriterID: "hub-local-device"})
 	endpoint, err := hubsync.NewEndpoint(hub, &registry.Authenticator{DB: reg}, hubsync.Options{
 		Remote: engine,
 	})
@@ -538,8 +538,8 @@ func TestAnnotateApplyErrorClassification(t *testing.T) {
 		err      error
 		wantCode string
 	}{
-		{"deadline", mcpserver.ErrDeadline, "annotate_deadline"},
-		{"busy", mcpserver.ErrBusy, "server_busy"},
+		{"deadline", memory.ErrDeadline, "annotate_deadline"},
+		{"busy", memory.ErrBusy, "server_busy"},
 		{"remote busy", &hubsync.Error{Code: hubsync.CodeBusy, Message: "busy"}, "server_busy"},
 		{"remote too large", &hubsync.Error{Code: hubsync.CodeTooLarge, Message: "too large"}, "annotate_too_large"},
 		{"remote rejected", &hubsync.Error{Code: hubsync.CodeRejected, Message: "rejected"}, "annotate_rejected"},

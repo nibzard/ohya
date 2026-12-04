@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 )
 
 type deadlineTrackingConn struct {
@@ -47,7 +47,7 @@ func TestRemoteClientRoundTripClearsDeadline(t *testing.T) {
 			if err != nil || frame.Query == nil {
 				return
 			}
-			_ = WriteQueryResult(serverConn, mcpserver.Result{})
+			_ = WriteQueryResult(serverConn, memory.Result{})
 		}()
 
 		_, err := client.Query(context.Background(), "SELECT 1")

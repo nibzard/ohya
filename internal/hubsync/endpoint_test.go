@@ -21,7 +21,7 @@ import (
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
 	"github.com/nibzard/ohya/internal/events"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/pi"
@@ -1539,8 +1539,8 @@ func (b *blockingDiagnostics) RemoteStatus(ctx context.Context) (RemoteStatus, e
 
 type oversizedEngine struct{}
 
-func (oversizedEngine) Query(context.Context, string) (mcpserver.Result, error) {
-	return mcpserver.Result{
+func (oversizedEngine) Query(context.Context, string) (memory.Result, error) {
+	return memory.Result{
 		Columns: []string{"c"}, Rows: [][]any{{strings.Repeat("x", MaxQueryResultBytes)}}, RowCount: 1,
 	}, nil
 }
@@ -1564,7 +1564,7 @@ func TestEndpointClosesConnectionWhenAnErrorReplyFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { readers.Close() })
-		return Options{Remote: mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})}
+		return Options{Remote: memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})}
 	}
 	withDiagnostics := func(p DiagnosticsProvider) func(*testing.T) Options {
 		return func(*testing.T) Options { return Options{Diagnostics: p} }

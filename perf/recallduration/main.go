@@ -11,7 +11,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/events"
 	"github.com/nibzard/ohya/internal/fixgen"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -168,7 +168,7 @@ func measure(ctx context.Context, dbPath string, runs int) {
 		len(groups), biggest.cwd, biggest.sess, biggest.events, median.cwd, median.events)
 
 	s := &sink{}
-	engine := mcpserver.NewEngine(readers, nil, mcpserver.EngineOptions{
+	engine := memory.New(readers, nil, memory.Options{
 		WriterID: "t104-bench",
 		Usage:    s,
 	})
@@ -230,7 +230,7 @@ func readGroups(ctx context.Context, readers *sql.DB) []cwdGroup {
 	return out
 }
 
-func runShape(ctx context.Context, engine *mcpserver.Engine, s *sink, query string, runs int) []sample {
+func runShape(ctx context.Context, engine *memory.Engine, s *sink, query string, runs int) []sample {
 	var out []sample
 	for i := 0; i < runs; i++ {
 		s.records = s.records[:0]
@@ -286,7 +286,7 @@ func indexExperiment(ctx context.Context, dbPath string, runs int) {
 		panic(err)
 	}
 	s := &sink{}
-	engine := mcpserver.NewEngine(readers, hub.Writer(), mcpserver.EngineOptions{
+	engine := memory.New(readers, hub.Writer(), memory.Options{
 		WriterID: "t104-bench",
 		Usage:    s,
 	})

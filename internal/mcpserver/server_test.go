@@ -4,6 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
+	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/secrets"
 	"slices"
 	"strings"
 	"testing"
@@ -13,11 +17,11 @@ import (
 	"github.com/nibzard/ohya/internal/buildinfo"
 )
 
-func connect(t *testing.T, o EngineOptions) *mcp.ClientSession {
+func connect(t *testing.T, o memory.Options) *mcp.ClientSession {
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	hub, readers := openSeededHub(t)
-	server := New(NewEngine(readers, hub.Writer(), o), o)
+	hub, readers := memorytest.SeededHub(t)
+	server := New(memory.New(readers, hub.Writer(), o), o)
 	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -46,7 +50,7 @@ func call(t *testing.T, session *mcp.ClientSession, query string) *mcp.CallToolR
 
 func TestServerServesSQLTool(t *testing.T) {
 	const releaseWriterID = "0123456789abcdef0123456789abcdef"
-	session := connect(t, EngineOptions{WriterID: releaseWriterID})
+	session := connect(t, memory.Options{WriterID: releaseWriterID})
 
 	tools, err := session.ListTools(context.Background(), nil)
 	if err != nil {
@@ -94,7 +98,7 @@ func TestServerServesSQLTool(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("select failed: %+v", result)
 	}
-	var payload Result
+	var payload memory.Result
 	if err := redecode(result, &payload); err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +116,7 @@ func TestServerServesSQLTool(t *testing.T) {
 }
 
 func TestServerReportsToolErrorsForBadSQL(t *testing.T) {
-	session := connect(t, EngineOptions{Deadline: 500 * time.Millisecond})
+	session := connect(t, memory.Options{Deadline: 500 * time.Millisecond})
 	for _, q := range []string{
 		`DELETE FROM events`,
 		`SELECT 1; SELECT 2`,
@@ -137,7 +141,7 @@ func TestServerReportsToolErrorsForBadSQL(t *testing.T) {
 	}
 }
 
-func redecode(result *mcp.CallToolResult, payload *Result) error {
+func redecode(result *mcp.CallToolResult, payload *memory.Result) error {
 	if result.IsError {
 		return fmt.Errorf("unexpected tool error: %+v", result)
 	}
@@ -154,8 +158,8 @@ func TestServerProtocolCompatibility(t *testing.T) {
 			continue
 		}
 		serverTransport, clientTransport := mcp.NewInMemoryTransports()
-		hub, readers := openSeededHub(t)
-		server := New(NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"}), EngineOptions{WriterID: "dev1"})
+		hub, readers := memorytest.SeededHub(t)
+		server := New(memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"}), memory.Options{WriterID: "dev1"})
 		serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -174,7 +178,7 @@ func TestServerProtocolCompatibility(t *testing.T) {
 		if err != nil {
 			t.Fatalf("call at %s: %v", version, err)
 		}
-		var payload Result
+		var payload memory.Result
 		if err := redecode(result, &payload); err != nil || payload.RowCount != 1 {
 			t.Fatalf("call at %s = %+v (%v)", version, result, err)
 		}
@@ -185,14 +189,14 @@ func TestServerProtocolCompatibility(t *testing.T) {
 }
 
 func TestMemoryGuidanceDeliveredAtInitialization(t *testing.T) {
-	session := connect(t, EngineOptions{})
+	session := connect(t, memory.Options{})
 	if got := session.InitializeResult().Instructions; got != MemoryInstructions {
 		t.Fatalf("server instructions = %q", got)
 	}
 }
 
 func TestServerServesGuideResources(t *testing.T) {
-	session := connect(t, EngineOptions{WriterID: "dev1"})
+	session := connect(t, memory.Options{WriterID: "dev1"})
 	ctx := context.Background()
 
 	listed, err := session.ListResources(ctx, nil)
@@ -250,7 +254,7 @@ func TestServerServesGuideResources(t *testing.T) {
 }
 
 func TestInitializeReportsBuildVersion(t *testing.T) {
-	session := connect(t, EngineOptions{WriterID: "dev1"})
+	session := connect(t, memory.Options{WriterID: "dev1"})
 	info := session.InitializeResult().ServerInfo
 	if info == nil {
 		t.Fatal("initialize result carries no serverInfo")
@@ -262,4 +266,147 @@ func TestInitializeReportsBuildVersion(t *testing.T) {
 	if info.Version != version {
 		t.Fatalf("serverInfo version = %q, want the build version %q that ohya version prints", info.Version, version)
 	}
+}
+
+func TestServerReturnsMeterInStructuredAndTextContent(t *testing.T) {
+	session := connect(t, memory.Options{WriterID: "dev1"})
+
+	res := call(t, session, `SELECT id, text FROM events ORDER BY id`)
+	var payload memory.Result
+	if err := redecode(res, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.OutputBytes != 55 || payload.ElapsedMS < 0 {
+		t.Fatalf("mcp structured payload = %+v", payload)
+	}
+	if len(res.Content) == 0 {
+		t.Fatal("mcp result has no text content")
+	}
+	tc, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("mcp content[0] = %T, want *mcp.TextContent", res.Content[0])
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(tc.Text), &obj); err != nil {
+		t.Fatalf("decode mcp text content %q: %v", tc.Text, err)
+	}
+	if _, ok := obj["elapsed_ms"]; !ok {
+		t.Fatalf("mcp text content lacks elapsed_ms: %s", tc.Text)
+	}
+	if got, ok := obj["output_bytes"].(float64); !ok || int(got) != 55 {
+		t.Fatalf("mcp text content output_bytes = %v (%s), want 55", obj["output_bytes"], tc.Text)
+	}
+
+	emptyRes := call(t, session, `SELECT id FROM events WHERE id > 99`)
+	var emptyPayload memory.Result
+	if err := redecode(emptyRes, &emptyPayload); err != nil {
+		t.Fatal(err)
+	}
+	if emptyPayload.OutputBytes != 0 || emptyPayload.ElapsedMS < 0 {
+		t.Fatalf("mcp empty payload = %+v", emptyPayload)
+	}
+}
+
+func TestQueryRedactionServesThroughTheMcpTool(t *testing.T) {
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	hub, readers := memorytest.SeededHub(t)
+	secretText := "ANTHROPIC_API_KEY=sk-ant-api03-" + strings.Repeat("C", 40)
+	if _, err := hub.Writer().Exec(
+		`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json)
+		 VALUES(3,'claude:dev1:sess-1','src-1',100,3000,'message','user',?,'{}')`, secretText); err != nil {
+		t.Fatal(err)
+	}
+	server := New(memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"}), memory.Options{WriterID: "dev1"})
+	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { serverSession.Close() })
+	client := mcp.NewClient(&mcp.Implementation{Name: "redact-test", Version: "v0"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: ToolName, Arguments: map[string]any{"query": "SELECT text FROM events WHERE id = 3"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload memory.Result
+	if err := redecode(result, &payload); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := payload.Rows[0][0].(string)
+	if strings.Contains(got, "sk-ant-") {
+		t.Fatalf("tool result still holds the key: %q", got)
+	}
+	if !strings.Contains(got, "ANTHROPIC_API_KEY="+secrets.Marker("anthropic-api-key")) {
+		t.Fatalf("tool result = %q; want the kept name and the marker", got)
+	}
+	if payload.Redactions != 1 {
+		t.Fatalf("redactions = %d; want 1", payload.Redactions)
+	}
+}
+
+func TestUsageRecordsClientFromMCPInitialize(t *testing.T) {
+	sink := &memorytest.UsageRecorder{}
+	hub, readers := memorytest.SeededHub(t)
+	server := New(memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1", Usage: sink}),
+		memory.Options{WriterID: "dev1"})
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { serverSession.Close() })
+	client := mcp.NewClient(&mcp.Implementation{Name: "claude-code", Version: "2.1.280"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+
+	if _, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name:      ToolName,
+		Arguments: map[string]any{"query": "SELECT count(*) FROM events"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record := onlyUsageRecord(t, sink, 1)
+	if record.Client != observe.UsageClientClaudeCode {
+		t.Fatalf("client = %s, want claude-code from initialize", record.Client)
+	}
+	if record.ClientVersion != "2.1" {
+		t.Fatalf("client_version = %s, want 2.1", record.ClientVersion)
+	}
+	if record.Path != observe.UsagePathLocal || record.Tool != observe.UsageToolSQL {
+		t.Fatalf("path/tool = %s/%s", record.Path, record.Tool)
+	}
+	if err := record.Validate(); err != nil {
+		t.Fatalf("record invalid: %v", err)
+	}
+
+	if _, err := session.CallTool(context.Background(), &mcp.CallToolParams{
+		Name: AnnotateToolName,
+		Arguments: map[string]any{"operations": []any{
+			map[string]any{"op": "upsert", "event_id": 1, "namespace": "t", "key": "mcp", "value": 1},
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	record = onlyUsageRecord(t, sink, 2)
+	if record.Tool != observe.UsageToolAnnotate || record.Client != observe.UsageClientClaudeCode {
+		t.Fatalf("tool/client = %s/%s", record.Tool, record.Client)
+	}
+}
+
+func onlyUsageRecord(t *testing.T, sink *memorytest.UsageRecorder, want int) observe.UsageRecord {
+	t.Helper()
+	records := sink.Records()
+	if len(records) != want {
+		t.Fatalf("usage records = %d, want %d: %+v", len(records), want, records)
+	}
+	return records[want-1]
 }

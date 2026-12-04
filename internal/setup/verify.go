@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 )
 
 func VerifyCommand(ctx context.Context, command Command) error {
@@ -56,7 +57,7 @@ func verifySetupQuery(ctx context.Context, session *mcp.ClientSession) error {
 				break
 			}
 		}
-		if detail != mcpserver.ErrOpening.Error() && detail != mcpserver.ErrBusy.Error() {
+		if detail != mcpserver.ErrOpening.Error() && detail != memory.ErrBusy.Error() {
 			return fmt.Errorf("MCP setup query failed: %s", detail)
 		}
 		timer := time.NewTimer(100 * time.Millisecond)

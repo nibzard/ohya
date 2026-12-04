@@ -1,4 +1,4 @@
-package mcpserver
+package memory
 
 import (
 	"context"
@@ -48,7 +48,7 @@ func TestRetrievalPerformanceCeiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer readers.Close()
-	engine := NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev-perf"})
+	engine := New(readers, hub.Writer(), Options{WriterID: "dev-perf"})
 
 	queries := map[string]string{
 		"fts-wide": `SELECT e.id, substr(e.text, 1, 200)

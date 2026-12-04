@@ -17,7 +17,7 @@ import (
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -47,12 +47,12 @@ func (h *testHub) stop() {
 	})
 }
 
-func startHub(t *testing.T, poll time.Duration, opts hubsync.Options, engine *mcpserver.EngineOptions) *testHub {
+func startHub(t *testing.T, poll time.Duration, opts hubsync.Options, engine *memory.Options) *testHub {
 	t.Helper()
 	return startHubWith(t, poll, opts, engine, nil)
 }
 
-func startHubWith(t *testing.T, poll time.Duration, opts hubsync.Options, engine *mcpserver.EngineOptions, reserved DeviceReservedFunc) *testHub {
+func startHubWith(t *testing.T, poll time.Duration, opts hubsync.Options, engine *memory.Options, reserved DeviceReservedFunc) *testHub {
 	t.Helper()
 	retry := opts.Retry
 	hubDB, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
@@ -69,7 +69,7 @@ func startHubWith(t *testing.T, poll time.Duration, opts hubsync.Options, engine
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { readers.Close() })
-		opts.Remote = mcpserver.NewEngine(readers, hubDB.Writer(), *engine)
+		opts.Remote = memory.New(readers, hubDB.Writer(), *engine)
 	}
 	auth := &Authenticator{DB: reg, PollInterval: poll, Reserved: reserved}
 	opts.Retry = retry
@@ -609,7 +609,7 @@ func remoteClientOnHub(t *testing.T, h *testHub, credential string) *hubsync.Rem
 
 func TestRemoteQueriesThroughPairing(t *testing.T) {
 	h := startHub(t, inertPoll, hubsync.Options{Retry: hubsync.RetryPolicy{Base: time.Millisecond}},
-		&mcpserver.EngineOptions{})
+		&memory.Options{})
 	deviceA := "0123456789abcdef0123456789abcdef"
 	deviceB := "abababababababababababababababab"
 
@@ -659,7 +659,7 @@ func TestRemoteQueriesThroughPairing(t *testing.T) {
 
 func TestRevocationCancelsInFlightQuery(t *testing.T) {
 	h := startHub(t, 10*time.Millisecond, hubsync.Options{Retry: hubsync.RetryPolicy{Base: time.Millisecond}},
-		&mcpserver.EngineOptions{Deadline: 30 * time.Second})
+		&memory.Options{Deadline: 30 * time.Second})
 	deviceA := "0123456789abcdef0123456789abcdef"
 	deviceB := "abababababababababababababababab"
 
@@ -669,7 +669,7 @@ func TestRevocationCancelsInFlightQuery(t *testing.T) {
 
 	busy := remoteClientOnHub(t, h, credB.Secret)
 	type outcome struct {
-		result mcpserver.Result
+		result memory.Result
 		err    error
 	}
 	replies := make(chan outcome, 1)

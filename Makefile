@@ -23,7 +23,7 @@ check-macos:
 
 bench:
 	go test -tags sqlite_fts5 -run '^$$' -bench . -benchmem \
-		./internal/events ./internal/hubsync ./internal/mcpserver ./internal/secrets
+		./internal/events ./internal/hubsync ./internal/memory ./internal/secrets
 
 COUNT ?= 10
 OUT = perf/bench-$(shell git rev-parse --short HEAD).txt
@@ -31,7 +31,7 @@ OUT = perf/bench-$(shell git rev-parse --short HEAD).txt
 bench-save:
 	mkdir -p $(dir $(OUT))
 	go test -tags sqlite_fts5 -run '^$$' -bench . -benchmem -count $(COUNT) \
-		./internal/events ./internal/hubsync ./internal/mcpserver ./internal/secrets > $(OUT)
+		./internal/events ./internal/hubsync ./internal/memory ./internal/secrets > $(OUT)
 	@echo wrote $(OUT)
 
 bench-diff:

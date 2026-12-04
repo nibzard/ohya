@@ -411,7 +411,7 @@ annotate path ([ADR 0003](docs/adr/0003-remote-query-annotate.md)). Two
 request frames — a query (one SQL statement within the sql tool's 64 KiB
 input bound) and an annotate batch (the tool's JSON arguments within its
 1 MiB request bound) — are served through the endpoint's optional
-`RemoteEngine`, which the `internal/mcpserver` engine implements, so the
+`RemoteEngine`, which the `internal/memory` engine implements, so the
 remote path runs under the same read-only policy, the same row, byte,
 deadline and concurrency bounds, and the same strict annotate decoding as
 the stdio tools. Replies frame the bounded result exactly as the sql tool
@@ -615,8 +615,10 @@ demand as MCP resources (`ohya://guides/garbage-audit`,
 them upfront; permit safe schema inspection through SQL. Credentials and
 internal authorization state are not exposed.
 
-Implemented in `internal/mcpserver` and served by `ohya mcp` on stdio (official
-MCP Go SDK, pinned per ADR 0001). The initialize result identifies the server
+The bounded engine lives in `internal/memory`; the MCP adapter lives in
+`internal/mcpserver` and is served by `ohya mcp` on stdio (official MCP Go
+SDK, pinned per ADR 0001). Only the adapter imports the SDK, so the sync
+layer, the uploader, and the registry build without it. The initialize result identifies the server
 as `ohya` with the build version from `internal/buildinfo` — the same source
 `ohya version` prints — so every serving path (local stdio, remote stdio, and
 the engine behind the sync frames) reports one build identity, never a
@@ -625,7 +627,7 @@ scanner before execution, because the driver executes every statement in the
 input and answers with the last one's rows. The authorizer deny-lists
 `load_extension` and `fts3_tokenizer`, allow-lists the schema-inspection pragmas
 (plus `data_version`, which FTS5 reads internally), and deny-lists named tables
-through `EngineOptions.DenyTables`. The device-credential registry lives in its
+through `memory.Options.DenyTables`. The device-credential registry lives in its
 own protected database (T018, `internal/registry`), so the tool's connection
 cannot reach it and no deny-list entry is needed.
 Defaults: 5 s deadline,
@@ -638,7 +640,7 @@ consumes this surface as a `Backend` interface (query plus writer-derived
 annotate), so the local engine and the device-side `hubsync.RemoteSession`
 (`ohya mcp --remote`, T034) attach to the same MCP tool handlers.
 
-Engine details (`internal/mcpserver`):
+Engine details (`internal/memory`):
 
 - The authorizer allows `SELECT`, recursive CTEs, reads of tables outside
   `DenyTables`, the allow-listed pragmas (`collation_list`, `data_version`,
@@ -734,8 +736,8 @@ list when appropriate. Resume by querying missing/version-mismatched results.
 Store redacted locations/descriptions of suspected secrets rather than copying
 secret values into annotations. A finding does not redact the original transcript.
 
-Implemented in `internal/mcpserver` (tool surface, strict decoding, request
-limits) and `internal/store` (`Annotate`, the transactional write path on the
+Implemented in `internal/mcpserver` (tool surface), `internal/memory` (strict
+decoding, request limits), and `internal/store` (`Annotate`, the transactional write path on the
 hub writer), served by `ohya mcp` next to `sql`. The tool's input schema and
 the handler's strict decoder reject unknown fields together, so a caller
 cannot supply `writer_id`; the hub always writes the local Device ID. Values

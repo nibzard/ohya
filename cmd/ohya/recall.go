@@ -20,7 +20,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
@@ -186,13 +186,13 @@ func runSQLCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	}
 	query := c.fs.Arg(0)
 	if query == "-" {
-		raw, err := io.ReadAll(io.LimitReader(stdin, mcpserver.DefaultMaxQueryBytes+1))
+		raw, err := io.ReadAll(io.LimitReader(stdin, memory.DefaultMaxQueryBytes+1))
 		if err != nil {
 			return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, classify(fmt.Errorf("read query from stdin: %w", err), "query_read_failed", ""))
 		}
-		if len(raw) > mcpserver.DefaultMaxQueryBytes {
+		if len(raw) > memory.DefaultMaxQueryBytes {
 			return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, classify(
-				fmt.Errorf("%w: stdin exceeds the %d byte input limit", mcpserver.ErrQueryTooLarge, mcpserver.DefaultMaxQueryBytes),
+				fmt.Errorf("%w: stdin exceeds the %d byte input limit", memory.ErrQueryTooLarge, memory.DefaultMaxQueryBytes),
 				"query_too_large",
 				"shorten the query to at most 64 KiB",
 			))
@@ -426,7 +426,7 @@ func dbFlagExplicit(c *commandFlagSet) bool {
 }
 
 type recallBackend interface {
-	Query(ctx context.Context, query string) (mcpserver.Result, error)
+	Query(ctx context.Context, query string) (memory.Result, error)
 }
 
 func missingHubDatabase(path string) error {
@@ -468,7 +468,7 @@ func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
 		reader.Close()
 		hub.Close()
 	}
-	return mcpserver.NewEngine(reader, nil, mcpserver.EngineOptions{}), closeBackend, nil
+	return memory.New(reader, nil, memory.Options{}), closeBackend, nil
 }
 
 func openRemoteRecallBackend(stateDir string) (recallBackend, func(), error) {
@@ -513,7 +513,7 @@ func openRemoteRecallBackend(stateDir string) (recallBackend, func(), error) {
 	return session, closeBackend, nil
 }
 
-func recallQuery(ctx context.Context, backend recallBackend, query string) (mcpserver.Result, error) {
+func recallQuery(ctx context.Context, backend recallBackend, query string) (memory.Result, error) {
 	res, err := backend.Query(ctx, query)
 	if err == nil {
 		return res, nil
@@ -527,21 +527,21 @@ func recallQuery(ctx context.Context, backend recallBackend, query string) (mcps
 			"unauthorized",
 			"the device identity was revoked, or this state directory belongs to a different hub",
 		)
-	case errors.Is(err, mcpserver.ErrDenied):
+	case errors.Is(err, memory.ErrDenied):
 		return res, classify(
 			fmt.Errorf("the hub rejected the read-only query: %w", err),
 			"query_denied",
 			"",
 		)
-	case errors.Is(err, mcpserver.ErrMultipleStatements):
+	case errors.Is(err, memory.ErrMultipleStatements):
 		return res, classify(err, "multiple_statements", "pass exactly one SQL statement per call")
-	case errors.Is(err, mcpserver.ErrEmptyQuery):
+	case errors.Is(err, memory.ErrEmptyQuery):
 		return res, classify(err, "empty_query", "pass a SELECT or allow-listed read-only PRAGMA statement")
-	case errors.Is(err, mcpserver.ErrQueryTooLarge):
+	case errors.Is(err, memory.ErrQueryTooLarge):
 		return res, classify(err, "query_too_large", "shorten the query to at most 64 KiB")
-	case errors.Is(err, mcpserver.ErrDeadline):
+	case errors.Is(err, memory.ErrDeadline):
 		return res, classify(err, "query_deadline", "")
-	case errors.Is(err, mcpserver.ErrBusy):
+	case errors.Is(err, memory.ErrBusy):
 		return res, classify(err, "server_busy", "retry once an active query finishes")
 	}
 	return res, classify(fmt.Errorf("query failed: %w", err), "query_failed", "")
@@ -628,7 +628,7 @@ func sessionsQuery(repo, agent string, limit int) string {
 	return query + " ORDER BY s.last_event_at_ms DESC, s.id DESC LIMIT " + strconv.Itoa(limit)
 }
 
-func buildSearchJSON(ftsQuery string, res mcpserver.Result) searchJSONData {
+func buildSearchJSON(ftsQuery string, res memory.Result) searchJSONData {
 	out := searchJSONData{
 		Query:            ftsQuery,
 		Matches:          make([]searchHitJSON, 0, len(res.Rows)),
@@ -688,7 +688,7 @@ func buildSessionSummaryJSON(row []any) sessionSummaryJSON {
 	return summary
 }
 
-func buildShowJSON(header, events mcpserver.Result) showJSONData {
+func buildShowJSON(header, events memory.Result) showJSONData {
 	out := showJSONData{
 		Events:           make([]showEventJSON, 0, len(events.Rows)),
 		Truncated:        events.Truncated,
@@ -721,7 +721,7 @@ func buildShowJSON(header, events mcpserver.Result) showJSONData {
 	return out
 }
 
-func buildSessionsJSON(res mcpserver.Result) sessionsJSONData {
+func buildSessionsJSON(res memory.Result) sessionsJSONData {
 	out := sessionsJSONData{
 		Sessions:         make([]sessionSummaryJSON, 0, len(res.Rows)),
 		Truncated:        res.Truncated,
@@ -738,7 +738,7 @@ func buildSessionsJSON(res mcpserver.Result) sessionsJSONData {
 	return out
 }
 
-func printSQLResult(w io.Writer, res mcpserver.Result) {
+func printSQLResult(w io.Writer, res memory.Result) {
 	s := styleFor(w)
 	if res.RowCount == 0 {
 		fmt.Fprintln(w, s.dim("no rows"))
@@ -773,7 +773,7 @@ func sqlCellText(v any) string {
 	return excerptText(recallValue(v))
 }
 
-func printSearchResult(w io.Writer, res mcpserver.Result) {
+func printSearchResult(w io.Writer, res memory.Result) {
 	s := styleFor(w)
 	if res.RowCount == 0 {
 		fmt.Fprintln(w, s.dim("no matches"))
@@ -807,7 +807,7 @@ func writeRecordLines(w io.Writer, s cliStyle, meta []string, text, sessionID st
 	fmt.Fprintf(w, "  %s\n", s.dim("ohya show "+sessionID))
 }
 
-func printShowResult(w io.Writer, header, events mcpserver.Result) {
+func printShowResult(w io.Writer, header, events memory.Result) {
 	s := styleFor(w)
 	row := header.Rows[0]
 	if len(row) < 12 {
@@ -854,7 +854,7 @@ func printShowResult(w io.Writer, header, events mcpserver.Result) {
 	}
 }
 
-func printSessionsResult(w io.Writer, res mcpserver.Result) {
+func printSessionsResult(w io.Writer, res memory.Result) {
 	s := styleFor(w)
 	if res.RowCount == 0 {
 		fmt.Fprintln(w, s.dim("no sessions"))

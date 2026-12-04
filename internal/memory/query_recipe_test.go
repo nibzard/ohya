@@ -1,4 +1,4 @@
-package mcpserver
+package memory
 
 import (
 	"context"
@@ -55,7 +55,7 @@ func openRecipeHub(t *testing.T) *Engine {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	return NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"})
+	return New(readers, hub.Writer(), Options{WriterID: "dev1"})
 }
 
 const recipeQuery = `SELECT e.id, e.session_id, e.time_ms, e.kind, e.role, substr(e.text, 1, 300) AS excerpt

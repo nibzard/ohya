@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/claudecode"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/setup"
 )
@@ -169,12 +169,12 @@ func buildDiagnose(ctx context.Context, o diagnoseOptions, maxBytes int) diagnos
 		Limits: diagnoseLimits{
 			IngestIntervalMS:           diagnoseDefaultIngestInterval.Milliseconds(),
 			MaxRecordBytes:             claudecode.DefaultMaxRecordBytes,
-			QueryDeadlineMS:            mcpserver.DefaultDeadline.Milliseconds(),
-			QueryMaxRows:               mcpserver.DefaultMaxRows,
-			QueryMaxOutputBytes:        mcpserver.DefaultMaxOutputBytes,
-			QueryMaxQueryBytes:         mcpserver.DefaultMaxQueryBytes,
-			QueryMaxConcurrency:        mcpserver.DefaultMaxConcurrency,
-			AnnotateMaxRequestBytes:    mcpserver.DefaultMaxAnnotateRequestBytes,
+			QueryDeadlineMS:            memory.DefaultDeadline.Milliseconds(),
+			QueryMaxRows:               memory.DefaultMaxRows,
+			QueryMaxOutputBytes:        memory.DefaultMaxOutputBytes,
+			QueryMaxQueryBytes:         memory.DefaultMaxQueryBytes,
+			QueryMaxConcurrency:        memory.DefaultMaxConcurrency,
+			AnnotateMaxRequestBytes:    memory.DefaultMaxAnnotateRequestBytes,
 			SnapshotMaxBytes:           observe.MaxSnapshotFileBytes,
 			HistoryMaxBytes:            observe.MaxHistoryFileBytes,
 			LogFileMaxBytes:            observe.LogMaxFileBytes,

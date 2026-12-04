@@ -1,57 +1,22 @@
-package mcpserver
+package memory
 
 import (
 	"context"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/nibzard/ohya/internal/store"
 )
 
-func openSeededHub(t *testing.T) (*store.DB, *sql.DB) {
+func newTestEngine(t *testing.T, o Options) *Engine {
 	t.Helper()
-	hub, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { hub.Close() })
-	seed := []string{
-		`INSERT INTO sessions(id,agent,device_id,native_id,first_prompt,cwd,model)
-		 VALUES('claude:dev1:sess-1','claude','dev1','sess-1','Find primes','/repo','m1')`,
-		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude','/repo/a.jsonl')`,
-		`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json)
-		 VALUES(1,'claude:dev1:sess-1','src-1',0,1000,'message','user','hello authentication world','{}'),
-		       (2,'claude:dev1:sess-1','src-1',50,2000,'message','assistant','refresh the token','{}')`,
-		`INSERT INTO session_token_usage VALUES('claude:dev1:sess-1','msg-1',10,20,30,40)`,
-		`INSERT INTO event_annotations VALUES(1,'security','review','{"status":"reviewed"}','dev1',1,1)`,
-		`CREATE VIEW seeded_view AS SELECT 1`,
-	}
-	for _, q := range seed {
-		if _, err := hub.Writer().Exec(q); err != nil {
-			t.Fatalf("seed %q: %v", q, err)
-		}
-	}
-	readers, err := hub.Reader()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { readers.Close() })
-	return hub, readers
-}
-
-func newTestEngine(t *testing.T, o EngineOptions) *Engine {
-	t.Helper()
-	hub, readers := openSeededHub(t)
+	hub, readers := memorytest.SeededHub(t)
 	o.WriterID = "dev1"
-	return NewEngine(readers, hub.Writer(), o)
+	return New(readers, hub.Writer(), o)
 }
 
 func mustQuery(t *testing.T, e *Engine, query string) Result {
@@ -64,7 +29,7 @@ func mustQuery(t *testing.T, e *Engine, query string) Result {
 }
 
 func TestQuerySelectsAndSchemaInspection(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{})
+	e := newTestEngine(t, Options{})
 
 	r := mustQuery(t, e, `SELECT 1 AS one, NULL AS nul, x'4142' AS blob, 9e999 AS inf`)
 	if got := fmt.Sprint(r.Rows); got != `[[1 <nil> QUI= Infinity]]` {
@@ -140,7 +105,7 @@ func TestQuerySelectsAndSchemaInspection(t *testing.T) {
 }
 
 func TestQueryDeniesAdversarialSQL(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{})
+	e := newTestEngine(t, Options{})
 
 	denied := []string{
 		`INSERT INTO events(id,session_id,source_id,source_offset,kind,raw_json) VALUES(9,'claude:dev1:sess-1','src-1',99,'x','{}')`,
@@ -210,7 +175,7 @@ func TestQueryDeniesAdversarialSQL(t *testing.T) {
 }
 
 func TestQueryOneStatementPerCall(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{})
+	e := newTestEngine(t, Options{})
 
 	multiple := []string{
 		`SELECT 1; SELECT 2`,
@@ -252,7 +217,7 @@ func TestQueryLimitsAndExplicitTruncation(t *testing.T) {
 	}
 
 	t.Run("row limit", func(t *testing.T) {
-		e := newTestEngine(t, EngineOptions{MaxRows: 5})
+		e := newTestEngine(t, Options{MaxRows: 5})
 		r := mustQuery(t, e, countUpTo(100))
 		if len(r.Rows) != 5 || !r.Truncated || r.TruncationReason != TruncationReasonRows {
 			t.Fatalf("result = %d rows, truncated=%v reason=%q", len(r.Rows), r.Truncated, r.TruncationReason)
@@ -263,7 +228,7 @@ func TestQueryLimitsAndExplicitTruncation(t *testing.T) {
 	})
 
 	t.Run("row limit exact fit is not truncation", func(t *testing.T) {
-		e := newTestEngine(t, EngineOptions{MaxRows: 5})
+		e := newTestEngine(t, Options{MaxRows: 5})
 		r := mustQuery(t, e, countUpTo(5))
 		if len(r.Rows) != 5 || r.Truncated {
 			t.Fatalf("result = %d rows, truncated=%v", len(r.Rows), r.Truncated)
@@ -271,12 +236,12 @@ func TestQueryLimitsAndExplicitTruncation(t *testing.T) {
 	})
 
 	t.Run("byte limit drops the crossing row whole", func(t *testing.T) {
-		e := newTestEngine(t, EngineOptions{MaxOutputBytes: 30})
+		e := newTestEngine(t, Options{MaxOutputBytes: 30})
 		r := mustQuery(t, e, `SELECT 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AS wide`)
 		if len(r.Rows) != 0 || !r.Truncated || r.TruncationReason != TruncationReasonBytes {
 			t.Fatalf("result = %d rows, truncated=%v reason=%q", len(r.Rows), r.Truncated, r.TruncationReason)
 		}
-		e2 := newTestEngine(t, EngineOptions{MaxOutputBytes: 30})
+		e2 := newTestEngine(t, Options{MaxOutputBytes: 30})
 		r = mustQuery(t, e2, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 10)
 			SELECT 'aaaaaaaaaa' FROM c`)
 		if len(r.Rows) != 2 || !r.Truncated || r.TruncationReason != TruncationReasonBytes {
@@ -288,7 +253,7 @@ func TestQueryLimitsAndExplicitTruncation(t *testing.T) {
 	})
 
 	t.Run("byte limit exact fit is not truncation", func(t *testing.T) {
-		e := newTestEngine(t, EngineOptions{MaxOutputBytes: 4})
+		e := newTestEngine(t, Options{MaxOutputBytes: 4})
 		r := mustQuery(t, e, `SELECT 1`)
 		if len(r.Rows) != 1 || r.Truncated {
 			t.Fatalf("result = %d rows, truncated=%v", len(r.Rows), r.Truncated)
@@ -297,7 +262,7 @@ func TestQueryLimitsAndExplicitTruncation(t *testing.T) {
 }
 
 func TestQueryDeadlineInterruptsExecution(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{Deadline: 300 * time.Millisecond})
+	e := newTestEngine(t, Options{Deadline: 300 * time.Millisecond})
 	before := time.Now()
 	_, err := e.Query(context.Background(),
 		`WITH RECURSIVE c(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM c WHERE n < 1000000000) SELECT sum(n) FROM c`)
@@ -326,7 +291,7 @@ func TestQueryDeadlineErrorNamesItsCause(t *testing.T) {
 		{"wide", endless + `SELECT e.id FROM events e, c WHERE e.text = 'needle' ORDER BY e.time_ms`, hintNarrow},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newTestEngine(t, EngineOptions{Deadline: 200 * time.Millisecond})
+			e := newTestEngine(t, Options{Deadline: 200 * time.Millisecond})
 			_, err := e.Query(context.Background(), tc.query)
 			if !errors.Is(err, ErrDeadline) || !errors.Is(err, context.DeadlineExceeded) {
 				t.Fatalf("error = %v, want ErrDeadline", err)
@@ -372,7 +337,7 @@ func startSlowQuery(t *testing.T, e *Engine, ctx context.Context) <-chan error {
 }
 
 func TestQueryBusyFailsFastAndRecovers(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{MaxConcurrency: 1, Deadline: 20 * time.Second})
+	e := newTestEngine(t, Options{MaxConcurrency: 1, Deadline: 20 * time.Second})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -388,7 +353,7 @@ func TestQueryBusyFailsFastAndRecovers(t *testing.T) {
 }
 
 func TestQueryDeniedTables(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{DenyTables: []string{"events"}})
+	e := newTestEngine(t, Options{DenyTables: []string{"events"}})
 	if _, err := e.Query(context.Background(), `SELECT id FROM events`); !errors.Is(err, ErrDenied) {
 		t.Fatalf("denied table error = %v", err)
 	}
@@ -398,7 +363,7 @@ func TestQueryDeniedTables(t *testing.T) {
 }
 
 func TestQueryIsolationAcrossConnections(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{MaxConcurrency: 16})
+	e := newTestEngine(t, Options{MaxConcurrency: 16})
 
 	var wg sync.WaitGroup
 	errs := make([]error, 16)
@@ -429,7 +394,7 @@ func TestQueryIsolationAcrossConnections(t *testing.T) {
 }
 
 func TestQueryReaderPoolIsReadOnly(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{})
+	e := newTestEngine(t, Options{})
 	ctx := context.Background()
 	conn, err := e.readers.Conn(ctx)
 	if err != nil {
@@ -442,7 +407,7 @@ func TestQueryReaderPoolIsReadOnly(t *testing.T) {
 }
 
 func TestOptionsDefaults(t *testing.T) {
-	got := EngineOptions{WriterID: "w"}.withDefaults()
+	got := Options{WriterID: "w"}.WithDefaults()
 	if got.WriterID != "w" || got.MaxRows != DefaultMaxRows ||
 		got.MaxOutputBytes != DefaultMaxOutputBytes || got.MaxQueryBytes != DefaultMaxQueryBytes ||
 		got.Deadline != DefaultDeadline || got.MaxConcurrency != DefaultMaxConcurrency ||
@@ -453,7 +418,7 @@ func TestOptionsDefaults(t *testing.T) {
 }
 
 func TestQuerySettledViewExcludesFreshSessions(t *testing.T) {
-	hub, readers := openSeededHub(t)
+	hub, readers := memorytest.SeededHub(t)
 	fresh := []string{
 		`INSERT INTO sessions(id,agent,device_id,native_id,last_event_at_ms)
 		 VALUES('claude:dev1:sess-live','claude','dev1','sess-live',` + fmt.Sprint(time.Now().UnixMilli()) + `)`,
@@ -466,7 +431,7 @@ func TestQuerySettledViewExcludesFreshSessions(t *testing.T) {
 			t.Fatalf("seed %q: %v", q, err)
 		}
 	}
-	e := NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"})
+	e := New(readers, hub.Writer(), Options{WriterID: "dev1"})
 	settled := mustQuery(t, e, `SELECT count(*) AS n FROM events_settled`)
 	if settled.Rows[0][0] != int64(2) {
 		t.Fatalf("events_settled = %v, want 2 (seeded session only; the live session is hidden)", settled.Rows)
@@ -496,7 +461,7 @@ func sumEncodedRowBytes(t *testing.T, rows [][]any) int {
 
 func TestQueryMeterReportsElapsedAndOutputBytes(t *testing.T) {
 	t.Run("matches encoded rows and usage record", func(t *testing.T) {
-		e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+		e, sink := newUsageTestEngine(t, Options{}, nil)
 		before := time.Now()
 		r := mustQuery(t, e, `SELECT id, text FROM events ORDER BY id`)
 		wall := time.Since(before)
@@ -531,7 +496,7 @@ func TestQueryMeterReportsElapsedAndOutputBytes(t *testing.T) {
 	})
 
 	t.Run("empty result emits zero meter fields", func(t *testing.T) {
-		e := newTestEngine(t, EngineOptions{})
+		e := newTestEngine(t, Options{})
 		r := mustQuery(t, e, `SELECT id FROM events WHERE id > 100`)
 		if r.RowCount != 0 || r.OutputBytes != 0 || r.ElapsedMS < 0 {
 			t.Fatalf("empty result = %+v", r)
@@ -553,20 +518,20 @@ func TestQueryMeterReportsElapsedAndOutputBytes(t *testing.T) {
 	})
 
 	t.Run("truncation reports returned row bytes only", func(t *testing.T) {
-		e := newTestEngine(t, EngineOptions{MaxOutputBytes: 30})
+		e := newTestEngine(t, Options{MaxOutputBytes: 30})
 		r := mustQuery(t, e, `SELECT 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AS wide`)
 		if !r.Truncated || r.RowCount != 0 || r.OutputBytes != 0 {
 			t.Fatalf("wide row result = %+v, want 0 output_bytes", r)
 		}
 
-		e2 := newTestEngine(t, EngineOptions{MaxOutputBytes: 30})
+		e2 := newTestEngine(t, Options{MaxOutputBytes: 30})
 		r = mustQuery(t, e2, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 10)
 			SELECT 'aaaaaaaaaa' FROM c`)
 		if !r.Truncated || r.RowCount != 2 || r.OutputBytes != 28 {
 			t.Fatalf("byte-truncated result = %+v, want 2 rows and 28 output_bytes", r)
 		}
 
-		e3 := newTestEngine(t, EngineOptions{MaxRows: 5})
+		e3 := newTestEngine(t, Options{MaxRows: 5})
 		r = mustQuery(t, e3, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 20) SELECT n FROM c`)
 		if want := sumEncodedRowBytes(t, r.Rows); !r.Truncated || r.RowCount != 5 || r.OutputBytes != want {
 			t.Fatalf("row-truncated result = %+v, want output_bytes %d", r, want)
@@ -586,49 +551,10 @@ func TestQueryMeterReportsElapsedAndOutputBytes(t *testing.T) {
 	})
 
 	t.Run("measurable query reports positive elapsed_ms", func(t *testing.T) {
-		e := newTestEngine(t, EngineOptions{})
+		e := newTestEngine(t, Options{})
 		r := mustQuery(t, e, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 100000) SELECT sum(n) FROM c`)
 		if r.RowCount != 1 || r.ElapsedMS <= 0 {
 			t.Fatalf("slowish query result = %+v, want elapsed_ms > 0", r)
-		}
-	})
-
-	t.Run("local MCP tool returns meter in structured and text content", func(t *testing.T) {
-		session := connect(t, EngineOptions{WriterID: "dev1"})
-
-		res := call(t, session, `SELECT id, text FROM events ORDER BY id`)
-		var payload Result
-		if err := redecode(res, &payload); err != nil {
-			t.Fatal(err)
-		}
-		if payload.OutputBytes != 55 || payload.ElapsedMS < 0 {
-			t.Fatalf("mcp structured payload = %+v", payload)
-		}
-		if len(res.Content) == 0 {
-			t.Fatal("mcp result has no text content")
-		}
-		tc, ok := res.Content[0].(*mcp.TextContent)
-		if !ok {
-			t.Fatalf("mcp content[0] = %T, want *mcp.TextContent", res.Content[0])
-		}
-		var obj map[string]any
-		if err := json.Unmarshal([]byte(tc.Text), &obj); err != nil {
-			t.Fatalf("decode mcp text content %q: %v", tc.Text, err)
-		}
-		if _, ok := obj["elapsed_ms"]; !ok {
-			t.Fatalf("mcp text content lacks elapsed_ms: %s", tc.Text)
-		}
-		if got, ok := obj["output_bytes"].(float64); !ok || int(got) != 55 {
-			t.Fatalf("mcp text content output_bytes = %v (%s), want 55", obj["output_bytes"], tc.Text)
-		}
-
-		emptyRes := call(t, session, `SELECT id FROM events WHERE id > 99`)
-		var emptyPayload Result
-		if err := redecode(emptyRes, &emptyPayload); err != nil {
-			t.Fatal(err)
-		}
-		if emptyPayload.OutputBytes != 0 || emptyPayload.ElapsedMS < 0 {
-			t.Fatalf("mcp empty payload = %+v", emptyPayload)
 		}
 	})
 }

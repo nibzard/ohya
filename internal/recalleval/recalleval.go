@@ -10,7 +10,7 @@ import (
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
 	"github.com/nibzard/ohya/internal/events"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -151,7 +151,7 @@ func Ingest(ctx context.Context, hub *store.DB, dir string) error {
 	return nil
 }
 
-func Run(ctx context.Context, engine *mcpserver.Engine) (Report, error) {
+func Run(ctx context.Context, engine *memory.Engine) (Report, error) {
 	report := Report{}
 	for _, q := range Questions {
 		answer, err := answerID(ctx, engine, q)
@@ -193,7 +193,7 @@ func (q Question) query() string {
 	return sql + " ORDER BY events_fts.rank LIMIT " + strconv.Itoa(TopK)
 }
 
-func answerID(ctx context.Context, engine *mcpserver.Engine, q Question) (int64, error) {
+func answerID(ctx context.Context, engine *memory.Engine, q Question) (int64, error) {
 	res, err := engine.Query(ctx,
 		"SELECT CAST(id AS TEXT) AS id FROM events WHERE text LIKE '%"+q.Marker+"%'")
 	if err != nil {
@@ -206,7 +206,7 @@ func answerID(ctx context.Context, engine *mcpserver.Engine, q Question) (int64,
 	return rowID(res.Rows[0])
 }
 
-func rankedIDs(ctx context.Context, engine *mcpserver.Engine, q Question) ([]int64, error) {
+func rankedIDs(ctx context.Context, engine *memory.Engine, q Question) ([]int64, error) {
 	res, err := engine.Query(ctx, q.query())
 	if err != nil {
 		return nil, err

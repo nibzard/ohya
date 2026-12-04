@@ -15,7 +15,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/store"
@@ -171,7 +171,7 @@ func runServe(ctx context.Context, o serveOptions) error {
 		return err
 	}
 	defer readers.Close()
-	engine := mcpserver.NewEngine(readers, hub.Writer(), mcpserver.EngineOptions{WriterID: deviceID, Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()})
+	engine := memory.New(readers, hub.Writer(), memory.Options{WriterID: deviceID, Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()})
 	auth := newPathRecorder(&registry.Authenticator{
 		DB:       reg,
 		Reserved: reservedDeviceIDs(hub, deviceID),
@@ -260,9 +260,9 @@ func (p hubDiagnosticsProvider) RemoteStatus(ctx context.Context) (hubsync.Remot
 			MaxConns:       p.connectionLimit(),
 			MaxBatchBytes:  hubsync.MaxBatchBytes,
 			MaxRecordBytes: hubsync.MaxRecordBytes,
-			QueryTimeoutMS: mcpserver.DefaultDeadline.Milliseconds(),
-			QueryMaxRows:   mcpserver.DefaultMaxRows,
-			QueryMaxBytes:  mcpserver.DefaultMaxOutputBytes,
+			QueryTimeoutMS: memory.DefaultDeadline.Milliseconds(),
+			QueryMaxRows:   memory.DefaultMaxRows,
+			QueryMaxBytes:  memory.DefaultMaxOutputBytes,
 		},
 	}
 	if p.telem != nil && p.telem.recorder != nil {

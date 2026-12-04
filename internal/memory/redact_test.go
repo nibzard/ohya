@@ -1,18 +1,17 @@
-package mcpserver
+package memory
 
 import (
-	"context"
 	"encoding/json"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nibzard/ohya/internal/secrets"
 )
 
 func seedSecretEvent(t *testing.T) *Engine {
 	t.Helper()
-	hub, readers := openSeededHub(t)
+	hub, readers := memorytest.SeededHub(t)
 	secretText := "export GITHUB_TOKEN=ghp_" + strings.Repeat("f", 36) +
 		" and the aws key AKIAIOSFODNN7EXAMPLE"
 	raw := `{"type":"user","sessionId":"sess-1","message":{"role":"user","content":"` +
@@ -25,7 +24,7 @@ func seedSecretEvent(t *testing.T) *Engine {
 			t.Fatalf("seed %q: %v", q, err)
 		}
 	}
-	return NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"})
+	return New(readers, hub.Writer(), Options{WriterID: "dev1"})
 }
 
 func quoteSQL(s string) string {
@@ -63,60 +62,17 @@ func TestQueryRedactsSecretShapedValues(t *testing.T) {
 }
 
 func TestQueryLeavesOrdinaryIdentifiersAlone(t *testing.T) {
-	hub, readers := openSeededHub(t)
+	hub, readers := memorytest.SeededHub(t)
 	const identifier = "task-add-device-revocation-regression-tests"
 	if _, err := hub.Writer().Exec(
 		`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json)
 		 VALUES(3,'claude:dev1:sess-1','src-1',100,3000,'message','user',` + quoteSQL(identifier) + `,'{}')`); err != nil {
 		t.Fatal(err)
 	}
-	e := NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"})
+	e := New(readers, hub.Writer(), Options{WriterID: "dev1"})
 	r := mustQuery(t, e, `SELECT text FROM events WHERE id = 3`)
 	if got, _ := r.Rows[0][0].(string); got != identifier || r.Redactions != 0 {
 		t.Fatalf("identifier came back as %q with %d redactions; want the identifier and 0", got, r.Redactions)
-	}
-}
-
-func TestQueryRedactionServesThroughTheMcpTool(t *testing.T) {
-	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	hub, readers := openSeededHub(t)
-	secretText := "ANTHROPIC_API_KEY=sk-ant-api03-" + strings.Repeat("C", 40)
-	if _, err := hub.Writer().Exec(
-		`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json)
-		 VALUES(3,'claude:dev1:sess-1','src-1',100,3000,'message','user',` + quoteSQL(secretText) + `, '{}')`); err != nil {
-		t.Fatal(err)
-	}
-	server := New(NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"}), EngineOptions{WriterID: "dev1"})
-	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { serverSession.Close() })
-	client := mcp.NewClient(&mcp.Implementation{Name: "redact-test", Version: "v0"}, nil)
-	session, err := client.Connect(context.Background(), clientTransport, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { session.Close() })
-	result, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: ToolName, Arguments: map[string]any{"query": "SELECT text FROM events WHERE id = 3"},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var payload Result
-	if err := redecode(result, &payload); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := payload.Rows[0][0].(string)
-	if strings.Contains(got, "sk-ant-") {
-		t.Fatalf("tool result still holds the key: %q", got)
-	}
-	if !strings.Contains(got, "ANTHROPIC_API_KEY="+secrets.Marker("anthropic-api-key")) {
-		t.Fatalf("tool result = %q; want the kept name and the marker", got)
-	}
-	if payload.Redactions != 1 {
-		t.Fatalf("redactions = %d; want 1", payload.Redactions)
 	}
 }
 

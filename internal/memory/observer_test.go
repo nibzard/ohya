@@ -1,4 +1,4 @@
-package mcpserver
+package memory
 
 import (
 	"context"
@@ -31,7 +31,7 @@ func assertNoUnknownAdds(t *testing.T, obs *observertest.Recorder) {
 
 func TestObserverReportsSuccessfulQuery(t *testing.T) {
 	obs := observertest.New()
-	e := newTestEngine(t, EngineOptions{Observer: obs})
+	e := newTestEngine(t, Options{Observer: obs})
 
 	r := mustQuery(t, e, `SELECT id, text FROM events ORDER BY id`)
 	if r.RowCount != 2 {
@@ -61,7 +61,7 @@ func TestObserverReportsSuccessfulQuery(t *testing.T) {
 
 func TestObserverReportsBusyRejectionAndActiveGauge(t *testing.T) {
 	obs := observertest.New()
-	e := newTestEngine(t, EngineOptions{Observer: obs, MaxConcurrency: 1, Deadline: 20 * time.Second})
+	e := newTestEngine(t, Options{Observer: obs, MaxConcurrency: 1, Deadline: 20 * time.Second})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -93,7 +93,7 @@ func TestObserverReportsBusyRejectionAndActiveGauge(t *testing.T) {
 
 func TestObserverReportsQueryFailuresWithoutRowCounts(t *testing.T) {
 	obs := observertest.New()
-	e := newTestEngine(t, EngineOptions{Observer: obs, Deadline: 300 * time.Millisecond})
+	e := newTestEngine(t, Options{Observer: obs, Deadline: 300 * time.Millisecond})
 
 	_, err := e.Query(context.Background(),
 		`WITH RECURSIVE c(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM c WHERE n < 1000000000) SELECT sum(n) FROM c`)
@@ -135,7 +135,7 @@ func TestObserverReportsTruncations(t *testing.T) {
 
 	t.Run("row limit", func(t *testing.T) {
 		obs := observertest.New()
-		e := newTestEngine(t, EngineOptions{Observer: obs, MaxRows: 5})
+		e := newTestEngine(t, Options{Observer: obs, MaxRows: 5})
 		mustQuery(t, e, countUpTo(100))
 		if got := obs.Counter("sql_requests", "sql", "truncated_rows"); got != 1 {
 			t.Errorf("truncated_rows outcomes = %d, want 1", got)
@@ -151,7 +151,7 @@ func TestObserverReportsTruncations(t *testing.T) {
 
 	t.Run("byte limit", func(t *testing.T) {
 		obs := observertest.New()
-		e := newTestEngine(t, EngineOptions{Observer: obs, MaxOutputBytes: 30})
+		e := newTestEngine(t, Options{Observer: obs, MaxOutputBytes: 30})
 		mustQuery(t, e, `SELECT 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AS wide`)
 		if got := obs.Counter("sql_requests", "sql", "truncated_bytes"); got != 1 {
 			t.Errorf("truncated_bytes outcomes = %d, want 1", got)
@@ -165,7 +165,7 @@ func TestObserverReportsTruncations(t *testing.T) {
 
 func TestObserverReportsAnnotateOutcomes(t *testing.T) {
 	obs := observertest.New()
-	e := newTestEngine(t, EngineOptions{Observer: obs})
+	e := newTestEngine(t, Options{Observer: obs})
 	ctx := context.Background()
 
 	batch := `{"operations":[
@@ -199,7 +199,7 @@ func TestObserverReportsAnnotateOutcomes(t *testing.T) {
 
 func TestObserverReportsAnnotateValidationFailures(t *testing.T) {
 	obs := observertest.New()
-	e := newTestEngine(t, EngineOptions{Observer: obs})
+	e := newTestEngine(t, Options{Observer: obs})
 	ctx := context.Background()
 
 	if _, err := e.Annotate(ctx, []byte(
@@ -224,7 +224,7 @@ func TestObserverReportsAnnotateValidationFailures(t *testing.T) {
 
 func TestObserverDisabledEngineSkipsTracing(t *testing.T) {
 	obs := observertest.New()
-	e := newTestEngine(t, EngineOptions{})
+	e := newTestEngine(t, Options{})
 	if e.traced {
 		t.Fatal("engine without usage or observer must take the untraced fast path")
 	}

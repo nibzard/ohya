@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/observe/observertest"
 )
 
-func startUsageSessionHub(t *testing.T, engineOpts mcpserver.EngineOptions) *server {
+func startUsageSessionHub(t *testing.T, engineOpts memory.Options) *server {
 	t.Helper()
 	db := newTestDB(t)
 	readers, err := db.Reader()
@@ -39,7 +39,7 @@ func startUsageSessionHub(t *testing.T, engineOpts mcpserver.EngineOptions) *ser
 			t.Fatalf("seed %q: %v", q, err)
 		}
 	}
-	engine := mcpserver.NewEngine(readers, db.Writer(), engineOpts)
+	engine := memory.New(readers, db.Writer(), engineOpts)
 	return startEndpoint(t, db, &helloAuth{secret: "cred-1", device: deviceB}, Options{Remote: engine})
 }
 
@@ -56,7 +56,7 @@ func recordingSession(t *testing.T, s *server, sink *remoteUsageSink, observer *
 }
 
 func clientContext() context.Context {
-	return mcpserver.WithOrigin(context.Background(), mcpserver.Origin{
+	return memory.WithOrigin(context.Background(), memory.Origin{
 		Client:        "claude-code",
 		ClientVersion: "2.1.280",
 		Path:          observe.UsagePathLocal,
@@ -67,7 +67,7 @@ func clientContext() context.Context {
 func TestRemoteSessionRecordsClientOutcome(t *testing.T) {
 	sink := &remoteUsageSink{}
 	observer := observertest.New()
-	s := startUsageSessionHub(t, mcpserver.EngineOptions{})
+	s := startUsageSessionHub(t, memory.Options{})
 	session := recordingSession(t, s, sink, observer)
 	ctx := clientContext()
 
@@ -131,7 +131,7 @@ func TestRemoteSessionRecordsClientOutcome(t *testing.T) {
 func TestRemoteSessionRecordsAnnotateOutcome(t *testing.T) {
 	sink := &remoteUsageSink{}
 	observer := observertest.New()
-	s := startUsageSessionHub(t, mcpserver.EngineOptions{})
+	s := startUsageSessionHub(t, memory.Options{})
 	session := recordingSession(t, s, sink, observer)
 	ctx := clientContext()
 
@@ -195,14 +195,14 @@ func TestRemoteSessionRecordsAnnotateOutcome(t *testing.T) {
 func TestRemoteSessionRecordsTruncation(t *testing.T) {
 	sink := &remoteUsageSink{}
 	observer := observertest.New()
-	s := startUsageSessionHub(t, mcpserver.EngineOptions{MaxRows: 2})
+	s := startUsageSessionHub(t, memory.Options{MaxRows: 2})
 	session := recordingSession(t, s, sink, observer)
 
 	result, err := session.Query(clientContext(), `SELECT id FROM events`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !result.Truncated || result.TruncationReason != mcpserver.TruncationReasonRows {
+	if !result.Truncated || result.TruncationReason != memory.TruncationReasonRows {
 		t.Fatalf("truncated result = %+v", result)
 	}
 	records := sink.all()
@@ -212,8 +212,8 @@ func TestRemoteSessionRecordsTruncation(t *testing.T) {
 	if records[0].Rows != 2 {
 		t.Fatalf("rows = %d, want 2", records[0].Rows)
 	}
-	if observer.Counter("sql_truncations", mcpserver.TruncationReasonRows) != 1 {
-		t.Fatalf("sql_truncations(row_limit) = %d", observer.Counter("sql_truncations", mcpserver.TruncationReasonRows))
+	if observer.Counter("sql_truncations", memory.TruncationReasonRows) != 1 {
+		t.Fatalf("sql_truncations(row_limit) = %d", observer.Counter("sql_truncations", memory.TruncationReasonRows))
 	}
 	if observer.Counter("sql_rows") != 2 {
 		t.Fatalf("sql_rows = %d", observer.Counter("sql_rows"))
@@ -223,7 +223,7 @@ func TestRemoteSessionRecordsTruncation(t *testing.T) {
 func TestRemoteSessionRecordsHubRejection(t *testing.T) {
 	sink := &remoteUsageSink{}
 	observer := observertest.New()
-	s := startUsageSessionHub(t, mcpserver.EngineOptions{})
+	s := startUsageSessionHub(t, memory.Options{})
 	session := recordingSession(t, s, sink, observer)
 
 	_, err := session.Query(clientContext(), `DELETE FROM events`)
@@ -309,7 +309,7 @@ func TestRemoteSessionRecordsUnauthorized(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
 	s := startEndpoint(t, db, &helloAuth{secret: "cred-1", device: deviceB}, Options{Remote: engine})
 	session := NewRemoteSession(
 		func(ctx context.Context) (net.Conn, error) {
@@ -334,7 +334,7 @@ func TestRemoteSessionRecordsUnauthorized(t *testing.T) {
 func TestRemoteSessionClientOutcomeHoldsNoQueryText(t *testing.T) {
 	const secret = "OHYA-SECRET-device-4b1e93"
 	sink := &remoteUsageSink{}
-	s := startUsageSessionHub(t, mcpserver.EngineOptions{})
+	s := startUsageSessionHub(t, memory.Options{})
 	session := recordingSession(t, s, sink, observertest.New())
 
 	if _, err := session.Query(clientContext(),
@@ -373,15 +373,15 @@ func TestRemoteUsageOutcomeClassification(t *testing.T) {
 		{"transport", errors.New("hubsync: remote query: connection reset"), observe.UsageOutcomeSQLError},
 	}
 	for _, c := range cases {
-		if got := remoteUsageOutcome(c.err, mcpserver.Result{}); got != c.want {
+		if got := remoteUsageOutcome(c.err, memory.Result{}); got != c.want {
 			t.Fatalf("%s: outcome = %s, want %s", c.name, got, c.want)
 		}
 	}
-	truncatedRows := mcpserver.Result{Truncated: true, TruncationReason: mcpserver.TruncationReasonRows}
+	truncatedRows := memory.Result{Truncated: true, TruncationReason: memory.TruncationReasonRows}
 	if got := remoteUsageOutcome(nil, truncatedRows); got != observe.UsageOutcomeTruncatedRows {
 		t.Fatalf("truncated rows outcome = %s", got)
 	}
-	truncatedBytes := mcpserver.Result{Truncated: true, TruncationReason: mcpserver.TruncationReasonBytes}
+	truncatedBytes := memory.Result{Truncated: true, TruncationReason: memory.TruncationReasonBytes}
 	if got := remoteUsageOutcome(nil, truncatedBytes); got != observe.UsageOutcomeTruncatedBytes {
 		t.Fatalf("truncated bytes outcome = %s", got)
 	}

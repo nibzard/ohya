@@ -4,13 +4,13 @@ import (
 	"context"
 	"testing"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe/observertest"
 )
 
 func TestRemoteCallsReportEngineMetricsOnTheHub(t *testing.T) {
 	obs := observertest.New()
-	s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{Observer: obs})
+	s, _, _ := remoteFixtureHub(t, memory.Options{Observer: obs})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
 	ctx := context.Background()

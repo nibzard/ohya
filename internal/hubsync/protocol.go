@@ -14,7 +14,7 @@ import (
 	"github.com/klauspost/compress/zstd"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/device"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/workspace"
 )
@@ -776,35 +776,35 @@ func ReadReply(r io.Reader) (Ack, *Error, error) {
 	}
 }
 
-func ReadQueryReply(r io.Reader) (mcpserver.Result, *Error, error) {
+func ReadQueryReply(r io.Reader) (memory.Result, *Error, error) {
 	fr := &frameReader{r: r}
 	marker, err := replyHead(fr)
 	if err != nil {
-		return mcpserver.Result{}, nil, err
+		return memory.Result{}, nil, err
 	}
 	switch marker {
 	case markerQueryResult:
 		n, err := fr.u32()
 		if err != nil {
-			return mcpserver.Result{}, nil, err
+			return memory.Result{}, nil, err
 		}
 		payload, err := fr.bytes(n, MaxQueryResultBytes, "query result")
 		if err != nil {
-			return mcpserver.Result{}, nil, err
+			return memory.Result{}, nil, err
 		}
-		var result mcpserver.Result
+		var result memory.Result
 		if err := json.Unmarshal(payload, &result); err != nil {
-			return mcpserver.Result{}, nil, fmt.Errorf("hubsync: decode query result: %w", err)
+			return memory.Result{}, nil, fmt.Errorf("hubsync: decode query result: %w", err)
 		}
 		return result, nil, nil
 	case markerError:
 		perr, err := readErrorFrame(fr)
 		if err != nil {
-			return mcpserver.Result{}, nil, err
+			return memory.Result{}, nil, err
 		}
-		return mcpserver.Result{}, perr, nil
+		return memory.Result{}, perr, nil
 	default:
-		return mcpserver.Result{}, nil, fmt.Errorf("hubsync: bad query reply marker %q", marker)
+		return memory.Result{}, nil, fmt.Errorf("hubsync: bad query reply marker %q", marker)
 	}
 }
 
@@ -1376,7 +1376,7 @@ func WriteAnnotate(w io.Writer, request []byte) error {
 	return nil
 }
 
-func WriteQueryResult(w io.Writer, r mcpserver.Result) error {
+func WriteQueryResult(w io.Writer, r memory.Result) error {
 	payload, err := json.Marshal(r)
 	if err != nil {
 		return fmt.Errorf("hubsync: encode query result: %w", err)

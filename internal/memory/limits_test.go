@@ -1,4 +1,4 @@
-package mcpserver
+package memory
 
 import (
 	"context"
@@ -8,7 +8,7 @@ import (
 )
 
 func TestQueryEnforcesSQLiteRuntimeLimits(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{})
+	e := newTestEngine(t, Options{})
 	ctx := context.Background()
 
 	if _, err := e.Query(ctx, `SELECT zeroblob(1000000000)`); err == nil {
@@ -35,7 +35,7 @@ func TestQueryEnforcesSQLiteRuntimeLimits(t *testing.T) {
 }
 
 func TestQueryDeniesPurgedSourcesByDefault(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{})
+	e := newTestEngine(t, Options{})
 	ctx := context.Background()
 
 	for _, q := range []string{
@@ -52,7 +52,7 @@ func TestQueryDeniesPurgedSourcesByDefault(t *testing.T) {
 }
 
 func TestAnnotateStrictTrailingTokensAndConcurrencySlot(t *testing.T) {
-	e := newTestEngine(t, EngineOptions{WriterID: "dev1", MaxConcurrency: 1})
+	e := newTestEngine(t, Options{WriterID: "dev1", MaxConcurrency: 1})
 	ctx := context.Background()
 
 	if _, err := e.Annotate(ctx, []byte(`{"operations":[]}}`)); !errors.Is(err, ErrAnnotateRejected) {

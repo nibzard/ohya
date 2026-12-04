@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -20,9 +22,9 @@ type fakeBackend struct {
 	annotate int
 }
 
-func (f *fakeBackend) Query(ctx context.Context, query string) (Result, error) {
+func (f *fakeBackend) Query(ctx context.Context, query string) (memory.Result, error) {
 	f.queries = append(f.queries, query)
-	return Result{Columns: []string{"ok"}, Rows: [][]any{{1}}, RowCount: 1}, nil
+	return memory.Result{Columns: []string{"ok"}, Rows: [][]any{{1}}, RowCount: 1}, nil
 }
 
 func (f *fakeBackend) AnnotateAs(ctx context.Context, writerID string, raw json.RawMessage) (store.AnnotateResult, error) {
@@ -35,7 +37,7 @@ func TestOpeningToolCallsWaitForTheDeadlineThenReportTheOpen(t *testing.T) {
 	closed := 0
 	release := make(chan struct{})
 	var releaseOnce sync.Once
-	opening := OpenInBackground(context.Background(), EngineOptions{Deadline: 20 * time.Millisecond}, func(context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(context.Background(), memory.Options{Deadline: 20 * time.Millisecond}, func(context.Context) (Backend, func(), error) {
 		<-release
 		return &backend, func() { closed++ }, nil
 	})
@@ -78,7 +80,7 @@ func TestOpeningToolCallsWaitForTheDeadlineThenReportTheOpen(t *testing.T) {
 func TestOpeningReturnsTheOpenError(t *testing.T) {
 	want := errors.New("disk I/O error")
 	closed := false
-	opening := OpenInBackground(context.Background(), EngineOptions{}, func(context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(context.Background(), memory.Options{}, func(context.Context) (Backend, func(), error) {
 		return nil, nil, want
 	})
 	if err := opening.Wait(); !errors.Is(err, want) {
@@ -97,7 +99,7 @@ func TestOpeningReturnsTheOpenError(t *testing.T) {
 
 func TestOpeningCallEndsWithItsOwnContext(t *testing.T) {
 	release := make(chan struct{})
-	opening := OpenInBackground(context.Background(), EngineOptions{Deadline: time.Minute}, func(context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(context.Background(), memory.Options{Deadline: time.Minute}, func(context.Context) (Backend, func(), error) {
 		<-release
 		return &fakeBackend{}, nil, nil
 	})
@@ -114,7 +116,7 @@ func TestOpeningCallEndsWithItsOwnContext(t *testing.T) {
 
 func TestOpeningEndsWhenItsContextEnds(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
-	opening := OpenInBackground(ctx, EngineOptions{}, func(ctx context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(ctx, memory.Options{}, func(ctx context.Context) (Backend, func(), error) {
 		<-ctx.Done()
 		return nil, nil, ctx.Err()
 	})
@@ -125,13 +127,13 @@ func TestOpeningEndsWhenItsContextEnds(t *testing.T) {
 }
 
 func TestServerAnswersWhileTheDatabaseOpens(t *testing.T) {
-	o := EngineOptions{Deadline: 50 * time.Millisecond}
-	hub, readers := openSeededHub(t)
+	o := memory.Options{Deadline: 50 * time.Millisecond}
+	hub, readers := memorytest.SeededHub(t)
 	release := make(chan struct{})
 	var releaseOnce sync.Once
 	opening := OpenInBackground(context.Background(), o, func(context.Context) (Backend, func(), error) {
 		<-release
-		return NewEngine(readers, hub.Writer(), o), func() {}, nil
+		return memory.New(readers, hub.Writer(), o), func() {}, nil
 	})
 	t.Cleanup(func() {
 		releaseOnce.Do(func() { close(release) })
@@ -176,7 +178,7 @@ func TestServerAnswersWhileTheDatabaseOpens(t *testing.T) {
 	if result.IsError {
 		t.Fatalf("select after the open failed: %+v", result)
 	}
-	var payload Result
+	var payload memory.Result
 	if err := redecode(result, &payload); err != nil || payload.RowCount != 1 || fmt.Sprint(payload.Rows) != "[[2]]" {
 		t.Fatalf("payload after the open = %+v, %v; want the seeded rows", payload, err)
 	}
@@ -184,7 +186,7 @@ func TestServerAnswersWhileTheDatabaseOpens(t *testing.T) {
 
 func TestOpeningCloseCancelsBlockedOpen(t *testing.T) {
 	started := make(chan struct{})
-	opening := OpenInBackground(context.Background(), EngineOptions{}, func(ctx context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(context.Background(), memory.Options{}, func(ctx context.Context) (Backend, func(), error) {
 		close(started)
 		<-ctx.Done()
 		return nil, nil, ctx.Err()
@@ -208,7 +210,7 @@ func TestOpeningCloseCancelsBlockedOpen(t *testing.T) {
 
 func TestOpeningDoubleCloseInvokesCloseOnce(t *testing.T) {
 	var closed atomic.Int32
-	opening := OpenInBackground(context.Background(), EngineOptions{}, func(context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(context.Background(), memory.Options{}, func(context.Context) (Backend, func(), error) {
 		return &fakeBackend{}, func() { closed.Add(1) }, nil
 	})
 	if err := opening.Wait(); err != nil {
@@ -228,7 +230,7 @@ func TestOpeningDoubleCloseInvokesCloseOnce(t *testing.T) {
 
 func TestOpeningRejectsCallsAfterClose(t *testing.T) {
 	var backend fakeBackend
-	opening := OpenInBackground(context.Background(), EngineOptions{}, func(context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(context.Background(), memory.Options{}, func(context.Context) (Backend, func(), error) {
 		return &backend, func() {}, nil
 	})
 	if err := opening.Wait(); err != nil {
@@ -255,7 +257,7 @@ func TestOpeningCloseCleansUpConcurrentBackend(t *testing.T) {
 	release := make(chan struct{})
 	var closed atomic.Int32
 
-	opening := OpenInBackground(context.Background(), EngineOptions{Deadline: time.Minute}, func(ctx context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(context.Background(), memory.Options{Deadline: time.Minute}, func(ctx context.Context) (Backend, func(), error) {
 		close(started)
 		<-ctx.Done()
 		close(canceled)
@@ -287,7 +289,7 @@ func TestOpeningCloseCleansUpConcurrentBackend(t *testing.T) {
 }
 
 func TestOpeningNilBackendReturnsErrorWithoutPanicking(t *testing.T) {
-	opening := OpenInBackground(context.Background(), EngineOptions{}, func(context.Context) (Backend, func(), error) {
+	opening := OpenInBackground(context.Background(), memory.Options{}, func(context.Context) (Backend, func(), error) {
 		return nil, nil, nil
 	})
 	if err := opening.Wait(); !errors.Is(err, errNilBackend) {

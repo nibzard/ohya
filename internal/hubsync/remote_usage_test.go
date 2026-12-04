@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 )
 
@@ -31,7 +31,7 @@ func (s *remoteUsageSink) all() []observe.UsageRecord {
 
 func TestRemoteCallsRecordUsageOnTheHub(t *testing.T) {
 	sink := &remoteUsageSink{}
-	s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{Usage: sink})
+	s, _, _ := remoteFixtureHub(t, memory.Options{Usage: sink})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
 	ctx := context.Background()
@@ -86,7 +86,7 @@ func TestRemoteCallsRecordUsageOnTheHub(t *testing.T) {
 func TestRemoteUsageRecordsHoldNoQueryText(t *testing.T) {
 	const secret = "OHYA-SECRET-remote-2c9f61"
 	sink := &remoteUsageSink{}
-	s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{Usage: sink})
+	s, _, _ := remoteFixtureHub(t, memory.Options{Usage: sink})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
 

@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"github.com/nibzard/ohya/internal/memory"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -47,7 +48,7 @@ func publishedSQLBlocks(t *testing.T, label, text string, wantCount int) []strin
 	return blocks
 }
 
-func openPublishedRecipesHub(t *testing.T) *Engine {
+func openPublishedRecipesHub(t *testing.T) *memory.Engine {
 	t.Helper()
 	hub, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
@@ -118,12 +119,12 @@ func openPublishedRecipesHub(t *testing.T) *Engine {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	return NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"})
+	return memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"})
 }
 
 func TestToolDescriptionStatesFtsTermQuoting(t *testing.T) {
 	var ftsExample string
-	for _, para := range strings.Split(ToolDescription(EngineOptions{WriterID: "dev1"}), "\n\n") {
+	for _, para := range strings.Split(ToolDescription(memory.Options{WriterID: "dev1"}), "\n\n") {
 		if strings.Contains(para, "events_fts MATCH") {
 			ftsExample = para
 			break
@@ -141,14 +142,14 @@ func TestToolDescriptionStatesFtsTermQuoting(t *testing.T) {
 
 func TestPublishedRecipesRunVerbatim(t *testing.T) {
 	e := openPublishedRecipesHub(t)
-	opts := EngineOptions{WriterID: "dev1"}
+	opts := memory.Options{WriterID: "dev1"}
 	var blocks []string
 	blocks = append(blocks, publishedSQLBlocks(t, "sql tool description", ToolDescription(opts), toolDescriptionSQLBlockCount)...)
 	blocks = append(blocks, publishedSQLBlocks(t, GuideGarbageAuditURI, GarbageAuditGuide(), garbageGuideSQLBlockCount)...)
 	blocks = append(blocks, publishedSQLBlocks(t, GuideAnalyticsReviewURI, AnalyticsReviewGuide(opts), analyticsGuideSQLBlockCount)...)
-	ran := make(map[string]Result, len(blocks))
+	ran := make(map[string]memory.Result, len(blocks))
 	for _, block := range blocks {
-		res := mustQuery(t, e, block)
+		res := runPublishedRecipe(t, e, block)
 		if res.Truncated {
 			t.Fatalf("published recipe truncated (%s):\n%s", res.TruncationReason, block)
 		}
@@ -157,8 +158,8 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		}
 		ran[block] = res
 	}
-	find := func(marker string) Result {
-		var matches []Result
+	find := func(marker string) memory.Result {
+		var matches []memory.Result
 		for _, block := range blocks {
 			if strings.Contains(block, marker) {
 				matches = append(matches, ran[block])
@@ -169,7 +170,7 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		}
 		return matches[0]
 	}
-	eventIDs := func(res Result) []int64 {
+	eventIDs := func(res memory.Result) []int64 {
 		ids := make([]int64, 0, len(res.Rows))
 		for _, row := range res.Rows {
 			id, ok := row[0].(int64)
@@ -355,10 +356,10 @@ func TestOneHitPerSessionFTSDeduplicatesSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	e := NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"})
+	e := memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"})
 
 	var recipe string
-	for _, block := range publishedSQLBlocks(t, GuideAnalyticsReviewURI, AnalyticsReviewGuide(EngineOptions{WriterID: "dev1"}), analyticsGuideSQLBlockCount) {
+	for _, block := range publishedSQLBlocks(t, GuideAnalyticsReviewURI, AnalyticsReviewGuide(memory.Options{WriterID: "dev1"}), analyticsGuideSQLBlockCount) {
 		if strings.Contains(block, "GROUP BY session_id ORDER BY best_rank") {
 			recipe = block
 			break
@@ -367,7 +368,7 @@ func TestOneHitPerSessionFTSDeduplicatesSession(t *testing.T) {
 	if recipe == "" {
 		t.Fatal("missing one-hit-per-session FTS recipe")
 	}
-	res := mustQuery(t, e, recipe)
+	res := runPublishedRecipe(t, e, recipe)
 	if res.RowCount != 2 {
 		t.Fatalf("deduped rows = %d (%v), want exactly 1 per session (2 total)", res.RowCount, res.Rows)
 	}
@@ -382,4 +383,13 @@ func TestOneHitPerSessionFTSDeduplicatesSession(t *testing.T) {
 	if !seen["claude-code:dev1:s1"] || !seen["codex:dev1:s2"] {
 		t.Fatalf("sessions = %v, want both s1 and s2", seen)
 	}
+}
+
+func runPublishedRecipe(t *testing.T, e *memory.Engine, recipe string) memory.Result {
+	t.Helper()
+	result, err := e.Query(context.Background(), recipe)
+	if err != nil {
+		t.Fatalf("published recipe failed: %v\n%s", err, recipe)
+	}
+	return result
 }

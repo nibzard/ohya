@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"strings"
 	"sync"
 	"testing"
@@ -51,9 +53,9 @@ func toolText(result *mcp.CallToolResult) string {
 	return b.String()
 }
 
-func queryRows(t *testing.T, session *mcp.ClientSession, query string) Result {
+func queryRows(t *testing.T, session *mcp.ClientSession, query string) memory.Result {
 	t.Helper()
-	var payload Result
+	var payload memory.Result
 	if err := redecode(call(t, session, query), &payload); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +63,7 @@ func queryRows(t *testing.T, session *mcp.ClientSession, query string) Result {
 }
 
 func TestAnnotateToolAppliesBatches(t *testing.T) {
-	session := connect(t, EngineOptions{WriterID: "dev1"})
+	session := connect(t, memory.Options{WriterID: "dev1"})
 
 	result := callAnnotate(t, session, `{"operations":[
 		{"op":"upsert","event_id":2,"namespace":"tags","key":"flag","value":{"seen": true}},
@@ -108,7 +110,7 @@ func TestAnnotateToolAppliesBatches(t *testing.T) {
 }
 
 func TestAnnotateToolDescriptionPublishesContract(t *testing.T) {
-	session := connect(t, EngineOptions{WriterID: "dev1"})
+	session := connect(t, memory.Options{WriterID: "dev1"})
 	tools, err := session.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +122,7 @@ func TestAnnotateToolDescriptionPublishesContract(t *testing.T) {
 		description := tl.Description
 		for _, want := range []string{
 			"dev1", "writer_id", fmt.Sprint(store.MaxAnnotationOperations),
-			fmt.Sprint(DefaultMaxAnnotateRequestBytes), fmt.Sprint(store.MaxAnnotationValueBytes),
+			fmt.Sprint(memory.DefaultMaxAnnotateRequestBytes), fmt.Sprint(store.MaxAnnotationValueBytes),
 			"applied", "unchanged", "event_annotations", "created_at_ms", "duplicate",
 		} {
 			if !strings.Contains(description, want) {
@@ -133,7 +135,7 @@ func TestAnnotateToolDescriptionPublishesContract(t *testing.T) {
 }
 
 func TestAnnotateToolRejectsInvalidRequests(t *testing.T) {
-	session := connect(t, EngineOptions{WriterID: "dev1"})
+	session := connect(t, memory.Options{WriterID: "dev1"})
 
 	cases := []struct {
 		name      string
@@ -201,7 +203,7 @@ func TestAnnotateToolRejectsInvalidRequests(t *testing.T) {
 }
 
 func TestAnnotateToolRejectsOversizedRequests(t *testing.T) {
-	session := connect(t, EngineOptions{WriterID: "dev1", MaxAnnotateRequestBytes: 120})
+	session := connect(t, memory.Options{WriterID: "dev1", MaxAnnotateRequestBytes: 120})
 	result := callAnnotate(t, session, `{"operations":[{"op":"delete","event_id":2,"namespace":"`+
 		strings.Repeat("n", 100)+`","key":"a"}]}`)
 	if !result.IsError || !strings.Contains(toolText(result), "byte limit") {
@@ -214,13 +216,13 @@ func TestAnnotateToolRejectsOversizedRequests(t *testing.T) {
 }
 
 func TestAnnotateWriterIsolation(t *testing.T) {
-	hub, readers := openSeededHub(t)
-	local := NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1"})
-	remote := NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev2"})
+	hub, readers := memorytest.SeededHub(t)
+	local := memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"})
+	remote := memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev2"})
 	ctx := context.Background()
 
 	op := `{"operations":[{"op":"upsert","event_id":2,"namespace":"security","key":"review","value":"mine"}]}`
-	for name, e := range map[string]*Engine{"dev1": local, "dev2": remote} {
+	for name, e := range map[string]*memory.Engine{"dev1": local, "dev2": remote} {
 		result, err := e.Annotate(ctx, json.RawMessage(op))
 		if err != nil || result.Applied != 1 {
 			t.Fatalf("%s upsert = %+v, %v", name, result, err)
@@ -256,7 +258,7 @@ func TestAnnotateWriterIsolation(t *testing.T) {
 }
 
 func TestAnnotateConcurrentToolCallsTakeLastCommit(t *testing.T) {
-	session := connect(t, EngineOptions{WriterID: "dev1"})
+	session := connect(t, memory.Options{WriterID: "dev1"})
 	const calls = 4
 	results := make([]*mcp.CallToolResult, calls)
 	var wg sync.WaitGroup
@@ -282,7 +284,7 @@ func TestAnnotateConcurrentToolCallsTakeLastCommit(t *testing.T) {
 }
 
 func TestAnnotateQueryToolSeesAnnotations(t *testing.T) {
-	session := connect(t, EngineOptions{WriterID: "dev1"})
+	session := connect(t, memory.Options{WriterID: "dev1"})
 	result := callAnnotate(t, session, `{"operations":[
 		{"op":"upsert","event_id":2,"namespace":"classification","key":"work-type","value":{"label":"refactor"}}]}`)
 	if got := annotateCounts(t, result); got.Applied != 1 {
@@ -296,8 +298,8 @@ func TestAnnotateQueryToolSeesAnnotations(t *testing.T) {
 }
 
 func TestAnnotateWithoutWriterID(t *testing.T) {
-	hub, readers := openSeededHub(t)
-	engine := NewEngine(readers, hub.Writer(), EngineOptions{})
+	hub, readers := memorytest.SeededHub(t)
+	engine := memory.New(readers, hub.Writer(), memory.Options{})
 	if _, err := engine.Annotate(context.Background(), json.RawMessage(
 		`{"operations":[{"op":"delete","event_id":2,"namespace":"tags","key":"a"}]}`)); err == nil ||
 		!strings.Contains(err.Error(), "writer ID") {
@@ -310,8 +312,8 @@ func TestAnnotateWithoutWriterID(t *testing.T) {
 }
 
 func TestAnnotateAsDerivesWriterFromCaller(t *testing.T) {
-	hub, readers := openSeededHub(t)
-	engine := NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "local"})
+	hub, readers := memorytest.SeededHub(t)
+	engine := memory.New(readers, hub.Writer(), memory.Options{WriterID: "local"})
 	ctx := context.Background()
 
 	op := json.RawMessage(`{"operations":[{"op":"upsert","event_id":2,"namespace":"writers","key":"k","value":"v"}]}`)
@@ -331,8 +333,8 @@ func TestAnnotateAsDerivesWriterFromCaller(t *testing.T) {
 
 	_, err = engine.AnnotateAs(ctx, "device-b", json.RawMessage(
 		`{"operations":[{"op":"delete","event_id":2,"namespace":"t","key":"k","value":1}]}`))
-	if !errors.Is(err, ErrAnnotateRejected) {
-		t.Fatalf("delete-with-value error = %v; want ErrAnnotateRejected", err)
+	if !errors.Is(err, memory.ErrAnnotateRejected) {
+		t.Fatalf("delete-with-value error = %v; want memory.ErrAnnotateRejected", err)
 	}
 	_, err = engine.AnnotateAs(ctx, "device-b", json.RawMessage(
 		`{"operations":[{"op":"delete","event_id":999,"namespace":"t","key":"k"}]}`))

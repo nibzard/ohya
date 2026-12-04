@@ -1,57 +1,33 @@
-package mcpserver
+package memory
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
 
-type recordingSink struct {
-	mu      sync.Mutex
-	records []observe.UsageRecord
-}
-
-func (s *recordingSink) Record(r observe.UsageRecord) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.records = append(s.records, r)
-	return true
-}
-
-func (s *recordingSink) all() []observe.UsageRecord {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return append([]observe.UsageRecord(nil), s.records...)
-}
-
-func (s *recordingSink) last() observe.UsageRecord {
-	all := s.all()
-	return all[len(all)-1]
-}
-
-func newUsageTestEngine(t *testing.T, o EngineOptions, sink UsageSink) (*Engine, *recordingSink) {
+func newUsageTestEngine(t *testing.T, o Options, sink UsageSink) (*Engine, *memorytest.UsageRecorder) {
 	t.Helper()
 	if sink == nil {
-		sink = &recordingSink{}
+		sink = &memorytest.UsageRecorder{}
 	}
 	o.WriterID = "dev1"
 	o.Usage = sink
-	return newTestEngine(t, o), sink.(*recordingSink)
+	return newTestEngine(t, o), sink.(*memorytest.UsageRecorder)
 }
 
-func mustRecord(t *testing.T, sink *recordingSink, want int) observe.UsageRecord {
+func mustRecord(t *testing.T, sink *memorytest.UsageRecorder, want int) observe.UsageRecord {
 	t.Helper()
-	records := sink.all()
+	records := sink.Records()
 	if len(records) != want {
 		t.Fatalf("usage records = %d, want %d: %+v", len(records), want, records)
 	}
@@ -59,7 +35,7 @@ func mustRecord(t *testing.T, sink *recordingSink, want int) observe.UsageRecord
 }
 
 func TestUsageRecordsAuthorizerReadsAndFunctions(t *testing.T) {
-	e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+	e, sink := newUsageTestEngine(t, Options{}, nil)
 
 	r := mustQuery(t, e, `SELECT id, raw_json FROM events`)
 	_ = r
@@ -109,7 +85,7 @@ func TestUsageRecordsAuthorizerReadsAndFunctions(t *testing.T) {
 }
 
 func TestUsageRecordsLikeFunction(t *testing.T) {
-	e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+	e, sink := newUsageTestEngine(t, Options{}, nil)
 
 	mustQuery(t, e, `SELECT id FROM events WHERE text LIKE '%auth%'`)
 	if record := mustRecord(t, sink, 1); !slices.Contains(record.Functions, "like") {
@@ -119,7 +95,7 @@ func TestUsageRecordsLikeFunction(t *testing.T) {
 
 func TestUsageRecordsOutcomeCodes(t *testing.T) {
 	t.Run("busy", func(t *testing.T) {
-		e, sink := newUsageTestEngine(t, EngineOptions{MaxConcurrency: 1}, nil)
+		e, sink := newUsageTestEngine(t, Options{MaxConcurrency: 1}, nil)
 		e.slots <- struct{}{}
 		defer func() { <-e.slots }()
 		if _, err := e.Query(context.Background(), `SELECT 1`); !errors.Is(err, ErrBusy) {
@@ -131,7 +107,7 @@ func TestUsageRecordsOutcomeCodes(t *testing.T) {
 	})
 
 	t.Run("cancelled", func(t *testing.T) {
-		e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+		e, sink := newUsageTestEngine(t, Options{}, nil)
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		if _, err := e.Query(ctx, `SELECT 1`); !errors.Is(err, context.Canceled) {
@@ -143,7 +119,7 @@ func TestUsageRecordsOutcomeCodes(t *testing.T) {
 	})
 
 	t.Run("timeout", func(t *testing.T) {
-		e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+		e, sink := newUsageTestEngine(t, Options{}, nil)
 		ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 		defer cancel()
 		if _, err := e.Query(ctx, `SELECT 1`); err == nil {
@@ -155,7 +131,7 @@ func TestUsageRecordsOutcomeCodes(t *testing.T) {
 	})
 
 	t.Run("rejected statements", func(t *testing.T) {
-		e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+		e, sink := newUsageTestEngine(t, Options{}, nil)
 		if _, err := e.Query(context.Background(), `SELECT 1; SELECT 2`); !errors.Is(err, ErrMultipleStatements) {
 			t.Fatalf("error = %v", err)
 		}
@@ -178,7 +154,7 @@ func TestUsageRecordsOutcomeCodes(t *testing.T) {
 	})
 
 	t.Run("denied write is rejected with auth code", func(t *testing.T) {
-		e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+		e, sink := newUsageTestEngine(t, Options{}, nil)
 		if _, err := e.Query(context.Background(), `DELETE FROM events`); !errors.Is(err, ErrDenied) {
 			t.Fatalf("error = %v, want ErrDenied", err)
 		}
@@ -192,7 +168,7 @@ func TestUsageRecordsOutcomeCodes(t *testing.T) {
 	})
 
 	t.Run("truncated rows", func(t *testing.T) {
-		e, sink := newUsageTestEngine(t, EngineOptions{MaxRows: 1}, nil)
+		e, sink := newUsageTestEngine(t, Options{MaxRows: 1}, nil)
 		r := mustQuery(t, e, `SELECT id FROM events`)
 		_ = r
 		record := mustRecord(t, sink, 1)
@@ -205,7 +181,7 @@ func TestUsageRecordsOutcomeCodes(t *testing.T) {
 	})
 
 	t.Run("truncated bytes", func(t *testing.T) {
-		e, sink := newUsageTestEngine(t, EngineOptions{MaxOutputBytes: 4}, nil)
+		e, sink := newUsageTestEngine(t, Options{MaxOutputBytes: 4}, nil)
 		r := mustQuery(t, e, `SELECT id FROM events`)
 		_ = r
 		if record := mustRecord(t, sink, 1); record.Outcome != observe.UsageOutcomeTruncatedBytes {
@@ -215,7 +191,7 @@ func TestUsageRecordsOutcomeCodes(t *testing.T) {
 }
 
 func TestUsageRecordsPhasesRowsAndBytes(t *testing.T) {
-	e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+	e, sink := newUsageTestEngine(t, Options{}, nil)
 	r := mustQuery(t, e, `SELECT id, text FROM events ORDER BY id`)
 	if r.RowCount != 2 {
 		t.Fatalf("rows = %d", r.RowCount)
@@ -238,7 +214,7 @@ func TestUsageRecordsPhasesRowsAndBytes(t *testing.T) {
 }
 
 func TestUsageRecordsAnnotateCalls(t *testing.T) {
-	e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+	e, sink := newUsageTestEngine(t, Options{}, nil)
 
 	raw := json.RawMessage(`{"operations":[
 		{"op":"upsert","event_id":1,"namespace":"t","key":"a","value":{"note":"x"}},
@@ -288,7 +264,7 @@ func TestUsageRecordsAnnotateCalls(t *testing.T) {
 }
 
 func TestUsageRecordsOriginFromContext(t *testing.T) {
-	e, sink := newUsageTestEngine(t, EngineOptions{}, nil)
+	e, sink := newUsageTestEngine(t, Options{}, nil)
 	ctx := WithOrigin(context.Background(), Origin{
 		Client:        "codex",
 		ClientVersion: "0.166.0",
@@ -322,71 +298,19 @@ func TestUsageRecordsOriginFromContext(t *testing.T) {
 	}
 }
 
-func TestUsageRecordsClientFromMCPInitialize(t *testing.T) {
-	sink := &recordingSink{}
-	hub, readers := openSeededHub(t)
-	server := New(NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1", Usage: sink}),
-		EngineOptions{WriterID: "dev1"})
-	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { serverSession.Close() })
-	client := mcp.NewClient(&mcp.Implementation{Name: "claude-code", Version: "2.1.280"}, nil)
-	session, err := client.Connect(context.Background(), clientTransport, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { session.Close() })
-
-	if _, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name:      ToolName,
-		Arguments: map[string]any{"query": "SELECT count(*) FROM events"},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	record := mustRecord(t, sink, 1)
-	if record.Client != observe.UsageClientClaudeCode {
-		t.Fatalf("client = %s, want claude-code from initialize", record.Client)
-	}
-	if record.ClientVersion != "2.1" {
-		t.Fatalf("client_version = %s, want 2.1", record.ClientVersion)
-	}
-	if record.Path != observe.UsagePathLocal || record.Tool != observe.UsageToolSQL {
-		t.Fatalf("path/tool = %s/%s", record.Path, record.Tool)
-	}
-	if err := record.Validate(); err != nil {
-		t.Fatalf("record invalid: %v", err)
-	}
-
-	if _, err := session.CallTool(context.Background(), &mcp.CallToolParams{
-		Name: AnnotateToolName,
-		Arguments: map[string]any{"operations": []any{
-			map[string]any{"op": "upsert", "event_id": 1, "namespace": "t", "key": "mcp", "value": 1},
-		}},
-	}); err != nil {
-		t.Fatal(err)
-	}
-	record = mustRecord(t, sink, 2)
-	if record.Tool != observe.UsageToolAnnotate || record.Client != observe.UsageClientClaudeCode {
-		t.Fatalf("tool/client = %s/%s", record.Tool, record.Client)
-	}
-}
-
 func TestUsageRecordsNeverHoldSecrets(t *testing.T) {
 	const (
 		secretLiteral = "OHYA-SECRET-literal-8f21c0"
 		secretValue   = "OHYA-SECRET-annotation-5b3a97"
 		secretText    = "OHYA-SECRET-transcript-d40e11"
 	)
-	hub, readers := openSeededHub(t)
+	hub, readers := memorytest.SeededHub(t)
 	if _, err := hub.Writer().Exec(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json)
 		VALUES(50,'claude:dev1:sess-1','src-1',200,3000,'message','user',?,'{}')`, secretText); err != nil {
 		t.Fatal(err)
 	}
-	sink := &recordingSink{}
-	e := NewEngine(readers, hub.Writer(), EngineOptions{WriterID: "dev1", Usage: sink})
+	sink := &memorytest.UsageRecorder{}
+	e := New(readers, hub.Writer(), Options{WriterID: "dev1", Usage: sink})
 
 	result := mustQuery(t, e, fmt.Sprintf(`SELECT id, text FROM events WHERE text != '%s' ORDER BY id`, secretLiteral))
 	if len(result.Rows) != 3 || !strings.Contains(fmt.Sprint(result.Rows), secretText) {
@@ -401,7 +325,7 @@ func TestUsageRecordsNeverHoldSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	records := sink.all()
+	records := sink.Records()
 	if len(records) != 3 {
 		t.Fatalf("usage records = %d, want 3", len(records))
 	}
@@ -422,7 +346,7 @@ func TestUsageRecordsNeverHoldSecrets(t *testing.T) {
 }
 
 func TestUsageSinkDisabledLeavesBehaviorUnchanged(t *testing.T) {
-	e, _ := newUsageTestEngine(t, EngineOptions{}, nil)
+	e, _ := newUsageTestEngine(t, Options{}, nil)
 	e.options.Usage = nil
 	if _, err := e.Query(context.Background(), `SELECT count(*) FROM events`); err != nil {
 		t.Fatal(err)

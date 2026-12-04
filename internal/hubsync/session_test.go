@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 )
 
 type helloAuth struct {
@@ -40,7 +40,7 @@ func TestRemoteSessionReconnectsAfterHubRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 
 	runHub := func() (string, func()) {
@@ -111,7 +111,7 @@ func TestRemoteSessionRefusesWrongCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine})
 
@@ -135,7 +135,7 @@ func TestRemoteSessionMapsCodeAuthAfterReconnectRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine})
 
@@ -195,7 +195,7 @@ func TestRemoteSessionKeepalivePreventsIdleDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine, IdleTimeout: 120 * time.Millisecond})
 
@@ -227,7 +227,7 @@ func TestRemoteSessionWithoutKeepaliveReleasesAnIdleConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine, IdleTimeout: 120 * time.Millisecond})
 
@@ -276,7 +276,7 @@ func TestRemoteSessionDropsClientAfterFailedRetry(t *testing.T) {
 				_, err := server.Read(make([]byte, 1))
 				retryClosed <- err
 			default:
-				_ = WriteQueryResult(server, mcpserver.Result{
+				_ = WriteQueryResult(server, memory.Result{
 					Columns: []string{"n"}, Rows: [][]any{{int64(1)}}, RowCount: 1,
 				})
 			}
@@ -311,8 +311,8 @@ func writeOversizedResultHead(w io.Writer) error {
 }
 
 func TestRemoteSessionDropsADesyncedConnectionAfterAnOversizedResult(t *testing.T) {
-	fresh := mcpserver.Result{Columns: []string{"n"}, Rows: [][]any{{int64(1)}}, RowCount: 1}
-	stale := mcpserver.Result{Columns: []string{"stale"}, Rows: [][]any{{int64(99)}}, RowCount: 1}
+	fresh := memory.Result{Columns: []string{"n"}, Rows: [][]any{{int64(1)}}, RowCount: 1}
+	stale := memory.Result{Columns: []string{"stale"}, Rows: [][]any{{int64(99)}}, RowCount: 1}
 	for _, tc := range []struct {
 		name               string
 		restAfterNextFrame bool
@@ -474,7 +474,7 @@ func TestRemoteSessionProbesOnlyAnIdleConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := mcpserver.NewEngine(readers, db.Writer(), mcpserver.EngineOptions{WriterID: "hub"})
+	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine})
 

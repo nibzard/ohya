@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/nibzard/ohya/internal/events"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/watch"
@@ -234,7 +234,7 @@ func TestPurgeMarkedEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer readers.Close()
-	engine := mcpserver.NewEngine(readers, hub.Writer(), mcpserver.EngineOptions{WriterID: deviceID})
+	engine := memory.New(readers, hub.Writer(), memory.Options{WriterID: deviceID})
 
 	marked := natives[:2]
 	for _, native := range marked {

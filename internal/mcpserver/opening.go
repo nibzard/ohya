@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nibzard/ohya/internal/memory"
 	"sync"
 	"time"
 
@@ -38,9 +39,9 @@ type Opening struct {
 	err     error
 }
 
-func OpenInBackground(ctx context.Context, o EngineOptions, open func(context.Context) (Backend, func(), error)) *Opening {
+func OpenInBackground(ctx context.Context, o memory.Options, open func(context.Context) (Backend, func(), error)) *Opening {
 	ctx, cancel := context.WithCancel(ctx)
-	o = o.withDefaults()
+	o = o.WithDefaults()
 	opening := &Opening{
 		deadline: o.Deadline,
 		done:     make(chan struct{}),
@@ -107,10 +108,10 @@ func (o *Opening) ready(ctx context.Context) (Backend, error) {
 	}
 }
 
-func (o *Opening) Query(ctx context.Context, query string) (Result, error) {
+func (o *Opening) Query(ctx context.Context, query string) (memory.Result, error) {
 	backend, err := o.ready(ctx)
 	if err != nil {
-		return Result{}, err
+		return memory.Result{}, err
 	}
 	return backend.Query(ctx, query)
 }

@@ -1,4 +1,4 @@
-package mcpserver
+package memory
 
 import (
 	"context"
@@ -42,7 +42,7 @@ var (
 	ErrDeadline           = errors.New("execution deadline exceeded")
 )
 
-type EngineOptions struct {
+type Options struct {
 	WriterID                string
 	MaxRows                 int
 	MaxOutputBytes          int
@@ -56,7 +56,7 @@ type EngineOptions struct {
 	Events                  observe.EventSink
 }
 
-func (o EngineOptions) withDefaults() EngineOptions {
+func (o Options) WithDefaults() Options {
 	if o.MaxRows <= 0 {
 		o.MaxRows = DefaultMaxRows
 	}
@@ -98,7 +98,7 @@ const (
 type Engine struct {
 	readers    *sql.DB
 	writer     *sql.DB
-	options    EngineOptions
+	options    Options
 	observer   observe.Observer
 	events     observe.EventSink
 	traced     bool
@@ -108,8 +108,8 @@ type Engine struct {
 	active     int64
 }
 
-func NewEngine(readers, writer *sql.DB, o EngineOptions) *Engine {
-	o = o.withDefaults()
+func New(readers, writer *sql.DB, o Options) *Engine {
+	o = o.WithDefaults()
 	denied := make(map[string]bool, len(o.DenyTables)+1)
 	denied["purged_sources"] = true
 	for _, t := range o.DenyTables {
@@ -131,7 +131,7 @@ func NewEngine(readers, writer *sql.DB, o EngineOptions) *Engine {
 	}
 }
 
-func (e *Engine) Options() EngineOptions { return e.options }
+func (e *Engine) Options() Options { return e.options }
 
 func (e *Engine) Query(ctx context.Context, query string) (Result, error) {
 	origin := OriginFromContext(ctx)

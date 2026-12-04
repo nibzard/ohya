@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -371,11 +371,11 @@ func TestRecallParsesFlagsOnEitherSideOfPositional(t *testing.T) {
 
 func TestPrintSearchResultTruncationNote(t *testing.T) {
 	var out bytes.Buffer
-	printSearchResult(&out, mcpserver.Result{
+	printSearchResult(&out, memory.Result{
 		Columns: []string{"id"}, Rows: [][]any{{int64(1)}}, RowCount: 1,
-		Truncated: true, TruncationReason: mcpserver.TruncationReasonRows,
+		Truncated: true, TruncationReason: memory.TruncationReasonRows,
 	})
-	if !strings.Contains(out.String(), "; result truncated ("+mcpserver.TruncationReasonRows+")") {
+	if !strings.Contains(out.String(), "; result truncated ("+memory.TruncationReasonRows+")") {
 		t.Fatalf("output = %q; want the truncation note", out.String())
 	}
 }
@@ -573,7 +573,7 @@ func TestRecallFloat64WireNumbersDecodeCleanly(t *testing.T) {
 	if got := recallTime(ts); got != time.UnixMilli(1763000002000).UTC().Format(time.RFC3339) {
 		t.Fatalf("recallTime(float64) = %q", got)
 	}
-	res := buildSearchJSON("q", mcpserver.Result{
+	res := buildSearchJSON("q", memory.Result{
 		Rows:     [][]any{{float64(42), "s1", "codex", "github.com/o/r", ts, "hello"}},
 		RowCount: 1,
 	})
@@ -582,17 +582,17 @@ func TestRecallFloat64WireNumbersDecodeCleanly(t *testing.T) {
 	}
 }
 
-type recallBackendFunc func(context.Context, string) (mcpserver.Result, error)
+type recallBackendFunc func(context.Context, string) (memory.Result, error)
 
-func (f recallBackendFunc) Query(ctx context.Context, query string) (mcpserver.Result, error) {
+func (f recallBackendFunc) Query(ctx context.Context, query string) (memory.Result, error) {
 	return f(ctx, query)
 }
 
 func TestRecallDeadlineCarriesTheEngineHint(t *testing.T) {
 	const hint = "this query used LIKE and read events; LIKE on a large table reads every row: " +
 		"filter session_id with = and search text with events_fts MATCH"
-	backend := recallBackendFunc(func(context.Context, string) (mcpserver.Result, error) {
-		return mcpserver.Result{}, fmt.Errorf("%w (5s per call): interrupted; %s", mcpserver.ErrDeadline, hint)
+	backend := recallBackendFunc(func(context.Context, string) (memory.Result, error) {
+		return memory.Result{}, fmt.Errorf("%w (5s per call): interrupted; %s", memory.ErrDeadline, hint)
 	})
 
 	_, err := recallQuery(context.Background(), backend, `SELECT id FROM events WHERE text LIKE '%x%'`)
@@ -641,7 +641,7 @@ func TestSQLQueryTextJSONRedactionAndSafeguards(t *testing.T) {
 	if env.Command != "ohya sql" || env.Error != nil {
 		t.Fatalf("envelope = %+v", env)
 	}
-	var res mcpserver.Result
+	var res memory.Result
 	if err := json.Unmarshal(env.Data, &res); err != nil {
 		t.Fatal(err)
 	}
@@ -726,7 +726,7 @@ func TestSQLReadsStdinAndBoundsSize(t *testing.T) {
 	if env.Command != "ohya sql" || env.Error != nil {
 		t.Fatalf("envelope = %+v", env)
 	}
-	var res mcpserver.Result
+	var res memory.Result
 	if err := json.Unmarshal(env.Data, &res); err != nil {
 		t.Fatal(err)
 	}
@@ -735,7 +735,7 @@ func TestSQLReadsStdinAndBoundsSize(t *testing.T) {
 	}
 
 	stdout.Reset()
-	oversized := "SELECT '" + strings.Repeat("a", mcpserver.DefaultMaxQueryBytes+10) + "'"
+	oversized := "SELECT '" + strings.Repeat("a", memory.DefaultMaxQueryBytes+10) + "'"
 	err = runSQLCommand([]string{"--db", db, "--json", "-"}, strings.NewReader(oversized), &stdout, &stderr)
 	if err == nil {
 		t.Fatal("oversized stdin query succeeded, want error")
@@ -753,12 +753,12 @@ func TestSQLRemoteWithoutPairingAndPrintNotes(t *testing.T) {
 	}
 
 	var out bytes.Buffer
-	printSQLResult(&out, mcpserver.Result{
+	printSQLResult(&out, memory.Result{
 		Columns:          []string{"text"},
 		Rows:             [][]any{{"[redacted:github-token]"}},
 		RowCount:         1,
 		Truncated:        true,
-		TruncationReason: mcpserver.TruncationReasonBytes,
+		TruncationReason: memory.TruncationReasonBytes,
 		Redactions:       1,
 	})
 	got := out.String()

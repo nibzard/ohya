@@ -1,4 +1,4 @@
-package mcpserver
+package memory
 
 import (
 	"context"
@@ -26,7 +26,7 @@ var benchTelemetry struct {
 	dir      string
 }
 
-func benchEngineOptions() EngineOptions {
+func benchEngineOptions() Options {
 	benchTelemetry.once.Do(func() {
 		mode := os.Getenv("OHYA_BENCH_OBSERVE")
 		if mode != "on" && mode != "metrics" {
@@ -59,7 +59,7 @@ func benchEngineOptions() EngineOptions {
 			benchTelemetry.dir = dir
 		}
 	})
-	return EngineOptions{WriterID: "dev-bench", Observer: benchTelemetry.observer, Usage: benchTelemetry.usage}
+	return Options{WriterID: "dev-bench", Observer: benchTelemetry.observer, Usage: benchTelemetry.usage}
 }
 
 var benchHub struct {
@@ -157,7 +157,7 @@ func finishBenchHub(hub *store.DB, dir string) (*store.DB, *Engine, string, erro
 	if err != nil {
 		return nil, nil, "", err
 	}
-	return hub, NewEngine(readers, hub.Writer(), benchEngineOptions()), dir, nil
+	return hub, New(readers, hub.Writer(), benchEngineOptions()), dir, nil
 }
 
 func acquireBenchEngine(tb testing.TB) *Engine {

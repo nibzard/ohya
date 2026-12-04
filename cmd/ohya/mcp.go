@@ -16,6 +16,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
@@ -86,7 +87,7 @@ func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema 
 	if err != nil {
 		return err
 	}
-	engineOptions := mcpserver.EngineOptions{WriterID: deviceID, Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()}
+	engineOptions := memory.Options{WriterID: deviceID, Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()}
 	opening := mcpserver.OpenInBackground(ctx, engineOptions, func(ctx context.Context) (mcpserver.Backend, func(), error) {
 		return openMcpEngine(ctx, dbPath, engineOptions)
 	})
@@ -97,7 +98,7 @@ func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema 
 			stopServer()
 		}
 	}()
-	runErr := mcpserver.Run(serverCtx, mcpserver.New(opening, mcpserver.EngineOptions{WriterID: deviceID}, mcpserver.WithSlimSchema(slimSchema)))
+	runErr := mcpserver.Run(serverCtx, mcpserver.New(opening, memory.Options{WriterID: deviceID}, mcpserver.WithSlimSchema(slimSchema)))
 	openErr := opening.Close()
 	if openErr != nil && !errors.Is(openErr, context.Canceled) {
 		return openErr
@@ -105,7 +106,7 @@ func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema 
 	return runErr
 }
 
-func openMcpEngine(ctx context.Context, dbPath string, o mcpserver.EngineOptions) (mcpserver.Backend, func(), error) {
+func openMcpEngine(ctx context.Context, dbPath string, o memory.Options) (mcpserver.Backend, func(), error) {
 	hub, err := store.Open(ctx, dbPath, store.WaitForLock(reportLockWait(os.Stderr)))
 	if err != nil {
 		return nil, nil, err
@@ -115,7 +116,7 @@ func openMcpEngine(ctx context.Context, dbPath string, o mcpserver.EngineOptions
 		hub.Close()
 		return nil, nil, err
 	}
-	return mcpserver.NewEngine(readers, hub.Writer(), o), func() { readers.Close(); hub.Close() }, nil
+	return memory.New(readers, hub.Writer(), o), func() { readers.Close(); hub.Close() }, nil
 }
 
 func remoteMCPSessionOptions(cred device.Credential, telem *telemetry) hubsync.RemoteSessionOptions {
@@ -148,7 +149,7 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 		func(ctx context.Context) (net.Conn, error) { return node.Dial(ctx, hubAddr) },
 		cred.Secret, remoteMCPSessionOptions(cred, telem))
 	defer session.Close()
-	server := mcpserver.New(session, mcpserver.EngineOptions{WriterID: cred.DeviceID}, mcpserver.WithSlimSchema(slimSchema))
+	server := mcpserver.New(session, memory.Options{WriterID: cred.DeviceID}, mcpserver.WithSlimSchema(slimSchema))
 	err = mcpserver.Run(ctx, server)
 	drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	_ = node.Drain(drainCtx)

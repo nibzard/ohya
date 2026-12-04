@@ -72,3 +72,19 @@ internal error instead of an undeliverable frame; the engine's default
 output bound (256 KiB) fits sixteen times over. Offline devices still have
 no query replica: shared-history queries require a reachable hub
 (PRODUCT.md).
+
+## Amendment (2026-12-05): engine separated from the MCP adapter
+
+The import `internal/hubsync` → `internal/mcpserver` coupled the sync
+protocol to the MCP SDK. The protocol needs only the engine result, its
+errors, the usage sink, and the request origin. But the import compiled the
+SDK into `hubsync`, `internal/uploader`, and `internal/registry`, and an SDK
+upgrade or a tool-description change touched the sync layer.
+
+The bounded engine now lives in `internal/memory`: `Engine`, `Options`,
+`Result`, the error sentinels (`memory.ErrAnnotateRejected` and the others),
+`UsageSink`, and `Origin`. `internal/mcpserver` keeps the MCP adapter: the
+server, the tool and guide descriptions, the `Backend` interface, and
+`Opening`. Both `hubsync` and `mcpserver` import `memory`, so the engine
+stays the one authority on bounds and policy. Neither imports the other, and
+only `mcpserver` and the commands that serve or verify MCP import the SDK.

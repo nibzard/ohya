@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 )
 
-func remoteFixtureHub(t *testing.T, engineOpts mcpserver.EngineOptions) (*server, *store.DB, *mcpserver.Engine) {
+func remoteFixtureHub(t *testing.T, engineOpts memory.Options) (*server, *store.DB, *memory.Engine) {
 	t.Helper()
 	db := newTestDB(t)
 	readers, err := db.Reader()
@@ -23,7 +23,7 @@ func remoteFixtureHub(t *testing.T, engineOpts mcpserver.EngineOptions) (*server
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := mcpserver.NewEngine(readers, db.Writer(), engineOpts)
+	engine := memory.New(readers, db.Writer(), engineOpts)
 	auth := newPeerAuth()
 	s := startEndpoint(t, db, auth, Options{Remote: engine})
 	a := dial(t, s.addr)
@@ -65,7 +65,7 @@ func remoteError(t *testing.T, err error, code ErrorCode, sub string) *Error {
 }
 
 func TestRemoteQueryServesSharedHistory(t *testing.T) {
-	s, db, _ := remoteFixtureHub(t, mcpserver.EngineOptions{})
+	s, db, _ := remoteFixtureHub(t, memory.Options{})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
 	ctx := context.Background()
@@ -107,7 +107,7 @@ func TestRemoteQueryServesSharedHistory(t *testing.T) {
 }
 
 func TestRemoteQueryBoundsSurviveTheWire(t *testing.T) {
-	s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{
+	s, _, _ := remoteFixtureHub(t, memory.Options{
 		MaxRows: 100, MaxOutputBytes: 2048, Deadline: 300 * time.Millisecond})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
@@ -170,7 +170,7 @@ func TestRemoteQueryBoundsSurviveTheWire(t *testing.T) {
 }
 
 func TestRemoteQueryRedactsSecretShapedValues(t *testing.T) {
-	s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{})
+	s, _, _ := remoteFixtureHub(t, memory.Options{})
 	auth := s.ep.auth.(*peerAuth)
 	a := dial(t, s.addr)
 	auth.assign(a.conn, deviceA)
@@ -210,7 +210,7 @@ func TestRemoteQueryRedactsSecretShapedValues(t *testing.T) {
 }
 
 func TestRemoteQueryResultFrameBound(t *testing.T) {
-	s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{
+	s, _, _ := remoteFixtureHub(t, memory.Options{
 		MaxOutputBytes: 8 << 20, Deadline: 30 * time.Second})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
@@ -222,7 +222,7 @@ func TestRemoteQueryResultFrameBound(t *testing.T) {
 }
 
 func TestRemoteAnnotateDerivesWriter(t *testing.T) {
-	s, db, _ := remoteFixtureHub(t, mcpserver.EngineOptions{})
+	s, db, _ := remoteFixtureHub(t, memory.Options{})
 	auth := s.ep.auth.(*peerAuth)
 	a := dialDevice(t, s, auth, deviceA)
 	b := dialDevice(t, s, auth, deviceB)
@@ -303,7 +303,7 @@ func TestRemoteFramesWithoutEngine(t *testing.T) {
 }
 
 func TestRemoteClientSequentialExchanges(t *testing.T) {
-	s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{})
+	s, _, _ := remoteFixtureHub(t, memory.Options{})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
 	ctx := context.Background()
@@ -331,7 +331,7 @@ func TestRemoteClientSequentialExchanges(t *testing.T) {
 
 func TestRemoteResultJSONShape(t *testing.T) {
 	var buf bytes.Buffer
-	want := mcpserver.Result{
+	want := memory.Result{
 		Columns:          []string{"id", "text"},
 		Rows:             [][]any{{float64(1), "hello"}, {float64(2), nil}},
 		RowCount:         2,
@@ -382,7 +382,7 @@ func TestRemoteResultMeterAndWireCompatibility(t *testing.T) {
 
 	t.Run("old client ignores new meter fields", func(t *testing.T) {
 		var buf bytes.Buffer
-		in := mcpserver.Result{
+		in := memory.Result{
 			Columns:     []string{"n"},
 			Rows:        [][]any{{float64(7)}},
 			RowCount:    1,
@@ -408,7 +408,7 @@ func TestRemoteResultMeterAndWireCompatibility(t *testing.T) {
 	})
 
 	t.Run("remote query round-trips elapsed_ms and output_bytes", func(t *testing.T) {
-		s, _, _ := remoteFixtureHub(t, mcpserver.EngineOptions{MaxOutputBytes: 2048})
+		s, _, _ := remoteFixtureHub(t, memory.Options{MaxOutputBytes: 2048})
 		auth := s.ep.auth.(*peerAuth)
 		b := dialDevice(t, s, auth, deviceB)
 		ctx := context.Background()
@@ -447,7 +447,7 @@ func TestRemoteResultMeterAndWireCompatibility(t *testing.T) {
 	})
 
 	t.Run("remote session preserves meter fields", func(t *testing.T) {
-		s := startUsageSessionHub(t, mcpserver.EngineOptions{})
+		s := startUsageSessionHub(t, memory.Options{})
 		session := NewRemoteSession(
 			func(ctx context.Context) (net.Conn, error) {
 				var d net.Dialer

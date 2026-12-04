@@ -2,6 +2,8 @@ package mcpserver
 
 import (
 	"context"
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"slices"
 	"strings"
 	"testing"
@@ -9,11 +11,11 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func connectWithOptions(t *testing.T, o EngineOptions, opts ...ServerOption) *mcp.ClientSession {
+func connectWithOptions(t *testing.T, o memory.Options, opts ...ServerOption) *mcp.ClientSession {
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
-	hub, readers := openSeededHub(t)
-	server := New(NewEngine(readers, hub.Writer(), o), o, opts...)
+	hub, readers := memorytest.SeededHub(t)
+	server := New(memory.New(readers, hub.Writer(), o), o, opts...)
 	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -33,7 +35,7 @@ func TestSlimServerPromptBudgetAndResources(t *testing.T) {
 	const maxSlimToolBytes = 2200
 	const maxSlimUpfrontBytes = 3200
 
-	session := connectWithOptions(t, EngineOptions{WriterID: releaseWriterID}, WithSlimSchema(true))
+	session := connectWithOptions(t, memory.Options{WriterID: releaseWriterID}, WithSlimSchema(true))
 	ctx := context.Background()
 
 	tools, err := session.ListTools(ctx, nil)
@@ -140,7 +142,7 @@ func TestSlimRecipesGuideRunsVerbatim(t *testing.T) {
 	e := openPublishedRecipesHub(t)
 	blocks := publishedSQLBlocks(t, GuideRecipesURI, RecipesGuide(), toolDescriptionSQLBlockCount)
 	for _, block := range blocks {
-		res := mustQuery(t, e, block)
+		res := runPublishedRecipe(t, e, block)
 		if res.Truncated {
 			t.Fatalf("recipes guide block truncated (%s):\n%s", res.TruncationReason, block)
 		}
@@ -151,8 +153,8 @@ func TestSlimRecipesGuideRunsVerbatim(t *testing.T) {
 }
 
 func TestDefaultServerLeavesSlimOff(t *testing.T) {
-	defaultSession := connectWithOptions(t, EngineOptions{WriterID: "dev1"})
-	explicitOffSession := connectWithOptions(t, EngineOptions{WriterID: "dev1"}, WithSlimSchema(false))
+	defaultSession := connectWithOptions(t, memory.Options{WriterID: "dev1"})
+	explicitOffSession := connectWithOptions(t, memory.Options{WriterID: "dev1"}, WithSlimSchema(false))
 	ctx := context.Background()
 
 	defTools, err := defaultSession.ListTools(ctx, nil)

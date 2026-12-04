@@ -16,7 +16,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
-	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
 )
@@ -113,7 +113,7 @@ func readAnnotateRequest(arg string, stdin io.Reader) (json.RawMessage, error) {
 	var raw []byte
 	if arg == "-" {
 		var err error
-		raw, err = io.ReadAll(io.LimitReader(stdin, mcpserver.DefaultMaxAnnotateRequestBytes+1))
+		raw, err = io.ReadAll(io.LimitReader(stdin, memory.DefaultMaxAnnotateRequestBytes+1))
 		if err != nil {
 			return nil, classify(fmt.Errorf("read annotate request from stdin: %w", err), "annotate_read_failed", "")
 		}
@@ -122,15 +122,15 @@ func readAnnotateRequest(arg string, stdin io.Reader) (json.RawMessage, error) {
 	}
 	if len(raw) == 0 {
 		return nil, classify(
-			fmt.Errorf("%w: missing arguments", mcpserver.ErrAnnotateRejected),
+			fmt.Errorf("%w: missing arguments", memory.ErrAnnotateRejected),
 			"annotate_rejected",
 			`pass one JSON object matching {"operations":[...]}`,
 		)
 	}
-	if len(raw) > mcpserver.DefaultMaxAnnotateRequestBytes {
+	if len(raw) > memory.DefaultMaxAnnotateRequestBytes {
 		return nil, classify(
 			fmt.Errorf("%w: request holds %d bytes, above the %d byte limit",
-				mcpserver.ErrAnnotateRejected, len(raw), mcpserver.DefaultMaxAnnotateRequestBytes),
+				memory.ErrAnnotateRejected, len(raw), memory.DefaultMaxAnnotateRequestBytes),
 			"annotate_too_large",
 			"keep the annotate request to at most 1 MiB",
 		)
@@ -166,7 +166,7 @@ func openAnnotateBackend(ctx context.Context, target annotateTarget) (annotateBa
 		hub.Close()
 		return nil, "", nil, err
 	}
-	engine := mcpserver.NewEngine(nil, hub.Writer(), mcpserver.EngineOptions{WriterID: deviceID})
+	engine := memory.New(nil, hub.Writer(), memory.Options{WriterID: deviceID})
 	return engine, deviceID, func() { hub.Close() }, nil
 }
 
@@ -231,11 +231,11 @@ func annotateApply(ctx context.Context, backend annotateBackend, writerID string
 			"unauthorized",
 			"the device identity was revoked, or this state directory belongs to a different hub",
 		)
-	case errors.Is(err, mcpserver.ErrAnnotateRejected), errors.Is(err, store.ErrAnnotationRejected):
+	case errors.Is(err, memory.ErrAnnotateRejected), errors.Is(err, store.ErrAnnotationRejected):
 		return res, classify(err, "annotate_rejected", "")
-	case errors.Is(err, mcpserver.ErrDeadline):
+	case errors.Is(err, memory.ErrDeadline):
 		return res, classify(err, "annotate_deadline", "")
-	case errors.Is(err, mcpserver.ErrBusy):
+	case errors.Is(err, memory.ErrBusy):
 		return res, classify(err, "server_busy", "retry once an active request finishes")
 	case errors.Is(err, hubsync.ErrTooLarge):
 		return res, classify(err, "annotate_too_large", "keep the annotate request to at most 1 MiB")
