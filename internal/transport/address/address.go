@@ -19,7 +19,6 @@ import (
 	"tailscale.com/types/key"
 
 	"github.com/nibzard/ohya/internal/durablefile"
-	"github.com/nibzard/ohya/internal/transport"
 )
 
 const (
@@ -57,8 +56,6 @@ type Hub struct {
 	closed  bool
 	started bool
 }
-
-var _ transport.Hub = (*Hub)(nil)
 
 func NewHub(opts HubOptions) (*Hub, error) {
 	if strings.TrimSpace(opts.StateDir) == "" {
@@ -214,8 +211,6 @@ type Device struct {
 	closed  bool
 	started bool
 }
-
-var _ transport.Device = (*Device)(nil)
 
 func NewDevice(opts DeviceOptions) *Device {
 	logf := opts.Logf

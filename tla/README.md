@@ -294,7 +294,8 @@ in-memory cursor and `FlushCheckpoint` were added, was caught:
 - Content of a conflicting retry: excluded by the immutable-content
   assumption above.
 - Transport behavior (Tailcat framing, reconnect mechanics): behind the
-  `internal/transport` boundary; the model is transport-independent.
+  `internal/transport/address` boundary; the model is
+  transport-independent.
 - Authorization, pairing, and revocation: `Auth.tla`, below.
 - Hub cursor regression after backup restoration: detected and replayed
   by the uploader, tested in Go (`internal/uploader`, T019).

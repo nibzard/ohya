@@ -19,7 +19,6 @@ import (
 type pairTestDevice struct{ conn net.Conn }
 
 func (d pairTestDevice) Dial(context.Context, string) (net.Conn, error) { return d.conn, nil }
-func (d pairTestDevice) Close() error                                   { return nil }
 
 const pairTestID = "0123456789abcdef0123456789abcdef"
 

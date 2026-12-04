@@ -21,7 +21,6 @@ import (
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/registry"
-	"github.com/nibzard/ohya/internal/transport"
 	"github.com/nibzard/ohya/internal/transport/address"
 	"github.com/nibzard/ohya/internal/uploader"
 	"github.com/nibzard/ohya/internal/watch"
@@ -252,7 +251,11 @@ func runJoin(ctx context.Context, o joinOptions) error {
 	}
 }
 
-func rejoin(ctx context.Context, node transport.Device, stateDir string, cred device.Credential, code, codeAddr string, stderr io.Writer) (string, error) {
+type hubDialer interface {
+	Dial(ctx context.Context, addr string) (net.Conn, error)
+}
+
+func rejoin(ctx context.Context, node hubDialer, stateDir string, cred device.Credential, code, codeAddr string, stderr io.Writer) (string, error) {
 	if code == "" {
 		hubAddr, err := device.LoadHubAddress(stateDir)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -273,7 +276,7 @@ func rejoin(ctx context.Context, node transport.Device, stateDir string, cred de
 	return codeAddr, nil
 }
 
-func verifyCredential(ctx context.Context, node transport.Device, hubAddr string, cred device.Credential) error {
+func verifyCredential(ctx context.Context, node hubDialer, hubAddr string, cred device.Credential) error {
 	probeCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	session := hubsync.NewRemoteSession(
@@ -292,7 +295,7 @@ func verifyCredential(ctx context.Context, node transport.Device, hubAddr string
 	return nil
 }
 
-func pair(ctx context.Context, node transport.Device, hubAddr, invitation, deviceID string) (device.Credential, error) {
+func pair(ctx context.Context, node hubDialer, hubAddr, invitation, deviceID string) (device.Credential, error) {
 	conn, err := node.Dial(ctx, hubAddr)
 	if err != nil {
 		return device.Credential{}, fmt.Errorf("join: reach the hub: %w; check that ohya serve runs on the hub and this device can reach a relay (outbound HTTPS, TCP 443)", err)

@@ -148,3 +148,17 @@ so the sync endpoint and the uploader do not change.
 - The pairing, sync, and authorization state machines do not change, so
   `tla/Auth.tla` and `tla/Sync.tla` stay valid. `tla/TransportOwner.tla` is
   removed with the mechanism that it models.
+
+## Amendment (2026-12-05): interfaces removed
+
+The `internal/transport` package held only the `Hub` and `Device`
+interfaces, and `internal/transport/address` was their one
+implementation. Nothing consumed `Hub`: `ohya serve` needs the concrete
+hub for `PeerPath`. Only the pairing code in `cmd/ohya/join.go` consumed
+`Device`, and it calls only `Dial`. The boundary that keeps Tailcat out of
+the sync layer is the `address` API, which returns plain `net.Listener`
+and `net.Conn` values.
+
+The interfaces are removed. The pairing code declares a one-method
+`hubDialer` interface where it consumes it. Tailcat stays isolated in
+`internal/transport/address`; no other package imports it.

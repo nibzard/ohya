@@ -18,8 +18,8 @@ uses the isolated Tailcat address transport
 saved node key, pre-shared key, and relay region, and devices dial the
 hub's address — the two peers meet through a DERP relay and try a direct
 UDP path. There is no coordination server, no certificate, and no open
-port. All transport code stays behind the `internal/transport` interfaces
-consumed by the sync layer. See BACKLOG.md for implementation order.
+port. All Tailcat code stays inside `internal/transport/address`, which
+gives the sync layer plain `net.Listener` and `net.Conn` values. See BACKLOG.md for implementation order.
 
 The hub also ingests its own files through the same transactional write path.
 All writes use one writer. Readers use separate restricted connections. The
@@ -383,7 +383,7 @@ batch/ack behavior, so the TLA+ sync model is unchanged.
 bounds, the error codes, and the endpoint and uploader rules.
 
 Implemented (T019): `internal/uploader` is the device side of this contract,
-a library over a `Dialer` (for example `transport.Device.Dial`) and the
+a library over a `Dialer` (for example `address.Device.Dial`) and the
 watcher's checkpoint state. One authenticated connection carries strictly
 sequential exchanges, so each source has at most one batch in flight; a batch
 always starts at the durable checkpoint and stays inside the protocol bounds,
