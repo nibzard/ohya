@@ -350,6 +350,9 @@ const hintLike = "this query used LIKE and read events; LIKE on a large table re
 const hintRawJSON = "this query read events.raw_json; each raw_json value holds a full original record: " +
 	"select the event ids first with events_fts MATCH or session_id =, then read raw_json for those ids only"
 
+const hintFTSSort = "this query read events_fts and events; sorting or joining events outside the FTS subquery reads every hit: " +
+	"sort inside the FTS subquery: ORDER BY rowid DESC LIMIT n or ORDER BY rank LIMIT n"
+
 const hintCount = "this query used count() and read events; a count reads every matching row: " +
 	"for the total read sum(event_count) FROM sessions, and for one session read sessions.event_count"
 
@@ -362,6 +365,8 @@ func (t *queryTrace) deadlineHint() string {
 		return hintLike
 	case t.readRawJSON():
 		return hintRawJSON
+	case (t.readTable("events_fts") || t.readTable("events_cjk_fts")) && t.readTable("events"):
+		return hintFTSSort
 	case t.usedFunction("count") && t.readTable("events") && !t.readTable("events_fts"):
 		return hintCount
 	default:

@@ -329,6 +329,8 @@ func TestQueryDeadlineErrorNamesItsCause(t *testing.T) {
 		{"raw_json_settled", endless + `SELECT e.raw_json FROM events_settled e, c WHERE c.n = -1`, hintRawJSON},
 		{"star_settled", endless + `SELECT * FROM events_settled, c WHERE c.n = -1`, hintRawJSON},
 		{"raw_json_events_with_settled", endless + `SELECT e.id FROM events_settled e JOIN events e2 ON e2.id = e.id, c WHERE length(e2.raw_json) > 0 AND c.n = -1`, hintRawJSON},
+		{"fts_sort", endless + `SELECT e.id FROM events e, c WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'authentication') AND c.n = -1 ORDER BY e.time_ms DESC`, hintFTSSort},
+		{"fts_sort_settled", endless + `SELECT e.id FROM events_settled e, c WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'authentication') AND c.n = -1 ORDER BY e.time_ms DESC`, hintFTSSort},
 		{"wide", endless + `SELECT e.id FROM events e, c WHERE e.text = 'needle' ORDER BY e.time_ms`, hintNarrow},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

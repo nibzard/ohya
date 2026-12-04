@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/nibzard/ohya/internal/events"
@@ -74,10 +75,12 @@ func summarize(name string, samples []sample) string {
 
 func main() {
 	dbPath := flag.String("db", "", "fixture hub database")
-	mode := flag.String("mode", "measure", "build | measure | index")
+	mode := flag.String("mode", "measure", "build | measure | index | fts")
 	scale := flag.Float64("scale", 2.8, "mix scale for build (compact fixture)")
 	seed := flag.Int64("seed", 7, "corpus seed")
 	runs := flag.Int("runs", 40, "warm runs per shape")
+	hits := flag.Int("hits", 60000, "matching FTS events to build for -mode fts")
+	term := flag.String("term", "reservation", "FTS term for -mode fts")
 	flag.Parse()
 	if *dbPath == "" {
 		fmt.Fprintln(os.Stderr, "recallduration: -db is required")
@@ -91,6 +94,8 @@ func main() {
 		measure(ctx, *dbPath, *runs)
 	case "index":
 		indexExperiment(ctx, *dbPath, *runs)
+	case "fts":
+		ftsMeasure(ctx, *dbPath, *hits, *term, *runs)
 	default:
 		fmt.Fprintf(os.Stderr, "recallduration: unknown mode %q\n", *mode)
 		os.Exit(1)
@@ -342,4 +347,130 @@ func indexExperiment(ctx context.Context, dbPath string, runs int) {
 	}
 	fmt.Printf("recallduration: index dropped; page_count restored to %d (was %d before)\n", restored, before)
 	hub.Close()
+}
+
+func ftsMeasure(ctx context.Context, dbPath string, hits int, term string, runs int) {
+	if _, err := os.Stat(dbPath); os.IsNotExist(err) {
+		buildFTSFixture(ctx, dbPath, hits, term)
+	}
+	hub, err := store.OpenReadOnly(dbPath)
+	if err != nil {
+		panic(err)
+	}
+	readers, err := hub.Reader()
+	if err != nil {
+		panic(err)
+	}
+	defer readers.Close()
+
+	var totalEvents, matchHits int64
+	if err := readers.QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&totalEvents); err != nil {
+		panic(err)
+	}
+	if err := readers.QueryRowContext(ctx, `SELECT count(*) FROM events_fts WHERE events_fts MATCH ?`, term).Scan(&matchHits); err != nil {
+		panic(err)
+	}
+	fmt.Printf("recallduration: fts fixture %s: %d events, %d hits for %q\n", dbPath, totalEvents, matchHits, term)
+
+	s := &sink{}
+	engine := mcpserver.NewEngine(readers, nil, mcpserver.EngineOptions{
+		WriterID: "fts-bench",
+		Usage:    s,
+	})
+	shapes := []struct {
+		name  string
+		query string
+	}{
+		{
+			"fts-before-outside-sort",
+			fmt.Sprintf(`SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, substr(e.text, 1, 400) AS excerpt
+FROM events_settled e
+WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH '%s')
+ORDER BY e.time_ms DESC LIMIT 40`, term),
+		},
+		{
+			"fts-after-bounded-rowid",
+			fmt.Sprintf(`SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, substr(e.text, 1, 400) AS excerpt
+FROM events_settled e
+WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH '%s' ORDER BY rowid DESC LIMIT 200)
+ORDER BY e.time_ms DESC LIMIT 40`, term),
+		},
+		{
+			"fts-after-rank-limit",
+			fmt.Sprintf(`SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, snippet(events_fts, 0, '[', ']', '...', 24) AS excerpt
+FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid
+WHERE events_fts MATCH '%s'
+ORDER BY events_fts.rank LIMIT 40`, term),
+		},
+	}
+	for _, shape := range shapes {
+		evictCache(dbPath)
+		s.records = s.records[:0]
+		samples := runShape(ctx, engine, s, shape.query, runs)
+		fmt.Printf("fts      %s\n", summarize(shape.name, samples))
+	}
+	fmt.Println("recallduration: fts plans")
+	for _, shape := range shapes {
+		res, err := engine.Query(ctx, "EXPLAIN QUERY PLAN "+shape.query)
+		if err != nil {
+			fmt.Printf("%s: plan error: %v\n", shape.name, err)
+			continue
+		}
+		fmt.Printf("%s:\n", shape.name)
+		for _, row := range res.Rows {
+			fmt.Printf("   %v\n", row)
+		}
+	}
+}
+
+func buildFTSFixture(ctx context.Context, dbPath string, hits int, term string) {
+	hub, err := store.Open(ctx, dbPath)
+	if err != nil {
+		panic(err)
+	}
+	defer hub.Close()
+	start := time.Now()
+	const sessionCount = 50
+	pad := strings.Repeat("x", 1800)
+	rawPad := `{"type":"assistant","payload":"` + pad + `"}`
+	tx, err := hub.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		panic(err)
+	}
+	for s := 0; s < sessionCount; s++ {
+		sid := fmt.Sprintf("claude-code:fts-bench:s-%03d", s)
+		src := fmt.Sprintf("src-%03d", s)
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sessions(id,agent,device_id,native_id,cwd,last_event_at_ms,event_count) VALUES(?,'claude-code','fts-bench',?,'/repo',1000,?)`,
+			sid, fmt.Sprintf("s-%03d", s), hits/sessionCount); err != nil {
+			panic(err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO sources(id,device_id,agent,path) VALUES(?,'fts-bench','claude-code',?)`,
+			src, fmt.Sprintf("/repo/%03d.jsonl", s)); err != nil {
+			panic(err)
+		}
+	}
+	stmt, err := tx.PrepareContext(ctx,
+		`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES(?,?,?,?,?,'message','assistant',?,?)`)
+	if err != nil {
+		panic(err)
+	}
+	for i := 1; i <= hits; i++ {
+		s := i % sessionCount
+		sid := fmt.Sprintf("claude-code:fts-bench:s-%03d", s)
+		src := fmt.Sprintf("src-%03d", s)
+		text := fmt.Sprintf("worker %d processed %s batch entry %d", s, term, i)
+		if _, err := stmt.ExecContext(ctx, i, sid, src, i*64, 1700000000000+int64(i)*1000, text, rawPad); err != nil {
+			panic(err)
+		}
+	}
+	stmt.Close()
+	if err := tx.Commit(); err != nil {
+		panic(err)
+	}
+	if _, err := hub.Writer().ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		panic(err)
+	}
+	fmt.Printf("recallduration: built fts fixture %s (%d hits for %q) in %s\n", dbPath, hits, term, time.Since(start).Round(time.Millisecond))
 }
