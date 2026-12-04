@@ -205,7 +205,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	rows, err := conn.QueryContext(ctx, query)
 	trace.phases.FirstRowMS = elapsedMS(time.Since(execStart))
 	if err != nil {
-		return Result{}, queryError(err, e.options.Deadline, trace)
+		return Result{}, queryError(err, query, e.options.Deadline, trace)
 	}
 	defer rows.Close()
 
@@ -243,7 +243,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	}
 	trace.phases.IterationMS = elapsedMS(time.Since(iterStart))
 	if err := rows.Err(); err != nil {
-		return Result{}, queryError(err, e.options.Deadline, trace)
+		return Result{}, queryError(err, query, e.options.Deadline, trace)
 	}
 	result.RowCount = len(result.Rows)
 	result.Redactions, result.InjectionFlags = screenCells(result.Rows)
@@ -369,7 +369,7 @@ func (t *queryTrace) deadlineHint() string {
 	}
 }
 
-func queryError(err error, deadline time.Duration, trace *queryTrace) error {
+func queryError(err error, query string, deadline time.Duration, trace *queryTrace) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w (%s per call): %w; %s", ErrDeadline, deadline, err, trace.deadlineHint())
 	}
@@ -381,6 +381,9 @@ func queryError(err error, deadline time.Duration, trace *queryTrace) error {
 		strings.Contains(msg, "is prohibited") ||
 		strings.Contains(msg, "authorization denied") {
 		return fmt.Errorf("%w: %w", ErrDenied, err)
+	}
+	if hint := ftsTermHint(query, err.Error()); hint != "" {
+		return fmt.Errorf("query failed: %w\n%s", err, hint)
 	}
 	return fmt.Errorf("query failed: %w", err)
 }
