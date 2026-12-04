@@ -254,6 +254,37 @@ mostly free text inside heterogeneous JSON; FSST gets 2–3x on strings,
 below zstd blocks here. Each format is a new dependency, and most are Rust
 or C++.
 
+### O10. Columnar global event sink with incremental views (2026-12-04)
+
+*What.* An X post by `arjunkmrm` follows up the "bitter lesson for agent
+memory" essay. In the post, per-thread SQLite instances stream into a
+central DuckDB or ClickHouse event store. Agents query events and views
+with SQL. OpenIVM keeps the derived views up to date incrementally. Access
+control in teams works because every derived row traces back to an
+immutable source event. The post names Tardigrade v60 (DuckDB + OpenIVM) as
+a reference implementation.
+*Fit.* The core idea matches ohya today: the immutable original records,
+the Device-to-hub sync, read-only `sql()` over `events_settled`, and
+annotations keyed to event IDs. The essay's claim that SQL over raw logs
+beats extracted memory supports the "no mandatory AI classification"
+constraint.
+*Gap.* The post targets billions of rows across organizations. ohya
+targets one owner's paired Devices. At 969,004 events, selective FTS5
+search is 2 ms p95 and session aggregates are 10 ms p95
+(`docs/performance.md`). A columnar store is weak at BM25 text search,
+which ohya depends on. OpenIVM solves view-refresh cost that plain views
+and indexes do not have here.
+*Keep.*
+- If memory is ever shared beyond one owner, derive permissions from
+  provenance: the Source of the event decides access to every row derived
+  from it. This extends ADR 0013 and ADR 0016.
+- If heavy analytics are ever needed, add a one-way Parquet or DuckDB
+  export at the edge, with an explicit boundary like ADR 0010. Do not
+  replace the hub store.
+- The real pressure point is wide BM25 matches (projected about 1.5 s at
+  one million full-size events). That is FTS5 and query-design work
+  (plan 007), and a columnar sink does not fix it.
+
 ## 5. Pressure test
 
 Criteria (1 = poor, 5 = strong):
@@ -385,6 +416,9 @@ run inside segments, where it is cheap.
 - **External columnar formats as the store** — new non-Go dependencies and
   a second engine; the payload is text-heavy JSON where zstd blocks already
   win.
+- **DuckDB or ClickHouse global event sink with OpenIVM views** (O10,
+  2026-12-04) — extra infrastructure and a second engine for a scale that
+  ohya does not target. Revisit only as an export target.
 - **VACUUM** — no free pages; it would not help.
 
 ## Open questions
@@ -446,5 +480,6 @@ Checked 2026-11-16.
 - [Lindenbauer et al., "The Complexity Trap", arXiv 2508.21433](https://arxiv.org/html/2508.21433) and [JetBrains Research blog](https://blog.jetbrains.com/research/2025/12/efficient-context-management/)
 - [agent-memory-bakeoff: BM25 vs vector vs hybrid](https://github.com/JaysonRawlins/agent-memory-bakeoff)
 - ["Beyond Top-K", arXiv 2608.06305](https://arxiv.org/pdf/2608.06305)
+- [Arjun Kumar, "bitter lesson for agent memory" announcement on X](https://x.com/arjunkmrm/status/2128150195246661867) and [Elvis Saravia's critique](https://x.com/omarsar0/status/2128564903094940014), checked 2026-12-04. The URL of the follow-up post on DuckDB and OpenIVM (O10) was not found; the O10 summary comes from a pasted description, and Tardigrade v60 is not verified.
 - [agentmemory LongMemEval-S comparison](https://github.com/rohitg00/agentmemory/blob/main/benchmark/COMPARISON.md)
 - [Vespa, "Embedding Tradeoffs, Quantified"](https://blog.vespa.ai/embedding-tradeoffs-quantified/) and [HAKARI-Bench, arXiv 2606.22778](https://arxiv.org/pdf/2606.22778)
