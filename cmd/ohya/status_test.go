@@ -303,7 +303,7 @@ func TestStatusRemoteReportsCapabilityGap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildStatus: %v", err)
 	}
-	if !statusDegraded(data) {
+	if !findingsDegraded(data.Findings) {
 		t.Fatalf("an unsupported remote hub must degrade: %+v", data.Findings)
 	}
 	if !hasFindingCode(data.Findings, "remote_status_unsupported", sevWarn) {
@@ -354,7 +354,7 @@ func TestStatusRemoteHubSuccessAndFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildStatus: %v", err)
 	}
-	if statusDegraded(data) {
+	if findingsDegraded(data.Findings) {
 		t.Fatalf("healthy remote hub must not degrade: %+v", data.Findings)
 	}
 	if data.RemoteHub == nil || !data.RemoteHub.Reachable || !data.RemoteHub.Supported || data.RemoteHub.StorageFiles["db"] != 8192 {
@@ -389,7 +389,7 @@ func TestStatusRemoteHubSuccessAndFailure(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildStatus failed fetch: %v", err)
 	}
-	if !statusDegraded(failed) || !hasFindingCode(failed.Findings, "remote_status_failed", sevWarn) {
+	if !findingsDegraded(failed.Findings) || !hasFindingCode(failed.Findings, "remote_status_failed", sevWarn) {
 		t.Fatalf("failed remote fetch must degrade cleanly: %+v", failed.Findings)
 	}
 	if failed.RemoteHub == nil || failed.RemoteHub.Reachable || !strings.Contains(failed.RemoteHub.Error, "hub offline") {
@@ -945,7 +945,7 @@ func TestStatusTopologyDeviceIdentity(t *testing.T) {
 					}
 				}
 			}
-			if tc.wantFinding != "" && !statusDegraded(data) {
+			if tc.wantFinding != "" && !findingsDegraded(data.Findings) {
 				t.Errorf("an identity finding must degrade the status: %+v", data.Findings)
 			}
 			var text bytes.Buffer

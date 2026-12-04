@@ -25,12 +25,6 @@ import (
 	"github.com/nibzard/ohya/internal/watch"
 )
 
-const (
-	sevOK    = "ok"
-	sevWarn  = "warn"
-	sevError = "error"
-)
-
 var errDoctorFailed = errors.New("doctor found one or more error findings")
 
 var doctorSpec = commandSpec{

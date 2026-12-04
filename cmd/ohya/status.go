@@ -8,10 +8,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -131,13 +133,6 @@ type statusInstance struct {
 type statusRetained struct {
 	Total  int            `json:"total"`
 	ByRole map[string]int `json:"by_role,omitempty"`
-}
-
-type statusFinding struct {
-	Code     string `json:"code"`
-	Severity string `json:"severity"`
-	Evidence string `json:"evidence"`
-	Hint     string `json:"hint,omitempty"`
 }
 
 type statusOtherState struct {
@@ -273,19 +268,10 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) error {
 	} else {
 		writeStatusText(stdout, data)
 	}
-	if statusDegraded(data) {
+	if findingsDegraded(data.Findings) {
 		return errDegraded
 	}
 	return nil
-}
-
-func statusDegraded(data statusData) bool {
-	for _, f := range data.Findings {
-		if f.Severity == sevWarn || f.Severity == sevError {
-			return true
-		}
-	}
-	return false
 }
 
 func resolveObserveStateDir(explicitState, dbPath string) (stateDir, setupState string, err error) {
@@ -403,7 +389,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 	if retained.Total > 0 {
 		data.Retained = retained
 	}
-	for _, role := range sortedKeys(liveByRole) {
+	for _, role := range slices.Sorted(maps.Keys(liveByRole)) {
 		ids := liveByRole[role]
 		if len(ids) > 1 && role != string(observe.RoleMCP) {
 			data.Findings = append(data.Findings, statusFinding{
@@ -414,7 +400,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 		}
 		data.Coverage.Present = append(data.Coverage.Present, role)
 	}
-	sortStrings(data.Coverage.Present)
+	slices.Sort(data.Coverage.Present)
 	data.Findings = append(data.Findings, instanceFindings(data.Instances, nowMS)...)
 	data.Storage = mergeStorageFromInstances(data.Storage, data.Instances)
 	data.OtherStates = statusOtherStates(o, data.Topology.Mode)
@@ -481,7 +467,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 				Limits:                &limitsCopy,
 			}
 			data.Coverage.Present = append(data.Coverage.Present, "remote_hub")
-			sortStrings(data.Coverage.Present)
+			slices.Sort(data.Coverage.Present)
 		}
 	}
 	if primaryCount == 0 && o.instanceID == "" {
@@ -498,7 +484,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 			Evidence: fmt.Sprintf("no instance publishes snapshots under %s", filepath.Join(o.stateDir, "observe")),
 			Hint:     "no long-running ohya process may be running in this state directory, or one runs with --observe off; snapshots also appear a moment after startup",
 		})
-	} else if !statusDegraded(data) {
+	} else if !findingsDegraded(data.Findings) {
 		data.Findings = append(data.Findings, statusFinding{
 			Code: "observation_current", Severity: sevOK,
 			Evidence: "every selected instance published a fresh snapshot and no degraded component was found",
@@ -904,7 +890,7 @@ func instanceFindings(instances []statusInstance, nowMS int64) []statusFinding {
 			})
 		}
 		refreshFailures := statusAgentGauge(instance.Gauges, "source_refresh_failures")
-		for _, agent := range sortedKeys(refreshFailures) {
+		for _, agent := range slices.Sorted(maps.Keys(refreshFailures)) {
 			if failures := refreshFailures[agent]; failures > 0 {
 				out = append(out, statusFinding{
 					Code: "source_refresh_failed", Severity: sevWarn,
@@ -1231,7 +1217,7 @@ func formatInstanceDetails(s cliStyle, instance statusInstance) string {
 	}
 	if len(instance.Excluded) > 0 {
 		excluded := make([]string, 0, len(instance.Excluded))
-		for _, agent := range sortedKeys(instance.Excluded) {
+		for _, agent := range slices.Sorted(maps.Keys(instance.Excluded)) {
 			excluded = append(excluded, fmt.Sprintf("%s=%.0f", agent, instance.Excluded[agent]))
 		}
 		items = append(items, "excluded "+strings.Join(excluded, " "))
@@ -1244,7 +1230,7 @@ func formatInstanceDetails(s cliStyle, instance statusInstance) string {
 		if instance.Backlog.PartialTailBytes != nil && *instance.Backlog.PartialTailBytes > 0 {
 			backlogParts = append(backlogParts, s.dim(byteText(*instance.Backlog.PartialTailBytes)+" tail"))
 		}
-		for _, agent := range sortedKeys(instance.Backlog.UploadBytes) {
+		for _, agent := range slices.Sorted(maps.Keys(instance.Backlog.UploadBytes)) {
 			if bytes := instance.Backlog.UploadBytes[agent]; bytes > 0 {
 				backlogParts = append(backlogParts, s.yellow(fmt.Sprintf("upload %s %s", agent, byteText(bytes))))
 			}
@@ -1273,28 +1259,6 @@ func shortIDs(ids []string) []string {
 	return out
 }
 
-func shortID(id string) string {
-	if len(id) > 8 {
-		return id[:8]
-	}
-	return id
-}
-
-func ageText(ms int64) string {
-	if ms < 0 {
-		return "unknown"
-	}
-	seconds := (ms + 999) / 1000
-	if seconds < 60 {
-		return fmt.Sprintf("%ds", seconds)
-	}
-	minutes := seconds / 60
-	if minutes < 60 {
-		return fmt.Sprintf("%dm%ds", minutes, seconds%60)
-	}
-	return fmt.Sprintf("%dh%dm", minutes/60, minutes%60)
-}
-
 func byteText(bytes float64) string {
 	const kiB = 1024
 	switch {
@@ -1320,23 +1284,6 @@ func sameDir(a, b string) bool {
 func hubReceipt(state string) bool {
 	_, err := os.Stat(filepath.Join(state, "setup", "hub-service.json"))
 	return err == nil
-}
-
-func sortStrings(values []string) {
-	for i := 1; i < len(values); i++ {
-		for j := i; j > 0 && values[j] < values[j-1]; j-- {
-			values[j], values[j-1] = values[j-1], values[j]
-		}
-	}
-}
-
-func sortedKeys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for key := range m {
-		out = append(out, key)
-	}
-	sortStrings(out)
-	return out
 }
 
 func resolveRemoteStatusJoinState(o statusOptions) string {

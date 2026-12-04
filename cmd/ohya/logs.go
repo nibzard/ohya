@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -285,7 +287,7 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 			Evidence: fmt.Sprintf("no instance publishes logs under %s", filepath.Join(o.stateDir, "observe")),
 			Hint:     "no long-running ohya process may be running in this state directory, or one runs with --observe off",
 		})
-	} else if !logsDegraded(data) {
+	} else if !findingsDegraded(data.Findings) {
 		data.Findings = append(data.Findings, statusFinding{
 			Code:     "logs_complete",
 			Severity: sevOK,
@@ -299,19 +301,10 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 	} else {
 		writeLogsText(stdout, data)
 	}
-	if logsDegraded(data) {
+	if findingsDegraded(data.Findings) {
 		return errDegraded
 	}
 	return nil
-}
-
-func logsDegraded(data logsData) bool {
-	for _, f := range data.Findings {
-		if f.Severity == sevWarn || f.Severity == sevError {
-			return true
-		}
-	}
-	return false
 }
 
 func readInstanceLogs(dir string) (entries []observe.LogEntry, files []string, skipped int, readTruncated bool) {
@@ -416,7 +409,7 @@ func entryTextStyled(s cliStyle, entry observe.LogEntry) string {
 	}
 	if len(entry.Counts) > 0 {
 		counts := make([]string, 0, len(entry.Counts))
-		for _, name := range sortedKeys(entry.Counts) {
+		for _, name := range slices.Sorted(maps.Keys(entry.Counts)) {
 			counts = append(counts, fmt.Sprintf("%s=%d", name, entry.Counts[name]))
 		}
 		parts = append(parts, s.dim(strings.Join(counts, " ")))

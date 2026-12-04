@@ -191,3 +191,14 @@ func writeServiceStatusText(w io.Writer, res setup.ServiceStatus) {
 	}
 	fmt.Fprintln(w, line)
 }
+
+func serviceDisplayName(name string) string {
+	switch name {
+	case "service":
+		return "memory"
+	case "hub-service":
+		return "hub"
+	default:
+		return name
+	}
+}

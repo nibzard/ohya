@@ -144,19 +144,10 @@ func runDiagnoseCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stderr, "ohya: diagnostics written to %s (%d bytes)\n", *output, len(raw))
-	if diagnosePartial(data) {
+	if findingsDegraded(data.Findings) {
 		return errDegraded
 	}
 	return nil
-}
-
-func diagnosePartial(data diagnoseData) bool {
-	for _, f := range data.Findings {
-		if f.Severity == sevWarn || f.Severity == sevError {
-			return true
-		}
-	}
-	return false
 }
 
 func buildDiagnose(ctx context.Context, o diagnoseOptions, maxBytes int) diagnoseData {

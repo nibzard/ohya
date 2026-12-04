@@ -459,41 +459,6 @@ func writeKeyValues(w io.Writer, s cliStyle, indent string, pairs [][2]string) {
 	}
 }
 
-func writeStatusFindingsText(w io.Writer, s cliStyle, findings []statusFinding) {
-	if len(findings) == 0 {
-		return
-	}
-	if len(findings) == 1 && findings[0].Severity == sevOK {
-		f := findings[0]
-		fmt.Fprintf(w, "\n%s\n", s.wrapHanging(fmt.Sprintf("%s %s %s", s.severityTag(f.Severity), s.bold(f.Code+":"), f.Evidence), 2))
-		return
-	}
-	fmt.Fprintf(w, "\n%s\n", s.section("Findings"))
-	hintIndent := "        "
-	if s.color {
-		hintIndent = "    "
-	}
-	seenHints := map[string]bool{}
-	for _, f := range findings {
-		fmt.Fprintf(w, "  %s\n", s.wrapHanging(fmt.Sprintf("%s %s %s", s.severityTag(f.Severity), s.bold(f.Code+":"), f.Evidence), len(hintIndent)))
-		if f.Hint != "" && !seenHints[f.Hint] {
-			seenHints[f.Hint] = true
-			fmt.Fprintf(w, "%s%s\n", hintIndent, s.dim(s.wrapHanging("→ "+f.Hint, len(hintIndent)+2)))
-		}
-	}
-}
-
-func serviceDisplayName(name string) string {
-	switch name {
-	case "service":
-		return "memory"
-	case "hub-service":
-		return "hub"
-	default:
-		return name
-	}
-}
-
 type styledBuffer struct {
 	*bytes.Buffer
 	style cliStyle
@@ -516,4 +481,26 @@ func writeWrapped(w io.Writer, render func(io.Writer)) {
 		indent := len(body) - len(strings.TrimLeft(body, " "))
 		fmt.Fprintf(w, "%s%s\n", strings.Repeat(" ", indent), s.wrapHanging(strings.TrimLeft(body, " "), indent+2))
 	}
+}
+
+func ageText(ms int64) string {
+	if ms < 0 {
+		return "unknown"
+	}
+	seconds := (ms + 999) / 1000
+	if seconds < 60 {
+		return fmt.Sprintf("%ds", seconds)
+	}
+	minutes := seconds / 60
+	if minutes < 60 {
+		return fmt.Sprintf("%dm%ds", minutes, seconds%60)
+	}
+	return fmt.Sprintf("%dh%dm", minutes/60, minutes%60)
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }

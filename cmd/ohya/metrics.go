@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -140,7 +142,7 @@ func runMetricsCommand(args []string, stdout, stderr io.Writer) error {
 	} else {
 		writeMetricsText(stdout, data)
 	}
-	if metricsDegraded(data) {
+	if findingsDegraded(data.Findings) {
 		return errDegraded
 	}
 	return nil
@@ -158,15 +160,6 @@ func parseMetricsWindow(window string) (int64, bool) {
 		return 86_400_000, true
 	}
 	return 0, false
-}
-
-func metricsDegraded(data metricsData) bool {
-	for _, f := range data.Findings {
-		if f.Severity == sevWarn || f.Severity == sevError {
-			return true
-		}
-	}
-	return false
 }
 
 func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
@@ -266,7 +259,7 @@ func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
 			})
 		}
 	}
-	for _, role := range sortedKeys(liveByRole) {
+	for _, role := range slices.Sorted(maps.Keys(liveByRole)) {
 		count := liveByRole[role]
 		if count > 1 && role != string(observe.RoleMCP) {
 			data.Findings = append(data.Findings, statusFinding{
@@ -277,13 +270,13 @@ func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
 		}
 		data.Coverage.Present = append(data.Coverage.Present, role)
 	}
-	sortStrings(data.Coverage.Present)
-	sortStrings(data.Coverage.Stale)
+	slices.Sort(data.Coverage.Present)
+	slices.Sort(data.Coverage.Stale)
 	data.Coverage.Notes = append(data.Coverage.Notes,
 		"rate denominator is monotonic elapsed time within one process",
 		"samples are one bounded aggregate per minute per instance",
 		"quantiles are histogram bucket estimates")
-	if !metricsDegraded(data) {
+	if !findingsDegraded(data.Findings) {
 		data.Findings = append(data.Findings, statusFinding{
 			Code: "window_complete", Severity: sevOK,
 			Evidence: "every selected instance covers the requested window without gaps",
@@ -461,7 +454,7 @@ func durationDeltas(before, after observe.Snapshot) (map[string]metricsHistogram
 		}
 		out[key] = delta
 	}
-	sortStrings(unavailable)
+	slices.Sort(unavailable)
 	return out, unavailable
 }
 
@@ -522,7 +515,7 @@ func writeMetricsText(w io.Writer, data metricsData) {
 			headers:    []string{"COUNTER", "DELTA", "PER SECOND"},
 			rightAlign: []bool{false, true, true},
 		}
-		for _, key := range sortedKeys(instance.Counters) {
+		for _, key := range slices.Sorted(maps.Keys(instance.Counters)) {
 			delta := instance.Counters[key]
 			if delta == 0 {
 				continue
@@ -539,7 +532,7 @@ func writeMetricsText(w io.Writer, data metricsData) {
 			headers:    []string{"DURATION", "COUNT", "P50", "P95", "SUM"},
 			rightAlign: []bool{false, true, true, true, true},
 		}
-		for _, key := range sortedKeys(instance.Durations) {
+		for _, key := range slices.Sorted(maps.Keys(instance.Durations)) {
 			delta := instance.Durations[key]
 			if delta.Count == 0 {
 				continue
