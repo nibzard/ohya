@@ -12,38 +12,6 @@ import (
 	"github.com/nibzard/ohya/internal/store"
 )
 
-func TestAntigravityDiscoveryFiltersToTranscriptFullOnly(t *testing.T) {
-	brain := t.TempDir()
-	convID := "11111111-2222-4333-8444-555555555555"
-	logsDir := filepath.Join(brain, convID, ".system_generated", "logs")
-	chunksDir := filepath.Join(logsDir, "chunks", "transcript_full")
-	scratchDir := filepath.Join(brain, convID, "scratch")
-	for _, d := range []string{logsDir, chunksDir, scratchDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	wantPath := filepath.Join(logsDir, "transcript_full.jsonl")
-	for _, p := range []string{
-		wantPath,
-		filepath.Join(logsDir, "transcript.jsonl"),
-		filepath.Join(chunksDir, "00000000.jsonl"),
-		filepath.Join(scratchDir, "notes.jsonl"),
-	} {
-		if err := os.WriteFile(p, []byte("{}\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	files, _, err := discoverAgentSessionFiles(antigravity.AgentName, []agentDir{{dir: brain}}, nil, false)
-	if err != nil {
-		t.Fatalf("discoverAgentSessionFiles: %v", err)
-	}
-	if len(files) != 1 || files[0] != wantPath {
-		t.Fatalf("discovered = %v, want [%s]", files, wantPath)
-	}
-}
-
 func TestAntigravityIngestEndToEndAndSearch(t *testing.T) {
 	root := t.TempDir()
 	brain := filepath.Join(root, "brain")

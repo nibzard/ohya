@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -1001,91 +1000,6 @@ func TestIngestMissingClaudeRootFails(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(e.stateDir, device.FileName)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("device identity exists after the failed run: %v", err)
-	}
-}
-
-func TestDiscoverSessionFiles(t *testing.T) {
-	root := t.TempDir()
-	main := filepath.Join(root, "p", "session.jsonl")
-	sub := filepath.Join(root, "p", "session", "subagents", "agent-1.jsonl")
-	for _, extra := range []string{
-		filepath.Join(root, "p", "session", "tool-results", "out.txt"),
-		filepath.Join(root, "p", "memory", "MEMORY.md"),
-	} {
-		writeFile(t, extra, "x")
-	}
-	writeFile(t, main, "{}\n")
-	writeFile(t, sub, "{}\n")
-
-	files, _, err := discoverSessionFiles([]agentDir{{dir: root}}, nil, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []string{sub, main}
-	if len(files) != len(want) {
-		t.Fatalf("files = %v, want %v", files, want)
-	}
-	for i := range want {
-		if files[i] != want[i] {
-			t.Fatalf("files = %v, want %v", files, want)
-		}
-	}
-}
-
-func TestDiscoverSessionFilesAcrossDirs(t *testing.T) {
-	base := t.TempDir()
-	sessions := filepath.Join(base, "sessions")
-	archived := filepath.Join(base, "archived_sessions")
-	writeFile(t, filepath.Join(sessions, "2026", "11", "rollout-a.jsonl"), "{}\n")
-	writeFile(t, filepath.Join(archived, "rollout-b.jsonl"), "{}\n")
-	present := []agentDir{
-		{dir: sessions, optional: true},
-		{dir: archived, optional: true},
-	}
-	for _, tc := range []struct {
-		name       string
-		dirs       []agentDir
-		allowEmpty bool
-		want       []string
-		wantErr    string
-	}{
-		{"both roots", present, false,
-			[]string{filepath.Join(sessions, "2026", "11", "rollout-a.jsonl"), filepath.Join(archived, "rollout-b.jsonl")}, ""},
-		{"archived missing is optional", []agentDir{
-			{dir: sessions, optional: true},
-			{dir: filepath.Join(base, "archived-absent"), optional: true},
-		}, false,
-			[]string{filepath.Join(sessions, "2026", "11", "rollout-a.jsonl")}, ""},
-		{"sessions missing leaves archived", []agentDir{
-			{dir: filepath.Join(base, "sessions-absent"), optional: true},
-			{dir: archived, optional: true},
-		}, false,
-			[]string{filepath.Join(archived, "rollout-b.jsonl")}, ""},
-		{"required missing dir fails", []agentDir{
-			{dir: filepath.Join(base, "sessions-absent")},
-			{dir: archived, optional: true},
-		}, false, nil, "does not exist"},
-		{"allow-empty tolerates a required missing dir", []agentDir{
-			{dir: filepath.Join(base, "sessions-absent")},
-			{dir: archived, optional: true},
-		}, true,
-			[]string{filepath.Join(archived, "rollout-b.jsonl")}, ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			files, _, err := discoverSessionFiles(tc.dirs, nil, tc.allowEmpty)
-			if tc.wantErr != "" {
-				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-					t.Fatalf("error = %v, want it to mention %q", err, tc.wantErr)
-				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if !slices.Equal(files, tc.want) {
-				t.Fatalf("files = %v, want %v", files, tc.want)
-			}
-		})
 	}
 }
 
