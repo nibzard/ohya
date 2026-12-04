@@ -3592,3 +3592,36 @@ How to use this file:
   - `json.Marshal` for row sizing in `mcpserver.Engine.query` is below 1%
     of CPU in a `BenchmarkQuery` profile; redaction dominates the query
     step.
+
+- 7-day agent session inefficiency census (2026-12-03,
+  2026-11-26 14:25 UTC to 2026-12-03 14:25 UTC, v0.8.6 schema 15; see
+  `/notes/2026-12-03-agent-session-inefficiencies-7-days.md`):
+  - `mcp__ohya__sql` adoption and errors in Claude Code: 217 of 252
+    tool-calling sessions (86%) exposed the tool, 19 (9%) called it
+    (457 calls; 326 in session `6fde40f1`), and 0 called `annotate`.
+    Error rate was 16.8% (77/457): 30 execution deadlines (5 s), 23
+    syntax or column errors, 21 result-too-big, 2 nested-too-deep, 1
+    denied. Latency p50 was 0.07 s, p90 4.05 s, p99 5.04 s; 61% of
+    calls read `raw_json` and 34% used `LIKE`.
+  - Query-plan friction: paging `events` with `session_id IN (...) AND
+    time_ms >= ... ORDER BY id LIMIT n` picks `events_session_time` plus
+    a temporary B-tree sort and hits the 5 s deadline; forcing `FROM
+    events e NOT INDEXED WHERE e.id > ? ORDER BY e.id LIMIT n` uses a
+    primary-key range scan.
+  - Across the 7-day window, Claude Code generated 9.63B cache-read
+    tokens (58,760 main responses), with context dominated by the fixed
+    post-compaction floor (37.7%) and retained thinking output (30.5%),
+    72.8% single-call responses, 54.7% repeated `Read` calls, 676
+    compactions (23.8 h), 517 wait loops (14.7 h), and 102 hub VM
+    `Edit`/`Write` stalls of 60 s or more (5.0 h, cause open).
+
+- FTS sort cost and FTS errors that look like column errors (2026-12-04,
+  hub with about 3.59M events; see `plans/007-sql-tool-error-reduction.md`):
+  - `e.id IN (SELECT rowid FROM events_fts WHERE MATCH 't') ORDER BY
+    e.time_ms LIMIT n` reads one `events` row for each hit before the sort:
+    9.4 s for 26k hits, 22.7 s for 93k. The plan shows no full scan.
+    `ORDER BY rowid DESC LIMIT n` inside the subquery runs in under 20 ms.
+  - FTS5 reports `MATCH 'a-b'` as `no such column: b` and `MATCH 'a:b'` as
+    `no such column: a`.
+  - The `events_settled` view selects `raw_json`, so the deadline hint
+    returns `hintRawJSON` for any query on the view.
