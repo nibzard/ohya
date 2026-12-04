@@ -245,8 +245,8 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 - The hub closes a connection that sends no frame for 5 minutes
   (`hubsync.DefaultIdleTimeout`). The read deadline is set before each frame.
 - Frames on one connection are strictly sequential, so a connection holds at
-  most one decoded frame in memory. With a `SessionAuthorizer`, the endpoint
-  checks the registry before it processes each frame. A revocation closes the
+  most one decoded frame in memory. The endpoint checks the registry before
+  it processes each frame. A revocation closes the
   device's connections and cancels their requests; data already returned
   cannot be recalled. If the revocation watch fails, the per-frame check
   stays in force.

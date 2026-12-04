@@ -94,10 +94,28 @@ func (s *server) stop() {
 	})
 }
 
+type alwaysAuthorized struct{}
+
+func (alwaysAuthorized) Authorize(context.Context, string) error { return nil }
+
+func (alwaysAuthorized) WatchRevocations(ctx context.Context, _ func(string)) error {
+	<-ctx.Done()
+	return nil
+}
+
+type staticAuth struct {
+	alwaysAuthorized
+	device string
+}
+
+func (a staticAuth) Authenticate(context.Context, net.Conn) (string, error) {
+	return a.device, nil
+}
+
 func startEndpoint(t *testing.T, db *store.DB, auth Authenticator, opts Options) *server {
 	t.Helper()
 	if auth == nil {
-		auth = StaticAuthenticator(deviceA)
+		auth = staticAuth{device: deviceA}
 	}
 	ep, err := NewEndpoint(db, auth, opts)
 	if err != nil {
@@ -209,6 +227,7 @@ func (d *deviceConn) expectClosed() {
 }
 
 type peerAuth struct {
+	alwaysAuthorized
 	mu  sync.Mutex
 	ids map[string]string
 }
@@ -1114,14 +1133,17 @@ func TestEndpointCommitsPiLikeLocalIngestion(t *testing.T) {
 	}
 }
 
-type greetingAuth string
+type greetingAuth struct {
+	alwaysAuthorized
+	device string
+}
 
 func (a greetingAuth) Authenticate(_ context.Context, conn net.Conn) (string, error) {
 	var greeting [1]byte
 	if _, err := io.ReadFull(conn, greeting[:]); err != nil {
 		return "", err
 	}
-	return string(a), nil
+	return a.device, nil
 }
 
 func (d *deviceConn) greet() {
@@ -1219,7 +1241,7 @@ func (p *pipeServer) stop() {
 func startPipeEndpoint(t *testing.T, auth Authenticator, opts Options) (*Endpoint, *pipeListener, *pipeServer) {
 	t.Helper()
 	if auth == nil {
-		auth = StaticAuthenticator(deviceA)
+		auth = staticAuth{device: deviceA}
 	}
 	ep, err := NewEndpoint(newTestDB(t), auth, opts)
 	if err != nil {
@@ -1308,6 +1330,7 @@ func (c *brokenWriteConn) Close() error {
 }
 
 type replyingAuth struct {
+	alwaysAuthorized
 	device  string
 	written chan error
 }
@@ -1322,7 +1345,7 @@ func (a *replyingAuth) Authenticate(_ context.Context, conn net.Conn) (string, e
 }
 
 func TestEndpointDefaultsAdmissionLimits(t *testing.T) {
-	ep, err := NewEndpoint(newTestDB(t), StaticAuthenticator(deviceA), Options{})
+	ep, err := NewEndpoint(newTestDB(t), staticAuth{device: deviceA}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1381,7 +1404,7 @@ func TestEndpointLimitsConnectionsPerDevice(t *testing.T) {
 func TestEndpointPendingAuthLimitSparesAuthenticatedConnections(t *testing.T) {
 	db := newTestDB(t)
 	obs := observertest.New()
-	s := startEndpoint(t, db, greetingAuth(deviceA), Options{
+	s := startEndpoint(t, db, greetingAuth{device: deviceA}, Options{
 		MaxPendingAuth: 1, AuthTimeout: 150 * time.Millisecond, Observer: obs,
 	})
 
@@ -1435,7 +1458,7 @@ func TestEndpointFailedHandshakeReleasesPendingAuth(t *testing.T) {
 func TestEndpointOverloadRepliesNeverBlockServe(t *testing.T) {
 	start := func(t *testing.T) (*pipeListener, *pipeServer) {
 		t.Helper()
-		ep, ln, p := startPipeEndpoint(t, greetingAuth(deviceA), Options{MaxPendingAuth: 1})
+		ep, ln, p := startPipeEndpoint(t, greetingAuth{device: deviceA}, Options{MaxPendingAuth: 1})
 		strangerHub, strangerDevice := net.Pipe()
 		t.Cleanup(func() { strangerDevice.Close() })
 		ln.offer(t, strangerHub)

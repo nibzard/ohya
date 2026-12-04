@@ -140,7 +140,7 @@ func TestDiagnosticsFrameRoundTripAndBound(t *testing.T) {
 func TestDiagnosticsEndpointSuccessUnsupportedRateLimitAndConcurrency(t *testing.T) {
 	t.Run("supported hub answers aggregates", func(t *testing.T) {
 		uptime := int64(5000)
-		addr, cleanup := startDiagnosticsEndpoint(t, StaticAuthenticator("dev1"), Options{
+		addr, cleanup := startDiagnosticsEndpoint(t, staticAuth{device: "dev1"}, Options{
 			Diagnostics: stubDiagnosticsProvider{fn: func(context.Context) (RemoteStatus, error) {
 				return RemoteStatus{
 					FormatVersion: DiagnosticsFormatVersion,
@@ -171,7 +171,7 @@ func TestDiagnosticsEndpointSuccessUnsupportedRateLimitAndConcurrency(t *testing
 	})
 
 	t.Run("hub without diagnostics provider reports unsupported via caps", func(t *testing.T) {
-		addr, cleanup := startDiagnosticsEndpoint(t, StaticAuthenticator("dev1"), Options{})
+		addr, cleanup := startDiagnosticsEndpoint(t, staticAuth{device: "dev1"}, Options{})
 		defer cleanup()
 
 		conn, err := net.Dial("tcp", addr)
@@ -188,7 +188,7 @@ func TestDiagnosticsEndpointSuccessUnsupportedRateLimitAndConcurrency(t *testing
 	})
 
 	t.Run("per-device rate limit returns CodeBusy", func(t *testing.T) {
-		addr, cleanup := startDiagnosticsEndpoint(t, StaticAuthenticator("dev1"), Options{
+		addr, cleanup := startDiagnosticsEndpoint(t, staticAuth{device: "dev1"}, Options{
 			Diagnostics: stubDiagnosticsProvider{fn: func(context.Context) (RemoteStatus, error) {
 				return RemoteStatus{FormatVersion: DiagnosticsFormatVersion}, nil
 			}},
@@ -218,7 +218,7 @@ func TestDiagnosticsEndpointSuccessUnsupportedRateLimitAndConcurrency(t *testing
 		var active atomic.Int32
 		entered := make(chan struct{}, 2)
 
-		addr, cleanup := startDiagnosticsEndpoint(t, StaticAuthenticator("dev1"), Options{
+		addr, cleanup := startDiagnosticsEndpoint(t, staticAuth{device: "dev1"}, Options{
 			Diagnostics: stubDiagnosticsProvider{fn: func(ctx context.Context) (RemoteStatus, error) {
 				if active.Add(1) <= 2 {
 					entered <- struct{}{}

@@ -81,7 +81,7 @@ func TestEndpointSourceGateCancelsWithContext(t *testing.T) {
 
 func TestEndpointTrackRefusesAfterClose(t *testing.T) {
 	db := newTestDB(t)
-	ep, err := NewEndpoint(db, StaticAuthenticator(deviceA), Options{})
+	ep, err := NewEndpoint(db, staticAuth{device: deviceA}, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +97,7 @@ func TestEndpointTrackRefusesAfterClose(t *testing.T) {
 }
 
 type errAuth struct {
+	alwaysAuthorized
 	err error
 }
 
@@ -132,7 +133,7 @@ func TestEndpointClassifiesAuthProtocolErrors(t *testing.T) {
 
 func TestEndpointIdleTimeoutReleasesSlot(t *testing.T) {
 	db := newTestDB(t)
-	s := startEndpoint(t, db, StaticAuthenticator(deviceA), Options{
+	s := startEndpoint(t, db, staticAuth{device: deviceA}, Options{
 		MaxConns:    1,
 		IdleTimeout: 80 * time.Millisecond,
 	})

@@ -356,8 +356,9 @@ and reason. Every declared length is checked against a bound before
 allocation: 32 MiB per record, 64 MiB per batch, 65,536 records per batch. The
 endpoint authenticates each connection through an `Authenticator` interface
 and rejects any frame naming another device; the credential registry backs
-the interface (T018, `internal/registry`), with a per-frame registry check
-and revocation teardown through its `SessionAuthorizer` extension. `ohya
+the interface (T018, `internal/registry`). The same interface carries a
+per-frame registry check and revocation teardown, so no endpoint runs
+without them. `ohya
 serve` (T034) plugs the endpoint into the Tailcat hub listener behind
 exactly that authenticator. Normalization runs
 the source agent's local parser and adapter (`internal/events.Parse`), so
@@ -564,8 +565,7 @@ unusable states instead of silently re-pairing. `ohya devices
 invite|list|revoke` is the operator surface. On the wire, the first frame
 of a connection is a pairing request (`P`) or a credential hello (`H`);
 `internal/registry.Authenticator` backs the endpoint's `Authenticator`
-interface, and its `SessionAuthorizer` extension carries the two
-per-request rules: `Authorize` gates every request frame after it is read,
+interface, which also carries the two per-request rules: `Authorize` gates every request frame after it is read,
 and `WatchRevocations` closes the revoked device's live connections and
 cancels their in-flight request contexts (revocations from another process
 reach the endpoint within the poll interval; a request that already

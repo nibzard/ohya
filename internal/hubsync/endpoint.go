@@ -33,18 +33,8 @@ const rejectWriteTimeout = 250 * time.Millisecond
 
 type Authenticator interface {
 	Authenticate(ctx context.Context, conn net.Conn) (deviceID string, err error)
-}
-
-type SessionAuthorizer interface {
-	Authenticator
 	Authorize(ctx context.Context, deviceID string) error
 	WatchRevocations(ctx context.Context, fn func(deviceID string)) error
-}
-
-type StaticAuthenticator string
-
-func (a StaticAuthenticator) Authenticate(context.Context, net.Conn) (string, error) {
-	return string(a), nil
 }
 
 type RemoteEngine interface {
@@ -70,7 +60,6 @@ type Options struct {
 type Endpoint struct {
 	db          *store.DB
 	auth        Authenticator
-	authz       SessionAuthorizer
 	remote      RemoteEngine
 	diagnostics DiagnosticsProvider
 	opts        Options
@@ -160,7 +149,6 @@ func NewEndpoint(db *store.DB, auth Authenticator, opts Options) (*Endpoint, err
 	if opts.DiagnosticsInterval == 0 {
 		opts.DiagnosticsInterval = DefaultDiagnosticsInterval
 	}
-	authz, _ := auth.(SessionAuthorizer)
 	observer := opts.Observer
 	if observer == nil {
 		observer = observe.Disabled
@@ -168,7 +156,6 @@ func NewEndpoint(db *store.DB, auth Authenticator, opts Options) (*Endpoint, err
 	return &Endpoint{
 		db:          db,
 		auth:        auth,
-		authz:       authz,
 		remote:      opts.Remote,
 		diagnostics: opts.Diagnostics,
 		opts:        opts,
@@ -191,26 +178,24 @@ func (e *Endpoint) Serve(ctx context.Context, ln net.Listener) error {
 		_ = ln.Close()
 		e.closeAll()
 	}()
-	if e.authz != nil {
-		e.wg.Add(1)
-		go func() {
-			defer e.wg.Done()
-			for {
-				err := e.authz.WatchRevocations(ctx, func(deviceID string) {
-					e.observer.Add("hub_authorization", 1, "revoked")
-					e.closeDevice(deviceID)
-				})
-				if err == nil || ctx.Err() != nil {
-					return
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(100 * time.Millisecond):
-				}
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		for {
+			err := e.auth.WatchRevocations(ctx, func(deviceID string) {
+				e.observer.Add("hub_authorization", 1, "revoked")
+				e.closeDevice(deviceID)
+			})
+			if err == nil || ctx.Err() != nil {
+				return
 			}
-		}()
-	}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -315,12 +300,10 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 	}
 	defer func() { <-e.slots }()
 	e.observer.Add("hub_connections", 1, "active")
-	if e.authz != nil {
-		if err := e.authz.Authorize(ctx, deviceID); err != nil {
-			e.observer.Add("hub_authorization", 1, "rejected")
-			_ = WriteError(session, CodeAuth, err.Error())
-			return
-		}
+	if err := e.auth.Authorize(ctx, deviceID); err != nil {
+		e.observer.Add("hub_authorization", 1, "rejected")
+		_ = WriteError(session, CodeAuth, err.Error())
+		return
 	}
 	br := bufio.NewReaderSize(conn, 64<<10)
 	for {
@@ -336,14 +319,12 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 			}
 			return
 		}
-		if e.authz != nil {
-			if err := e.authz.Authorize(ctx, deviceID); err != nil {
-				e.observer.Add("hub_authorization", 1, "rejected")
-				_ = WriteError(session, CodeAuth, err.Error())
-				return
-			}
-			e.observer.Add("hub_authorization", 1, "ok")
+		if err := e.auth.Authorize(ctx, deviceID); err != nil {
+			e.observer.Add("hub_authorization", 1, "rejected")
+			_ = WriteError(session, CodeAuth, err.Error())
+			return
 		}
+		e.observer.Add("hub_authorization", 1, "ok")
 		var closeConn bool
 		switch {
 		case frame.Registration != nil:

@@ -18,6 +18,7 @@ import (
 )
 
 type helloAuth struct {
+	alwaysAuthorized
 	secret string
 	device string
 }
