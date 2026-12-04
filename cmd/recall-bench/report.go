@@ -111,6 +111,23 @@ func buildReport(records []runRecord, questions []Question, opts benchOptions) s
 		}
 	}
 
+	var deadlineRows []string
+	for _, r := range records {
+		for _, ph := range r.DeadlinePhases {
+			deadlineRows = append(deadlineRows, fmt.Sprintf("| %s | %s | r%d | %.1f | %.1f | %.1f | %.1f | %.1f |",
+				r.Question, r.Arm, r.Repeat,
+				ph.AdmissionWaitMS, ph.ReaderWaitMS, ph.FirstRowMS, ph.IterationMS, ph.TotalMS))
+		}
+	}
+	if len(deadlineRows) > 0 {
+		fmt.Fprintf(&b, "\n## Deadline phase timings\n\n")
+		fmt.Fprintf(&b, "| question | arm | repeat | admission ms | reader ms | first row ms | iteration ms | total ms |\n")
+		fmt.Fprintf(&b, "|---|---|---|---|---|---|---|---|\n")
+		for _, row := range deadlineRows {
+			fmt.Fprintf(&b, "%s\n", row)
+		}
+	}
+
 	var problems []string
 	for _, r := range records {
 		if len(r.Problems) > 0 {

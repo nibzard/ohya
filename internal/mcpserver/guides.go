@@ -190,6 +190,15 @@ SELECT s.id, sum(u.input_tokens) AS input_tokens, sum(u.output_tokens) AS output
 FROM sessions s LEFT JOIN session_token_usage u ON u.session_id = s.id
 GROUP BY s.id ORDER BY input_tokens DESC LIMIT 10;
 
+Page one or more sessions by id (covering subquery sorts ids on events_session_time without reading wide rows; advance ev.id > last_id for the next page):
+SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, e.kind, e.role, substr(e.text, 1, 400) AS excerpt
+FROM events e WHERE e.id IN (
+  SELECT ev.id FROM events_settled ev
+  WHERE ev.session_id IN ('claude-code:dev1:s1', 'claude-code:dev1:s2') AND ev.id > 0
+  ORDER BY ev.id LIMIT 50)
+  AND e.duplicate_of IS NULL
+ORDER BY e.id;
+
 Events still missing your security review (page by id; bind your writer ID as a literal):
 SELECT e.id FROM events e
 WHERE e.id > 100 AND NOT EXISTS (

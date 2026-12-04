@@ -176,3 +176,16 @@ func TestSkillSharedThroughSymlinkedSkillDirectories(t *testing.T) {
 		t.Fatalf("shared skills directory removed: %v", err)
 	}
 }
+
+func TestSkillFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
+	text := string(SkillContent())
+	for _, want := range []string{
+		"ORDER BY rowid DESC LIMIT 200",
+		"ingest order",
+		"ev.session_id IN (",
+	} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("SkillContent missing %q", want)
+		}
+	}
+}

@@ -205,7 +205,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	rows, err := conn.QueryContext(ctx, query)
 	trace.phases.FirstRowMS = elapsedMS(time.Since(execStart))
 	if err != nil {
-		return Result{}, queryError(err, e.options.Deadline, trace)
+		return Result{}, e.queryError(ctx, conn, err, query, trace)
 	}
 	defer rows.Close()
 
@@ -243,7 +243,8 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	}
 	trace.phases.IterationMS = elapsedMS(time.Since(iterStart))
 	if err := rows.Err(); err != nil {
-		return Result{}, queryError(err, e.options.Deadline, trace)
+		rows.Close()
+		return Result{}, e.queryError(ctx, conn, err, query, trace)
 	}
 	result.RowCount = len(result.Rows)
 	result.Redactions, result.InjectionFlags = screenCells(result.Rows)
@@ -350,6 +351,9 @@ const hintLike = "this query used LIKE and read events; LIKE on a large table re
 const hintRawJSON = "this query read events.raw_json; each raw_json value holds a full original record: " +
 	"select the event ids first with events_fts MATCH or session_id =, then read raw_json for those ids only"
 
+const hintFTSSort = "this query read events_fts and events; sorting or joining events outside the FTS subquery reads every hit: " +
+	"sort inside the FTS subquery: ORDER BY rowid DESC LIMIT n or ORDER BY rank LIMIT n"
+
 const hintCount = "this query used count() and read events; a count reads every matching row: " +
 	"for the total read sum(event_count) FROM sessions, and for one session read sessions.event_count"
 
@@ -360,8 +364,10 @@ func (t *queryTrace) deadlineHint() string {
 	switch {
 	case t.usedFunction("like") && t.readTable("events"):
 		return hintLike
-	case t.readColumn("events", "raw_json"):
+	case t.readRawJSON():
 		return hintRawJSON
+	case (t.readTable("events_fts") || t.readTable("events_cjk_fts")) && t.readTable("events"):
+		return hintFTSSort
 	case t.usedFunction("count") && t.readTable("events") && !t.readTable("events_fts"):
 		return hintCount
 	default:
@@ -369,7 +375,28 @@ func (t *queryTrace) deadlineHint() string {
 	}
 }
 
-func queryError(err error, deadline time.Duration, trace *queryTrace) error {
+func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, err error, query string, trace *queryTrace) error {
+	loadSchema := func() (queryableSchema, bool) {
+		if conn == nil {
+			return queryableSchema{}, false
+		}
+		trace.finish()
+		lookupCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		defer cancel()
+		schema, serr := loadQueryableSchema(lookupCtx, conn, e.deniedTbls)
+		if serr != nil {
+			return queryableSchema{}, false
+		}
+		return schema, true
+	}
+	return queryErrorWithSchema(err, query, e.options.Deadline, trace, loadSchema)
+}
+
+func queryError(err error, query string, deadline time.Duration, trace *queryTrace) error {
+	return queryErrorWithSchema(err, query, deadline, trace, nil)
+}
+
+func queryErrorWithSchema(err error, query string, deadline time.Duration, trace *queryTrace, loadSchema func() (queryableSchema, bool)) error {
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w (%s per call): %w; %s", ErrDeadline, deadline, err, trace.deadlineHint())
 	}
@@ -377,10 +404,24 @@ func queryError(err error, deadline time.Duration, trace *queryTrace) error {
 	if errors.As(err, &serr) && serr.Code == sqlite3.ErrAuth {
 		return fmt.Errorf("%w: %w", ErrDenied, err)
 	}
-	if msg := err.Error(); strings.Contains(msg, "not authorized") ||
+	msg := err.Error()
+	if strings.Contains(msg, "not authorized") ||
 		strings.Contains(msg, "is prohibited") ||
 		strings.Contains(msg, "authorization denied") {
 		return fmt.Errorf("%w: %w", ErrDenied, err)
+	}
+	if hint := ftsTermHint(query, msg); hint != "" {
+		return fmt.Errorf("query failed: %w\n%s", err, hint)
+	}
+	if hint := snippetColumnHint(msg, trace); hint != "" {
+		return fmt.Errorf("query failed: %w\n%s", err, hint)
+	}
+	if colRef, ok := extractMissingColumn(msg); ok && loadSchema != nil {
+		if schema, ok := loadSchema(); ok {
+			if hint := columnErrorHint(query, colRef, schema); hint != "" {
+				return fmt.Errorf("query failed: %w\n%s", err, hint)
+			}
+		}
 	}
 	return fmt.Errorf("query failed: %w", err)
 }

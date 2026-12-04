@@ -111,3 +111,56 @@ WHERE s.cwd = '/repo' ORDER BY e.time_ms DESC LIMIT 5`
 		}
 	}
 }
+
+const sessionPagingRecipeQuery = `SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, e.kind, e.role, substr(e.text, 1, 400) AS excerpt
+FROM events e WHERE e.id IN (
+  SELECT ev.id FROM events_settled ev
+  WHERE ev.session_id IN ('claude:dev1:s1', 'claude:dev1:s2') AND ev.id > 0
+  ORDER BY ev.id LIMIT 50)
+  AND e.duplicate_of IS NULL
+ORDER BY e.id`
+
+func TestSessionPagingRecipePlan(t *testing.T) {
+	e := openRecipeHub(t)
+	res := mustQuery(t, e, "EXPLAIN QUERY PLAN "+sessionPagingRecipeQuery)
+	var plan []string
+	for _, row := range res.Rows {
+		if len(row) < 4 {
+			t.Fatalf("plan row = %v", row)
+		}
+		detail, ok := row[3].(string)
+		if !ok {
+			t.Fatalf("plan detail = %v", row[3])
+		}
+		plan = append(plan, detail)
+	}
+	joined := strings.Join(plan, "\n")
+	if !strings.Contains(joined, "COVERING INDEX events_session_time") {
+		t.Fatalf("session paging plan must use covering events_session_time index, got:\n%s", joined)
+	}
+	if !strings.Contains(joined, "INTEGER PRIMARY KEY (rowid=?)") {
+		t.Fatalf("session paging plan must fetch selected rows by rowid, got:\n%s", joined)
+	}
+	for _, line := range plan {
+		if strings.Contains(line, "SCAN e") {
+			t.Fatalf("session paging plan must not scan events:\n%s", joined)
+		}
+	}
+}
+
+func TestSessionPagingRecipeEquivalence(t *testing.T) {
+	e := openRecipeHub(t)
+	natural := `SELECT e.id FROM events_settled e
+WHERE e.session_id IN ('claude:dev1:s1', 'claude:dev1:s2') AND e.id > 0 AND e.duplicate_of IS NULL
+ORDER BY e.id LIMIT 50`
+	want := mustQuery(t, e, natural)
+	got := mustQuery(t, e, sessionPagingRecipeQuery)
+	if len(want.Rows) != 6 || len(got.Rows) != 6 {
+		t.Fatalf("natural %d rows, recipe %d rows, want 6", len(want.Rows), len(got.Rows))
+	}
+	for i := range want.Rows {
+		if want.Rows[i][0] != got.Rows[i][0] {
+			t.Fatalf("row %d: natural id %v, recipe id %v", i, want.Rows[i][0], got.Rows[i][0])
+		}
+	}
+}

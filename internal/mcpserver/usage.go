@@ -35,16 +35,47 @@ func OriginFromContext(ctx context.Context) Origin {
 	return origin
 }
 
+type authStep struct {
+	op   int
+	arg1 string
+	arg2 string
+}
+
+var eventsSettledViewExpansion = []authStep{
+	{sqlite3.SQLITE_READ, "events", "id"},
+	{sqlite3.SQLITE_READ, "events", "session_id"},
+	{sqlite3.SQLITE_READ, "events", "source_id"},
+	{sqlite3.SQLITE_READ, "events", "source_offset"},
+	{sqlite3.SQLITE_READ, "events", "time_ms"},
+	{sqlite3.SQLITE_READ, "events", "kind"},
+	{sqlite3.SQLITE_READ, "events", "role"},
+	{sqlite3.SQLITE_READ, "events", "tool_name"},
+	{sqlite3.SQLITE_READ, "events", "text"},
+	{sqlite3.SQLITE_READ, "events", "raw_json"},
+	{sqlite3.SQLITE_READ, "events", "metadata"},
+	{sqlite3.SQLITE_READ, "events", "ordinal"},
+	{sqlite3.SQLITE_READ, "events", "duplicate_of"},
+	{sqlite3.SQLITE_READ, "sessions", "last_event_at_ms"},
+	{sqlite3.SQLITE_READ, "sessions", "last_event_at_ms"},
+	{sqlite3.SQLITE_FUNCTION, "", "strftime"},
+	{sqlite3.SQLITE_READ, "sessions", "id"},
+	{sqlite3.SQLITE_READ, "events", "session_id"},
+}
+
 type queryTrace struct {
-	mu          sync.Mutex
-	closed      bool
-	reads       map[string]bool
-	tables      map[string]bool
-	functions   map[string]bool
-	fts         bool
-	phases      observe.UsagePhases
-	rows        int64
-	resultBytes int64
+	mu                  sync.Mutex
+	closed              bool
+	reads               map[string]bool
+	tables              map[string]bool
+	functions           map[string]bool
+	fts                 bool
+	eventsRawJSONReads  int
+	settledRawJSONReads int
+	settledExpansions   int
+	settledMatchPos     int
+	phases              observe.UsagePhases
+	rows                int64
+	resultBytes         int64
 }
 
 func newQueryTrace() *queryTrace {
@@ -63,14 +94,40 @@ func (t *queryTrace) collect(op int, arg1, arg2 string) {
 		if table == "events_fts" {
 			t.fts = true
 		}
-		if column := strings.ToLower(arg2); column != "" {
+		column := strings.ToLower(arg2)
+		if column != "" {
 			t.reads[table+"."+column] = true
 		}
+		if table == "events" && column == "raw_json" {
+			t.eventsRawJSONReads++
+		}
+		if table == "events_settled" && column == "raw_json" {
+			t.settledRawJSONReads++
+		}
+		t.advanceSettledView(authStep{op: op, arg1: table, arg2: column})
 	case sqlite3.SQLITE_FUNCTION:
-		if name := strings.ToLower(arg2); name != "" {
+		name := strings.ToLower(arg2)
+		if name != "" {
 			t.functions[name] = true
 		}
+		t.advanceSettledView(authStep{op: op, arg1: "", arg2: name})
 	}
+}
+
+func (t *queryTrace) advanceSettledView(step authStep) {
+	if step == eventsSettledViewExpansion[t.settledMatchPos] {
+		t.settledMatchPos++
+		if t.settledMatchPos == len(eventsSettledViewExpansion) {
+			t.settledExpansions++
+			t.settledMatchPos = 0
+		}
+		return
+	}
+	if step == eventsSettledViewExpansion[0] {
+		t.settledMatchPos = 1
+		return
+	}
+	t.settledMatchPos = 0
 }
 
 func (t *queryTrace) finish() {
@@ -108,6 +165,12 @@ func (t *queryTrace) readColumn(table, column string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return t.reads[table+"."+column]
+}
+
+func (t *queryTrace) readRawJSON() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.settledRawJSONReads > 0 || t.eventsRawJSONReads > t.settledExpansions
 }
 
 func (t *queryTrace) usageRecord(engine *Engine, origin Origin, result Result, err error, annotateOps *observe.AnnotateOps) observe.UsageRecord {

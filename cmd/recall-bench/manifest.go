@@ -24,6 +24,7 @@ type manifest struct {
 	HubDB         string             `json:"hub_db"`
 	LocalDeviceID string             `json:"local_device_id,omitempty"`
 	HubSessions   int                `json:"hub_sessions"`
+	HubEvents     int64              `json:"hub_events,omitempty"`
 	CanarySeed    int64              `json:"canary_seed,omitempty"`
 	Repeats       int                `json:"repeats"`
 	Timeout       string             `json:"timeout"`
@@ -58,9 +59,12 @@ func writeManifestFor(ctx context.Context, opts benchOptions, ohya string, res *
 	}
 	m.HarnessCommit, m.HarnessDirty = harnessIdentity()
 	m.OhyaVersion = commandOutput(ohya, "version")
-	if rows, err := res.query(ctx, "SELECT count(*) FROM sessions"); err == nil && len(rows) == 1 {
+	if rows, err := res.query(ctx, "SELECT count(*), coalesce(sum(event_count), 0) FROM sessions"); err == nil && len(rows) == 1 && len(rows[0]) >= 2 {
 		if n, ok := rows[0][0].(float64); ok {
 			m.HubSessions = int(n)
+		}
+		if n, ok := rows[0][1].(float64); ok {
+			m.HubEvents = int64(n)
 		}
 	}
 	m.CanarySeed = canarySeedOf(opts.out)

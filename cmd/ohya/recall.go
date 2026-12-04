@@ -568,7 +568,11 @@ func ftsParseFailure(err error, ftsQuery string) bool {
 	if at < 0 {
 		return false
 	}
-	column := strings.TrimSpace(msg[at+len(missingColumn):])
+	rest := msg[at+len(missingColumn):]
+	if nl := strings.IndexByte(rest, '\n'); nl >= 0 {
+		rest = rest[:nl]
+	}
+	column := strings.TrimSpace(rest)
 	return column != "" && strings.Contains(ftsQuery, column)
 }
 
