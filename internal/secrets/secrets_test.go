@@ -296,3 +296,11 @@ func FuzzAnchorsMatchUnfilteredScan(f *testing.F) {
 	f.Add("x\u202ey")
 	f.Fuzz(checkAnchorsMatchUnfilteredScan)
 }
+
+func TestCommittedFixturesContainNoRealSecrets(t *testing.T) {
+	for i, line := range corpusLines(t) {
+		if matches := Count(line); len(matches) > 0 {
+			t.Errorf("testdata fixture line %d matched secret patterns %v", i+1, matches)
+		}
+	}
+}

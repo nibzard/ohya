@@ -372,3 +372,34 @@ func TestDevicesRevokeParsesFlagsOnEitherSideOfPositional(t *testing.T) {
 		})
 	}
 }
+
+func TestAllRootSubcommandsSupportHelp(t *testing.T) {
+	var cmds []string
+	for _, line := range strings.Split(rootSpec.args, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 {
+			cmds = append(cmds, fields[0])
+		}
+	}
+	cmds = append(cmds, "bridge")
+	for _, cmd := range cmds {
+		t.Run(cmd, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			if code := cliMain([]string{cmd, "--help"}, &stdout, &stderr); code != 0 {
+				t.Fatalf("%s --help exit code = %d, want 0 (stderr: %q)", cmd, code, stderr.String())
+			}
+			if stderr.Len() > 0 {
+				t.Fatalf("%s --help wrote to stderr: %q", cmd, stderr.String())
+			}
+			out := stdout.String()
+			if !strings.Contains(out, "Usage:") || !strings.Contains(out, "--help") {
+				t.Fatalf("%s --help missing Usage: or --help:\n%s", cmd, out)
+			}
+			for _, line := range strings.Split(out, "\n") {
+				if strings.HasPrefix(line, "  -") && !strings.HasPrefix(line, "  --") {
+					t.Fatalf("%s --help spells flag with one dash: %q", cmd, line)
+				}
+			}
+		})
+	}
+}

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/mcpserver"
 	"github.com/nibzard/ohya/internal/store"
@@ -1285,4 +1286,22 @@ func FuzzReadProbesReply(f *testing.F) {
 			t.Fatal("probes reply shape changed across round trip")
 		}
 	})
+}
+
+func TestCrossPackageBoundsAligned(t *testing.T) {
+	if MaxRecordBytes != claudecode.DefaultMaxRecordBytes {
+		t.Fatalf("MaxRecordBytes = %d, want claudecode.DefaultMaxRecordBytes (%d)", MaxRecordBytes, claudecode.DefaultMaxRecordBytes)
+	}
+	if MaxBatchBytes <= MaxRecordBytes+1 {
+		t.Fatalf("MaxBatchBytes (%d) must exceed MaxRecordBytes+1 (%d)", MaxBatchBytes, MaxRecordBytes+1)
+	}
+	if MaxQueryBytes < mcpserver.DefaultMaxQueryBytes {
+		t.Fatalf("MaxQueryBytes (%d) < mcpserver.DefaultMaxQueryBytes (%d)", MaxQueryBytes, mcpserver.DefaultMaxQueryBytes)
+	}
+	if MaxQueryResultBytes < mcpserver.DefaultMaxOutputBytes {
+		t.Fatalf("MaxQueryResultBytes (%d) < mcpserver.DefaultMaxOutputBytes (%d)", MaxQueryResultBytes, mcpserver.DefaultMaxOutputBytes)
+	}
+	if MaxAnnotateRequestBytes < mcpserver.DefaultMaxAnnotateRequestBytes {
+		t.Fatalf("MaxAnnotateRequestBytes (%d) < mcpserver.DefaultMaxAnnotateRequestBytes (%d)", MaxAnnotateRequestBytes, mcpserver.DefaultMaxAnnotateRequestBytes)
+	}
 }
