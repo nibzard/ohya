@@ -15,7 +15,7 @@ func connectWithOptions(t *testing.T, o memory.Options, slimSchema bool) *mcp.Cl
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	hub, readers := memorytest.SeededHub(t)
-	server := New(memory.New(readers, hub.Writer(), o), o, slimSchema)
+	server := New(memory.New(readers, hub, o), o, slimSchema)
 	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)

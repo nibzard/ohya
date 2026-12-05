@@ -133,7 +133,7 @@ func TestServerAnswersWhileTheDatabaseOpens(t *testing.T) {
 	var releaseOnce sync.Once
 	opening := OpenInBackground(context.Background(), o, func(context.Context) (Backend, func(), error) {
 		<-release
-		return memory.New(readers, hub.Writer(), o), func() {}, nil
+		return memory.New(readers, hub, o), func() {}, nil
 	})
 	t.Cleanup(func() {
 		releaseOnce.Do(func() { close(release) })

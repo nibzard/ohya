@@ -737,7 +737,7 @@ Store redacted locations/descriptions of suspected secrets rather than copying
 secret values into annotations. A finding does not redact the original transcript.
 
 Implemented in `internal/mcpserver` (tool surface), `internal/memory` (strict
-decoding, request limits), and `internal/store` (`Annotate`, the transactional write path on the
+decoding, request limits), and `internal/store` (`DB.Annotate`, the transactional write path on the
 hub writer), served by `ohya mcp` next to `sql`. The tool's input schema and
 the handler's strict decoder reject unknown fields together, so a caller
 cannot supply `writer_id`; the hub always writes the local Device ID. Values

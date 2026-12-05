@@ -310,7 +310,7 @@ func TestUsageRecordsNeverHoldSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	sink := &memorytest.UsageRecorder{}
-	e := New(readers, hub.Writer(), Options{WriterID: "dev1", Usage: sink})
+	e := New(readers, hub, Options{WriterID: "dev1", Usage: sink})
 
 	result := mustQuery(t, e, fmt.Sprintf(`SELECT id, text FROM events WHERE text != '%s' ORDER BY id`, secretLiteral))
 	if len(result.Rows) != 3 || !strings.Contains(fmt.Sprint(result.Rows), secretText) {

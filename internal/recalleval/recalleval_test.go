@@ -27,7 +27,7 @@ func buildHub(t *testing.T) (*store.DB, *memory.Engine) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	return hub, memory.New(readers, hub.Writer(),
+	return hub, memory.New(readers, hub,
 		memory.Options{WriterID: DeviceID})
 }
 

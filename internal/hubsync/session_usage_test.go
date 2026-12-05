@@ -39,7 +39,7 @@ func startUsageSessionHub(t *testing.T, engineOpts memory.Options) *server {
 			t.Fatalf("seed %q: %v", q, err)
 		}
 	}
-	engine := memory.New(readers, db.Writer(), engineOpts)
+	engine := memory.New(readers, db, engineOpts)
 	return startEndpoint(t, db, &helloAuth{secret: "cred-1", device: deviceB}, Options{Remote: engine})
 }
 
@@ -309,7 +309,7 @@ func TestRemoteSessionRecordsUnauthorized(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
+	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
 	s := startEndpoint(t, db, &helloAuth{secret: "cred-1", device: deviceB}, Options{Remote: engine})
 	session := NewRemoteSession(
 		func(ctx context.Context) (net.Conn, error) {

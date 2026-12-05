@@ -16,7 +16,7 @@ func newTestEngine(t *testing.T, o Options) *Engine {
 	t.Helper()
 	hub, readers := memorytest.SeededHub(t)
 	o.WriterID = "dev1"
-	return New(readers, hub.Writer(), o)
+	return New(readers, hub, o)
 }
 
 func mustQuery(t *testing.T, e *Engine, query string) Result {
@@ -431,7 +431,7 @@ func TestQuerySettledViewExcludesFreshSessions(t *testing.T) {
 			t.Fatalf("seed %q: %v", q, err)
 		}
 	}
-	e := New(readers, hub.Writer(), Options{WriterID: "dev1"})
+	e := New(readers, hub, Options{WriterID: "dev1"})
 	settled := mustQuery(t, e, `SELECT count(*) AS n FROM events_settled`)
 	if settled.Rows[0][0] != int64(2) {
 		t.Fatalf("events_settled = %v, want 2 (seeded session only; the live session is hidden)", settled.Rows)

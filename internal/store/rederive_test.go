@@ -229,7 +229,7 @@ func TestReDeriveRewritesTextSessionsAndFTS(t *testing.T) {
 	if err := hub.Writer().QueryRow(`SELECT id FROM events WHERE kind = 'user' ORDER BY id LIMIT 1`).Scan(&eventID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Annotate(ctx, hub.Writer(), deviceHex, []AnnotationOp{{
+	if _, err := hub.Annotate(ctx, deviceHex, []AnnotationOp{{
 		Op: AnnotationUpsert, EventID: eventID, Namespace: "review", Key: "status", Value: `"ok"`,
 	}}); err != nil {
 		t.Fatal(err)

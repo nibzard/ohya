@@ -55,7 +55,7 @@ func TestDeviceIDKnownFindsEachIdentityStore(t *testing.T) {
 	}
 	wantKnown(t, hub, eventOwner, true)
 	mustIngestAs(t, hub, eventOwner, Batch{SourceID: "src-events", Events: []Event{mkEvent(0, rawUser("annotated by its reader"))}})
-	if _, err := Annotate(ctx, hub.Writer(), writerOnly, []AnnotationOp{{
+	if _, err := hub.Annotate(ctx, writerOnly, []AnnotationOp{{
 		Op: AnnotationUpsert, EventID: 1, Namespace: "tags", Key: "review", Value: `{"status":"open"}`,
 	}}); err != nil {
 		t.Fatal(err)

@@ -23,7 +23,7 @@ func remoteFixtureHub(t *testing.T, engineOpts memory.Options) (*server, *store.
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db.Writer(), engineOpts)
+	engine := memory.New(readers, db, engineOpts)
 	auth := newPeerAuth()
 	s := startEndpoint(t, db, auth, Options{Remote: engine})
 	a := dial(t, s.addr)

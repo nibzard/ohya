@@ -413,7 +413,7 @@ func TestAnnotateRemoteInProcessHub(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	engine := memory.New(readers, hub.Writer(), memory.Options{WriterID: "hub-local-device"})
+	engine := memory.New(readers, hub, memory.Options{WriterID: "hub-local-device"})
 	endpoint, err := hubsync.NewEndpoint(hub, &registry.Authenticator{DB: reg}, hubsync.Options{
 		Remote: engine,
 	})

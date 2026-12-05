@@ -15,6 +15,7 @@ import (
 	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/secrets"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 const (
@@ -97,7 +98,7 @@ const (
 
 type Engine struct {
 	readers    *sql.DB
-	writer     *sql.DB
+	hub        *store.DB
 	options    Options
 	observer   observe.Observer
 	events     observe.EventSink
@@ -108,7 +109,7 @@ type Engine struct {
 	active     int64
 }
 
-func New(readers, writer *sql.DB, o Options) *Engine {
+func New(readers *sql.DB, hub *store.DB, o Options) *Engine {
 	o = o.WithDefaults()
 	denied := make(map[string]bool, len(o.DenyTables)+1)
 	denied["purged_sources"] = true
@@ -121,7 +122,7 @@ func New(readers, writer *sql.DB, o Options) *Engine {
 	}
 	return &Engine{
 		readers:    readers,
-		writer:     writer,
+		hub:        hub,
 		options:    o,
 		observer:   observer,
 		events:     o.Events,

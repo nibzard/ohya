@@ -157,7 +157,7 @@ func finishBenchHub(hub *store.DB, dir string) (*store.DB, *Engine, string, erro
 	if err != nil {
 		return nil, nil, "", err
 	}
-	return hub, New(readers, hub.Writer(), benchEngineOptions()), dir, nil
+	return hub, New(readers, hub, benchEngineOptions()), dir, nil
 }
 
 func acquireBenchEngine(tb testing.TB) *Engine {

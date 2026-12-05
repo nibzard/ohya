@@ -108,7 +108,7 @@ func hubSnapshot(t *testing.T, hub *DB) string {
 func TestPurgeSessionEvictsWholeSources(t *testing.T) {
 	hub := purgeFixtureHub(t)
 	ctx := context.Background()
-	if _, err := Annotate(ctx, hub.Writer(), deviceHex, annotateArgs(t, hub, "src-a1")); err != nil {
+	if _, err := hub.Annotate(ctx, deviceHex, annotateArgs(t, hub, "src-a1")); err != nil {
 		t.Fatal(err)
 	}
 	_, res, err := hub.ApplyPurge(ctx, PurgeSelector{Session: "sess-a"})
@@ -237,10 +237,10 @@ func TestPurgeSelectors(t *testing.T) {
 func TestPurgeMarkedSelector(t *testing.T) {
 	hub := purgeFixtureHub(t)
 	ctx := context.Background()
-	if _, err := Annotate(ctx, hub.Writer(), deviceHex, annotateArgs(t, hub, "src-a1")); err != nil {
+	if _, err := hub.Annotate(ctx, deviceHex, annotateArgs(t, hub, "src-a1")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Annotate(ctx, hub.Writer(), otherDeviceHex, annotateArgs(t, hub, "src-b1")); err != nil {
+	if _, err := hub.Annotate(ctx, otherDeviceHex, annotateArgs(t, hub, "src-b1")); err != nil {
 		t.Fatal(err)
 	}
 

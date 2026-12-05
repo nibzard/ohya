@@ -286,7 +286,7 @@ func indexExperiment(ctx context.Context, dbPath string, runs int) {
 		panic(err)
 	}
 	s := &sink{}
-	engine := memory.New(readers, hub.Writer(), memory.Options{
+	engine := memory.New(readers, hub, memory.Options{
 		WriterID: "t104-bench",
 		Usage:    s,
 	})

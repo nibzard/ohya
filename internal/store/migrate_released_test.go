@@ -525,7 +525,7 @@ func assertQueryIndexesServeTheirLookups(t *testing.T, q purgeQuerier, namespace
 
 func TestStoreLookupsReadTheIndexesOfMigration014(t *testing.T) {
 	hub := purgeFixtureHub(t)
-	if _, err := Annotate(context.Background(), hub.Writer(), deviceHex, annotateArgs(t, hub, "src-b1")); err != nil {
+	if _, err := hub.Annotate(context.Background(), deviceHex, annotateArgs(t, hub, "src-b1")); err != nil {
 		t.Fatal(err)
 	}
 	tx, err := hub.readerPool().BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})

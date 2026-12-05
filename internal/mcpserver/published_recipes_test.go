@@ -119,7 +119,7 @@ func openPublishedRecipesHub(t *testing.T) *memory.Engine {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	return memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"})
+	return memory.New(readers, hub, memory.Options{WriterID: "dev1"})
 }
 
 func TestToolDescriptionStatesFtsTermQuoting(t *testing.T) {
@@ -356,7 +356,7 @@ func TestOneHitPerSessionFTSDeduplicatesSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	e := memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"})
+	e := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
 
 	var recipe string
 	for _, block := range publishedSQLBlocks(t, GuideAnalyticsReviewURI, AnalyticsReviewGuide(memory.Options{WriterID: "dev1"}), analyticsGuideSQLBlockCount) {

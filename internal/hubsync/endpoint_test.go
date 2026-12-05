@@ -1587,7 +1587,7 @@ func TestEndpointClosesConnectionWhenAnErrorReplyFails(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { readers.Close() })
-		return Options{Remote: memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})}
+		return Options{Remote: memory.New(readers, db, memory.Options{WriterID: "hub"})}
 	}
 	withDiagnostics := func(p DiagnosticsProvider) func(*testing.T) Options {
 		return func(*testing.T) Options { return Options{Diagnostics: p} }

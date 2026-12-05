@@ -69,7 +69,7 @@ func startHubWith(t *testing.T, poll time.Duration, opts hubsync.Options, engine
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { readers.Close() })
-		opts.Remote = memory.New(readers, hubDB.Writer(), *engine)
+		opts.Remote = memory.New(readers, hubDB, *engine)
 	}
 	auth := &Authenticator{DB: reg, PollInterval: poll, Reserved: reserved}
 	opts.Retry = retry

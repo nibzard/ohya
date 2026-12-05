@@ -217,8 +217,8 @@ func TestAnnotateToolRejectsOversizedRequests(t *testing.T) {
 
 func TestAnnotateWriterIsolation(t *testing.T) {
 	hub, readers := memorytest.SeededHub(t)
-	local := memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"})
-	remote := memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev2"})
+	local := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
+	remote := memory.New(readers, hub, memory.Options{WriterID: "dev2"})
 	ctx := context.Background()
 
 	op := `{"operations":[{"op":"upsert","event_id":2,"namespace":"security","key":"review","value":"mine"}]}`
@@ -299,7 +299,7 @@ func TestAnnotateQueryToolSeesAnnotations(t *testing.T) {
 
 func TestAnnotateWithoutWriterID(t *testing.T) {
 	hub, readers := memorytest.SeededHub(t)
-	engine := memory.New(readers, hub.Writer(), memory.Options{})
+	engine := memory.New(readers, hub, memory.Options{})
 	if _, err := engine.Annotate(context.Background(), json.RawMessage(
 		`{"operations":[{"op":"delete","event_id":2,"namespace":"tags","key":"a"}]}`)); err == nil ||
 		!strings.Contains(err.Error(), "writer ID") {
@@ -313,7 +313,7 @@ func TestAnnotateWithoutWriterID(t *testing.T) {
 
 func TestAnnotateAsDerivesWriterFromCaller(t *testing.T) {
 	hub, readers := memorytest.SeededHub(t)
-	engine := memory.New(readers, hub.Writer(), memory.Options{WriterID: "local"})
+	engine := memory.New(readers, hub, memory.Options{WriterID: "local"})
 	ctx := context.Background()
 
 	op := json.RawMessage(`{"operations":[{"op":"upsert","event_id":2,"namespace":"writers","key":"k","value":"v"}]}`)

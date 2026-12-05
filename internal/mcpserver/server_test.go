@@ -21,7 +21,7 @@ func connect(t *testing.T, o memory.Options) *mcp.ClientSession {
 	t.Helper()
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	hub, readers := memorytest.SeededHub(t)
-	server := New(memory.New(readers, hub.Writer(), o), o, false)
+	server := New(memory.New(readers, hub, o), o, false)
 	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -159,7 +159,7 @@ func TestServerProtocolCompatibility(t *testing.T) {
 		}
 		serverTransport, clientTransport := mcp.NewInMemoryTransports()
 		hub, readers := memorytest.SeededHub(t)
-		server := New(memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"}), memory.Options{WriterID: "dev1"}, false)
+		server := New(memory.New(readers, hub, memory.Options{WriterID: "dev1"}), memory.Options{WriterID: "dev1"}, false)
 		serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -316,7 +316,7 @@ func TestQueryRedactionServesThroughTheMcpTool(t *testing.T) {
 		 VALUES(3,'claude:dev1:sess-1','src-1',100,3000,'message','user',?,'{}')`, secretText); err != nil {
 		t.Fatal(err)
 	}
-	server := New(memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1"}), memory.Options{WriterID: "dev1"}, false)
+	server := New(memory.New(readers, hub, memory.Options{WriterID: "dev1"}), memory.Options{WriterID: "dev1"}, false)
 	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -353,7 +353,7 @@ func TestQueryRedactionServesThroughTheMcpTool(t *testing.T) {
 func TestUsageRecordsClientFromMCPInitialize(t *testing.T) {
 	sink := &memorytest.UsageRecorder{}
 	hub, readers := memorytest.SeededHub(t)
-	server := New(memory.New(readers, hub.Writer(), memory.Options{WriterID: "dev1", Usage: sink}),
+	server := New(memory.New(readers, hub, memory.Options{WriterID: "dev1", Usage: sink}),
 		memory.Options{WriterID: "dev1"}, false)
 	serverTransport, clientTransport := mcp.NewInMemoryTransports()
 	serverSession, err := server.Connect(context.Background(), serverTransport, nil)

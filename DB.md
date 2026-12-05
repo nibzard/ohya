@@ -472,7 +472,7 @@ Error classes let the sync endpoint tell permanent rejections from transient fai
 `store.SourceState` returns the source's agent, cursor, and `FirstNativeID`, the native ID of the
 record at offset 0, which the Codex and Pi parsers need past offset 0.
 
-`store.Annotate` validates the whole batch (writer, size, operation shape, names, values, duplicate
+`store.DB.Annotate` validates the whole batch (writer, size, operation shape, names, values, duplicate
 identities) and then checks that every referenced event exists, before the first write statement.
 Content refusals wrap `ErrAnnotationRejected` and can never succeed on retry. Errors of the SQL
 execution path, such as lock contention or a failed commit, do not wrap it, and a retry may clear
@@ -1036,7 +1036,7 @@ ORDER BY e.id LIMIT 100;
 ```
 
 These are illustrative SQL parameters; `sql(query)` callers substitute SQL literals.
-Rows are written only through the `annotate` MCP tool (`internal/store.Annotate`):
+Rows are written only through the `annotate` MCP tool (`internal/store.DB.Annotate`):
 the hub assigns `writer_id` from the device identity, values are stored as
 compact JSON text, an identical upsert rewrites nothing (timestamps included),
 a changed value keeps `created_at_ms`, and the result reports `applied` and

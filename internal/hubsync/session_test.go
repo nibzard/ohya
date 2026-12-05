@@ -41,7 +41,7 @@ func TestRemoteSessionReconnectsAfterHubRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
+	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 
 	runHub := func() (string, func()) {
@@ -112,7 +112,7 @@ func TestRemoteSessionRefusesWrongCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
+	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine})
 
@@ -136,7 +136,7 @@ func TestRemoteSessionMapsCodeAuthAfterReconnectRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
+	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine})
 
@@ -196,7 +196,7 @@ func TestRemoteSessionKeepalivePreventsIdleDisconnect(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
+	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine, IdleTimeout: 120 * time.Millisecond})
 
@@ -228,7 +228,7 @@ func TestRemoteSessionWithoutKeepaliveReleasesAnIdleConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
+	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine, IdleTimeout: 120 * time.Millisecond})
 
@@ -475,7 +475,7 @@ func TestRemoteSessionProbesOnlyAnIdleConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db.Writer(), memory.Options{WriterID: "hub"})
+	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
 	auth := &helloAuth{secret: "cred-1", device: deviceB}
 	s := startEndpoint(t, db, auth, Options{Remote: engine})
 

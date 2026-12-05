@@ -166,7 +166,7 @@ func openAnnotateBackend(ctx context.Context, target annotateTarget) (annotateBa
 		hub.Close()
 		return nil, "", nil, err
 	}
-	engine := memory.New(nil, hub.Writer(), memory.Options{WriterID: deviceID})
+	engine := memory.New(nil, hub, memory.Options{WriterID: deviceID})
 	return engine, deviceID, func() { hub.Close() }, nil
 }
 

@@ -65,7 +65,7 @@ func (e *Engine) annotateAs(ctx context.Context, writerID string, raw json.RawMe
 		return store.AnnotateResult{}, fmt.Errorf("%w: request holds %d bytes, above the %d byte limit",
 			ErrAnnotateRejected, len(raw), e.options.MaxAnnotateRequestBytes)
 	}
-	if e.writer == nil {
+	if e.hub == nil {
 		return store.AnnotateResult{}, fmt.Errorf("%w: no hub writer configured", ErrAnnotateRejected)
 	}
 	var request annotateRequestJSON
@@ -102,7 +102,7 @@ func (e *Engine) annotateAs(ctx context.Context, writerID string, raw json.RawMe
 	runCtx, cancel := context.WithTimeout(ctx, e.options.Deadline)
 	defer cancel()
 	storeStart := time.Now()
-	result, err := store.Annotate(runCtx, e.writer, writerID, operations)
+	result, err := e.hub.Annotate(runCtx, writerID, operations)
 	e.observer.Observe("annotate_duration", time.Since(storeStart))
 	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 		return store.AnnotateResult{}, fmt.Errorf("%w (%s per call): %w", ErrDeadline, e.options.Deadline, err)

@@ -55,10 +55,7 @@ type annotationID struct {
 	key       string
 }
 
-func Annotate(ctx context.Context, writer *sql.DB, writerID string, ops []AnnotationOp) (AnnotateResult, error) {
-	if writer == nil {
-		return AnnotateResult{}, fmt.Errorf("store: annotate: no writer configured")
-	}
+func (d *DB) Annotate(ctx context.Context, writerID string, ops []AnnotationOp) (AnnotateResult, error) {
 	if err := validateAnnotationBatch(writerID, ops); err != nil {
 		return AnnotateResult{}, err
 	}
@@ -66,7 +63,7 @@ func Annotate(ctx context.Context, writer *sql.DB, writerID string, ops []Annota
 		return AnnotateResult{}, nil
 	}
 
-	tx, err := writer.BeginTx(ctx, nil)
+	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return AnnotateResult{}, fmt.Errorf("store: annotate: begin: %w", err)
 	}

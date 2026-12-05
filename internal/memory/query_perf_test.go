@@ -48,7 +48,7 @@ func TestRetrievalPerformanceCeiling(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer readers.Close()
-	engine := New(readers, hub.Writer(), Options{WriterID: "dev-perf"})
+	engine := New(readers, hub, Options{WriterID: "dev-perf"})
 
 	queries := map[string]string{
 		"fts-wide": `SELECT e.id, substr(e.text, 1, 200)

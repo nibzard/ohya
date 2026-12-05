@@ -171,7 +171,7 @@ func runServe(ctx context.Context, o serveOptions) error {
 		return err
 	}
 	defer readers.Close()
-	engine := memory.New(readers, hub.Writer(), memory.Options{WriterID: deviceID, Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()})
+	engine := memory.New(readers, hub, memory.Options{WriterID: deviceID, Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()})
 	auth := newPathRecorder(&registry.Authenticator{
 		DB:       reg,
 		Reserved: reservedDeviceIDs(hub, deviceID),

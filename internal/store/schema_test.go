@@ -13,22 +13,26 @@ import (
 
 func setup(t *testing.T) *sql.DB {
 	t.Helper()
+	return setupHub(t).writer
+}
+
+func setupHub(t *testing.T) *DB {
+	t.Helper()
 	hub, err := Open(context.Background(), filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { hub.Close() })
-	db := hub.Writer()
 	for _, q := range []string{
 		`INSERT INTO sessions(id,agent,device_id,native_id) VALUES('s','agent','d','n')`,
 		`INSERT INTO sources(id,device_id,agent,path) VALUES('f','d','agent','log')`,
 		`INSERT INTO events(id,session_id,source_id,source_offset,kind,raw_json,text) VALUES(1,'s','f',0,'message','{}','hello')`,
 	} {
-		if _, err = db.Exec(q); err != nil {
+		if _, err = hub.writer.Exec(q); err != nil {
 			t.Fatal(err)
 		}
 	}
-	return db
+	return hub
 }
 
 func TestAnnotationsAndFTS(t *testing.T) {

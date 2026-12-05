@@ -234,7 +234,7 @@ func TestPurgeMarkedEndToEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer readers.Close()
-	engine := memory.New(readers, hub.Writer(), memory.Options{WriterID: deviceID})
+	engine := memory.New(readers, hub, memory.Options{WriterID: deviceID})
 
 	marked := natives[:2]
 	for _, native := range marked {

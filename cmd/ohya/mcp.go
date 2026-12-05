@@ -116,7 +116,7 @@ func openMcpEngine(ctx context.Context, dbPath string, o memory.Options) (mcpser
 		hub.Close()
 		return nil, nil, err
 	}
-	return memory.New(readers, hub.Writer(), o), func() { readers.Close(); hub.Close() }, nil
+	return memory.New(readers, hub, o), func() { readers.Close(); hub.Close() }, nil
 }
 
 func remoteMCPSessionOptions(cred device.Credential, telem *telemetry) hubsync.RemoteSessionOptions {
