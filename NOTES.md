@@ -3700,3 +3700,11 @@ How to use this file:
   view (a fix needs a sessions view, and `--remote` must still work with
   older hubs); `store.Event` is the domain event type but lives in the
   persistence package (ARCHITECTURE.md documents `events` → `store`).
+
+- Weekly review (2026-12-05). A trial merge of local `ec108df` and
+  GitHub `9594b89` conflicts in the published recipe test. Keep both
+  sets of tests, move the new SQL hint code and tests into
+  `internal/memory`, and update the constructor in the FTS performance
+  test and `perf/recallduration`. Plan 007 still needs the acceptance
+  run after the book-location grader accepts both valid paths.
+  See /notes/2026-12-05-ohya-weekly-review.md.
