@@ -175,6 +175,7 @@ observed about 46 seconds of writer unavailability. Peak extra allocated
 space was 2.22 GB, including 1.53 GB for the write-ahead log and 0.70 GB
 for SQLite temporary files. Event counts, ID bounds, and source cursor
 totals were unchanged. SQLite's quick check and foreign-key check passed.
+A second run found no stale events.
 
 The original recovery point expands to 23.64 GB. A full local rehearsal
 on the shared filesystem needs about 75.8 GB for the restored copy and

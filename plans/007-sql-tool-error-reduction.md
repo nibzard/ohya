@@ -7,6 +7,9 @@ The book-location question accepts the original upload and copied file.
 Regrading the baseline gives 41 correct answers out of 42. The matched
 acceptance run is in progress.
 
+On the merged binary, a 60,000-hit fixture measured a median of 72.2 ms
+with the outside sort and 0.4 ms with the bounded recent-hit recipe.
+
 Baseline run: `recall-runs/20261204T0015Z-ohya` (local, not committed).
 
 - Harness: `bf3371a` with uncommitted changes (see E4).
@@ -253,16 +256,16 @@ Tests:
 ## Acceptance
 
 Run the ohya arm on the same seven questions, six repeats, one arm at a
-time, with the same model and a 10-minute timeout. Use the hub choice from
-E4 step 3. Compare with run `20261204T0015Z-ohya`.
+time, with the same model and a 10-minute timeout. Use the live hub for
+both runs and record its event and session counts. Compare with run
+`20261204T0015Z-ohya`.
 
 - SQL errors per run fall by at least 50%.
 - Deadline errors fall by at least 50%.
 - FTS term errors fall to at most 2.
-- Correct answers do not fall (baseline 40 of 42, or 41 of 42 after the
-  `l3` grader fix).
+- Correct answers do not fall below the regraded baseline of 41 out of 42.
 - Median wall time does not rise on any question.
-- Each remaining deadline has phase timings from E4 step 2.
+- Each remaining deadline has phase timings from the server usage records.
 
 Report the numbers in the run's `report.md`, including runs that fail.
 
