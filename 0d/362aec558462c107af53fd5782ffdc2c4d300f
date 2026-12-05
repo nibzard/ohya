@@ -1,0 +1,1 @@
+Use measured bounded full-text candidates before literal verification, document the session-scoped fallback, and prefer more specific deadline hints. All make check targets passed.
