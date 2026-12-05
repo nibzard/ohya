@@ -3675,3 +3675,14 @@ How to use this file:
   `DiagnosticsProvider`, `memory.UsageSink`, `observe.EventSink`,
   `observe.Clock`). Candidate: `observe.monotonicObserver` probes the
   observer type to read the recorder clock for `discovery_last_scan_ms`.
+
+- Encapsulation audit (2026-12-05). Fixed: `store.Annotate` took any
+  `*sql.DB`, so the memory engine held the raw hub writer; it is now
+  `store.DB.Annotate`, and `memory.New` takes the `*store.DB`. Checked and
+  kept: `store.DB.Ingest` owns cursor, overlap, and ownership rules in one
+  transaction; `watch.Watcher.Acknowledge`/`Rewind` refuse backward or
+  unverified cursor moves; `registry.DB` hides device state behind
+  `Authenticate`/`Authorize`/`Revoke`; reader pools are read-only.
+  Candidate: `store.DB.Writer()` still returns the raw writer; outside
+  tests only `perf/recallduration` and `memorytest` call it. Removing it
+  needs a test-seeding helper for about 300 test calls.

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 )
 
 func TestQueryEnforcesSQLiteRuntimeLimits(t *testing.T) {
@@ -63,5 +65,15 @@ func TestAnnotateStrictTrailingTokensAndConcurrencySlot(t *testing.T) {
 	defer func() { <-e.slots }()
 	if _, err := e.Annotate(ctx, []byte(`{"operations":[{"op":"delete","event_id":1,"namespace":"ns","key":"k"}]}`)); !errors.Is(err, ErrBusy) {
 		t.Fatalf("saturated annotate error = %v, want ErrBusy", err)
+	}
+}
+
+func TestAnnotateWithoutHubIsRejected(t *testing.T) {
+	_, readers := memorytest.SeededHub(t)
+	e := New(readers, nil, Options{WriterID: "dev1"})
+	_, err := e.Annotate(context.Background(), []byte(
+		`{"operations":[{"op":"delete","event_id":2,"namespace":"tags","key":"a"}]}`))
+	if !errors.Is(err, ErrAnnotateRejected) || !strings.Contains(err.Error(), "no hub writer") {
+		t.Fatalf("read-only engine error = %v, want ErrAnnotateRejected for the missing hub", err)
 	}
 }
