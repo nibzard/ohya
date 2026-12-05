@@ -3662,3 +3662,16 @@ How to use this file:
   on purpose: `uploader.go` (one sync state machine) and `status.go`
   (one command). Adding an agent still needs edits in many places (see
   `docs/audit-2026-12-01.md`); a per-agent descriptor is a candidate.
+
+- Abstraction audit (2026-12-05). Fixed: `hubsync` found `Authorize` and
+  `WatchRevocations` through a type assertion to an optional
+  `SessionAuthorizer`, so an authenticator without them compiled and
+  skipped revocation checks; they are now part of `Authenticator`
+  (production behavior unchanged, so `tla/Auth.tla` stays valid). The
+  `internal/transport` interfaces had no real consumer and are removed
+  (ADR 0011 amendment). `mcpserver.New` takes a `bool`, not functional
+  options. Kept on purpose: consumer-side interfaces that test fakes
+  implement (`mcpserver.Backend`, `hubsync.RemoteEngine`,
+  `DiagnosticsProvider`, `memory.UsageSink`, `observe.EventSink`,
+  `observe.Clock`). Candidate: `observe.monotonicObserver` probes the
+  observer type to read the recorder clock for `discovery_last_scan_ms`.
