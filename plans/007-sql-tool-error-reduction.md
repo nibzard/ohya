@@ -113,8 +113,12 @@ times. `twice-counted` and `run-tlc` produced the other two.
 
 In this run, ohya returned about as many result bytes as the raw arm
 (4.2 MB against 4.3 MB). Result size is not a lever for this bench. Outside
-the bench, the 2026-12-03 census in `NOTES.md` shows 21 result-too-big
-errors in 7 days. This plan does not address them.
+the bench, the 2026-12-03 census in `NOTES.md` shows 21 errors with the
+text `string or blob too big` in 7 days. They are not result-size errors:
+the reader limits one stored value to 4 MiB, and each of these queries read
+a stored value above the limit. No result was truncated. This plan does
+not address them. `docs/sql-tool-field-errors-2026-12-05.md` has the
+evidence for them and for the deadline shapes of the field.
 
 ## Goal
 

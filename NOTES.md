@@ -3600,9 +3600,10 @@ How to use this file:
     tool-calling sessions (86%) exposed the tool, 19 (9%) called it
     (457 calls; 326 in session `6fde40f1`), and 0 called `annotate`.
     Error rate was 16.8% (77/457): 30 execution deadlines (5 s), 23
-    syntax or column errors, 21 result-too-big, 2 nested-too-deep, 1
-    denied. Latency p50 was 0.07 s, p90 4.05 s, p99 5.04 s; 61% of
-    calls read `raw_json` and 34% used `LIKE`.
+    syntax or column errors, 21 `string or blob too big` (a 4 MiB reader
+    limit on one stored value, not a result cap; see the 2026-12-05 entry),
+    2 nested-too-deep, 1 denied. Latency p50 was 0.07 s, p90 4.05 s, p99
+    5.04 s; 61% of calls read `raw_json` and 34% used `LIKE`.
   - Query-plan friction: paging `events` with `session_id IN (...) AND
     time_ms >= ... ORDER BY id LIMIT n` picks `events_session_time` plus
     a temporary B-tree sort and hits the 5 s deadline; forcing `FROM
@@ -3708,3 +3709,28 @@ How to use this file:
   test and `perf/recallduration`. Plan 007 still needs the acceptance
   run after the book-location grader accepts both valid paths.
   See /notes/2026-12-05-ohya-weekly-review.md.
+
+- SQL tool errors in field use (2026-12-05, window 2026-11-26 14:25 UTC to
+  2026-12-03 14:25 UTC; see
+  `docs/sql-tool-field-errors-2026-12-05.md`):
+  - The 21 "result-too-big" errors of the census are `string or blob too
+    big` errors. The reader sets `SQLITE_LIMIT_LENGTH` to 4 MiB
+    (`internal/memory/query.go:195`). A query fails when it reads a stored
+    record above the limit. The hub holds 43 such records in 13 sources. No
+    result was truncated. The published recipe for oversized records fails
+    on such a source (verified on one).
+  - 29 of the 30 deadline queries ran again as written on 2026-12-05. 18
+    stop at the deadline again, 7 run in 1.9 to 4.8 s, and 4 remote-path
+    queries run in under 0.2 s.
+  - A query that reads a column of every row of `events` stops at the
+    deadline. `count(*)` alone takes 3.85 s cold. There is no index on
+    `kind`.
+  - `hintLike` is wrong in 6 of 9 field errors: the `LIKE` reads a column
+    of `sessions`, and the cost is `json_extract` over `raw_json`, a full
+    scan, or a sort after an FTS match. `hintRawJSON` is wrong in 3 (known,
+    plan 007 E3a).
+  - Of 16 `no such column` errors in one analytics session, 11 need a
+    column passed through a common table expression. The E1 hint of plan
+    007 does not help them.
+  - Paging shapes run in 17 ms to 1.3 s on a quiet hub. Plans and timings
+    are in the note.
