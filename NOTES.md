@@ -3717,6 +3717,12 @@ How to use this file:
   T099 stays blocked until Codex reaches 200 calls in a qualifying
   window. See [Plan 002](plans/002-usage-instrumentation.md).
 
+- Re-derive rehearsal (2026-12-05). A 1.62 GB sample from the recovery
+  point took 72 seconds to rebuild, with about 46 seconds of writer
+  unavailability and 2.22 GB of extra disk use at peak. The full copy
+  and workspace need about 75.8 GB, above the 67.3 GB available at
+  preflight. See [Release operations](docs/release-operations.md#re-derive-rehearsal).
+
 - SQL tool errors in field use (2026-12-05, window 2026-11-26 14:25 UTC to
   2026-12-03 14:25 UTC; see
   `docs/sql-tool-field-errors-2026-12-05.md`):

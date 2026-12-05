@@ -166,6 +166,23 @@ isolated directory unless you also have matching state and a verified restore
 procedure. Keep the failed database and its WAL files together for diagnosis.
 A binary downgrade cannot undo a schema migration or newer parser output.
 
+### Re-derive rehearsal
+
+On 2026-12-05, a 1.62 GB sample from the v0.8.6 recovery point contained
+170,399 events in 919 sources. Re-deriving 157,399 Claude Code and Codex
+events took 72 seconds. A write-lock probe sampled every half-second
+observed about 46 seconds of writer unavailability. Peak extra allocated
+space was 2.22 GB, including 1.53 GB for the write-ahead log and 0.70 GB
+for SQLite temporary files. Event counts, ID bounds, and source cursor
+totals were unchanged. SQLite's quick check and foreign-key check passed.
+
+The original recovery point expands to 23.64 GB. A full local rehearsal
+on the shared filesystem needs about 75.8 GB for the restored copy and
+the space check. The host had 67.3 GB free. Measure the full-size copy
+on a filesystem with enough space before scheduling a live rebuild.
+Use its writer downtime and peak disk use to decide whether to schedule
+a quiet window or plan a resumable rebuild.
+
 ## Recovery point cost
 
 Before a recovery copy, setup checks free space on the filesystem holding
