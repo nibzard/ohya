@@ -305,7 +305,7 @@ func Remove(ctx context.Context, state string, run func(context.Context, []strin
 	if run == nil {
 		run = RunServiceCommand
 	}
-	serviceReceipt := filepath.Join(state, "setup", "service.json")
+	serviceReceipt := serviceReceiptPath(state, false)
 	if r, err := loadFileReceipt(serviceReceipt); err == nil {
 		result, err := removeOwnedService(ctx, r, run, "service", serviceReceipt, ServicePlan)
 		if err != nil {
@@ -315,7 +315,7 @@ func Remove(ctx context.Context, state string, run func(context.Context, []strin
 	} else if !isMissing(err) {
 		return report, fmt.Errorf("read service receipt: %w", err)
 	}
-	hubServiceReceipt := filepath.Join(state, "setup", "hub-service.json")
+	hubServiceReceipt := serviceReceiptPath(state, true)
 	if r, err := loadFileReceipt(hubServiceReceipt); err == nil {
 		result, err := removeOwnedService(ctx, r, run, "hub-service", hubServiceReceipt, HubServicePlan)
 		if err != nil {

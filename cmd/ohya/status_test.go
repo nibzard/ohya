@@ -659,7 +659,7 @@ func TestStatusServicesDetectsDarwinFromReceiptPath(t *testing.T) {
 	if err := os.MkdirAll(setupDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	receipt := `{"path":"/Users/dev/Library/LaunchAgents/com.nibzard.ohya.plist"}`
+	receipt := `{"path":"/Users/dev/Library/LaunchAgents/com.nibzard.ohya.plist","content":"PHBsaXN0Lz4="}`
 	if err := os.WriteFile(filepath.Join(setupDir, "service.json"), []byte(receipt), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -677,6 +677,32 @@ func TestStatusServicesDetectsDarwinFromReceiptPath(t *testing.T) {
 	}
 	if len(gotCmd) == 0 || gotCmd[0] != "launchctl" {
 		t.Fatalf("darwin receipt ran %q, want launchctl", gotCmd)
+	}
+}
+
+func TestStatusServicesReportsAnUnreadableReceipt(t *testing.T) {
+	dir := t.TempDir()
+	setupDir := filepath.Join(dir, "setup")
+	if err := os.MkdirAll(setupDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(setupDir, "hub-service.json"), []byte(`{"path":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ran := false
+	services := statusServices(context.Background(), statusOptions{
+		setupState: dir,
+		loadedRun: func(context.Context, []string) error {
+			ran = true
+			return nil
+		},
+		checkRun: func(context.Context, []string) error { return nil },
+	})
+	if len(services) != 1 || services[0].Name != "hub-service" || services[0].Loaded != nil || services[0].Detail == "" {
+		t.Fatalf("services = %+v; want one hub-service entry that reports the receipt error", services)
+	}
+	if ran {
+		t.Fatal("a corrupt receipt must not guess a platform and query a service manager")
 	}
 }
 

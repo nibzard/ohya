@@ -46,14 +46,12 @@ func Inspect(ctx context.Context, state string, run func(context.Context, []stri
 		run = RunServiceCommand
 	}
 	var results []Result
-	servicePath := filepath.Join(state, "setup", "service.json")
-	if r, err := loadFileReceipt(servicePath); err == nil {
+	if r, err := loadFileReceipt(serviceReceiptPath(state, false)); err == nil {
 		results = append(results, inspectServiceReceipt(ctx, r, run, "service", ServicePlan))
 	} else if !os.IsNotExist(err) {
 		results = append(results, inspected("service", err, false))
 	}
-	hubServicePath := filepath.Join(state, "setup", "hub-service.json")
-	if r, err := loadFileReceipt(hubServicePath); err == nil {
+	if r, err := loadFileReceipt(serviceReceiptPath(state, true)); err == nil {
 		results = append(results, inspectServiceReceipt(ctx, r, run, "hub-service", HubServicePlan))
 	} else if !os.IsNotExist(err) {
 		results = append(results, inspected("hub-service", err, false))

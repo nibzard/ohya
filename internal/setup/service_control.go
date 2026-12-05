@@ -44,6 +44,18 @@ type ServiceStatus struct {
 	Detail    string `json:"detail,omitempty"`
 }
 
+func serviceReceiptPath(state string, hub bool) string {
+	if hub {
+		return filepath.Join(state, "setup", "hub-service.json")
+	}
+	return filepath.Join(state, "setup", "service.json")
+}
+
+func HasServiceReceipt(state string, hub bool) bool {
+	_, err := os.Stat(serviceReceiptPath(state, hub))
+	return err == nil
+}
+
 func ControlService(ctx context.Context, action ServiceAction, o ServiceControlOptions) (ServiceStatus, error) {
 	switch action {
 	case ServiceActionStatus, ServiceActionStart, ServiceActionStop, ServiceActionRestart:
@@ -51,12 +63,10 @@ func ControlService(ctx context.Context, action ServiceAction, o ServiceControlO
 		return ServiceStatus{}, fmt.Errorf("unknown service action %q", action)
 	}
 	serviceName := "service"
-	receiptName := "service.json"
 	planFn := ServicePlan
 	setupHint := "run ohya setup"
 	if o.Hub {
 		serviceName = "hub-service"
-		receiptName = "hub-service.json"
 		planFn = HubServicePlan
 		setupHint = "run ohya setup --hub"
 	}
@@ -79,8 +89,7 @@ func ControlService(ctx context.Context, action ServiceAction, o ServiceControlO
 		}
 		defer unlock()
 	}
-	receiptPath := filepath.Join(o.State, "setup", receiptName)
-	receipt, err := loadFileReceipt(receiptPath)
+	receipt, err := loadFileReceipt(serviceReceiptPath(o.State, o.Hub))
 	if errors.Is(err, os.ErrNotExist) {
 		if action == ServiceActionStatus {
 			return ServiceStatus{

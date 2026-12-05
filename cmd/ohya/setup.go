@@ -247,7 +247,7 @@ func runSetupCommandWith(args []string, stdout, stderr io.Writer, rt setupRuntim
 	if run, loaded := runners(); run != nil {
 		options.RunService, options.LoadedService = run, loaded
 	}
-	if *flags.hubMode || (connection.Mode != "remote" && hubReceipt(absState)) {
+	if *flags.hubMode || (connection.Mode != "remote" && setup.HasServiceReceipt(absState, true)) {
 		options.HubServiceArgs = hubServiceArgs(absState, filepath.Join(absState, "hub.db"))
 		options.CheckHub = func(ctx context.Context) error {
 			return checkHubSetup(ctx, absState)

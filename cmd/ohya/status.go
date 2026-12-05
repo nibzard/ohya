@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -410,7 +409,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 			data.Topology.Ambiguity = append(data.Topology.Ambiguity,
 				fmt.Sprintf("a local database exists at %s while setup/connection.json selects remote memory; the hub owns the live data and this file is not it", o.dbPath))
 		}
-	} else if hubReceipt(o.setupState) {
+	} else if setup.HasServiceReceipt(o.setupState, true) {
 		if _, err := os.Stat(filepath.Join(o.setupState, "join", "observe")); err == nil {
 			data.Topology.Ambiguity = append(data.Topology.Ambiguity,
 				"this state directory also holds a hub service receipt; the hub's devices publish under its own join state directories")
@@ -616,44 +615,29 @@ func statusAgentRoots(home string) []statusAgentRoot {
 }
 
 func statusServices(ctx context.Context, o statusOptions) []statusService {
+	state, err := filepath.Abs(o.setupState)
+	if err != nil {
+		state = o.setupState
+	}
 	var out []statusService
-	for _, name := range []string{"service.json", "hub-service.json"} {
-		receipt := filepath.Join(o.setupState, "setup", name)
-		raw, err := os.ReadFile(receipt)
-		if err != nil {
+	for _, hub := range []bool{false, true} {
+		if !setup.HasServiceReceipt(state, hub) {
 			continue
 		}
-		var header struct {
-			Path string `json:"path"`
+		entry := statusService{Name: "service"}
+		if hub {
+			entry.Name = "hub-service"
 		}
-		_ = json.Unmarshal(raw, &header)
-		platform := "linux"
-		if filepath.Ext(header.Path) == ".plist" {
-			platform = "darwin"
-		}
-		label := strings.TrimSuffix(name, filepath.Ext(name))
-		entry := statusService{Name: label}
-		plan := setup.ServicePlan
-		if label == "hub-service" {
-			plan = setup.HubServicePlan
-		}
-		service, err := plan(platform, "/", "/", "/ohya", nil)
+		service, err := setup.ControlService(ctx, setup.ServiceActionStatus, setup.ServiceControlOptions{
+			State:         state,
+			Hub:           hub,
+			LoadedService: o.loadedRun,
+			RunService:    o.checkRun,
+		})
 		if err != nil {
 			entry.Detail = err.Error()
-			out = append(out, entry)
-			continue
-		}
-		loaded := o.loadedRun(ctx, service.Loaded) == nil
-		running := false
-		if loaded {
-			running = o.checkRun(ctx, service.Check) == nil
-		}
-		entry.Loaded = &loaded
-		entry.Running = &running
-		if !loaded {
-			entry.Detail = "the service manager reports the unit as not loaded"
-		} else if !running {
-			entry.Detail = "the service is loaded but its check command reports no running process"
+		} else {
+			entry.Loaded, entry.Running, entry.Detail = &service.Loaded, &service.Running, service.Detail
 		}
 		out = append(out, entry)
 	}
@@ -1279,11 +1263,6 @@ func sameDir(a, b string) bool {
 	absA, errA := filepath.Abs(a)
 	absB, errB := filepath.Abs(b)
 	return errA == nil && errB == nil && filepath.Clean(absA) == filepath.Clean(absB)
-}
-
-func hubReceipt(state string) bool {
-	_, err := os.Stat(filepath.Join(state, "setup", "hub-service.json"))
-	return err == nil
 }
 
 func resolveRemoteStatusJoinState(o statusOptions) string {
