@@ -8,78 +8,73 @@ import (
 
 const GuideRecipesURI = "ohya://guides/recipes"
 
-const coreRecallRecipes = `Recipes (keep results small with substr/snippet; format *_ms via datetime(col/1000, 'unixepoch'); filter session_id with =, never LIKE; search text with MATCH; covering subqueries on events_settled before sorting by time_ms):
+const coreRecallRecipes = `Recipes (substr/snippet; datetime(col/1000,'unixepoch'); session_id =, no LIKE; search text with MATCH; covering subqueries on events_settled):
 
 Recent sessions:
-SELECT id, agent, substr(first_prompt, 1, 160) AS first_prompt, datetime(last_event_at_ms/1000, 'unixepoch') AS last_utc, event_count FROM sessions ORDER BY last_event_at_ms DESC LIMIT 5;
+SELECT id, agent, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc, event_count FROM sessions ORDER BY last_event_at_ms DESC LIMIT 5;
 
-Project sessions across devices (repo = host/path from workspaces or git remote; repo IS NULL when none resolved, so when results look thin also try cwd or a time window):
-SELECT device_id, agent, cwd, substr(first_prompt, 1, 160) AS first_prompt, datetime(last_event_at_ms/1000, 'unixepoch') AS last_utc FROM sessions
+Project sessions (repo=host/path; if NULL try cwd/window):
+SELECT device_id, agent, cwd, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc FROM sessions
 WHERE repo = 'github.com/owner/name' ORDER BY last_event_at_ms DESC LIMIT 10;
 
-Sessions by agent and time window (agents: claude-code, codex, pi, antigravity; UTC day cutoff via CAST(strftime('%s','2026-11-20') AS INTEGER)*1000):
-SELECT s.id, s.device_id, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc
-FROM sessions s
-WHERE s.agent = 'claude-code'
-  AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400) * 1000
+Sessions by agent/window (claude-code, codex, pi, antigravity):
+SELECT s.id, s.device_id, s.repo, substr(s.first_prompt,1,160) AS first_prompt, datetime(s.last_event_at_ms/1000,'unixepoch') AS last_utc
+FROM sessions s WHERE s.agent = 'claude-code' AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400)*1000
 ORDER BY s.last_event_at_ms DESC LIMIT 20;
 
-Project recent events (covering subquery avoids scanning wide rows):
-SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, e.kind, e.role, substr(e.text, 1, 300) AS excerpt
+Project recent events:
+SELECT e.id, e.session_id, datetime(e.time_ms/1000,'unixepoch') AS utc_time, e.kind, e.role, substr(e.text,1,300) AS excerpt
 FROM events e WHERE e.id IN (
-  SELECT ev.id FROM sessions s JOIN events_settled ev ON ev.session_id = s.id
-  WHERE s.repo = 'github.com/owner/name'
-  ORDER BY ev.time_ms DESC LIMIT 5)
+  SELECT ev.id FROM sessions s JOIN events_settled ev ON ev.session_id = s.id WHERE s.repo = 'github.com/owner/name' ORDER BY ev.time_ms DESC LIMIT 5)
 ORDER BY e.time_ms DESC;
 
-Date-bounded recall (keep both session and event bounds):
-SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, e.kind, e.role, substr(e.text, 1, 300) AS excerpt
+Date-bounded recall:
+SELECT e.id, e.session_id, datetime(e.time_ms/1000,'unixepoch') AS utc_time, e.kind, e.role, substr(e.text,1,300) AS excerpt
 FROM events e WHERE e.id IN (
   SELECT ev.id FROM sessions s JOIN events_settled ev ON ev.session_id = s.id
-  WHERE s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400) * 1000
-    AND ev.time_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400) * 1000
+  WHERE s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400)*1000 AND ev.time_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400)*1000
   ORDER BY ev.time_ms DESC LIMIT 20)
 ORDER BY e.time_ms DESC;
 
 Resume, step 1 — repo's last settled session:
-SELECT s.id, s.agent, s.device_id, substr(s.first_prompt, 1, 160) AS first_prompt, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc
-FROM sessions s WHERE s.repo = 'github.com/owner/name'
-  AND EXISTS (SELECT 1 FROM events_settled e WHERE e.session_id = s.id)
+SELECT s.id, s.agent, s.device_id, substr(s.first_prompt,1,160) AS first_prompt, datetime(s.last_event_at_ms/1000,'unixepoch') AS last_utc
+FROM sessions s WHERE s.repo = 'github.com/owner/name' AND EXISTS (SELECT 1 FROM events_settled e WHERE e.session_id = s.id)
 ORDER BY s.last_event_at_ms DESC LIMIT 1;
 
-Resume, step 2 — that session's newest 50 records oldest-first:
-SELECT e.id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, e.kind, e.role, e.tool_name, substr(e.text, 1, 400) AS excerpt
+Resume, step 2 — newest 50 records oldest-first:
+SELECT e.id, datetime(e.time_ms/1000,'unixepoch') AS utc_time, e.kind, e.role, e.tool_name, substr(e.text,1,400) AS excerpt
 FROM events e WHERE e.id IN (
-  SELECT ev.id FROM events ev WHERE ev.session_id = 'claude-code:dev1:s1'
-    AND ev.duplicate_of IS NULL
-  ORDER BY ev.time_ms DESC, ev.id DESC LIMIT 50)
+  SELECT ev.id FROM events ev WHERE ev.session_id = 'claude-code:dev1:s1' AND ev.duplicate_of IS NULL ORDER BY ev.time_ms DESC, ev.id DESC LIMIT 50)
 ORDER BY e.time_ms, e.id;
 
-Full-text search (BM25 + snippet; wrap punctuation MATCH terms in double quotes e.g. '"auth-refresh"'):
-SELECT e.id, e.session_id, s.agent, s.cwd, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, snippet(events_fts, 0, '[', ']', '...', 24) AS excerpt
-FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid
-JOIN sessions s ON s.id = e.session_id
-WHERE events_fts MATCH 'authentication AND refresh'
-ORDER BY events_fts.rank LIMIT 10;
+Full-text search (BM25 + snippet; wrap punctuation terms in double quotes e.g. '"auth-refresh"'):
+SELECT e.id, e.session_id, s.agent, s.cwd, datetime(e.time_ms/1000,'unixepoch') AS utc_time, snippet(events_fts,0,'[',']','...',24) AS excerpt
+FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid JOIN sessions s ON s.id = e.session_id
+WHERE events_fts MATCH 'authentication AND refresh' ORDER BY events_fts.rank LIMIT 10;
 
-Context around a hit (surrounding records in the same session):
-SELECT e.id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, e.kind, e.role, e.tool_name, substr(e.text, 1, 400) AS excerpt
+Newest FTS hits (LIMIT inside FTS returns newest ingested hits by rowid, not time_ms; outer ORDER BY sorts that bounded set; widen LIMIT or use rank if order matters):
+SELECT e.id, e.session_id, datetime(e.time_ms/1000,'unixepoch') AS utc_time, substr(e.text,1,400) AS excerpt
+FROM events_settled e
+WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'authentication AND refresh' ORDER BY rowid DESC LIMIT 200)
+ORDER BY e.time_ms DESC LIMIT 40;
+
+Context around a hit:
+SELECT e.id, datetime(e.time_ms/1000,'unixepoch') AS utc_time, e.kind, e.role, e.tool_name, substr(e.text,1,400) AS excerpt
 FROM events e WHERE e.session_id = 'claude-code:dev1:s1' AND e.duplicate_of IS NULL AND e.id BETWEEN 2-5 AND 2+5 ORDER BY e.id;
 
-Count matching sessions and events in one pass:
+Count matching sessions and events:
 SELECT count(DISTINCT e.session_id) AS sessions, count(*) AS events
-FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid
-WHERE events_fts MATCH 'authentication AND refresh';
+FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'authentication AND refresh';
 
 Inspect one record by id:
-SELECT id, kind, role, tool_name, datetime(time_ms/1000, 'unixepoch') AS utc_time, raw_json FROM events WHERE id = 42;`
+SELECT id, kind, role, tool_name, datetime(time_ms/1000,'unixepoch') AS utc_time, raw_json FROM events WHERE id = 42;`
 
 func SlimToolDescription(o memory.Options) string {
 	o = o.WithDefaults()
 	var b strings.Builder
 	fmt.Fprintf(&b, `Run one read-only SQL statement (SELECT or read-only PRAGMA; writes/DDL/ATTACH/extensions denied); returns JSON rows.
 
-Bounds: %d rows, %d B JSON, %s deadline, %d concurrent ("truncated": true, truncation_reason). Egress redaction: [redacted:<kind>], "redactions" count (best-effort; ohya purge deletes). Writer ID: %s
+Bounds: %d rows, %d B JSON, %s deadline, %d concurrent ("truncated": true, truncation_reason). Redaction: [redacted:<kind>], "redactions" count (best-effort; ohya purge deletes). Writer ID: %s
 
 Tables/views (sqlite_master, PRAGMA table_info/index_list, EXPLAIN QUERY PLAN):
 - sessions(id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, metadata)
@@ -90,7 +85,7 @@ Tables/views (sqlite_master, PRAGMA table_info/index_list, EXPLAIN QUERY PLAN):
 Invariants:
 - Query events_settled by default; filter duplicate_of IS NULL on events.
 - id = agent:device_id:native_id; repo = host/path (NULL if unresolved: try cwd/time window); *_ms = epoch ms via datetime(col/1000,'unixepoch').
-- LIKE and count(*) on events scan wide rows and blow the 5s deadline: use events_fts MATCH (quote punctuation e.g. '"auth-refresh"'), session_id =, sum(event_count), covering subqueries, substr()/snippet().
+- LIKE, count(*) on events, and outside-FTS sorts hit the 5s deadline: use events_fts MATCH (quote punctuation e.g. '"auth-refresh"'; bound LIMIT/rank inside FTS), session_id =, sum(event_count), covering subqueries, substr()/snippet().
 
 Guides: %s, %s, %s.
 `, o.MaxRows, o.MaxOutputBytes, o.Deadline, o.MaxConcurrency, o.WriterID, GuideRecipesURI, GuideGarbageAuditURI, GuideAnalyticsReviewURI)

@@ -82,7 +82,7 @@ func runBench(args []string) error {
 	claude := fs.String("claude", "claude", "`command` of the Claude Code client under test")
 	model := fs.String("model", "", "Claude `model` name or alias passed via --model and recorded in manifest and records")
 	var arms stringSliceFlag
-	fs.Var(&arms, "arms", "arms to run, comma-separated or repeatable: raw, ohya, ohya-slim, ohya-bash (default raw,ohya)")
+	fs.Var(&arms, "arms", "arms to run, comma-separated or repeatable: raw, ohya, ohya-slim, ohya-bash, atuin (default raw,ohya)")
 	hubDB := fs.String("hub-db", "", "path to the hub `database` the ohya mcp tool opens (default the production ~/.ohya/hub.db)")
 	state := fs.String("state", "", "`directory` for the mcp resolver state (default DIR/resolver-state)")
 	localDevice := fs.String("local-device", "", "local device `id` rejected when grading remote-only questions (default from hub device.json)")

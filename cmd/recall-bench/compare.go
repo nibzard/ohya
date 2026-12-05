@@ -105,7 +105,11 @@ func describeSide(b *strings.Builder, label, dir string, records []runRecord) {
 		if len(m.Arms) > 0 {
 			fmt.Fprintf(b, ", arms %s", strings.Join(m.Arms, "+"))
 		}
-		fmt.Fprintf(b, ", %d hub sessions)", m.HubSessions)
+		if m.HubEvents > 0 {
+			fmt.Fprintf(b, ", %d hub sessions, %d hub events)", m.HubSessions, m.HubEvents)
+		} else {
+			fmt.Fprintf(b, ", %d hub sessions)", m.HubSessions)
+		}
 	} else {
 		fmt.Fprintf(b, " (no manifest)")
 	}

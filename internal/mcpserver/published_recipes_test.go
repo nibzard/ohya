@@ -14,9 +14,9 @@ import (
 )
 
 const (
-	toolDescriptionSQLBlockCount = 11
+	toolDescriptionSQLBlockCount = 12
 	garbageGuideSQLBlockCount    = 8
-	analyticsGuideSQLBlockCount  = 8
+	analyticsGuideSQLBlockCount  = 9
 )
 
 var sqlBlockOpeners = []string{"SELECT ", "WITH ", "PRAGMA ", "EXPLAIN ", "VALUES "}
@@ -236,6 +236,16 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		t.Fatalf("full-text snippet = %v, want highlighted match", fts.Rows[0][5])
 	}
 
+	ftsNewest := find("ORDER BY rowid DESC LIMIT 200")
+	if ids := eventIDs(ftsNewest); !slices.Equal(ids, []int64{2}) {
+		t.Fatalf("newest FTS recipe = %v, want only event 2", ids)
+	}
+
+	paged := eventIDs(find("ev.session_id IN ('claude-code:dev1:s1', 'claude-code:dev1:s2')"))
+	if !slices.Equal(paged, []int64{1, 2, 3, 4, 5}) {
+		t.Fatalf("session paging recipe = %v, want non-duplicate events 1..5 in id order", paged)
+	}
+
 	ftsPerSession := find("GROUP BY session_id ORDER BY best_rank")
 	if ids := eventIDs(ftsPerSession); !slices.Equal(ids, []int64{2}) {
 		t.Fatalf("one-hit-per-session FTS recipe = %v, want event 2", ids)
@@ -392,4 +402,66 @@ func runPublishedRecipe(t *testing.T, e *memory.Engine, recipe string) memory.Re
 		t.Fatalf("published recipe failed: %v\n%s", err, recipe)
 	}
 	return result
+}
+
+func ftsRecipeBoundedOrRanked(sql string) bool {
+	upper := strings.ToUpper(sql)
+	if !strings.Contains(upper, "EVENTS_FTS") || !strings.Contains(upper, "MATCH") {
+		return true
+	}
+	if strings.Contains(upper, "SELECT COUNT(") && !strings.Contains(upper, "ORDER BY") {
+		return true
+	}
+	if strings.Contains(upper, "ORDER BY EVENTS_FTS.RANK") || strings.Contains(upper, "ORDER BY RANK") {
+		return true
+	}
+	subIdx := strings.Index(upper, "(SELECT ")
+	if subIdx < 0 {
+		return false
+	}
+	depth := 0
+	for i := subIdx; i < len(upper); i++ {
+		switch upper[i] {
+		case '(':
+			depth++
+		case ')':
+			depth--
+			if depth == 0 {
+				sub := upper[subIdx : i+1]
+				return strings.Contains(sub, "EVENTS_FTS") && strings.Contains(sub, "LIMIT ")
+			}
+		}
+	}
+	return false
+}
+
+func TestPublishedFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
+	opts := memory.Options{WriterID: "dev1"}
+	sources := []struct {
+		label string
+		text  string
+		count int
+	}{
+		{"sql tool description", ToolDescription(opts), toolDescriptionSQLBlockCount},
+		{GuideRecipesURI, RecipesGuide(), toolDescriptionSQLBlockCount},
+		{GuideGarbageAuditURI, GarbageAuditGuide(), garbageGuideSQLBlockCount},
+		{GuideAnalyticsReviewURI, AnalyticsReviewGuide(opts), analyticsGuideSQLBlockCount},
+	}
+	checked := 0
+	for _, src := range sources {
+		for _, block := range publishedSQLBlocks(t, src.label, src.text, src.count) {
+			if strings.Contains(strings.ToUpper(block), "EVENTS_FTS") {
+				checked++
+				if !ftsRecipeBoundedOrRanked(block) {
+					t.Fatalf("%s has unbounded FTS recipe without rank sort:\n%s", src.label, block)
+				}
+			}
+		}
+	}
+	if checked == 0 {
+		t.Fatal("expected at least one published events_fts recipe")
+	}
+	if ftsRecipeBoundedOrRanked(`SELECT e.id FROM events e WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'x') ORDER BY e.time_ms DESC LIMIT 40`) {
+		t.Fatal("unbounded FTS outside-sort shape must fail check")
+	}
 }

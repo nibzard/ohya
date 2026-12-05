@@ -609,6 +609,42 @@ ORDER BY events_fts.rank
 LIMIT 10;
 ```
 
+Newest FTS hits (apply `LIMIT` inside the `events_fts` subquery so SQLite stops
+after a bounded slice instead of reading every matching `events` row before
+sorting). `rowid` follows ingest order, not `time_ms`, so events from a device
+that syncs late can sit out of order; the subquery returns the newest ingested
+hits and the outer `ORDER BY e.time_ms DESC` sorts only that bounded set. Widen
+the inner `LIMIT` or use `ORDER BY events_fts.rank` when ordering matters:
+
+```sql
+SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time,
+       substr(e.text, 1, 400) AS excerpt
+FROM events_settled e
+WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'authentication AND refresh'
+               ORDER BY rowid DESC LIMIT 200)
+ORDER BY e.time_ms DESC LIMIT 40;
+```
+
+Page one or more sessions by `id` (select ids in a covering subquery over
+`events_session_time` so SQLite sorts integer ids instead of reading wide
+`events` rows into a temporary B-tree; advance `ev.id > last_id` for the next
+page):
+
+```sql
+SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time,
+       e.kind, e.role, substr(e.text, 1, 400) AS excerpt
+FROM events e WHERE e.id IN (
+  SELECT ev.id FROM events_settled ev
+  WHERE ev.session_id IN ('claude-code:dev1:s1', 'claude-code:dev1:s2') AND ev.id > 0
+  ORDER BY ev.id LIMIT 50)
+  AND e.duplicate_of IS NULL
+ORDER BY e.id;
+```
+
+Its `EXPLAIN QUERY PLAN` confirms `SEARCH e USING COVERING INDEX events_session_time (session_id=?)`
+inside the list subquery and `SEARCH e USING INTEGER PRIMARY KEY (rowid=?)` on
+the outer lookup, avoiding wide-row temporary sorts.
+
 One best hit per session (dedupes noisy multi-mention sessions; keep `ORDER BY`
 and `LIMIT` inside the CTE so FTS5 `snippet()` stays valid):
 
@@ -682,11 +718,13 @@ Measured effect and the rejected alternatives (an `events(time_ms)` index, a
 wider covering index) are recorded in docs/performance.md
 ("Recall query deadline"). When a query exceeds the deadline, the error
 names the cause that the SQLite authorizer reported to the engine: `LIKE`
-on `events`, a read of `events.raw_json`, `count()` on `events`, or a wide
-read. The first cause that applies wins, in that order. A `raw_json` read
-comes before `count()` because a grouped count over `json_extract(raw_json, …)`
-spends its time in reading full records, and `sessions.event_count` cannot
-answer it.
+on `events`, a direct read of `events.raw_json` (excluding `raw_json`
+projected only by the `events_settled` view definition), an `events_fts`
+join or sort against `events` outside the FTS subquery, `count()` on
+`events`, or a wide read. The first cause that applies wins, in that order.
+A direct `raw_json` read comes before `events_fts` and `count()` because a
+grouped count over `json_extract(raw_json, …)` spends its time in reading
+full records, and `sessions.event_count` cannot answer it.
 
 Agents persist their interpretations in `event_annotations`; there is no built-in
 classifier or dedicated classification table. Add secondary indexes or normalized file references only after real

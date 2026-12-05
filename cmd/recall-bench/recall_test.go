@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/nibzard/ohya/internal/observe"
 )
 
 func writeRunTree(t *testing.T, dir string, questions []Question, records []runRecord) {
@@ -349,5 +352,214 @@ func TestMultiArmReportAndModelTaggedCompare(t *testing.T) {
 		if !strings.Contains(cmp, want) {
 			t.Fatalf("multi-arm compare missing %q:\n%s", want, cmp)
 		}
+	}
+}
+
+func TestBuiltinToolsAndAtuinArm(t *testing.T) {
+	got, err := parseArms([]string{"ohya,atuin"})
+	if err != nil || !slices.Equal(got, []string{armOhya, armAtuin}) {
+		t.Fatalf("parseArms(ohya,atuin) = %v, %v", got, err)
+	}
+	wantTools := map[string]string{
+		armOhya:     "",
+		armOhyaSlim: "",
+		armOhyaBash: "Bash,Read",
+		armAtuin:    "Bash",
+		armRaw:      "Bash,Grep,Read,Glob,LS",
+	}
+	q := Question{Key: "q1", Tier: "needle", Prompt: "Find x", AnswerContains: []string{"ok"}, EvidenceMarker: "needle", ExpectedSessions: 1, ExpectedFiles: 1}
+	opts := benchOptions{
+		out:   t.TempDir(),
+		hubDB: "/data/hub.db",
+		state: "/data/state",
+		roots: []string{"/r/claude", "/r/codex", "/r/pi"},
+	}
+	for arm, want := range wantTools {
+		if got := builtinToolsFor(arm); got != want {
+			t.Errorf("builtinToolsFor(%s) = %q, want %q", arm, got, want)
+		}
+		args, extraEnv := claudeArmArgs(opts, q, arm, "/bin/ohya", "/run/SKILL.md")
+		idx := slices.Index(args, "--tools")
+		if idx < 0 || idx+1 >= len(args) || args[idx+1] != want {
+			t.Errorf("%s args missing --tools %q: %v", arm, want, args)
+		}
+		if arm == armAtuin {
+			joinedEnv := strings.Join(extraEnv, "\n")
+			for _, envKey := range []string{"ATUIN_DB_PATH=", "ATUIN_CONFIG_DIR=", "ATUIN_SESSION=" + atuinSessionID} {
+				if !strings.Contains(joinedEnv, envKey) {
+					t.Errorf("atuin extraEnv missing %q: %v", envKey, extraEnv)
+				}
+			}
+		}
+	}
+	prompt := armPromptFor(q, armAtuin, armPromptConfig{roots: opts.roots})
+	for _, want := range []string{"atuin search", "evidence: <path>", q.Prompt} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("atuin prompt missing %q", want)
+		}
+	}
+	dir := t.TempDir()
+	evidenceFile := filepath.Join(dir, "s.jsonl")
+	if err := os.WriteFile(evidenceFile, []byte("contains needle here\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v := gradeRun(context.Background(), nil, q, armAtuin, traceMetrics{Answer: "ok\nevidence: " + evidenceFile, ToolCalls: []string{"Bash"}}); v != "correct" {
+		t.Fatalf("atuin valid run = %q, want correct", v)
+	}
+	if v := gradeRun(context.Background(), nil, q, armAtuin, traceMetrics{Answer: "ok\nevidence: " + evidenceFile, ToolCalls: []string{"Bash", "Read"}}); v != "invalid" {
+		t.Fatalf("atuin run with Read = %q, want invalid", v)
+	}
+}
+
+func TestPerRunMCPConfigAndUsageCapture(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath, stateDir, err := writeRunMCPConfig(dir, armOhya, "/opt/bin/ohya", "/data/hub.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfgBytes, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cfgBytes), stateDir) || strings.Contains(string(cfgBytes), "--slim-schema") {
+		t.Fatalf("unexpected ohya per-run mcp config: %s", cfgBytes)
+	}
+
+	slimDir := t.TempDir()
+	slimCfgPath, slimStateDir, err := writeRunMCPConfig(slimDir, armOhyaSlim, "/opt/bin/ohya", "/data/hub.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slimBytes, err := os.ReadFile(slimCfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(slimBytes), slimStateDir) || !strings.Contains(string(slimBytes), "--slim-schema") {
+		t.Fatalf("unexpected slim per-run mcp config: %s", slimBytes)
+	}
+
+	rawCfg, rawState, err := writeRunMCPConfig(t.TempDir(), armRaw, "/opt/bin/ohya", "/data/hub.db")
+	if err != nil || rawCfg != "" || rawState != "" {
+		t.Fatalf("non-mcp arm returned (%q, %q, %v), want empty", rawCfg, rawState, err)
+	}
+
+	instDir := filepath.Join(stateDir, "observe", "inst-1")
+	if err := os.MkdirAll(instDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	rec1 := observe.UsageRecord{
+		SchemaVersion: observe.UsageFormatVersion,
+		TimeMS:        1700000001000,
+		TimeBucket:    observe.HourBucket(1700000001000),
+		Tool:          observe.UsageToolSQL,
+		Outcome:       observe.UsageOutcomeOK,
+		PhaseMS:       observe.UsagePhases{AdmissionWaitMS: 0.1, ReaderWaitMS: 0.2, FirstRowMS: 12.3, IterationMS: 0.4, TotalMS: 13.0},
+	}
+	rec2 := observe.UsageRecord{
+		SchemaVersion: observe.UsageFormatVersion,
+		TimeMS:        1700000002000,
+		TimeBucket:    observe.HourBucket(1700000002000),
+		Tool:          observe.UsageToolSQL,
+		Outcome:       observe.UsageOutcomeTimeout,
+		PhaseMS:       observe.UsagePhases{AdmissionWaitMS: 0.2, ReaderWaitMS: 1.5, FirstRowMS: 5001.2, IterationMS: 0.0, TotalMS: 5003.1},
+	}
+	b1, _ := json.Marshal(rec1)
+	b2, _ := json.Marshal(rec2)
+	if err := os.WriteFile(filepath.Join(instDir, "usage.jsonl"), append(append(b2, '\n'), append(b1, '\n')...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	dest := filepath.Join(dir, "usage.jsonl")
+	count, deadlines, err := collectRunUsage(stateDir, dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count != 2 {
+		t.Fatalf("usage count = %d, want 2", count)
+	}
+	if len(deadlines) != 1 || deadlines[0].FirstRowMS != 5001.2 || deadlines[0].ReaderWaitMS != 1.5 {
+		t.Fatalf("deadlines = %+v", deadlines)
+	}
+	reCount, reDeadlines, err := readUsageFile(dest)
+	if err != nil || reCount != 2 || len(reDeadlines) != 1 {
+		t.Fatalf("readUsageFile = (%d, %+v, %v)", reCount, reDeadlines, err)
+	}
+
+	q := Question{Key: "l2-interrupt-bug", Tier: "paraphrase", Prompt: "p"}
+	rep := buildReport([]runRecord{{
+		Question:       q.Key,
+		Arm:            armOhya,
+		Repeat:         1,
+		Verdict:        "correct",
+		WallSeconds:    20,
+		UsageRecords:   count,
+		DeadlinePhases: deadlines,
+	}}, []Question{q}, benchOptions{repeats: 1, arms: []string{armOhya}})
+	for _, want := range []string{"## Deadline phase timings", "| l2-interrupt-bug | ohya | r1 | 0.2 | 1.5 | 5001.2 | 0.0 | 5003.1 |"} {
+		if !strings.Contains(rep, want) {
+			t.Fatalf("report missing %q:\n%s", want, rep)
+		}
+	}
+}
+
+func TestGradeRunSupportsMultipleValidBookPaths(t *testing.T) {
+	q := Question{
+		Key:               "l3-book-location",
+		Tier:              "needle",
+		Prompt:            "Where is the systems thinking book stored?",
+		AnswerContainsAny: []string{"rex/uploads", "/home/agent/systems/"},
+		EvidenceMarker:    "cp this book here /home/agent/.local/state/rex/uploads/",
+		EvidenceMarkerAny: []string{"Thinking in Systems"},
+		ExpectedSessions:  1,
+		ExpectedFiles:     1,
+	}
+	if err := validateQuestion(q); err != nil {
+		t.Fatalf("validateQuestion failed: %v", err)
+	}
+	res := stubEvidenceResolver{
+		local: "dev1",
+		events: map[int64]struct{ text, session, device string }{
+			100: {text: "cp this book here /home/agent/.local/state/rex/uploads/book.epub", session: "s1", device: "dev1"},
+			200: {text: "ls /home/agent/systems -> Thinking in Systems.epub", session: "s2", device: "dev1"},
+			300: {text: "unrelated event", session: "s3", device: "dev1"},
+		},
+	}
+	if got := gradeRun(context.Background(), res, q, armOhya, traceMetrics{
+		Answer: "It is in /home/agent/.local/state/rex/uploads/book.epub.\nevidence: 100",
+	}); got != "correct" {
+		t.Fatalf("uploads path = %q, want correct", got)
+	}
+	if got := gradeRun(context.Background(), res, q, armOhya, traceMetrics{
+		Answer: "It is stored at /home/agent/systems/Thinking in Systems.epub.\nevidence: 200",
+	}); got != "correct" {
+		t.Fatalf("systems path = %q, want correct", got)
+	}
+	if got := gradeRun(context.Background(), res, q, armOhya, traceMetrics{
+		Answer: "It is in /tmp/nowhere.epub.\nevidence: 200",
+	}); got != "wrong-answer" {
+		t.Fatalf("wrong path = %q, want wrong-answer", got)
+	}
+	if got := gradeRun(context.Background(), res, q, armOhya, traceMetrics{
+		Answer: "It is stored at /home/agent/systems/Thinking in Systems.epub.\nevidence: 300",
+	}); got != "bad-evidence" {
+		t.Fatalf("bad evidence = %q, want bad-evidence", got)
+	}
+}
+
+func TestCompareSideReportsHubEventsWhenPresent(t *testing.T) {
+	dir := t.TempDir()
+	if err := writeJSON(manifestPath(dir), manifest{
+		StartedAt:   "2026-12-04T00:00:00Z",
+		OhyaVersion: "v0.8.6",
+		Arms:        []string{armOhya},
+		HubSessions: 8397,
+		HubEvents:   3590000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	describeSide(&b, "A", dir, nil)
+	if !strings.Contains(b.String(), "8397 hub sessions, 3590000 hub events") {
+		t.Fatalf("describeSide = %q", b.String())
 	}
 }

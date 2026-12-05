@@ -84,7 +84,7 @@ WHERE s.agent = 'claude-code'
 ORDER BY s.last_event_at_ms DESC LIMIT 20;
 ` + "```" + `
 
-Full-text search with centered match snippet:
+Full-text search with centered match snippet (relevance order):
 
 ` + "```sql" + `
 SELECT e.id, e.session_id, s.agent, s.cwd, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, snippet(events_fts, 0, '[', ']', '...', 24) AS excerpt
@@ -92,6 +92,29 @@ FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid
 JOIN sessions s ON s.id = e.session_id
 WHERE events_fts MATCH 'authentication AND refresh'
 ORDER BY events_fts.rank LIMIT 10;
+` + "```" + `
+
+Newest full-text hits (apply ` + "`LIMIT`" + ` inside the ` + "`events_fts`" + ` subquery; ` + "`rowid`" + ` follows ingest order, not ` + "`time_ms`" + `, so a late-syncing device can sit out of order; the outer ` + "`ORDER BY e.time_ms DESC`" + ` sorts only that bounded set — widen the inner ` + "`LIMIT`" + ` or use ` + "`rank`" + ` when order matters):
+
+` + "```sql" + `
+SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time,
+       substr(e.text, 1, 400) AS excerpt
+FROM events_settled e
+WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'authentication AND refresh'
+               ORDER BY rowid DESC LIMIT 200)
+ORDER BY e.time_ms DESC LIMIT 40;
+` + "```" + `
+
+Page one or more sessions by ` + "`id`" + ` (the covering subquery sorts ids on ` + "`events_session_time`" + ` instead of reading wide rows into a temporary B-tree; advance ` + "`ev.id > last_id`" + ` for the next page):
+
+` + "```sql" + `
+SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, e.kind, e.role, substr(e.text, 1, 400) AS excerpt
+FROM events e WHERE e.id IN (
+  SELECT ev.id FROM events_settled ev
+  WHERE ev.session_id IN ('claude-code:dev1:s1', 'claude-code:dev1:s2') AND ev.id > 0
+  ORDER BY ev.id LIMIT 50)
+  AND e.duplicate_of IS NULL
+ORDER BY e.id;
 ` + "```" + `
 
 Read surrounding records around a hit in the same session:

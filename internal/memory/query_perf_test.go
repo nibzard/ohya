@@ -88,3 +88,59 @@ func TestRetrievalPerformanceCeiling(t *testing.T) {
 		t.Logf("%s: %d rows in %s", name, result.RowCount, elapsed)
 	}
 }
+
+func TestBoundedFTSRecipeUnderDeadlineAt50KHits(t *testing.T) {
+	hub, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	ctx := context.Background()
+	tx, err := hub.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions(id,agent,device_id,native_id,cwd,last_event_at_ms,event_count) VALUES('claude-code:dev1:s-fts','claude-code','dev1','s-fts','/repo',1000,50000)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sources(id,device_id,agent,path) VALUES('src-fts','dev1','claude-code','/repo/fts.jsonl')`); err != nil {
+		t.Fatal(err)
+	}
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES(?,'claude-code:dev1:s-fts','src-fts',?,?,'message','assistant','budget reservation entry','{}')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 50000; i++ {
+		if _, err := stmt.ExecContext(ctx, i, i*32, 1000+i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stmt.Close()
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readers.Close()
+	engine := New(readers, hub, Options{WriterID: "dev1"})
+
+	bounded := `SELECT e.id, e.session_id, datetime(e.time_ms/1000, 'unixepoch') AS utc_time, substr(e.text, 1, 400) AS excerpt
+FROM events_settled e
+WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'reservation' ORDER BY rowid DESC LIMIT 200)
+ORDER BY e.time_ms DESC LIMIT 40`
+	start := time.Now()
+	res, err := engine.Query(ctx, bounded)
+	elapsed := time.Since(start)
+	if err != nil {
+		t.Fatalf("bounded FTS query failed: %v", err)
+	}
+	if res.RowCount != 40 {
+		t.Fatalf("bounded FTS rows = %d, want 40", res.RowCount)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("bounded FTS took %s on 50k hits, want well under 5s deadline", elapsed)
+	}
+	t.Logf("bounded FTS on 50,000 hits: %d rows in %s", res.RowCount, elapsed)
+}
