@@ -1,0 +1,1 @@
+Use SQLite column byte counts for oversized records and report the existing reader limit when SQLite returns SQLITE_TOOBIG.
