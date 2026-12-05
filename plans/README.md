@@ -8,7 +8,7 @@
 | [004: Storage efficiency](004-storage-efficiency.md) | P2 cheap items; rest deferred | S1–S3 none; D1–D3 need the 002 acceptance gate | IN DELIVERY — S1–S3 done (T100–T102); D1–D3 (T110–T112) open, deferred |
 | [005: macOS menu bar app](005-macos-menubar.md) | P2 | M5.2 needs Apple Developer ID signing on macOS | IN DELIVERY — v0.8.6 includes the verified universal disk image. Clean-account first launch, signing, notarization, and cask publication remain open. |
 | [006: Pull-path recall upgrades](006-pull-path-recall-upgrades.md) | P2 | None | IMPLEMENTED — the recall benchmark (F1f) and optional menu bar handoff (R1d) remain open. |
-| [007: SQL tool error reduction](007-sql-tool-error-reduction.md) | P1 | Matched recall benchmark | IN VERIFICATION — SQL hints, bounded recipes, and benchmark instrumentation are integrated. The acceptance run measures errors against the December 4 baseline. |
+| [007: SQL tool error reduction](007-sql-tool-error-reduction.md) | P1 | None | ACCEPTANCE MISSED — SQL errors fell from 83 to 81 and deadlines from 48 to 34. Accuracy stayed at 41 of 42. |
 
 Plan 001 was written against `33df75d` on 2026-11-15. Implement local collection before remote aggregates; measure overhead before optimizing product behavior. Its milestones 1–4 shipped on 2026-11-16 and 2026-11-17.
 

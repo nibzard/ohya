@@ -5,7 +5,7 @@ Written 2026-12-04. Revised 2026-12-04 after a review of the run traces.
 Status (2026-12-05): the five workstreams are integrated in `afe2655`.
 The book-location question accepts the original upload and copied file.
 Regrading the baseline gives 41 correct answers out of 42. The matched
-acceptance run is in progress.
+acceptance run finished and missed the error and wall-time targets.
 
 On the merged binary, a 60,000-hit fixture measured a median of 72.2 ms
 with the outside sort and 0.4 ms with the bounded recent-hit recipe.
@@ -268,6 +268,30 @@ both runs and record its event and session counts. Compare with run
 - Each remaining deadline has phase timings from the server usage records.
 
 Report the numbers in the run's `report.md`, including runs that fail.
+
+### December 5 result
+
+The `glm-5.4` run `20261205T094839Z-plan007-acceptance` finished all
+42 trials with the merged binary. It used the live hub, which had
+3.64 to 3.65 million events and 8,460 to 8,465 sessions during the run.
+The benchmark resumed after provider rate limits. Eight completed trials
+included a provider retry, compared with one in the baseline.
+
+| Criterion | Regraded baseline | Acceptance run | Result |
+| --- | ---: | ---: | --- |
+| SQL errors | 83 | 81 | Missed |
+| SQL deadlines | 48 | 34 | Missed |
+| Full-text search term errors | 16 | At least 19 | Missed |
+| Correct answers | 41 of 42 | 41 of 42 | Met |
+| Questions with higher median wall time | — | 4 of 7 | Missed |
+| Deadlines with phase timings | — | 34 of 34 | Met |
+
+At least 19 errors received the full-text search term hint. All 34
+deadline timings were spent mainly waiting for the first row. Of those
+queries, 18 combined `LIKE` and `ORDER BY` without `MATCH`, and 13
+combined `MATCH` and `ORDER BY`. The next change should address how
+agents choose and bound the queries. Measure retries and query shapes
+before adding more error hints.
 
 ## Order
 

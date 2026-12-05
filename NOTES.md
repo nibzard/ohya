@@ -3708,7 +3708,9 @@ How to use this file:
   GitHub's Plan 007 changes with the local memory package. Linux
   `make check` passed. The book-location grader now accepts both
   verified paths. Regrading the original traces raised the baseline
-  from 40 to 41 correct answers out of 42.
+  from 40 to 41 correct answers out of 42. The follow-up also answered
+  41 of 42 correctly, with 81 SQL errors and 34 deadlines. It missed
+  the reduction targets. See [Plan 007](plans/007-sql-tool-error-reduction.md#december-5-result).
   See /notes/2026-12-05-ohya-weekly-review.md.
 
 - Usage baseline (2026-12-05, 14 days). `ohya usage` reports 783 Claude
