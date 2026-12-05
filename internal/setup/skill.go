@@ -105,6 +105,18 @@ WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'authenticati
 ORDER BY e.time_ms DESC LIMIT 40;
 ` + "```" + `
 
+Exact text within recent candidates. Use whole words for the full-text search, then apply the substring filter only to those ids. The inner limit can omit older hits. If evidence is missing, narrow to a likely session and time range, then use the substring filter. Use that approach for substrings inside a word.
+
+` + "```sql" + `
+SELECT e.id, e.session_id, substr(e.text, 1, 400) AS excerpt
+FROM events_settled e
+WHERE e.id IN (SELECT rowid FROM events_fts
+               WHERE events_fts MATCH '"refresh the token"'
+               ORDER BY rowid DESC LIMIT 1000)
+  AND e.text LIKE '%refresh the token%'
+ORDER BY e.time_ms DESC, e.id DESC LIMIT 40;
+` + "```" + `
+
 Page one or more sessions by ` + "`id`" + ` (the covering subquery sorts ids on ` + "`events_session_time`" + ` instead of reading wide rows into a temporary B-tree; advance ` + "`ev.id > last_id`" + ` for the next page):
 
 ` + "```sql" + `

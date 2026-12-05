@@ -409,8 +409,8 @@ The field data outside the analytics session has 131 calls in 18 sessions.
 
 ## Candidate changes
 
-The follow-up implemented A and E. The original measurements below
-remain the baseline.
+The follow-up implemented A and E and changed the hint order for G.
+The original measurements remain the baseline.
 
 ### A. Name the cause of the "too big" error
 
@@ -478,6 +478,10 @@ event at 4,324,710 bytes. The byte limit and schema stay the same.
 
 ### G. Make the `LIKE` hint depend on the column of the `LIKE`
 
+- The engine now checks for direct `raw_json` reads and full-text joins
+  before offering the general `LIKE` hint. The general hint describes
+  which search pattern to use for event text. It does not infer which
+  column is the operand of `LIKE`.
 - Evidence: 6 of the 9 field errors with this hint have a `LIKE` that reads
   `sessions`.
 - The authorizer does not report the operands of `LIKE`. A correct rule needs

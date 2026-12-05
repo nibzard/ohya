@@ -3750,3 +3750,10 @@ How to use this file:
     007 does not help them.
   - Paging shapes run in 17 ms to 1.3 s on a quiet hub. Plans and timings
     are in the note.
+
+- SQL query replay follow-up (2026-12-05). All 18 broad substring
+  queries stopped at the deadline. The bounded full-text candidates
+  took 48 to 1,804 ms and returned the cited event in five cases.
+  Scoping to a known session returned the cited event in nine cases.
+  The published guidance includes both steps.
+  See [Plan 007](plans/007-sql-tool-error-reduction.md#follow-up-query-replay).

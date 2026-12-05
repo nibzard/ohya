@@ -293,6 +293,24 @@ combined `MATCH` and `ORDER BY`. The next change should address how
 agents choose and bound the queries. Measure retries and query shapes
 before adding more error hints.
 
+### Follow-up query replay
+
+All 18 original `LIKE` and `ORDER BY` queries hit the five-second
+deadline again. The rewrites used whole-word full-text anchors and a
+1,000-row candidate limit, then kept the original substring filters.
+They took 48 to 1,804 ms with a median of 384 ms. Sixteen returned rows.
+Five returned the exact event cited in the corresponding benchmark
+answer. A second replay scoped the original queries to each answer's
+known session. All 18 finished, and nine returned the cited event.
+That second replay supplied a session that a live agent would need to
+discover first.
+
+The default recipe now shows both parts of the search. Use full-text
+search to bound discovery, then verify the exact text. If evidence is
+missing, narrow to a likely session and time range before trying the
+substring filter again. The replay measured query behavior without
+running another model benchmark.
+
 ## Order
 
 1. E4, so the measurement is clean and has phase timings.

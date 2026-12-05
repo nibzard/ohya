@@ -79,7 +79,7 @@ func openPublishedRecipesHub(t *testing.T) *memory.Engine {
 		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
 		 (1,'claude-code:dev1:s1','src-1',100,%d,'message','user','first s1 record','{}'),
 		 (2,'claude-code:dev1:s1','src-1',200,%d,'message','assistant','hello authentication world, refresh the token','{}'),
-		 (3,'claude-code:dev1:s1','src-1',300,%d,'message','assistant','third s1 record','{}'),
+		 (3,'claude-code:dev1:s1','src-1',300,%d,'message','assistant','third s1 record: refresh-the-token','{}'),
 		 (4,'claude-code:dev1:s2','src-2',100,%d,'message','user','first s2 record','{}'),
 		 (5,'claude-code:dev1:s2','src-2',200,%d,'message','assistant','second s2 record','{}'),
 		 (6,'claude-code:dev1:s-live','src-live',100,%d,'message','user','live session record','{}'),
@@ -236,9 +236,9 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		t.Fatalf("full-text snippet = %v, want highlighted match", fts.Rows[0][5])
 	}
 
-	ftsNewest := find("ORDER BY rowid DESC LIMIT 200")
-	if ids := eventIDs(ftsNewest); !slices.Equal(ids, []int64{2}) {
-		t.Fatalf("newest FTS recipe = %v, want only event 2", ids)
+	ftsExact := find("AND e.text LIKE '%refresh the token%'")
+	if ids := eventIDs(ftsExact); !slices.Equal(ids, []int64{2}) {
+		t.Fatalf("bounded exact text recipe = %v, want only event 2", ids)
 	}
 
 	paged := eventIDs(find("ev.session_id IN ('claude-code:dev1:s1', 'claude-code:dev1:s2')"))

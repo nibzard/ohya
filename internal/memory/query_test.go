@@ -286,6 +286,8 @@ func TestQueryDeadlineErrorNamesItsCause(t *testing.T) {
 		want  string
 	}{
 		{"like", endless + `SELECT count(*) FROM events, c WHERE events.text LIKE '%' || c.n || '%'`, hintLike},
+		{"raw_json_before_like", endless + `SELECT length(e.raw_json) FROM events e JOIN sessions s ON s.id = e.session_id, c WHERE s.cwd LIKE '%' AND c.n = -1`, hintRawJSON},
+		{"fts_before_like", endless + `SELECT e.id FROM events e JOIN sessions s ON s.id = e.session_id, c WHERE s.cwd LIKE '%' AND e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'authentication') AND c.n = -1`, hintFTSSort},
 		{"count", endless + `SELECT count(*) FROM events, c`, hintCount},
 		{"count_settled", endless + `SELECT count(*) FROM events_settled, c`, hintCount},
 		{"count_settled_union", endless + `SELECT count(*) FROM events_settled, c UNION ALL SELECT count(*) FROM events_settled, c`, hintCount},

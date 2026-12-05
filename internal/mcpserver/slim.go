@@ -52,10 +52,11 @@ SELECT e.id, e.session_id, s.agent, s.cwd, datetime(e.time_ms/1000,'unixepoch') 
 FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid JOIN sessions s ON s.id = e.session_id
 WHERE events_fts MATCH 'authentication AND refresh' ORDER BY events_fts.rank LIMIT 10;
 
-Newest FTS hits (LIMIT inside FTS returns newest ingested hits by rowid, not time_ms; outer ORDER BY sorts that bounded set; widen LIMIT or use rank if order matters):
-SELECT e.id, e.session_id, datetime(e.time_ms/1000,'unixepoch') AS utc_time, substr(e.text,1,400) AS excerpt
+Recent exact text: bound FTS ids before LIKE. Drop LIKE for word matches. Rowid follows ingest order. The window can omit older hits.
+SELECT e.id, e.session_id, substr(e.text,1,400) AS excerpt
 FROM events_settled e
-WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'authentication AND refresh' ORDER BY rowid DESC LIMIT 200)
+WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH '"refresh the token"' ORDER BY rowid DESC LIMIT 1000)
+  AND e.text LIKE '%refresh the token%'
 ORDER BY e.time_ms DESC LIMIT 40;
 
 Context around a hit:
@@ -85,7 +86,7 @@ Tables/views (sqlite_master, PRAGMA table_info/index_list, EXPLAIN QUERY PLAN):
 Invariants:
 - Query events_settled by default; filter duplicate_of IS NULL on events.
 - id = agent:device_id:native_id; repo = host/path (NULL if unresolved: try cwd/time window); *_ms = epoch ms via datetime(col/1000,'unixepoch').
-- LIKE, count(*) on events, and outside-FTS sorts hit the 5s deadline: use events_fts MATCH (quote punctuation e.g. '"auth-refresh"'; bound LIMIT/rank inside FTS), session_id =, sum(event_count), covering subqueries, substr()/snippet().
+- Quote punctuation in MATCH (e.g. '"auth-refresh"'). Limit FTS ids before joins, sorts, or LIKE. For substrings, scope to a session and time range. For totals, use sum(event_count) in place of count(*) on events.
 
 Guides: %s, %s, %s.
 `, o.MaxRows, o.MaxOutputBytes, o.Deadline, o.MaxConcurrency, o.WriterID, GuideRecipesURI, GuideGarbageAuditURI, GuideAnalyticsReviewURI)

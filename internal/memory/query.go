@@ -346,8 +346,7 @@ func jsonValue(v any) any {
 	return v
 }
 
-const hintLike = "this query used LIKE and read events; LIKE on a large table reads every row: " +
-	"filter session_id with = and search text with events_fts MATCH"
+const hintLike = "this query used LIKE and read events. For event text, select bounded candidate ids with events_fts MATCH before applying LIKE. For substrings inside a word, filter events by session_id and time range first"
 
 const hintRawJSON = "this query read events.raw_json; each raw_json value holds a full original record: " +
 	"select the event ids first with events_fts MATCH or session_id =, then read raw_json for those ids only"
@@ -363,12 +362,12 @@ const hintNarrow = "narrow the query: filter on an indexed column (session_id =,
 
 func (t *queryTrace) deadlineHint() string {
 	switch {
-	case t.usedFunction("like") && t.readTable("events"):
-		return hintLike
 	case t.readRawJSON():
 		return hintRawJSON
 	case (t.readTable("events_fts") || t.readTable("events_cjk_fts")) && t.readTable("events"):
 		return hintFTSSort
+	case t.usedFunction("like") && t.readTable("events"):
+		return hintLike
 	case t.usedFunction("count") && t.readTable("events") && !t.readTable("events_fts"):
 		return hintCount
 	default:
