@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -13,8 +12,6 @@ import (
 	"github.com/nibzard/ohya/internal/secrets"
 	"github.com/nibzard/ohya/internal/store"
 )
-
-const secretsScanPageSize = 500
 
 var secretsSpec = commandSpec{
 	name:      "ohya secrets",
@@ -80,14 +77,9 @@ func runSecretsScanCommand(args []string, stdout, stderr io.Writer) error {
 			fmt.Errorf("open %s read-only: %w; check the --db path and its permissions; another ohya process may hold the database", *db, err))
 	}
 	defer hub.Close()
-	reader, err := hub.Reader()
-	if err != nil {
-		return err
-	}
-	defer reader.Close()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	report, err := scanSecrets(ctx, reader, secretsScanProgress(stderr))
+	report, err := scanSecrets(ctx, hub, secretsScanProgress(stderr))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, secretsScanSpec.name, err)
 	}
@@ -133,60 +125,33 @@ func secretsScanProgress(stderr io.Writer) func(lastID, maxID int64) {
 	}
 }
 
-func scanSecrets(ctx context.Context, reader *sql.DB, progress func(lastID, maxID int64)) (*secretsReport, error) {
+func scanSecrets(ctx context.Context, hub *store.DB, progress func(lastID, maxID int64)) (*secretsReport, error) {
 	report := &secretsReport{byID: map[string]*secretsSession{}, patterns: map[string]int{}}
 	order := secrets.IDs()
-	var maxID int64
-	if err := reader.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM events`).Scan(&maxID); err != nil {
-		return nil, fmt.Errorf("scan events: %w", err)
+	err := hub.ScanRawEvents(ctx, func(e store.RawEvent) {
+		counts := secrets.Count(e.RawJSON)
+		if len(counts) == 0 {
+			return
+		}
+		event := secretsEvent{id: e.ID, ids: patternIDList(order, counts)}
+		for _, pid := range event.ids {
+			event.matches += counts[pid]
+			report.patterns[pid] += counts[pid]
+		}
+		session := report.byID[e.SessionID]
+		if session == nil {
+			session = &secretsSession{id: e.SessionID}
+			report.byID[e.SessionID] = session
+			report.sessions = append(report.sessions, session)
+		}
+		session.events = append(session.events, event)
+		report.matches += event.matches
+		report.events++
+	}, progress)
+	if err != nil {
+		return nil, err
 	}
-	lastID := int64(0)
-	for {
-		rows, err := reader.QueryContext(ctx,
-			`SELECT id, session_id, raw_json FROM events WHERE id > ? AND id <= ? ORDER BY id LIMIT ?`,
-			lastID, maxID, secretsScanPageSize)
-		if err != nil {
-			return nil, fmt.Errorf("scan events: %w", err)
-		}
-		read := 0
-		for rows.Next() {
-			var id int64
-			var sessionID, raw string
-			if err := rows.Scan(&id, &sessionID, &raw); err != nil {
-				rows.Close()
-				return nil, fmt.Errorf("read event row: %w", err)
-			}
-			read++
-			lastID = id
-			counts := secrets.Count(raw)
-			if len(counts) == 0 {
-				continue
-			}
-			event := secretsEvent{id: id, ids: patternIDList(order, counts)}
-			for _, pid := range event.ids {
-				event.matches += counts[pid]
-				report.patterns[pid] += counts[pid]
-			}
-			session := report.byID[sessionID]
-			if session == nil {
-				session = &secretsSession{id: sessionID}
-				report.byID[sessionID] = session
-				report.sessions = append(report.sessions, session)
-			}
-			session.events = append(session.events, event)
-			report.matches += event.matches
-			report.events++
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return nil, fmt.Errorf("scan events: %w", err)
-		}
-		rows.Close()
-		if read < secretsScanPageSize {
-			return report, nil
-		}
-		progress(lastID, maxID)
-	}
+	return report, nil
 }
 
 func patternIDList(order []string, counts map[string]int) []string {

@@ -203,7 +203,7 @@ func TestSecretsScanPagesBeyondOneBatch(t *testing.T) {
 		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude-code','/a.jsonl')`); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < secretsScanPageSize+10; i++ {
+	for i := 0; i < store.RawEventPageSize+10; i++ {
 		raw := `{"type":"user","content":"GITHUB_TOKEN=ghp_` + strings.Repeat("f", 36) + `"}`
 		if _, err := hub.Writer().Exec(
 			`INSERT INTO events(session_id,source_id,source_offset,kind,raw_json) VALUES('claude-code:dev1:s','src-1',?,'message',?)`,
@@ -220,13 +220,8 @@ func TestSecretsScanPagesBeyondOneBatch(t *testing.T) {
 		t.Fatalf("paged scan output = %q", stdout.String())
 	}
 
-	reader, err := hub.Reader()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reader.Close()
-	report, err := scanSecrets(t.Context(), reader, func(lastID, maxID int64) {
-		if lastID != secretsScanPageSize || maxID != secretsScanPageSize+10 {
+	report, err := scanSecrets(t.Context(), hub, func(lastID, maxID int64) {
+		if lastID != store.RawEventPageSize || maxID != store.RawEventPageSize+10 {
 			t.Fatalf("scan progress = %d of %d", lastID, maxID)
 		}
 		if _, err := hub.Writer().Exec(
@@ -238,7 +233,7 @@ func TestSecretsScanPagesBeyondOneBatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.events != secretsScanPageSize+10 {
+	if report.events != store.RawEventPageSize+10 {
 		t.Fatalf("scan included events added after it started: %d events", report.events)
 	}
 }
