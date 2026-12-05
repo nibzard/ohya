@@ -6,9 +6,9 @@
 | [002: Usage and friction instrumentation](002-usage-instrumentation.md) | P1 | 001 milestones 1–3 | IN DELIVERY — usage record, `ohya usage`, ADR 0010, remote client record done (T092, T094, T095, T108); baseline (T099) open |
 | [003: Recall tool improvements](003-recall-tool-improvements.md) | P2 | 002 baseline (R1 is independent) | IN DELIVERY — R1, R2, R5 done (T103, T104, T107); R3 (T105) and R4 (T106) open |
 | [004: Storage efficiency](004-storage-efficiency.md) | P2 cheap items; rest deferred | S1–S3 none; D1–D3 need the 002 acceptance gate | IN DELIVERY — S1–S3 done (T100–T102); D1–D3 (T110–T112) open, deferred |
-| [005: macOS menu bar app](005-macos-menubar.md) | P2 | M1/M5.1 none; M5.2 needs Apple Developer ID signing on macOS | IN DELIVERY — M1 and remote-hub data plane done; M2–M4 SwiftPM app implemented under `macos/OhyaMenuBar/` (macOS compile/signing deferred) |
-| [006: Pull-path recall upgrades](006-pull-path-recall-upgrades.md) | P2 | none; O1 gated on its spike | PROPOSED 2026-11-27 — response to nicknisi/sessions (study: /notes/2026-11-27-sessions-vs-ohya.md); R1/C1/F1 ready, F2 and O1 gated on decisions |
-| [007: SQL tool error reduction](007-sql-tool-error-reduction.md) | P1 | E4 harness commit and usage capture first; E1 after E2 | PROPOSED 2026-12-04, revised after trace review — 83 SQL errors in 42 ohya bench runs (48 deadline, 31 of them FTS sorts outside the subquery; 16 FTS term; 14 bad column) |
+| [005: macOS menu bar app](005-macos-menubar.md) | P2 | M5.2 needs Apple Developer ID signing on macOS | IN DELIVERY — v0.8.6 includes the verified universal disk image. Clean-account first launch, signing, notarization, and cask publication remain open. |
+| [006: Pull-path recall upgrades](006-pull-path-recall-upgrades.md) | P2 | None | IMPLEMENTED — the recall benchmark (F1f) and optional menu bar handoff (R1d) remain open. |
+| [007: SQL tool error reduction](007-sql-tool-error-reduction.md) | P1 | Matched recall benchmark | IN VERIFICATION — SQL hints, bounded recipes, and benchmark instrumentation are integrated. The acceptance run measures errors against the December 4 baseline. |
 
 Plan 001 was written against `33df75d` on 2026-11-15. Implement local collection before remote aggregates; measure overhead before optimizing product behavior. Its milestones 1–4 shipped on 2026-11-16 and 2026-11-17.
 

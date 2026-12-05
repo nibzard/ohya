@@ -2,6 +2,11 @@
 
 Written 2026-12-04. Revised 2026-12-04 after a review of the run traces.
 
+Status (2026-12-05): the five workstreams are integrated in `afe2655`.
+The book-location question accepts the original upload and copied file.
+Regrading the baseline gives 41 correct answers out of 42. The matched
+acceptance run is in progress.
+
 Baseline run: `recall-runs/20261204T0015Z-ohya` (local, not committed).
 
 - Harness: `bf3371a` with uncommitted changes (see E4).
@@ -139,24 +144,12 @@ calls, and no new dependencies.
 
 ### E4 — Harness fixes before the re-measure
 
-Already done in the working tree, not yet committed:
-
-- `--tools` per arm, so the ohya arm cannot call `Read` or `Write`.
-- `-skip-preflight` for live questions.
-- The `atuin` arm for `-arms`.
-
-Still to do:
-
-1. Commit these harness changes with tests.
-2. Capture the MCP server's usage records for each run, so each deadline
-   has its phase timings (admission wait, reader wait, first row,
-   iteration).
-3. Record the hub event count and session count in `manifest.json`, or run
-   against a fixed hub snapshot. Use the same choice for the baseline and
-   the re-measure.
-4. Fix the grader for `l3-book-location` so it accepts both valid book
-   paths. Record the change in the question file and note it in the report.
-5. Run one arm at a time, with the same model, for timing.
+The harness restricts built-in tools per arm, skips the canary preflight
+for live questions, and supports the `atuin` arm. It saves server usage
+records with deadline phase timings and records hub event and session
+counts in the manifest. The local `l3-book-location` question has two
+valid paths with evidence markers. The acceptance run uses the live hub,
+one arm at a time, and the same model as the baseline.
 
 ### E2 — FTS term hints (`internal/mcpserver/query.go`)
 

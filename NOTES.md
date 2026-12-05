@@ -191,9 +191,11 @@ How to use this file:
     writes 16.8 MB an hour (104 saves of 161 KB). Since 2026-12-02
     (`perf/checkpoint-coalescing`), acknowledgments are saved at most once
     a minute (`watch.DefaultCheckpointInterval`) and on shutdown;
-    registrations and rewinds are saved at once. Expected on the hub: at
-    most about 1,440 acknowledgment saves a day (about 3.2 GB). Not yet
-    measured on the hub: compare `watch_checkpoint_saves` after a day.
+    registrations and rewinds are saved at once. On 2026-12-05,
+    `ohya metrics --window 24h --role ingest --all` measured 1,735 saves
+    and 2,971,202,020 bytes in the active ingest instance. That is an 88%
+    reduction in bytes compared with the earlier 25.1 GB observation.
+    These are two live windows with different ingest activity.
   - One copy: Claude Code removes transcripts that are older than about 30
     days on each device (oldest file on the hub: 2026-10-29). 170 real
     Claude Code sessions (85,936 events; 118 hub, 52 MacBook) are now only
@@ -3702,13 +3704,18 @@ How to use this file:
   older hubs); `store.Event` is the domain event type but lives in the
   persistence package (ARCHITECTURE.md documents `events` → `store`).
 
-- Weekly review (2026-12-05). A trial merge of local `ec108df` and
-  GitHub `9594b89` conflicts in the published recipe test. Keep both
-  sets of tests, move the new SQL hint code and tests into
-  `internal/memory`, and update the constructor in the FTS performance
-  test and `perf/recallduration`. Plan 007 still needs the acceptance
-  run after the book-location grader accepts both valid paths.
+- Weekly review follow-up (2026-12-05). Merge `afe2655` integrates
+  GitHub's Plan 007 changes with the local memory package. Linux
+  `make check` passed. The book-location grader now accepts both
+  verified paths. Regrading the original traces raised the baseline
+  from 40 to 41 correct answers out of 42.
   See /notes/2026-12-05-ohya-weekly-review.md.
+
+- Usage baseline (2026-12-05, 14 days). `ohya usage` reports 783 Claude
+  Code and 28 Codex SQL calls from transcripts. The report finished
+  without a partial result. The server usage report has 157 records.
+  T099 stays blocked until Codex reaches 200 calls in a qualifying
+  window. See [Plan 002](plans/002-usage-instrumentation.md).
 
 - SQL tool errors in field use (2026-12-05, window 2026-11-26 14:25 UTC to
   2026-12-03 14:25 UTC; see

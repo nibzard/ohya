@@ -1,10 +1,10 @@
 # Native macOS menu bar app (`ohya.app`)
 
-Status: in delivery. Milestone 1 (CLI & brand prerequisites) and Milestone 5.1
-(`ohya status --remote --json` + Swift remote-hub wiring) implemented and
-tested 2026-11-21; Milestones 2–4 SwiftPM package implemented under
-`macos/OhyaMenuBar/` (deferred pending native macOS build/test verification);
-signed/notarized universal `.app` & Homebrew Cask distribution open.
+Status (2026-12-05): in delivery. The v0.8.6 qualification passed 19 Swift
+tests and verified the universal disk image. The joined Apple Silicon Mac
+runs the published app. Clean-account first launch, signing, notarization,
+and Homebrew Cask distribution remain open.
+[Release evidence](../docs/release-operations.md#current-verification-limits)
 Planned against `74f5542`, 2026-11-21.
 Decision record: [ADR 0017](../docs/adr/0017-macos-menubar-app.md).
 Priority: P2; effort M, delivered in small increments starting with Go CLI
