@@ -73,10 +73,11 @@ the device side:
 
 - `internal/uploader` takes a lookup function,
   `Options.SourceWorkspace`. The package knows nothing about Antigravity.
-- `cmd/ohya` supplies the lookup for the Antigravity root. It opens
+- `internal/antigravity.ConversationWorkspace` reads the index. It opens
   `conversation_summaries.db` with `immutable=1`, reads `workspace_uris` of
   the conversation, and decodes the first `file://` entry with `net/url`, so
-  `%20` becomes a space.
+  `%20` becomes a space. `cmd/ohya` wraps it as the lookup for the
+  Antigravity root and reports the first index error once.
 - Local ingestion backfills the sources of the hub's own device once per
   pass. It lists `store.SourcesWithoutWorkspace`, looks each source up, and
   calls `store.SetSourceWorkspace`. It retries a source without a result only

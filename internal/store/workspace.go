@@ -12,8 +12,6 @@ import (
 	"github.com/nibzard/ohya/internal/workspace"
 )
 
-const MaxWorkspacePathBytes = 4096
-
 var ErrObservationRejected = errors.New("store: workspace observation rejected")
 
 type ObserveResult struct {
@@ -119,8 +117,8 @@ func workspacePathProblem(path string) error {
 	switch {
 	case path == "":
 		return errors.New("empty path")
-	case len(path) > MaxWorkspacePathBytes:
-		return fmt.Errorf("path of %d bytes exceeds %d", len(path), MaxWorkspacePathBytes)
+	case len(path) > workspace.MaxPathBytes:
+		return fmt.Errorf("path of %d bytes exceeds %d", len(path), workspace.MaxPathBytes)
 	case !utf8.ValidString(path) || strings.ContainsRune(path, 0):
 		return errors.New("path is not valid text")
 	}
@@ -137,7 +135,7 @@ func (d *DB) PendingWorkspaces(ctx context.Context, deviceID, agent string, limi
 		   AND length(CAST(s.cwd AS BLOB)) <= ?
 		   AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.device_id = s.device_id AND w.path = s.cwd)
 		 ORDER BY s.cwd LIMIT ?`,
-		deviceID, agent, MaxWorkspacePathBytes, limit)
+		deviceID, agent, workspace.MaxPathBytes, limit)
 	if err != nil {
 		return nil, fmt.Errorf("store: pending workspaces of device %s: %w", deviceID, err)
 	}

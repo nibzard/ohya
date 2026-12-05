@@ -208,7 +208,7 @@ func TestPendingWorkspacesSkipsOversizedCwd(t *testing.T) {
 	ctx := context.Background()
 	hub := ingestHub(t)
 	mustRegister(t, hub, "s1", "/s1.jsonl")
-	longCwd := "/" + strings.Repeat("a", MaxWorkspacePathBytes+10)
+	longCwd := "/" + strings.Repeat("a", workspace.MaxPathBytes+10)
 	e1 := sessionAt(0, "n1", longCwd)
 	e2 := sessionAt(e1.End, "n2", "/work/normal")
 	mustIngest(t, hub, Batch{SourceID: "s1", Events: []Event{e1, e2}})

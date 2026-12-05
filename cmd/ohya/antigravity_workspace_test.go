@@ -4,10 +4,8 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
-	"errors"
 	"io"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -60,107 +58,6 @@ func fileURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
-func TestAntigravitySourceWorkspaceReadsTheIndex(t *testing.T) {
-	root := t.TempDir()
-	brain := filepath.Join(root, "brain")
-	index := filepath.Join(root, conversationIndex)
-	writeConversationIndex(t, index,
-		[2]any{agyConversation, `["file:///work/with%20space/app/"]`},
-		[2]any{"two", `["vscode-remote://ssh-remote+host/home/me/proj","file://localhost/work/second"]`},
-		[2]any{"null", nil},
-		[2]any{"empty", `[]`},
-		[2]any{"malformed", `{"workspace_uris": "/work/x"}`},
-		[2]any{"remote", `["file://other-host/work/app"]`},
-		[2]any{"relative", `["file:relative/path"]`},
-	)
-	before, err := os.ReadFile(index)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	var log bytes.Buffer
-	lookup := antigravitySourceWorkspace(brain, &log)
-	for name, c := range map[string]struct {
-		source string
-		path   string
-		found  bool
-	}{
-		"percent-encoded": {transcriptPath(brain, agyConversation), "/work/with space/app", true},
-		"second entry":    {transcriptPath(brain, "two"), "/work/second", true},
-		"null":            {transcriptPath(brain, "null"), "", false},
-		"empty list":      {transcriptPath(brain, "empty"), "", false},
-		"malformed":       {transcriptPath(brain, "malformed"), "", false},
-		"remote host":     {transcriptPath(brain, "remote"), "", false},
-		"relative":        {transcriptPath(brain, "relative"), "", false},
-		"missing row":     {transcriptPath(brain, "unknown"), "", false},
-		"other file":      {filepath.Join(brain, "other.jsonl"), "", false},
-	} {
-		if path, found := lookup(c.source); path != c.path || found != c.found {
-			t.Errorf("%s: lookup = (%q, %v); want (%q, %v)", name, path, found, c.path, c.found)
-		}
-	}
-
-	after, err := os.ReadFile(index)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(before, after) {
-		t.Fatal("the lookup changed the index")
-	}
-	for _, sidecar := range []string{index + "-wal", index + "-shm"} {
-		if _, err := os.Stat(sidecar); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("%s exists after the lookup", filepath.Base(sidecar))
-		}
-	}
-	if got := strings.Count(log.String(), "\n"); got != 1 || !strings.Contains(log.String(), "is not a JSON list") {
-		t.Fatalf("the lookup reported %d lines, want one about the malformed value:\n%s", got, log.String())
-	}
-}
-
-func indexFiles(t *testing.T, dir string) map[string]string {
-	t.Helper()
-	files := map[string]string{}
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[e.Name()] = string(data)
-	}
-	return files
-}
-
-func TestAntigravitySourceWorkspaceLeavesALiveIndexAlone(t *testing.T) {
-	root := t.TempDir()
-	brain := filepath.Join(root, "brain")
-	writer, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(root, conversationIndex))+"?_journal_mode=wal")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer writer.Close()
-	if _, err := writer.Exec(`CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, workspace_uris TEXT);
-		INSERT INTO conversation_summaries VALUES ('` + agyConversation + `', '["file:///work/app"]')`); err != nil {
-		t.Fatal(err)
-	}
-	before := indexFiles(t, root)
-
-	antigravitySourceWorkspace(brain, io.Discard)(transcriptPath(brain, agyConversation))
-
-	after := indexFiles(t, root)
-	if len(before) != len(after) {
-		t.Fatalf("the index directory holds %d files before and %d after the lookup", len(before), len(after))
-	}
-	for name, data := range before {
-		if after[name] != data {
-			t.Fatalf("%s changed during the lookup", name)
-		}
-	}
-}
-
 func TestAntigravitySourceWorkspaceReportsAnUnreadableIndexOnce(t *testing.T) {
 	root := t.TempDir()
 	brain := filepath.Join(root, "brain")
@@ -178,13 +75,13 @@ func TestAntigravitySourceWorkspaceReportsAnUnreadableIndexOnce(t *testing.T) {
 		t.Fatalf("the missing index is reported %d times, want once with its cause:\n%s", n, log.String())
 	}
 
-	writeFile(t, filepath.Join(root, conversationIndex), "not a database")
+	writeFile(t, filepath.Join(root, antigravity.ConversationIndexFile), "not a database")
 	log.Reset()
 	lookup = antigravitySourceWorkspace(brain, &log)
 	for range 2 {
 		lookup(transcriptPath(brain, agyConversation))
 	}
-	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), conversationIndex) {
+	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), antigravity.ConversationIndexFile) {
 		t.Fatalf("an index that is no database is reported %d times, want once with its path:\n%s", n, log.String())
 	}
 }
@@ -221,7 +118,7 @@ func TestAntigravityIngestSetsTheWorkspace(t *testing.T) {
 	brain := filepath.Join(root, "brain")
 	app := gitCheckout(t, "https://github.com/nibzard/agy-app.git")
 	writeFile(t, transcriptPath(brain, agyConversation), agyFirstRecord+agySecondRecord)
-	writeConversationIndex(t, filepath.Join(root, conversationIndex), [2]any{agyConversation, `["` + fileURI(app) + `"]`})
+	writeConversationIndex(t, filepath.Join(root, antigravity.ConversationIndexFile), [2]any{agyConversation, `["` + fileURI(app) + `"]`})
 
 	var stdout, stderr bytes.Buffer
 	code := cliMain([]string{
@@ -256,7 +153,7 @@ func TestAntigravityIngestWithoutIndexReportsOnce(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("ingest exit=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
-	if n := strings.Count(stderr.String(), "\n"); n != 1 || !strings.Contains(stderr.String(), conversationIndex) {
+	if n := strings.Count(stderr.String(), "\n"); n != 1 || !strings.Contains(stderr.String(), antigravity.ConversationIndexFile) {
 		t.Fatalf("ingest without an index reported %d lines, want one that names the index:\n%s", n, stderr.String())
 	}
 	if cwd, _ := antigravitySession(t, filepath.Join(root, "hub.db")); cwd.Valid {

@@ -264,7 +264,7 @@
 - **Invariants & risks:** `migrateDatabase` commits schema changes before `ApplyFile`/`Start`/`waitService`; failure restores the old unit against a migrated DB. Initial service install failure (`len(original) == 0`) leaves partial unit/receipt behind. `Prepare` persists `preferences.json`, pairing, and `connection.json` before backup/migration. `--no-service` creates and prunes recovery backups without migrating (`L217-L225`). `ApplyProfile` failure continues into `configureService` (`L189-L200`).
 
 #### D5. `ingestor` workspace-sync & Antigravity index retry state (`medium`)
-- **Location:** [`cmd/ohya/ingest.go`](../cmd/ohya/ingest.go#L231-L234), [`L471-L528`](../cmd/ohya/ingest.go#L471-L528); [`cmd/ohya/antigravity_workspace.go`](../cmd/ohya/antigravity_workspace.go#L22-L63).
+- **Location:** [`cmd/ohya/ingest.go`](../cmd/ohya/ingest.go#L231-L234), [`L471-L528`](../cmd/ohya/ingest.go#L471-L528); [`cmd/ohya/antigravity_workspace.go`](../cmd/ohya/antigravity_workspace.go), [`internal/antigravity/workspace.go`](../internal/antigravity/workspace.go).
 - **How state is implicitly encoded:** `workspacesDue`, `workspaceTried`, `workspaceFailed`, per-pass `grew`, and closure-local `reported`.
 - **Invariants & risks:** `immutable=1` index read misses uncheckpointed Antigravity workspaces once while `workspaceTried[s.ID]` latches `true` permanently if the session stops growing. `observeWorkspaces` clears `workspacesDue` even when `len(res.Failures) > 0` (`L518-L527`).
 

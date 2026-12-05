@@ -17,6 +17,8 @@ const maxPointerBytes = 4 << 10
 
 const MaxRepoBytes = 1024
 
+const MaxPathBytes = 4096
+
 type Observation struct {
 	Path string
 	Repo string

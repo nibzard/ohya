@@ -132,7 +132,7 @@ func TestSetSourceWorkspaceRefusesWhatItMust(t *testing.T) {
 		{"purged source", deviceHex, "doomed", "/work/agy", ErrSourcePurged},
 		{"purged source, named by another device", otherDevice, "doomed", "/work/agy", ErrSourceOwnership},
 		{"empty path", deviceHex, "s1", "", ErrSourceWorkspaceRejected},
-		{"path above its bound", deviceHex, "s1", "/" + strings.Repeat("a", MaxWorkspacePathBytes), ErrSourceWorkspaceRejected},
+		{"path above its bound", deviceHex, "s1", "/" + strings.Repeat("a", workspace.MaxPathBytes), ErrSourceWorkspaceRejected},
 		{"path with a NUL byte", deviceHex, "s1", "/work/\x00agy", ErrSourceWorkspaceRejected},
 		{"path that is not text", deviceHex, "s1", "/work/\xffagy", ErrSourceWorkspaceRejected},
 	} {
