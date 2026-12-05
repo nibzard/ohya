@@ -3732,8 +3732,9 @@ How to use this file:
     big` errors. The reader sets `SQLITE_LIMIT_LENGTH` to 4 MiB
     (`internal/memory/query.go:195`). A query fails when it reads a stored
     record above the limit. The hub holds 43 such records in 13 sources. No
-    result was truncated. The published recipe for oversized records fails
-    on such a source (verified on one).
+    result was truncated. The original oversized-record recipe failed on
+    one such source. The revised recipe uses `octet_length` and finds
+    records above the reader limit without materializing them.
   - 29 of the 30 deadline queries ran again as written on 2026-12-05. 18
     stop at the deadline again, 7 run in 1.9 to 4.8 s, and 4 remote-path
     queries run in under 0.2 s.

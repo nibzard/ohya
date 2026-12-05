@@ -950,8 +950,8 @@ ORDER BY s.last_event_at_ms DESC LIMIT 50;
 `cursor_bytes` is the mirrored size of its file), then the records over
 64 KiB inside one of them — on the deployed hub 0.5% of rows hold 27% of
 the bytes, and they are tool results and Codex compaction snapshots. The
-drill-down reads only that source's rows, because no index carries
-record length:
+drill-down reads byte counts from that source's column metadata. It
+works for records above the SQL reader's value limit:
 
 ```sql
 SELECT src.id, src.agent, src.device_id, src.path, src.cursor_bytes
@@ -959,8 +959,8 @@ FROM sources src ORDER BY src.cursor_bytes DESC LIMIT 20;
 ```
 
 ```sql
-SELECT e.id, e.session_id, e.kind, e.role, e.tool_name, length(e.raw_json) AS bytes
-FROM events e WHERE e.source_id = 'src-3' AND length(e.raw_json) > 65536
+SELECT e.id, e.session_id, e.kind, e.role, e.tool_name, octet_length(e.raw_json) AS bytes
+FROM events e WHERE e.source_id = 'src-3' AND octet_length(e.raw_json) > 65536
 ORDER BY bytes DESC;
 ```
 

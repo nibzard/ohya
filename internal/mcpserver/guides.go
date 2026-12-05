@@ -92,8 +92,8 @@ SELECT src.id, src.agent, src.device_id, src.path, src.cursor_bytes
 FROM sources src ORDER BY src.cursor_bytes DESC LIMIT 20;
 
 Oversized records inside one of those sources (over 64 KiB; substitute the source id from the query above):
-SELECT e.id, e.session_id, e.kind, e.role, e.tool_name, length(e.raw_json) AS bytes
-FROM events e WHERE e.source_id = 'src-3' AND length(e.raw_json) > 65536
+SELECT e.id, e.session_id, e.kind, e.role, e.tool_name, octet_length(e.raw_json) AS bytes
+FROM events e WHERE e.source_id = 'src-3' AND octet_length(e.raw_json) > 65536
 ORDER BY bytes DESC;
 
 Empty or single-record sessions — aborted starts and failed first calls. sessions.event_count is the maintained total, so this reads only the sessions table; synthetic ohya-synthetic companions follow their source and are never selectable:

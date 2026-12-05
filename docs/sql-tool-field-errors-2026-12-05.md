@@ -21,7 +21,7 @@ Research date: 2026-12-05. Data window: 2026-11-26 14:25 UTC to
   percent). Most of their errors have the shapes that plan 007 addresses.
 - 21 errors have the text "string or blob too big". The census first called
   them "result-too-big". That label is wrong. The reader limits one stored value
-  to 4 MiB (1,048,576 bytes). A query fails when it reads a stored value
+  to 4 MiB (4,194,304 bytes). A query fails when it reads a stored value
   above the limit. The hub holds 43 such records.
 - No successful result was truncated. The result caps (500 rows, 256 KiB)
   caused no error in the window.
@@ -409,9 +409,13 @@ The field data outside the analytics session has 131 calls in 18 sessions.
 
 ## Candidate changes
 
-No item is implemented. Each item needs a decision from the owner.
+The follow-up implemented A and E. The original measurements below
+remain the baseline.
 
 ### A. Name the cause of the "too big" error
+
+Implemented. The hint names the configured SQLite length limit and covers
+stored values, computed values, and encoded rows.
 
 When SQLite returns `SQLITE_TOOBIG`, return an error that names the limit and
 the remedy. For example: "a stored value is above the 4 MiB limit of the sql
@@ -424,7 +428,9 @@ tool; the tool cannot read it. Select the other columns of that row."
 
 ### B. Store the length of each record
 
-Add a column with the byte length of `raw_json`. Fill it at ingest.
+The published recipe now uses `octet_length(raw_json)`. A stored
+length column would only be relevant if future workloads need an index
+on the length.
 
 - Then `ORDER BY <length column> DESC` works, and the published recipe for
   oversized records is valid again. An agent can list the records above 4 MiB
@@ -458,9 +464,10 @@ calls of session `6fde40f1` after the first error.
 
 ### E. Correct the published recipe for oversized records
 
-The recipe promises `length(e.raw_json)` for the largest records, and fails
-on the sources that hold one. Change B makes it valid. Without change B, the
-recipe text must name the limit and the failure.
+Implemented with `octet_length(e.raw_json)`, which reads the stored byte
+count from column metadata. The revised query returned all seven records
+above 64 KiB for the source of event 1503835. The first result was that
+event at 4,324,710 bytes. The byte limit and schema stay the same.
 
 ### F. Capture phase timings and measure again
 

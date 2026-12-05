@@ -60,7 +60,7 @@ func openPublishedRecipesHub(t *testing.T) *memory.Engine {
 	settled1, settled2, live, old := now-hour, now-2*hour, now, now-30*day
 	fresh, stale := now-60_000, now-40*day
 	digestAt := now - 10*day
-	oversizedRaw := `{"type":"user","sessionId":"s-old","message":{"role":"user","content":"` + strings.Repeat("x", 70000) + `"}}`
+	oversizedRaw := `{"type":"user","sessionId":"s-old","message":{"role":"user","content":"` + strings.Repeat("é", 5<<19) + `"}}`
 	seed := []string{
 		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,model,first_prompt,last_event_at_ms,event_count) VALUES
 		 ('claude-code:dev1:s1','claude-code','dev1','s1','github.com/owner/name','/repo','claude-sonnet-4-5','settled s1',%d,3),
@@ -303,9 +303,14 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		t.Fatalf("largest-sources recipe = %v, want src-3 with cursor 9000 first", biggestSources.Rows)
 	}
 
-	oversized := eventIDs(find("length(e.raw_json) > 65536"))
+	oversizedResult := find("octet_length(e.raw_json) > 65536")
+	oversized := eventIDs(oversizedResult)
 	if !slices.Equal(oversized, []int64{50}) {
-		t.Fatalf("oversized recipe = %v, want only the seeded 70 KiB event 50", oversized)
+		t.Fatalf("oversized recipe = %v, want only the seeded event 50 above the reader limit", oversized)
+	}
+
+	if got := oversizedResult.Rows[0][5]; got != int64(5<<20)+int64(len(`{"type":"user","sessionId":"s-old","message":{"role":"user","content":""}}`)) {
+		t.Fatalf("oversized recipe bytes = %v, want the byte count of the UTF-8 record", got)
 	}
 
 	noRepo := find("w.repo IS NULL")

@@ -224,7 +224,7 @@ func TestServerServesGuideResources(t *testing.T) {
 		t.Fatalf("garbage resource contents = %d, want 1", len(garbage.Contents))
 	}
 	for _, want := range []string{
-		"Garbage audit", "ohya purge --marked tags.garbage", "length(e.raw_json) > 65536",
+		"Garbage audit", "ohya purge --marked tags.garbage", "octet_length(e.raw_json) > 65536",
 		"AS replay_copies", "GROUP BY s.model", "a.key = 'garbage'", "never run them yourself",
 	} {
 		if !strings.Contains(garbage.Contents[0].Text, want) {

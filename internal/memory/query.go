@@ -192,7 +192,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 			return fmt.Errorf("reader connection is %T, want *sqlite3.SQLiteConn", c)
 		}
 		sqliteConn.RegisterAuthorizer(authorize)
-		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, max(e.options.MaxOutputBytes*2, minSQLiteLimitLength))
+		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, e.sqliteLengthLimit())
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, sqliteLimitExprDepth)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, sqliteLimitCompoundSelect)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, sqliteLimitLikePatternLength)
@@ -376,7 +376,15 @@ func (t *queryTrace) deadlineHint() string {
 	}
 }
 
+func (e *Engine) sqliteLengthLimit() int {
+	return max(e.options.MaxOutputBytes*2, minSQLiteLimitLength)
+}
+
 func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, err error, query string, trace *queryTrace) error {
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrTooBig {
+		return fmt.Errorf("query failed: %w. SQLite limits values and encoded rows to %d bytes. Select fewer columns, use octet_length(raw_json) to inspect stored sizes, or reduce computed values", err, e.sqliteLengthLimit())
+	}
 	loadSchema := func() (queryableSchema, bool) {
 		if conn == nil {
 			return queryableSchema{}, false

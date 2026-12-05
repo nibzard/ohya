@@ -473,7 +473,10 @@ read-only connection guarded by a SQLite authorizer. Writes, schema
 changes, `ATTACH`, extension loading, and state-changing pragmas are
 denied; queries run under a 5 second deadline, return at most 500 rows
 and 256 KiB of row JSON, and report truncation explicitly instead of
-silently. When a query exceeds the deadline, the error names the cause
+silently. SQLite also limits values and encoded rows to 4 MiB by default.
+A value above this limit returns an error. Use `octet_length(raw_json)`
+to inspect stored byte counts without reading the full record. When a query
+exceeds the deadline, the error names the cause
 that the authorizer saw: `LIKE` on `events`, a direct `raw_json` read
 (excluding `events_settled` view expansion), an `events_fts` sort or join
 against `events` outside the FTS subquery, `count()` on `events`, or a

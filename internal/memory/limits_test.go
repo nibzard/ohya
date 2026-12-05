@@ -13,8 +13,8 @@ func TestQueryEnforcesSQLiteRuntimeLimits(t *testing.T) {
 	e := newTestEngine(t, Options{})
 	ctx := context.Background()
 
-	if _, err := e.Query(ctx, `SELECT zeroblob(1000000000)`); err == nil {
-		t.Fatal("oversized zeroblob succeeded; want SQLITE_LIMIT_LENGTH error")
+	if _, err := e.Query(ctx, `SELECT zeroblob(1000000000)`); err == nil || !strings.Contains(err.Error(), "4194304 bytes") || !strings.Contains(err.Error(), "reduce computed values") {
+		t.Fatalf("oversized computed blob error = %v, want the SQLite length limit and recovery hint", err)
 	}
 
 	doubling := `WITH RECURSIVE c(n, s) AS (VALUES(0, 'aaaaaaaa') UNION ALL SELECT n+1, s || s FROM c WHERE n < 25) SELECT s FROM c WHERE n = 25`
