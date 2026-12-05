@@ -3686,3 +3686,17 @@ How to use this file:
   Candidate: `store.DB.Writer()` still returns the raw writer; outside
   tests only `perf/recallduration` and `memorytest` call it. Removing it
   needs a test-seeding helper for about 300 test calls.
+
+- Separation of concerns audit (2026-12-05). Fixed: the Antigravity
+  conversation index reader left `cmd/ohya` for
+  `antigravity.ConversationWorkspace`, and the workspace path bound is now
+  `workspace.MaxPathBytes`, so parsers do not import `store`; `ohya status`
+  asks `setup.ControlService` instead of parsing setup receipts (a corrupt
+  receipt no longer makes it guess Linux); `ohya secrets scan` pages events
+  through `store.DB.ScanRawEvents`. Candidates: `ohya usage`
+  (`cmd/ohya/usage_transcript.go`) still holds hub SQL and the Claude Code
+  and Codex tool call record shapes in the CLI; `recall.go`
+  `settledWindowClause` copies the 10-minute rule of the `events_settled`
+  view (a fix needs a sessions view, and `--remote` must still work with
+  older hubs); `store.Event` is the domain event type but lives in the
+  persistence package (ARCHITECTURE.md documents `events` → `store`).
