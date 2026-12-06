@@ -1,0 +1,160 @@
+{
+ "fixed_utc": "2026-12-06T12:58:46Z",
+ "runs": [
+  {
+   "condition": "A",
+   "id": "pilot-01",
+   "replicate": 0,
+   "scored": false,
+   "task": "b"
+  },
+  {
+   "condition": "C",
+   "id": "pilot-02",
+   "replicate": 0,
+   "scored": false,
+   "task": "a"
+  },
+  {
+   "condition": "C",
+   "id": "pilot-03",
+   "replicate": 0,
+   "scored": false,
+   "task": "b"
+  },
+  {
+   "condition": "A",
+   "id": "pilot-04",
+   "replicate": 0,
+   "scored": false,
+   "task": "a"
+  },
+  {
+   "condition": "C",
+   "id": "run-01",
+   "replicate": 3,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "C",
+   "id": "run-02",
+   "replicate": 1,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "A",
+   "id": "run-03",
+   "replicate": 1,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "A",
+   "id": "run-04",
+   "replicate": 2,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "A",
+   "id": "run-05",
+   "replicate": 3,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "B",
+   "id": "run-06",
+   "replicate": 3,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "B",
+   "id": "run-07",
+   "replicate": 2,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "B",
+   "id": "run-08",
+   "replicate": 3,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "C",
+   "id": "run-09",
+   "replicate": 1,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "B",
+   "id": "run-10",
+   "replicate": 2,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "A",
+   "id": "run-11",
+   "replicate": 2,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "C",
+   "id": "run-12",
+   "replicate": 2,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "A",
+   "id": "run-13",
+   "replicate": 1,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "B",
+   "id": "run-14",
+   "replicate": 1,
+   "scored": true,
+   "task": "a"
+  },
+  {
+   "condition": "C",
+   "id": "run-15",
+   "replicate": 2,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "B",
+   "id": "run-16",
+   "replicate": 1,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "A",
+   "id": "run-17",
+   "replicate": 3,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "C",
+   "id": "run-18",
+   "replicate": 3,
+   "scored": true,
+   "task": "b"
+  }
+ ],
+ "seed": 20261206
+}
