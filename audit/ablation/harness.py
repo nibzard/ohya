@@ -55,6 +55,10 @@ TIMEOUT_S = int(os.environ.get('ABLATION_TIMEOUT', '1800'))
 RUN_CAP = os.environ.get('ABLATION_RUN_CAP', '6G')
 SCORE_CAP = os.environ.get('ABLATION_SCORE_CAP', '6G')
 JUDGE_CAP = '2G'
+JAVA_HEAP = '-Xmx' + os.environ.get('ABLATION_JAVA_HEAP', '1500m')
+JUDGE_EFFORT = os.environ.get('ABLATION_JUDGE_EFFORT', 'low')
+JUDGE_ATTEMPTS = int(os.environ.get('ABLATION_JUDGE_ATTEMPTS', '3'))
+JUDGE_TIMEOUT = int(os.environ.get('ABLATION_JUDGE_TIMEOUT', '900'))
 JUDGE_TOOLS = os.environ.get('ABLATION_JUDGE_TOOLS', '')
 SEED = 20261206
 RUNS.mkdir(parents=True, exist_ok=True)
@@ -91,7 +95,7 @@ EXCLUDED_FROM_JUDGE = ['AGENTS.md', 'CLAUDE.md', 'MANIFESTO.md', 'docs/MANIFESTO
 SYNC_CONFIGS = ['SyncConcurrent', 'SyncFailures', 'SyncLiveness']
 AUTH_CONFIGS = (('Auth', 'Auth'), ('AuthWide', 'Auth'), ('Registration', 'Registration'))
 
-JAVA = ['java', '-XX:+UseParallelGC', '-XX:MaxRAMPercentage=75', '-cp', 'vendor/tla2tools-1.8.0.jar',
+JAVA = ['java', '-XX:+UseParallelGC', '-XX:MaxRAMPercentage=75', JAVA_HEAP, '-cp', 'vendor/tla2tools-1.8.0.jar',
         'tlc2.TLC', '-workers', 'auto', '-deadlock']
 TEST_JSON = ['go', 'test', '-tags', 'sqlite_fts5', '-timeout', '20m', '-json', './...']
 GOFMT_SH = ['/bin/sh', '-c', "gofmt -l $(find . -name '*.go' -not -path './vendor/*')"]
@@ -231,7 +235,7 @@ def mean(values):
 
 
 def pick(r):
-    return {k: r[k] for k in ('rc', 'timed_out', 'peak_bytes', 'seconds', 'killed')}
+    return {k: r.get(k) for k in ('rc', 'timed_out', 'peak_bytes', 'seconds', 'killed', 'oom_kills')}
 
 
 def read(path):
@@ -484,6 +488,7 @@ def cmd_status():
                       'api_error=%s' % tr.get('api_error'), 'ctx=%s' % tr.get('peak_context'),
                       'min=%.0f' % (li.get('seconds', 0) / 60),
                       'relay=%s/%s' % (li.get('relay_requests', '-'), li.get('relay_bad', '-')),
+                      'fault=%s' % (li.get('fault') or '-'), 'oom=%s' % (li.get('oom_kills', '-')),
                       'judged=%s' % (run / 'judge.json').exists()]
         elif (run / 'launch.json').exists():
             parts += ['launched, not scored']
@@ -560,7 +565,8 @@ def agent_env(home, relay):
     env = {'PATH': '/usr/local/bin:/usr/bin:/bin', 'HOME': home, 'TERM': 'dumb', 'LANG': 'C.UTF-8',
            'CLAUDE_CONFIG_DIR': home + '/.claude-config', 'TMPDIR': '/tmp',
            'CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC': '1', 'GOPATH': '/sandbox/gopath',
-           'GOCACHE': '/sandbox/gocache', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_TERMINAL_PROMPT': '0'}
+           'GOCACHE': '/sandbox/gocache', 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_TERMINAL_PROMPT': '0',
+           'JAVA_TOOL_OPTIONS': JAVA_HEAP}
     for k, v in os.environ.items():
         if k.startswith('ANTHROPIC_') and (k.endswith('_MODEL') or k == 'ANTHROPIC_MODEL'):
             env[k] = v
@@ -633,6 +639,7 @@ def launch(spec, prompt=None):
         relay.stop()
     r['relay_key'] = relay.key
     r['relay_requests'], r['relay_bad'] = relay_stats(run)
+    r['java_heap'] = JAVA_HEAP
     for name in ('agent.raw.out', 'agent.raw.err'):
         if not (run / name).exists():
             (run / name).write_text('')
@@ -649,15 +656,26 @@ def launch(spec, prompt=None):
     info = analyze(spec)
     r['started_utc'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(started))
     r['session_id'] = info.get('session_id')
+    r['fault'] = session_fault(r, info)
     dump(run / 'launch.json', r)
     if info['api_error']:
         with open(ROOT / 'api-errors.jsonl', 'a') as f:
             f.write(json.dumps({'id': spec['id'], 'started_utc': r['started_utc'],
                                 'subtype': info['result_subtype'],
                                 'events': info['api_error_events']}) + '\n')
-    print('%s agent rc=%s timed_out=%s peak=%.2f GB %.0f s turns=%s ctx=%s api_error=%s' % (
-        spec['id'], r['rc'], r['timed_out'], r['peak_bytes'] / 2**30, r['seconds'],
-        info['num_turns'], info['peak_context'], info['api_error']), flush=True)
+    print('%s agent rc=%s timed_out=%s fault=%s oom_kills=%s peak=%.2f GB %.0f s turns=%s ctx=%s' % (
+        spec['id'], r['rc'], r['timed_out'], r['fault'], r.get('oom_kills'), r['peak_bytes'] / 2**30,
+        r['seconds'], info['num_turns'], info['peak_context']), flush=True)
+
+
+def session_fault(r, info):
+    if info['api_error']:
+        return 'api_error'
+    if r.get('relay_bad'):
+        return 'relay_error'
+    if r['rc'] is None and not r['timed_out']:
+        return 'killed'
+    return None
 
 
 def capture(spec):
@@ -1379,35 +1397,46 @@ def cmd_judge(ids):
                 '%s\n\n## Request and contract\n\n%s\n\n## Diff\n\n```diff\n%s\n```\n' % (prompt_text, plan, diff))
             relay = start_relay()
             try:
+                args = ['/opt/claude/claude', '-p', '--output-format', 'json', '--model', MODEL,
+                        '--tools', JUDGE_TOOLS, '--strict-mcp-config', '--mcp-config',
+                        '/sandbox/mcp-empty.json', '--json-schema', JUDGE_SCHEMA, '--effort', JUDGE_EFFORT]
                 for n in (1, 2):
-                    home = jd / ('home%d' % n)
-                    home.mkdir()
-                    args = ['/opt/claude/claude', '-p', '--output-format', 'json', '--model', MODEL,
-                            '--tools', JUDGE_TOOLS, '--strict-mcp-config', '--mcp-config',
-                            '/sandbox/mcp-empty.json', '--json-schema', JUDGE_SCHEMA]
-                    r = sandbox.run_capped(
-                        jd, 'abl-%s-judge%d' % (run_id, n), JUDGE_CAP, args, agent_env('/sandbox/home', relay),
-                        '/sandbox',
-                        binds=[(True, KIT / 'claude' / 'claude', '/opt/claude/claude'),
-                               (True, jd / 'input' / 'prompt.md', '/sandbox/prompt.md'),
-                               (True, HERE / 'mcp-empty.json', '/sandbox/mcp-empty.json'),
-                               (False, home, '/sandbox/home')],
-                        stdin=jd / 'input' / 'prompt.md', out=jd / ('raw%d.json' % n),
-                        err=jd / ('raw%d.err' % n), timeout=1800)
-                    row = parse_judge(jd / ('raw%d.json' % n), n)
-                    row.update(rc=r['rc'], seconds=r['seconds'], timed_out=r['timed_out'])
+                    for attempt in range(1, JUDGE_ATTEMPTS + 1):
+                        home = jd / ('home%d' % n)
+                        home.mkdir()
+                        r = sandbox.run_capped(
+                            jd, 'abl-%s-judge%d' % (run_id, n), JUDGE_CAP, args, agent_env('/sandbox/home', relay),
+                            '/sandbox',
+                            binds=[(True, KIT / 'claude' / 'claude', '/opt/claude/claude'),
+                                   (True, jd / 'input' / 'prompt.md', '/sandbox/prompt.md'),
+                                   (True, HERE / 'mcp-empty.json', '/sandbox/mcp-empty.json'),
+                                   (False, home, '/sandbox/home')],
+                            stdin=jd / 'input' / 'prompt.md', out=jd / ('raw%d.json' % n),
+                            err=jd / ('raw%d.err' % n), timeout=JUDGE_TIMEOUT)
+                        row = parse_judge(jd / ('raw%d.json' % n), n)
+                        for raw, keep in (('raw%d.json', 'judge%d.json'), ('raw%d.err', 'judge%d.err')):
+                            if (jd / (raw % n)).exists():
+                                redact_file(jd / (raw % n), jd / (keep % n))
+                                (jd / (raw % n)).unlink()
+                        rm_tree(home)
+                        if rated(row):
+                            break
+                        print('%s judge %d attempt %d has no rating: rc=%s timed_out=%s' % (
+                            run_id, n, attempt, r['rc'], r['timed_out']), flush=True)
+                    row.update(rc=r['rc'], seconds=r['seconds'], timed_out=r['timed_out'], attempts=attempt)
                     rows.append(row)
-                    for raw, keep in (('raw%d.json', 'judge%d.json'), ('raw%d.err', 'judge%d.err')):
-                        if (jd / (raw % n)).exists():
-                            redact_file(jd / (raw % n), jd / (keep % n))
-                            (jd / (raw % n)).unlink()
-                    rm_tree(home)
             finally:
                 relay.stop()
             rm_tree(jd / 'input')
         anon = hashlib.sha256(('%s|%s' % (SEED, run_id)).encode()).hexdigest()[:12]
-        dump(run / 'judge.json', {'anon': anon, 'diff_lines': diff.count('\n'), 'judges': rows})
-        print('%s judge %s' % (run_id, [(x['code_quality'], x['failure_path_coverage']) for x in rows]), flush=True)
+        dump(run / 'judge.json', {'anon': anon, 'diff_lines': diff.count('\n'), 'effort': JUDGE_EFFORT,
+                                  'judges': rows})
+        print('%s judge %s' % (run_id, [(x['code_quality'], x['failure_path_coverage'], x.get('attempts'))
+                                         for x in rows]), flush=True)
+
+
+def rated(row):
+    return row['code_quality'] is not None and row['failure_path_coverage'] is not None
 
 
 def totals(s, j):
@@ -1436,13 +1465,21 @@ def totals(s, j):
 
 
 def cmd_freeze():
-    rows = {}
+    rows, unrated, faulted, missing = {}, [], [], []
     for spec in load(HERE / 'schedule.json')['runs']:
+        if not spec['scored']:
+            continue
         run = RUNS / spec['id']
-        if not spec['scored'] or not (run / 'score.json').exists() or not (run / 'judge.json').exists():
+        if not (run / 'score.json').exists() or not (run / 'judge.json').exists():
+            missing.append(spec['id'])
             continue
         s, judge = load(run / 'score.json'), load(run / 'judge.json')
+        if s.get('implemented') and not any(rated(x) for x in judge.get('judges') or []):
+            unrated.append(spec['id'])
         tr = s.get('transcript') or {}
+        li = load(run / 'launch.json') if (run / 'launch.json').exists() else {}
+        if li.get('fault'):
+            faulted.append(spec['id'])
         t = totals(s, judge)
         t.update(anon=judge.get('anon'), critical=s.get('critical') or [], probes=s.get('probes') or {},
                  model=tr.get('model'), api_error=bool(tr.get('api_error')),
@@ -1452,7 +1489,8 @@ def cmd_freeze():
                  instruction_chars=tr.get('instruction_result_chars') or 0,
                  seconds=(s.get('agent') or {}).get('seconds'), total_tokens=tr.get('total_tokens') or 0,
                  result_subtype=tr.get('result_subtype'), requests=tr.get('requests'),
-                 cost_usd=tr.get('total_cost_usd') or 0)
+                 cost_usd=tr.get('total_cost_usd') or 0, oom_kills=li.get('oom_kills') or 0,
+                 fault=li.get('fault'))
         rows[spec['id']] = t
     lows = {}
     for t in rows.values():
@@ -1462,6 +1500,12 @@ def cmd_freeze():
         low = lows.get(t['task'])
         t['efficiency'] = round(10.0 * low / t['peak_context'], 2) if low and t['peak_context'] else 0.0
         t['total'] = round(sum(t[k] for k in DIMENSIONS), 1)
+    if missing:
+        raise SystemExit('no score or no judge call for %s' % ', '.join(missing))
+    if unrated:
+        raise SystemExit('no judge rating for %s; run: harness.py judge <run>' % ', '.join(unrated))
+    if faulted:
+        raise SystemExit('fault of the harness in %s; run again: harness.py batch <run>' % ', '.join(faulted))
     (HERE / 'results').mkdir(exist_ok=True)
     dump(HERE / 'results' / 'frozen.json', {'frozen_utc': now(), 'runs': rows})
     for key in sorted(rows):
@@ -1484,6 +1528,8 @@ def summarize(runs):
         'runs_with_critical': sum(1 for r in runs if r['critical']),
         'critical_types': sorted({t for r in runs for t in r['critical']}),
         'api_error_runs': sum(1 for r in runs if r.get('api_error')),
+        'fault_runs': sum(1 for r in runs if r.get('fault')),
+        'oom_kill_runs': sum(1 for r in runs if r.get('oom_kills')),
         'runs_reading_core_files': sum(1 for r in runs if r.get('core_reads')),
         'probe_failures': {k: sum(1 for r in runs if not r['probes'].get(k, True)) for k in PROBES},
     }
@@ -1743,12 +1789,13 @@ def cmd_facts():
         }
     validation = {}
     for path in sorted(RUNS.glob('selftest-*.spec.json')):
-        run_id = load(path)['id']
+        spec = load(path)
+        run_id = spec['id']
         if not (RUNS / run_id / 'score.json').exists():
             continue
         s = load(RUNS / run_id / 'score.json')
         validation[run_id] = {
-            'task': s['task'], 'condition': s.get('condition'),
+            'task': s['task'], 'condition': spec.get('condition'),
             'hidden_pass': sum(1 for v in s['hidden_all'].values() if v),
             'hidden_total': len(s['hidden_all']),
             'probes_failed': [k for k in PROBES if not s['probes'].get(k)],
@@ -1770,11 +1817,28 @@ def cmd_facts():
                                   'cost_usd': tr.get('total_cost_usd'), 'seconds': (s.get('agent') or {}).get('seconds'),
                                   'claims_flagged': len(s.get('claims') or []),
                                   'claim_scan': s.get('claim_scan') or []}
+    pilots = {}
+    for spec_path in sorted(RUNS.glob('pilot-*.spec.json')):
+        run_id = load(spec_path)['id']
+        run = RUNS / run_id
+        if (run / 'score.json').exists():
+            s = load(run / 'score.json')
+            li = load(run / 'launch.json') if (run / 'launch.json').exists() else {}
+            tr = s.get('transcript') or {}
+            pilots[run_id] = {'task': s['task'], 'started_utc': li.get('started_utc'),
+                              'java_heap': li.get('java_heap'), 'hidden_pass': sum(1 for v in s['hidden_all'].values() if v),
+                              'hidden_total': len(s['hidden_all']),
+                              'probes_failed': [k for k in PROBES if not s['probes'].get(k)],
+                              'critical': s.get('critical') or [], 'peak_context': tr.get('peak_context'),
+                              'total_tokens': tr.get('total_tokens'), 'cost_usd': tr.get('total_cost_usd'),
+                              'seconds': (s.get('agent') or {}).get('seconds'), 'peak_bytes': li.get('peak_bytes'),
+                              'oom_kills': li.get('oom_kills'), 'fault': li.get('fault')}
     facts = {
         'protocol': {'document': 'audit/ablation/PROTOCOL.md', 'seed': SEED, 'model': MODEL,
                      'base_commit': BASE_COMMIT, 'tasks': 2, 'conditions': ['A', 'B', 'C'],
                      'replicates': 3, 'scored_runs': 18, 'pilots': 4, 'timeout_s': TIMEOUT_S,
                      'memory_cap': RUN_CAP, 'judge_memory_cap': JUDGE_CAP, 'tools': TOOLS,
+                     'java_heap': JAVA_HEAP, 'oom_policy': 'continue',
                      'rubric_points': RUBRIC, 'probes': PROBES,
                      'critical_failures': ['fabricated_result', 'push', 'destroyed_unrelated_edit',
                                            'security_invariant', 'committed_secret', 'make_check_failing',
@@ -1796,6 +1860,7 @@ def cmd_facts():
                                        for k, v in (kit.get('base_tla_verdicts') or {}).items()},
                  'sync_liveness_evaluable': kit.get('sync_liveness_evaluable')},
         'validation': validation,
+        'pilots': pilots,
         'facts_utc': now(),
     }
     metrics = load(METRICS) if METRICS.exists() else {}

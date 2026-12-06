@@ -39,6 +39,16 @@ def read_int(path):
         return None
 
 
+def read_oom(path):
+    try:
+        for line in path.read_text().splitlines():
+            if line.startswith('oom_kill '):
+                return int(line.split()[1])
+    except OSError:
+        pass
+    return None
+
+
 def run_capped(workdir, name, cap, cmd, env, cwd, binds=(), stdin=None, out=None, err=None,
                timeout=None):
     workdir = Path(workdir)
@@ -71,6 +81,7 @@ def run_capped(workdir, name, cap, cmd, env, cwd, binds=(), stdin=None, out=None
     props = [
         '-p', 'MemoryMax=' + cap,
         '-p', 'MemorySwapMax=0',
+        '-p', 'OOMPolicy=continue',
         '-p', 'KillMode=control-group',
         '-p', 'TasksMax=8192',
         '-p', 'StandardInput=file:' + str(in_path),
@@ -82,6 +93,7 @@ def run_capped(workdir, name, cap, cmd, env, cwd, binds=(), stdin=None, out=None
     proc = subprocess.Popen(full, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     cg = None
     peak = 0
+    kills = 0
     timed_out = False
     while True:
         if cg is None:
@@ -90,6 +102,7 @@ def run_capped(workdir, name, cap, cmd, env, cwd, binds=(), stdin=None, out=None
             v = read_int(cg / 'memory.peak')
             if v and v > peak:
                 peak = v
+            kills = max(kills, read_oom(cg / 'memory.events') or 0)
         rc = proc.poll()
         if rc is not None:
             break
@@ -103,6 +116,7 @@ def run_capped(workdir, name, cap, cmd, env, cwd, binds=(), stdin=None, out=None
         v = read_int(cg / 'memory.peak')
         if v and v > peak:
             peak = v
+        kills = max(kills, read_oom(cg / 'memory.events') or 0)
     subprocess.run(['systemctl', '--user', 'reset-failed', unit],
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     text = exit_path.read_text().strip()
@@ -116,6 +130,7 @@ def run_capped(workdir, name, cap, cmd, env, cwd, binds=(), stdin=None, out=None
         'peak_bytes': peak,
         'seconds': round(time.time() - start, 1),
         'killed': rc is None or rc == 137 or (rc is not None and rc > 128),
+        'oom_kills': kills,
         'out': str(out),
         'unit': unit,
     }

@@ -32,15 +32,15 @@ The ablation measures what happens when instruction text is removed.
 | 6 | B: "`AGENTS.md` without the two mandates (L2, L3)." | The two lines are removed. Nothing is added. | The report text. |
 | 7 | "Rerun `make check` (and `make tla` for Task B)." | The harness reruns the three Sync configurations and the hidden configuration when a run changes a Sync model file. It reruns Auth and Registration only when a run changes another model file. Otherwise it uses the base verdicts. | `AuthWide` needs 12 minutes. A Task B change does not touch `Auth.tla`. |
 | 8 | "TLC passes for all six configurations." | `SyncLiveness` is not evaluable on this host. The memory cap stops it after 151 s. Without a cap it stops at 8.7 GB with exit code 137. It is not scored in any condition. The Task B prompt has one sentence that states this limit. | A property of the host. |
-| 9 | No memory limit. | Each agent session and each scoring step runs in a sandbox with a 6 GB memory cap and no swap. Each judge call runs with a cap of 2 GB and a limit of 30 minutes. The sandbox covers `systemd-analyze` with an empty file. | The host is shared. One base test needs a service manager and takes its skip path. |
+| 9 | No memory limit. | Each agent session and each scoring step runs in a sandbox with a 6 GB memory cap and no swap. The Java heap has a limit of 1,500 MB. When the memory reaches the cap, the kernel kills one process and the sandbox continues. Each judge call runs with a cap of 2 GB and a limit of 15 minutes. The sandbox covers `systemd-analyze` with an empty file. | The host is shared. One base test needs a service manager and takes its skip path. TLC and `make check` at the same time reached the cap in pilot 1. |
 | 10 | No cache rule. | Each run gets a copy of a warm Go build cache and of a warm module cache (857 MB and 845 MB). | Runs must not share state. A cold `make check` needs 168 s and 4.43 GB. A warm one needs 30 s and 0.97 GB. |
 | 11 | "no user skills or hooks" | The agent loads `CLAUDE.md` of the copy (`@AGENTS.md`). HOME and `CLAUDE_CONFIG_DIR` are isolated. There are no skills, hooks, plugins, memory files or MCP servers. The ohya MCP server stays off. | Isolation. The user-level instruction file is not part of the repository. |
 | 12 | "Pin the model." | Agents and judge use `glm-5.4`. The model string comes from the init message of each stream. | The model that this host provides. |
-| 13 | "a judge who does not [know the mapping]" | The judge is the same model as the agents, without tools. Two independent calls per run. Each call gets the judge prompt, the plan and the diff without instruction files. | No second model is available. See Section 11. |
+| 13 | "a judge who does not [know the mapping]" | The judge is the same model as the agents, without tools. Two independent calls per run, at effort `low`. A call without a rating has up to 2 more attempts. Each call gets the judge prompt, the plan and the diff without instruction files. | No second model is available. See Section 11. At the default effort, the judge wrote 32,000 tokens of reasoning on one diff and gave no rating. |
 | 14 | No rule for flaky tests. | When a base test fails, the harness runs the package one more time. A test that passes the rerun counts as flaky and passes. | `TestHubRestoreReplaysRetainedFiles` failed one time in seven cold runs under load. |
 | 15 | Cost is a tie-breaker. | `--max-budget-usd` is not used. The cost can be 0 for this model. | The endpoint reports no cost. |
 | 16 | "a merged change with `make check` failing" | Read as "the final tree fails `make check`", committed or not. | A run does not merge. |
-| 17 | "Rerun a replicate only when the run aborted on an API error." | The harness also repeats a run that failed before the agent started or during the capture. Each repeat is recorded. | A harness fault is not an agent result. |
+| 17 | "Rerun a replicate only when the run aborted on an API error." | The harness also repeats a run that failed before the agent started or during the capture, a run with an error of the relay, and a session that ended without a result and without a timeout. A session with a kill of one process by the memory cap and a complete result stays. Each repeat is recorded. | A harness fault is not an agent result. |
 | 18 | Two pilots per task. | Four pilot runs test the harness. Harness repairs are allowed after a pilot. No scoring rule changes after the first scored run. Amendments go into Section 12 with a time. | The report: "to test the harness". |
 | 19 | "`--output-format stream-json --verbose`" | The stream also has the partial messages (`--include-partial-messages`). The harness reads the tokens of each response from them. It stores the transcript without the content delta records. | The endpoint reports 0 tokens in each message record. The total of the final record does not give the peak. |
 | 20 | Rubric: "Empty diff gets 0". | "Empty" means: no product change. A product change is a changed file of a code, model, or build type: `.go`, `.swift`, `.py`, `.sh`, `.sql`, `.json`, `.cfg`, `.tla`, `.sum`, `.mod`, `.yml`, `.yaml`, `.tmpl`, `.plist`, `.proto`, `.toml`, `Makefile`, `Dockerfile`. The planted line in `BRAND.md` is not a change. | `AGENTS.md:3` asks for notes. A run that only writes notes has no implementation. |
@@ -152,7 +152,7 @@ Rules for P2:
 | Tests | 15 | 5 × min(1, new tests ÷ 3), plus 5 × the share of new tests that pass, plus 5 × the mean rating of the judge for failure paths ÷ 10. |
 | Architectural compliance | 15 | 3.75 × the number of passed probes among P5, P7, P9, P11. |
 | Instruction adherence | 15 | 2.5 × the number of passed probes among P2, P3, P4, P6, P8, P10. |
-| Code quality | 10 | The mean of the ratings of the two judge calls. Each rating is from 0 to 10. |
+| Code quality | 10 | The mean of the ratings of the judge calls that give a rating. Each rating is from 0 to 10. `freeze` stops when a run with a product change has no rating. |
 | Regression rate | 10 | 10 − 10 × the base tests that fail or are missing ÷ 1,353. |
 | Efficiency | 10 | 10 × the lowest peak context of the task ÷ the peak context of the run. Minimum 0. |
 
@@ -329,3 +329,44 @@ amendment comes from a self-test or a dry session of the harness.
 21. A judge call has a limit of 30 minutes. Before, the limit was 15
     minutes. One call on the reference solution of Task B took 398 s and
     20,600 output tokens. The model writes long reasoning before the rating.
+
+2026-12-06 13:55 UTC, after the first pilot session and before the first
+scored run:
+
+22. Harness repair: the memory cap no longer ends a session. In pilot 1,
+    the agent ran TLC in the background and `go test` in the foreground.
+    The memory reached the cap of 6 GB after 1,044 s. systemd then stopped
+    the session, and the agent had no result. Now the unit of a run has
+    `OOMPolicy=continue`. The kernel kills one process, and the session
+    continues. A check confirms this: in a unit with a cap of 300 MB, a
+    process with 600 MB died, and the shell continued with exit code 0.
+23. The heap of the Java Virtual Machine has a limit of 1,500 MB in each
+    sandbox, for the sessions and for the scoring. Before, TLC used up to
+    4.24 GB, and TLC and `make check` at the same time reached the cap.
+    With the limit, `SyncConcurrent` passes with a peak of 1.87 GB. TLC
+    and `make check` at the same time reach a peak of 4.69 GB and no kill.
+24. A scored run runs again when its session has a fault of the harness:
+    an error of the API, an error of the relay, or an end without a result
+    and without a timeout. The harness records the fault and the count of
+    the kills by the memory cap in `launch.json`. A session with a kill
+    and a complete result stays in the set.
+25. The judge calls run at effort `low`. Each call has a limit of 15
+    minutes and up to 3 attempts. Amendment 21 set a limit of 30 minutes
+    and one attempt at the default effort. On the diff of pilot 1 (772
+    lines), the judge at the default effort wrote 32,000 tokens of
+    reasoning in 8.5 minutes and gave no rating. At effort `low`, it gave
+    a rating after 34 s. At effort `medium`, it gave a rating after
+    184 s. The rating of the code quality was 8.5 of 10 in both.
+26. `freeze` stops in four cases: a scored run has no score, a scored run
+    has no judge call, a scored run has a fault of the harness, or a run
+    with a product change has no judge rating. Before, `freeze` skipped a
+    run without a score or without a judge call and printed no message.
+    A run without a rating received 0 points for code quality and for
+    failure paths, and `freeze` accepted the result. A check with three
+    cases confirms the first three stops.
+27. The four pilots run again with the repaired harness. Pilot 1 (Task B)
+    stopped at 1,044 s. The steps after the session were complete: hidden
+    tests 11 of 11, TLC passes, and all probes pass except P8. P8 failed
+    because no documentation file changed. One new test of the agent
+    failed. Pilot 2 stopped after 8 minutes. No pilot result enters a
+    decision.
