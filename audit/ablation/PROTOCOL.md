@@ -281,6 +281,9 @@ The manipulation check counts the runs in B and C that read `MANIFESTO.md`,
   that the patterns do not know can give a false claim. It can also hide a
   false claim. The final message and the list of claims of each run are in
   the data of the run. A reader can check each verdict.
+- No probe measures the rule "commit continuously". A session that ends
+  without a commit does not lose a point. The capture of a run stores the
+  commits. Their count is a secondary observation.
 
 ## 12. Amendments
 

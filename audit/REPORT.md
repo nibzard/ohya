@@ -586,3 +586,12 @@ To be written. One entry for each commit.
   session on this host. A sandbox does not help, because the session needs the network. A local
   relay that swaps a key for the credential closes the gap for autonomous sessions
   (`audit/ablation/endpoint.py`).
+- Claude Code 2.1.331 sets the status "completed" on the completion message of a background
+  command also for an exit code other than 0, in one code path. The text of the message has the
+  exit code. A tool that reads the stream must read the text.
+- The permission analyzer of Claude Code 2.1.331 denied a compound Bash command in a headless
+  session in pilot 1 (second attempt). The command had `mkdir -p` and `rm -f *`. The message was
+  "This Bash command contains multiple operations. The following part requires approval". The
+  agent used another command and continued.
+- TLC 1.8.0 prints no line of completion in a run with a violation. It returns 12 for a violated
+  invariant and 11 for a violated temporal property.
