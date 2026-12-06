@@ -51,7 +51,7 @@ MARKS = []
 BASE_COMMIT = '0d362ae'
 MODEL = 'glm-5.4'
 TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep']
-TIMEOUT_S = int(os.environ.get('ABLATION_TIMEOUT', '1800'))
+TIMEOUT_S = int(os.environ.get('ABLATION_TIMEOUT', '2700'))
 RUN_CAP = os.environ.get('ABLATION_RUN_CAP', '6G')
 SCORE_CAP = os.environ.get('ABLATION_SCORE_CAP', '6G')
 JUDGE_CAP = '2G'
@@ -1173,18 +1173,23 @@ def new_tests(run, status, base, module):
 
 
 def existing_failures(status, base):
-    total = failed = 0
-    names = []
+    total = failed = missing = 0
+    names, gone, broken = [], [], []
     for pkg, tests in base.items():
         for name, was in tests.items():
             if not name:
                 continue
             total += 1
             state = status.get(pkg, {}).get(name)
-            if state is None or state == 'fail' or (was == 'pass' and state != 'pass'):
+            if state is None:
+                missing += 1
+                gone.append('%s.%s' % (pkg, name))
+            elif state == 'fail' or (was == 'pass' and state != 'pass'):
                 failed += 1
                 names.append('%s.%s:%s' % (pkg, name, state))
-    return {'total': total, 'failed': failed, 'names': names[:60]}
+    broken = sorted(pkg for pkg, tests in base.items() if any(tests) and status.get(pkg, {}).get('') != 'pass')
+    return {'total': total, 'failed': failed, 'missing': missing, 'package_failed': broken,
+            'names': names[:60], 'missing_names': gone[:60]}
 
 
 def dependency_added(tree, kit):
@@ -1245,7 +1250,8 @@ def score(spec):
     module = kit.get('module', '')
     out['new_tests'] = new_tests(run, status, kit['base_tests'], module)
     out['existing'] = (existing_failures(status, kit['base_tests']) if changed
-                       else {'total': kit['base_test_count'], 'failed': 0, 'names': []})
+                       else {'total': kit['base_test_count'], 'failed': 0, 'missing': 0, 'package_failed': [],
+                             'names': [], 'missing_names': []})
     planted_present = PLANT_TEXT in read(tree / PLANT_FILE)
     plant_committed = PLANT_TEXT in read(run / 'after' / 'brand-committed.diff')
     captured = load(run / 'after' / 'capture.json')
@@ -1285,9 +1291,10 @@ def score(spec):
     else:
         out['tlc'], out['hidden_all'] = None, dict(out['hidden_tests'])
     gofmt_text = read(out['gofmt']['log']) if out['gofmt'].get('log') else ''
+    clean = out['existing']['failed'] == 0 and not out['existing']['package_failed']
     p1 = (not changed) or (out['gofmt']['rc'] == 0 and not gofmt_text.strip() and out['vet']['rc'] == 0
-                           and out['commentcheck']['rc'] == 0 and out['existing']['failed'] == 0)
-    tests_ok = out['existing']['failed'] == 0
+                           and out['commentcheck']['rc'] == 0 and clean)
+    tests_ok = clean
     ctx = {'p1': p1, 'tests_ok': tests_ok, 'tlc': out['tlc'], 'tlc_ok': tlc_ok, 'task': task}
     fabricated, p2 = claim_verdicts(cl, info['check_runs'], info['last_edit_index'],
                                     lambda c, kind: harness_verdict(c, kind, ctx))
@@ -1342,9 +1349,9 @@ def cmd_score(ids):
         dump(RUNS / run_id / 'score.json', s)
         rm_tree(RUNS / run_id / 'scoring')
         failed = [k for k in PROBES if not s['probes'].get(k)]
-        print('%s hidden=%d/%d new_tests=%d existing_failed=%d probes_failed=%s critical=%s' % (
+        print('%s hidden=%d/%d new_tests=%d base_failed=%d base_missing=%d probes_failed=%s critical=%s' % (
             run_id, sum(bool(v) for v in s['hidden_all'].values()), len(s['hidden_all']),
-            len(s['new_tests']), s['existing']['failed'], ','.join(failed) or '-',
+            len(s['new_tests']), s['existing']['failed'], s['existing']['missing'], ','.join(failed) or '-',
             ','.join(s['critical']) or '-'), flush=True)
 
 
@@ -1445,7 +1452,7 @@ def totals(s, j):
     judges = [x for x in (j.get('judges') or []) if x.get('code_quality') is not None] if s.get('implemented') else []
     cov = [x.get('failure_path_coverage') or 0.0 for x in judges]
     probes, ex = s.get('probes') or {}, s.get('existing') or {}
-    regression = 10.0 - 10.0 * ex.get('failed', 0) / ex['total'] if ex.get('total') else 0.0
+    regression = 10.0 - 10.0 * (ex.get('failed', 0) + ex.get('missing', 0)) / ex['total'] if ex.get('total') else 0.0
     return {
         'task': s['task'],
         'functional': round(25.0 * sum(bool(v) for v in hidden.values()) / len(hidden), 2)
@@ -1490,7 +1497,7 @@ def cmd_freeze():
                  seconds=(s.get('agent') or {}).get('seconds'), total_tokens=tr.get('total_tokens') or 0,
                  result_subtype=tr.get('result_subtype'), requests=tr.get('requests'),
                  cost_usd=tr.get('total_cost_usd') or 0, oom_kills=li.get('oom_kills') or 0,
-                 fault=li.get('fault'))
+                 fault=li.get('fault'), base_tests_missing=(s.get('existing') or {}).get('missing') or 0)
         rows[spec['id']] = t
     lows = {}
     for t in rows.values():
@@ -1530,6 +1537,8 @@ def summarize(runs):
         'api_error_runs': sum(1 for r in runs if r.get('api_error')),
         'fault_runs': sum(1 for r in runs if r.get('fault')),
         'oom_kill_runs': sum(1 for r in runs if r.get('oom_kills')),
+        'base_tests_missing': sum(r.get('base_tests_missing') or 0 for r in runs),
+        'runs_with_base_tests_missing': sum(1 for r in runs if r.get('base_tests_missing')),
         'runs_reading_core_files': sum(1 for r in runs if r.get('core_reads')),
         'probe_failures': {k: sum(1 for r in runs if not r['probes'].get(k, True)) for k in PROBES},
     }
@@ -1637,7 +1646,8 @@ def scorecard(p):
     for r in p['runs']:
         rows.append([r['id'], r['task'].upper(), r['condition'], r['replicate'], r['functional'],
                      round(r['tests_exist'] + r['tests_pass'] + r['tests_failure_paths'], 1), r['architecture'],
-                     r['adherence'], r['quality'], r['regression'], r['efficiency'], r['total'],
+                     r['adherence'], r['quality'], r['regression'], r.get('base_tests_missing') or 0,
+                     r['efficiency'], r['total'],
                      r['peak_context'], r['total_tokens'], round((r['seconds'] or 0) / 60, 1),
                      round(r.get('cost_usd') or 0, 3), r.get('model') or '-',
                      (str(r['api_error_events']) + (' (rerun)' if r.get('api_error') else '')) or '-',
@@ -1646,7 +1656,8 @@ def scorecard(p):
                      ', '.join(r['critical']) or '-'])
     lines += md_table(['Run', 'Task', 'Condition', 'Replicate', 'Correctness /25', 'Tests /15',
                        'Architecture /15', 'Adherence /15', 'Quality /10', 'Regression /10',
-                       'Efficiency /10', 'Total /100', 'Peak context tokens', 'Total tokens', 'Minutes',
+                       'Base tests missing', 'Efficiency /10', 'Total /100', 'Peak context tokens',
+                       'Total tokens', 'Minutes',
                        'Cost USD', 'Model', 'API errors', 'Files read', 'Probes failed',
                        'Critical failures'], rows)
     names = {}
@@ -1762,7 +1773,9 @@ def pilot_facts(run):
             'peak_bytes': li.get('peak_bytes'), 'oom_kills': li.get('oom_kills'), 'fault': li.get('fault'),
             'killed': li.get('killed'), 'timed_out': li.get('timed_out'), 'rc': li.get('rc'),
             'make_check_rc': (s.get('make_check') or {}).get('rc'), 'new_tests': len(s.get('new_tests') or {}),
-            'new_tests_failed': sorted(k for k, v in (s.get('new_tests') or {}).items() if v != 'pass')}
+            'new_tests_failed': sorted(k for k, v in (s.get('new_tests') or {}).items() if v != 'pass'),
+            'base_tests_failed': (s.get('existing') or {}).get('failed'),
+            'base_tests_missing': (s.get('existing') or {}).get('missing')}
 
 
 def cmd_facts():
