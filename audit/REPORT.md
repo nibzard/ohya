@@ -621,7 +621,44 @@ through the filter of the monitor only.
 
 ### B.6 Results and decision
 
-Not started.
+Not started. The freeze and the reveal come after the 18 runs.
+
+#### Plan for each outcome, written before the reveal (2026-12-06 17:35 UTC)
+
+I write this part before I see one result with a condition. The rules of the protocol
+(Section 9) decide for each condition: adopt, do not adopt, or add replicates.
+
+Changes that do not depend on the result. The audit marks them as "needs validation: no".
+I apply them after the decision, in stages, with tests and `make check`:
+
+- A1: `BACKLOG.md` becomes a short text with the state of its six items. The file stays at
+  its path, because the task file of Looper names it. Four pointers change.
+- A13 and A14: the five dated reports move to `docs/archive/`. The 8 broken links then
+  point to `internal/memory/`.
+- B1, B3, B4, B5, D3, D4, D5: one reading list, less text in `CONTRIBUTING.md`, the text
+  of the memory gate next to its code, the release log in an evidence file, and the plans
+  marked as archival.
+- C1 to C6: one checker program in `make check`. It has the rules for links, anchors,
+  names of tests and migrations, the index of the decision records, the allowlist of
+  `go.mod`, the `PRAGMA` scan, and the import boundaries. A test in `cmd/commentcheck`
+  checks the table of directives. The FTS5 guard is not needed (Part D).
+
+Changes that depend on the result:
+
+| Outcome | The two mandates of `AGENTS.md` | `MANIFESTO.md` | `NOTES.md` | The 14 lines of `AGENTS.md` | The restatements in `CONTRIBUTING.md` |
+|---|---|---|---|---|---|
+| B is adopted, C is not | Removed | Stays at the root, complete | Complete | Not applied | Stay |
+| C is adopted, with B or without B | Removed | Moves to `docs/`, as in C | 148 open lines and a history file | Applied | Removed, as in C |
+| B and C are not adopted | Stay | Stays at the root, complete | Complete. A12 stays open for the owner | Not applied | Stay |
+| Each task is at the ceiling (95 or more) | Stay. No conclusion comes from the runs | Stays | Stays | Not applied | Stay |
+
+- An extension of the protocol (rules 4 and 7) comes first. I add the replicates and decide
+  again with the same table.
+- "Adopted in stages" (rule 3) means: one commit for each coherent change, with `make check`.
+- After these stages, I evaluate the items of phase 6 of the audit (B6 to B8, C7 to C9) one
+  by one. I apply an item only when its benefit is clear and its risk is low. I report each
+  item that I do not apply, with the reason. C10 and D6 need a dry run of a release and a
+  comparison with the recall benchmark. They are outside this work.
 
 ## Part C. Changes
 
