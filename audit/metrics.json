@@ -1928,7 +1928,7 @@
    }
   },
   "stale": {
-   "rows_fixed": 23,
+   "rows_open": 30,
    "rows_verified": 30
   },
   "trace": {
@@ -1985,7 +1985,7 @@
    "instruction_context_before_after.png",
    "defects_before_after.png"
   ],
-  "rendered_utc": "2026-12-06T21:46:52Z",
+  "rendered_utc": "2026-12-06T21:57:23Z",
   "script": "audit/graphs.py",
   "tables": "audit/graphs/TABLES.md"
  },
