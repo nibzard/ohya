@@ -1,0 +1,877 @@
+{
+ "ablation": {
+  "status": "not started"
+ },
+ "after": {},
+ "baseline": {
+  "claims": {
+   "by_category": {
+    "context": 217,
+    "enforceable": 86,
+    "enforced": 455,
+    "judgment": 358,
+    "obsolete": 244,
+    "restates": 356,
+    "uncertain": 19
+   },
+   "per_file": {
+    ".agents/skills/ohya-release/SKILL.md": {
+     "context": 1,
+     "enforceable": 15,
+     "enforced": 8,
+     "judgment": 11,
+     "restates": 5
+    },
+    ".github/workflows/ci.yml": {
+     "context": 1,
+     "enforceable": 6,
+     "enforced": 5,
+     "judgment": 11,
+     "obsolete": 3
+    },
+    "AGENTS.md": {
+     "context": 1,
+     "enforceable": 4,
+     "enforced": 7,
+     "judgment": 9,
+     "obsolete": 2,
+     "restates": 2
+    },
+    "ARCHITECTURE.md": {
+     "context": 7,
+     "enforceable": 2,
+     "enforced": 28,
+     "judgment": 7,
+     "obsolete": 10,
+     "restates": 19
+    },
+    "BACKLOG.md": {
+     "judgment": 1,
+     "obsolete": 6
+    },
+    "BRAND.md": {
+     "context": 1,
+     "enforced": 1,
+     "judgment": 6,
+     "restates": 1
+    },
+    "CLAUDE.md": {
+     "judgment": 1
+    },
+    "CONTRIBUTING.md": {
+     "context": 11,
+     "enforceable": 4,
+     "enforced": 13,
+     "judgment": 5,
+     "obsolete": 3,
+     "restates": 33
+    },
+    "DB.md": {
+     "context": 3,
+     "enforceable": 1,
+     "enforced": 2,
+     "judgment": 2,
+     "obsolete": 1,
+     "restates": 14
+    },
+    "MANIFESTO.md": {
+     "context": 1,
+     "enforceable": 2,
+     "enforced": 5,
+     "judgment": 9,
+     "restates": 3
+    },
+    "Makefile": {
+     "context": 1,
+     "enforceable": 7,
+     "enforced": 18,
+     "judgment": 5,
+     "obsolete": 3,
+     "restates": 9
+    },
+    "NOTES.md": {
+     "context": 51,
+     "enforceable": 7,
+     "enforced": 30,
+     "judgment": 17,
+     "obsolete": 23,
+     "restates": 41,
+     "uncertain": 3
+    },
+    "PRODUCT.md": {
+     "context": 1,
+     "judgment": 3,
+     "obsolete": 4,
+     "restates": 3
+    },
+    "README.md": {
+     "context": 2,
+     "enforced": 5,
+     "judgment": 2,
+     "obsolete": 2,
+     "restates": 8,
+     "uncertain": 2
+    },
+    "TRADEMARKS.md": {
+     "judgment": 5
+    },
+    "brainstorm.md": {
+     "context": 5,
+     "enforceable": 1,
+     "enforced": 1,
+     "judgment": 15,
+     "obsolete": 6,
+     "uncertain": 2
+    },
+    "cmd/commentcheck/main.go": {
+     "enforced": 12,
+     "obsolete": 1
+    },
+    "cmd/ohya/session_start.go": {
+     "context": 1,
+     "judgment": 2
+    },
+    "demo/README.md": {
+     "context": 2,
+     "judgment": 5,
+     "restates": 5
+    },
+    "demo/shopfront/README.md": {
+     "judgment": 2
+    },
+    "docs/INSTALL.md": {
+     "context": 3,
+     "enforced": 4,
+     "judgment": 1,
+     "restates": 3
+    },
+    "docs/adr/0001-dependencies.md": {
+     "context": 1,
+     "enforced": 2,
+     "judgment": 3,
+     "obsolete": 4,
+     "restates": 2,
+     "uncertain": 1
+    },
+    "docs/adr/0002-tailcat-transport.md": {
+     "judgment": 4,
+     "obsolete": 10,
+     "uncertain": 1
+    },
+    "docs/adr/0003-remote-query-annotate.md": {
+     "context": 2,
+     "enforceable": 1,
+     "enforced": 2,
+     "judgment": 2,
+     "obsolete": 3,
+     "restates": 3
+    },
+    "docs/adr/0004-stopped-source-recovery.md": {
+     "context": 1,
+     "enforceable": 1,
+     "enforced": 6,
+     "judgment": 6,
+     "obsolete": 2,
+     "restates": 1
+    },
+    "docs/adr/0005-json-output.md": {
+     "enforceable": 1,
+     "enforced": 5,
+     "judgment": 3,
+     "obsolete": 3,
+     "restates": 2
+    },
+    "docs/adr/0006-shared-device-transport.md": {
+     "judgment": 3,
+     "obsolete": 9
+    },
+    "docs/adr/0007-vendored-tlc-jar.md": {
+     "context": 2,
+     "enforced": 1,
+     "judgment": 4,
+     "obsolete": 2,
+     "restates": 2
+    },
+    "docs/adr/0008-integrated-setup.md": {
+     "context": 3,
+     "enforceable": 2,
+     "enforced": 22,
+     "judgment": 7,
+     "obsolete": 2,
+     "restates": 7
+    },
+    "docs/adr/0009-workspace-repository-observations.md": {
+     "context": 3,
+     "enforced": 4,
+     "judgment": 5,
+     "restates": 4
+    },
+    "docs/adr/0010-usage-export-boundary.md": {
+     "enforced": 3,
+     "judgment": 5,
+     "restates": 3
+    },
+    "docs/adr/0011-tailcat-address-transport.md": {
+     "context": 4,
+     "enforceable": 2,
+     "judgment": 5,
+     "obsolete": 1,
+     "restates": 4
+    },
+    "docs/adr/0012-two-step-multi-machine-setup.md": {
+     "enforced": 2,
+     "judgment": 2,
+     "restates": 9
+    },
+    "docs/adr/0013-owner-scoped-session-purge.md": {
+     "context": 1,
+     "enforced": 6,
+     "judgment": 5,
+     "obsolete": 1,
+     "restates": 6
+    },
+    "docs/adr/0014-zstd-compressed-batch-upload.md": {
+     "context": 1,
+     "enforced": 2,
+     "judgment": 4,
+     "obsolete": 1,
+     "restates": 6
+    },
+    "docs/adr/0015-egress-secret-redaction.md": {
+     "context": 2,
+     "enforced": 6,
+     "judgment": 7,
+     "restates": 3
+    },
+    "docs/adr/0016-agent-marked-purge-scope.md": {
+     "enforced": 5,
+     "judgment": 8,
+     "restates": 2
+    },
+    "docs/adr/0017-macos-menubar-app.md": {
+     "enforced": 4,
+     "judgment": 4,
+     "obsolete": 3,
+     "restates": 1,
+     "uncertain": 1
+    },
+    "docs/adr/0018-device-observed-source-workspace.md": {
+     "enforced": 5,
+     "judgment": 4,
+     "obsolete": 1,
+     "restates": 2
+    },
+    "docs/adr/0019-content-policy.md": {
+     "enforced": 4,
+     "judgment": 4,
+     "restates": 2
+    },
+    "docs/adr/0020-cjk-search.md": {
+     "context": 1,
+     "judgment": 6,
+     "obsolete": 1,
+     "restates": 2
+    },
+    "docs/adr/0021-opencode-source-mirror.md": {
+     "enforced": 3,
+     "judgment": 3,
+     "restates": 3
+    },
+    "docs/adr/0022-netem-property-tests.md": {
+     "context": 2,
+     "judgment": 7,
+     "obsolete": 1,
+     "uncertain": 1
+    },
+    "docs/adr/0023-watcher-state-machine-test.md": {
+     "context": 2,
+     "enforceable": 1,
+     "judgment": 4,
+     "restates": 5
+    },
+    "docs/audit-2026-12-01.md": {
+     "context": 1,
+     "enforceable": 2,
+     "enforced": 5,
+     "judgment": 2,
+     "obsolete": 25,
+     "restates": 1
+    },
+    "docs/comment-cleanup-plan.md": {
+     "context": 2,
+     "enforced": 2,
+     "judgment": 1,
+     "obsolete": 5,
+     "restates": 1
+    },
+    "docs/implicit-state-machines.md": {
+     "context": 2,
+     "enforceable": 3,
+     "enforced": 25,
+     "judgment": 1,
+     "obsolete": 9,
+     "restates": 28,
+     "uncertain": 1
+    },
+    "docs/installer-plan.md": {
+     "context": 3,
+     "enforced": 3,
+     "judgment": 3,
+     "obsolete": 6,
+     "restates": 2
+    },
+    "docs/perf-report-2026-12-01.md": {
+     "context": 2,
+     "enforced": 5,
+     "judgment": 7,
+     "obsolete": 14,
+     "restates": 3
+    },
+    "docs/performance.md": {
+     "context": 6,
+     "enforceable": 1,
+     "enforced": 6,
+     "judgment": 12,
+     "obsolete": 7,
+     "restates": 9,
+     "uncertain": 1
+    },
+    "docs/reference.md": {
+     "context": 1,
+     "enforced": 1,
+     "obsolete": 3,
+     "restates": 16
+    },
+    "docs/release-operations.md": {
+     "context": 6,
+     "enforceable": 3,
+     "enforced": 15,
+     "judgment": 7,
+     "obsolete": 2,
+     "restates": 4,
+     "uncertain": 2
+    },
+    "docs/sql-tool-field-errors-2026-12-05.md": {
+     "context": 4,
+     "enforceable": 1,
+     "judgment": 10,
+     "obsolete": 6
+    },
+    "docs/sync-protocol.md": {
+     "context": 1,
+     "enforced": 24,
+     "obsolete": 2,
+     "restates": 11
+    },
+    "internal/mcpserver/annotate.go": {
+     "enforced": 3,
+     "judgment": 1,
+     "restates": 3
+    },
+    "internal/mcpserver/guides.go": {
+     "enforced": 10,
+     "judgment": 3,
+     "restates": 1
+    },
+    "internal/mcpserver/opening.go": {
+     "judgment": 2
+    },
+    "internal/mcpserver/server.go": {
+     "context": 2,
+     "enforced": 5,
+     "judgment": 6,
+     "obsolete": 1,
+     "restates": 2
+    },
+    "internal/mcpserver/slim.go": {
+     "context": 2,
+     "enforced": 5,
+     "judgment": 1,
+     "obsolete": 2,
+     "restates": 2
+    },
+    "internal/setup/pi-extension.js.tmpl": {
+     "context": 1,
+     "enforceable": 1,
+     "enforced": 1,
+     "restates": 2,
+     "uncertain": 1
+    },
+    "internal/setup/skill.go": {
+     "context": 7,
+     "enforceable": 1,
+     "enforced": 2,
+     "judgment": 4,
+     "obsolete": 2,
+     "restates": 2
+    },
+    "macos/OhyaMenuBar/README.md": {
+     "context": 4,
+     "enforceable": 1,
+     "enforced": 5,
+     "judgment": 1,
+     "restates": 4
+    },
+    "perf/README.md": {
+     "context": 6,
+     "enforced": 4,
+     "judgment": 1,
+     "obsolete": 3,
+     "restates": 4
+    },
+    "plans/001-runtime-observability.md": {
+     "context": 4,
+     "enforceable": 3,
+     "enforced": 9,
+     "judgment": 4,
+     "obsolete": 7,
+     "restates": 5
+    },
+    "plans/002-usage-instrumentation.md": {
+     "context": 5,
+     "enforced": 5,
+     "judgment": 1,
+     "obsolete": 6,
+     "restates": 2
+    },
+    "plans/003-recall-tool-improvements.md": {
+     "enforceable": 1,
+     "enforced": 4,
+     "judgment": 2,
+     "obsolete": 3,
+     "restates": 1
+    },
+    "plans/004-storage-efficiency.md": {
+     "context": 6,
+     "enforceable": 2,
+     "enforced": 9,
+     "judgment": 3,
+     "obsolete": 4,
+     "restates": 1
+    },
+    "plans/005-macos-menubar.md": {
+     "context": 4,
+     "enforceable": 1,
+     "enforced": 11,
+     "judgment": 6,
+     "obsolete": 8,
+     "restates": 10
+    },
+    "plans/006-pull-path-recall-upgrades.md": {
+     "context": 7,
+     "enforced": 20,
+     "judgment": 1,
+     "obsolete": 8,
+     "restates": 1
+    },
+    "plans/007-sql-tool-error-reduction.md": {
+     "context": 8,
+     "enforceable": 3,
+     "enforced": 20,
+     "judgment": 4,
+     "obsolete": 6
+    },
+    "plans/README.md": {
+     "context": 8,
+     "enforceable": 1,
+     "judgment": 1,
+     "obsolete": 3
+    },
+    "testdata/README.md": {
+     "context": 2,
+     "enforceable": 2,
+     "enforced": 2,
+     "judgment": 1,
+     "obsolete": 3
+    },
+    "testdata/antigravity/README.md": {
+     "enforced": 6,
+     "judgment": 3,
+     "restates": 3
+    },
+    "testdata/claude-code/README.md": {
+     "enforced": 5,
+     "judgment": 12,
+     "restates": 3
+    },
+    "testdata/codex/README.md": {
+     "enforced": 11,
+     "judgment": 11,
+     "restates": 1
+    },
+    "testdata/pi/README.md": {
+     "enforced": 6,
+     "judgment": 8,
+     "restates": 4
+    },
+    "testdata/recall/README.md": {
+     "enforceable": 1,
+     "enforced": 4,
+     "judgment": 4,
+     "restates": 3
+    },
+    "tla/README.md": {
+     "context": 6,
+     "enforceable": 2,
+     "enforced": 1,
+     "judgment": 11,
+     "obsolete": 1,
+     "restates": 12,
+     "uncertain": 3
+    }
+   },
+   "share": {
+    "context": 0.125,
+    "enforceable": 0.05,
+    "enforced": 0.262,
+    "judgment": 0.206,
+    "obsolete": 0.141,
+    "restates": 0.205,
+    "uncertain": 0.011
+   },
+   "total": 1735,
+   "verified": {
+    "confirmed": 507,
+    "partly": 193,
+    "refuted": 3,
+    "sampled": 705,
+    "unverifiable": 2
+   }
+  },
+  "commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
+  "enforcement": {
+   "ci_trigger": "workflow_dispatch",
+   "comment_checker_languages": [
+    "Go"
+   ],
+   "git_hooks": 0,
+   "make_check_steps": 4,
+   "make_tla_manual": true,
+   "markdown_checks": 0,
+   "tests_reading_instruction_files": 0
+  },
+  "inventory": {
+   "broken_links": [
+    {
+     "file": "docs/comment-cleanup-plan.md",
+     "line": 213,
+     "target": "../internal/mcpserver/statement_test.go"
+    },
+    {
+     "file": "docs/implicit-state-machines.md",
+     "line": 203,
+     "target": "../internal/mcpserver/query.go#L95-L246"
+    },
+    {
+     "file": "docs/implicit-state-machines.md",
+     "line": 203,
+     "target": "../internal/mcpserver/usage.go#L38-L160"
+    },
+    {
+     "file": "docs/implicit-state-machines.md",
+     "line": 203,
+     "target": "../internal/mcpserver/observer.go#L11-L23"
+    },
+    {
+     "file": "docs/implicit-state-machines.md",
+     "line": 384,
+     "target": "../internal/mcpserver/statement.go#L8-L80"
+    },
+    {
+     "file": "docs/perf-report-2026-12-01.md",
+     "line": 68,
+     "target": "../internal/mcpserver/query.go#L249-L265"
+    },
+    {
+     "file": "docs/perf-report-2026-12-01.md",
+     "line": 104,
+     "target": "../internal/mcpserver/query.go#L213-L238"
+    },
+    {
+     "file": "docs/perf-report-2026-12-01.md",
+     "line": 111,
+     "target": "../internal/mcpserver/query.go#L226-L237"
+    }
+   ],
+   "commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
+   "context": {
+    "always_injected_bytes": 2938,
+    "always_injected_tokens_est": 734,
+    "mandated_read_first_pass_bytes": 157819,
+    "mandated_read_first_pass_tokens_est": 39454,
+    "mandated_read_full_bytes": 272443,
+    "mandated_read_full_tokens_est": 68110,
+    "typical_session_start_tokens_est": 40189
+   },
+   "instruction_files": {
+    ".agents/skills/ohya-release/SKILL.md": {
+     "bytes": 3342,
+     "first_2000_lines_bytes": 3342,
+     "first_2000_lines_tokens_est": 835,
+     "lines": 80,
+     "tokens_est": 835
+    },
+    "AGENTS.md": {
+     "bytes": 2927,
+     "first_2000_lines_bytes": 2927,
+     "first_2000_lines_tokens_est": 731,
+     "lines": 24,
+     "tokens_est": 731
+    },
+    "BACKLOG.md": {
+     "bytes": 2111,
+     "first_2000_lines_bytes": 2111,
+     "first_2000_lines_tokens_est": 527,
+     "lines": 31,
+     "tokens_est": 527
+    },
+    "CLAUDE.md": {
+     "bytes": 11,
+     "first_2000_lines_bytes": 11,
+     "first_2000_lines_tokens_est": 2,
+     "lines": 1,
+     "tokens_est": 2
+    },
+    "CONTRIBUTING.md": {
+     "bytes": 10702,
+     "first_2000_lines_bytes": 10702,
+     "first_2000_lines_tokens_est": 2675,
+     "lines": 186,
+     "tokens_est": 2675
+    },
+    "MANIFESTO.md": {
+     "bytes": 15152,
+     "first_2000_lines_bytes": 15152,
+     "first_2000_lines_tokens_est": 3788,
+     "lines": 350,
+     "tokens_est": 3788
+    },
+    "NOTES.md": {
+     "bytes": 257291,
+     "first_2000_lines_bytes": 142667,
+     "first_2000_lines_tokens_est": 35666,
+     "lines": 3759,
+     "tokens_est": 64322
+    }
+   },
+   "limit_mentions": {
+    "10 minutes": 20,
+    "256 KiB": 29,
+    "5 s deadline": 20,
+    "500 rows": 12,
+    "500-row": 4
+   },
+   "links": {
+    "broken": 8,
+    "line_anchors": 363,
+    "relative_links": 634
+   },
+   "make_check": {
+    "checkers": [],
+    "step_count": 4,
+    "steps": [
+     "test -z \"$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))\"",
+     "go test -tags sqlite_fts5 -timeout 20m ./...",
+     "go vet -tags sqlite_fts5 ./...",
+     "go run ./cmd/commentcheck"
+    ],
+    "tracked_hook_files": []
+   },
+   "markdown": {
+    "bytes": 1304809,
+    "files": 67,
+    "groups": {
+     "(root)": {
+      "bytes": 466266,
+      "files": 13,
+      "lines": 7549
+     },
+     ".agents": {
+      "bytes": 3342,
+      "files": 1,
+      "lines": 80
+     },
+     "demo": {
+      "bytes": 3681,
+      "files": 2,
+      "lines": 85
+     },
+     "docs": {
+      "bytes": 623622,
+      "files": 34,
+      "lines": 9162
+     },
+     "macos": {
+      "bytes": 3548,
+      "files": 1,
+      "lines": 84
+     },
+     "perf": {
+      "bytes": 7392,
+      "files": 1,
+      "lines": 159
+     },
+     "plans": {
+      "bytes": 102352,
+      "files": 8,
+      "lines": 1619
+     },
+     "testdata": {
+      "bytes": 61170,
+      "files": 6,
+      "lines": 1106
+     },
+     "tla": {
+      "bytes": 33436,
+      "files": 1,
+      "lines": 572
+     }
+    },
+    "lines": 20416,
+    "tokens_est": 326202
+   },
+   "mcp_text_templates": {
+    "internal/mcpserver/annotate.go": {
+     "backtick_strings": 7,
+     "largest_bytes": 954,
+     "total_bytes": 1415
+    },
+    "internal/mcpserver/guides.go": {
+     "backtick_strings": 2,
+     "largest_bytes": 5384,
+     "total_bytes": 9317
+    },
+    "internal/mcpserver/server.go": {
+     "backtick_strings": 4,
+     "largest_bytes": 1794,
+     "total_bytes": 2887
+    },
+    "internal/mcpserver/slim.go": {
+     "backtick_strings": 2,
+     "largest_bytes": 4054,
+     "total_bytes": 5397
+    }
+   },
+   "measured_utc": "2026-12-06T09:07:05Z",
+   "method": {
+    "links": "relative Markdown link targets that do not resolve to a tracked path",
+    "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
+    "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown",
+    "tokens": "bytes / 4; no tokenizer"
+   },
+   "notes": {
+    "sub_bullets": 351,
+    "top_level_bullets": 168,
+    "top_level_bullets_with_date": 147
+   },
+   "test_names_without_test": {
+    "count": 4,
+    "items": [
+     {
+      "file": "CONTRIBUTING.md",
+      "line": 40,
+      "name": "TestJoinRebind"
+     },
+     {
+      "file": "NOTES.md",
+      "line": 617,
+      "name": "TestOpening"
+     },
+     {
+      "file": "docs/adr/0002-tailcat-transport.md",
+      "line": 72,
+      "name": "TestNodeSocketsFollowHostRouting"
+     },
+     {
+      "file": "docs/adr/0002-tailcat-transport.md",
+      "line": 115,
+      "name": "TestControlServesTLS"
+     }
+    ],
+    "per_file": {
+     "CONTRIBUTING.md": 1,
+     "NOTES.md": 1,
+     "docs/adr/0002-tailcat-transport.md": 2
+    }
+   }
+  },
+  "make_check_seconds": 97,
+  "scenarios_tokens_est": {
+   "aggressive": {
+    "first_read_saved_extra": 200,
+    "per_mcp_session_extra": 1200
+   },
+   "conservative": {
+    "first_read_saved": 10700,
+    "full_reader_saved": 19300
+   },
+   "moderate": {
+    "first_read_saved": 36700,
+    "full_reader_saved": 65300
+   }
+  },
+  "stale": {
+   "rows_fixed": 0,
+   "rows_verified": 30
+  },
+  "trace": {
+   "notes_edits": {
+    "edit_calls": 332,
+    "sessions": 93
+   },
+   "notes_whole_file_reads": {
+    "calls": 361,
+    "sessions": 114
+   },
+   "sampled_settled_sessions": 136,
+   "sessions_for_repo": {
+    "antigravity": 46,
+    "claude-code": 137,
+    "codex": 19,
+    "opencode": 1,
+    "pi": 1
+   },
+   "sessions_that_read": {
+    "ARCHITECTURE.md": 25,
+    "BACKLOG.md": 15,
+    "BRAND.md": 0,
+    "CONTRIBUTING.md": 33,
+    "DB.md": 22,
+    "MANIFESTO.md": 73,
+    "NOTES.md": 68,
+    "PRODUCT.md": 14,
+    "README.md": 7,
+    "TRADEMARKS.md": 0,
+    "brainstorm.md": 1,
+    "docs/audit-2026-12-01.md": 3,
+    "docs/installer-plan.md": 2,
+    "docs/performance.md": 6,
+    "docs/reference.md": 20,
+    "docs/release-operations.md": 8,
+    "docs/sync-protocol.md": 7,
+    "perf/README.md": 4,
+    "plans/README.md": 5,
+    "tla/README.md": 4
+   },
+   "skill_invocations": {
+    "sessions": 8,
+    "skill_tool_calls": 8
+   }
+  }
+ },
+ "graphs": {},
+ "method": {
+  "claims": "one claim is one instruction or statement unit; analyst subagents labeled each claim with one of seven categories",
+  "measure": "python3 audit/measure.py <commit> reads git objects only",
+  "tokens": "bytes / 4; no tokenizer was run"
+ },
+ "schema": 1,
+ "updated_utc": "2026-12-06T09:09:00Z",
+ "work": {
+  "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
+  "branch": "audit/agent-instructions",
+  "head_commit": null,
+  "raw_runs_dir": "/home/agent/ohya-ablation-runs",
+  "worktree": "/home/agent/ohya-wt/instruction-audit"
+ }
+}
