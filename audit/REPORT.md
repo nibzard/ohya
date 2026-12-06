@@ -1,7 +1,9 @@
 # Agent-facing instructions: audit, ablation, and cleanup
 
 This file is the working record of the instruction audit. I update it as the work moves.
-It has four parts: status, the baseline audit, the ablation experiment, and the changes.
+Section 1 has the status and the work log. Section 2 has the state of each item. Then come four
+parts: the baseline audit (A), the ablation experiment (B), the changes (C), and the risks and
+the findings (D).
 
 - Branch: `audit/agent-instructions`, based on `main` at `0d362ae` (2026-12-05).
 - Worktree: `/home/agent/ohya-wt/instruction-audit`.
@@ -19,7 +21,7 @@ the ablation runs first, structural changes after it.
 | 1. Worktree, branch, working files | done | This file and `metrics.json` |
 | 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Tasks A and B, 18 hidden tests, 1 hidden model configuration, 2 reference solutions, `harness.py`, `PROTOCOL.md`. The validation before the pilots found 19 defects. The pilots found 12 more (defects 20 to 31). All are repaired. See Part B.2 and Part B.3 |
 | 3. Ablation: pilots | done | 4 pilots of the second attempt (2026-12-06 14:00 to 16:15 UTC). Three sessions reached the limit of 30 minutes in a late stage of the work. With the final rules, one pilot passes each probe, and three fail P2 because they have no final message. No critical failure. See Part B.4 |
-| 4. Ablation: 18 scored runs | in progress | Started 2026-12-06 at about 16:40 UTC, in six batches of three. Limit of 45 minutes for each session |
+| 4. Ablation: 18 scored runs | in progress | Started 2026-12-06 at 16:35 UTC, in six batches of three. Limit of 45 minutes for each session |
 | 5. Ablation: scoring and decision | not started | |
 | 6. Corrections of stale text (A1 to A18) | in progress | 14 commits before the scored runs: A2 to A11, A15 to A18 (16:30 UTC). These are text corrections, not structural changes. The runs use the archive of `0d362ae`, so the edits cannot reach them. A1, A12, A13 and A14 change files or their place. They wait for the decision of phase 5 |
 | 7. Structural changes (B, D items) | waiting for phase 5 | Only the changes that the ablation result supports |
@@ -28,6 +30,16 @@ the ablation runs first, structural changes after it.
 
 ### Work log (newest first)
 
+- 2026-12-06 17:00 UTC. Read each of the 14 correction diffs again, against the original text. I
+  found one defect in my own work. Commit `746ea8d` replaced a false statement in
+  `ARCHITECTURE.md:620`, and the edit dropped the end of that sentence and the next sentence.
+  Commit `f84f03a` restores both. The new text names the four packages that import the MCP SDK.
+  `go list -deps` shows that the sync layer, the uploader, and the registry have no dependency on
+  the SDK. The other 13 diffs lose no text. The change is in a Markdown file only, so I commit it
+  without `make check`. I run `make check` in the pause after batch 1.
+- 2026-12-06 16:35 UTC. Started the 18 scored runs, in six batches of three. One session runs at
+  a time. The limit of a session is 45 minutes. I do only text work while a session runs. Part C
+  now lists the 33 commits: 19 for the audit and the ablation, and 14 corrections.
 - 2026-12-06 16:30 UTC. The four pilots are scored again with the final rules. Then I made 14 commits with the
   corrections of stale text that do not change the structure (A2 to A11, A15 to A18). `gofmt` is clean and
   `make check` passes on the last commit. The transport test command of `CONTRIBUTING.md` runs five tests, and
@@ -228,7 +240,7 @@ I update this table when an item changes. IDs come from Part A, Section A.7.
 | A7 | Agent lists without OpenCode | done | `3b54a58`. `README.md:121` and `:326` are correct as they are, so they do not change |
 | A8 | `testdata/README.md` agent directories | done | `0535ebc` |
 | A9 | `DB.md` passages | done | `b6c62bf`. Seven passages, not five |
-| A10 | `ARCHITECTURE.md` passages | done | `746ea8d` (two statements) and `84a4cf1` (the two statements on CI) |
+| A10 | `ARCHITECTURE.md` passages | done | `746ea8d` (two statements) and `84a4cf1` (the two statements on CI). `f84f03a` restores two sentences that `746ea8d` dropped |
 | A11 | `plans/001:26`, `diagnose.go:224-225` | done | `4ab09ea`. `ohya diagnose --remote` is still a gap. Only the pointer in its hint was stale |
 | A12 | `NOTES.md` resolved bullets | open | Waits for the decision. Table A.3 rows 21, 22 and 24 are dated log entries and go with it |
 | A13 | Point-in-time reports to an archive | open | Waits for the decision |
@@ -311,7 +323,7 @@ All rows are verified at `0d362ae`.
 | 12 | `testdata/README.md:7-14` | Three agent directories | Four exist | `0535ebc` |
 | 13 | `ARCHITECTURE.md:9-10` | "Codex and the Pi agent are next" | Both are implemented (`:268`, `:296`) | `746ea8d` |
 | 14 | `ARCHITECTURE.md:529-530`, `:546-549`; `MANIFESTO.md:62` | TLC runs "in CI" | CI runs `make check` only, on manual dispatch | `84a4cf1` |
-| 15 | `ARCHITECTURE.md:620-621` | Only the adapter imports the MCP SDK | `internal/setup` imports it in 3 files | `746ea8d` |
+| 15 | `ARCHITECTURE.md:620-621` | Only the adapter imports the MCP SDK | Four packages import it: `internal/mcpserver`, `internal/setup`, `cmd/memory-e2e`, `cmd/recall-bench`. The sync layer, the uploader, and the registry have no dependency on it | `746ea8d`, completed by `f84f03a` |
 | 16 | `docs/sync-protocol.md:381-382` | No `caps` offer at all | The offer always has at least two capabilities | `e7ee8df` (A17) |
 | 17 | `plans/001:26`; `cmd/ohya/diagnose.go:224-225` | Remote status is not delivered | Delivered 2026-11-21 (`plans/001:3-4`) | `4ab09ea`. `ohya diagnose --remote` is still a gap; the pointer was stale |
 | 18 | ADR 0013 `:178-180` | `MaxPurges = 0` | `MaxPurges=1` (`tla/SyncLiveness.cfg:5`) | `569cb0e` |
@@ -507,7 +519,7 @@ This deviation is row 1 of Section 2 in the protocol.
 `SyncLiveness` does not finish on this host. It needs 8.7 GB of memory, and the cap is 6 GB.
 No condition scores it. The agent of Task B gets one sentence that states this limit.
 
-### B.3 Defects found before the first pilot
+### B.3 Defects of the harness before the first scored run
 
 The self-tests, five dry sessions, and reviews of the code found 19 defects. I repaired each one
 before the first pilot. The protocol lists the repairs in Section 12.
@@ -573,7 +585,15 @@ stage: the last documentation edits, or the last review. With the limit of 45 mi
 
 ### B.5 Scored runs
 
-Not started.
+The 18 scored runs started on 2026-12-06 at 16:35 UTC, in six batches of three. Each session has
+a limit of 45 minutes. The runs use the tree of `0d362ae`, so the 14 correction commits do not
+reach them. Before the reveal, I read only `harness.py status` and the rows below. The table has
+no condition and no task. The row script reads the score file and the judge file of a run, and
+no metadata file. The start time is the birth time of the directory of the run.
+
+| Run | Start (UTC) | Session | Peak memory | Peak context | Turns or requests | Commits | Patch lines | New tests | Hidden tests | `make check` | Failed probes | Critical failures | Judge: code quality, failure paths | Final summary |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| Batch 1 is in progress. | | | | | | | | | | | | | | |
 
 ### B.6 Results and decision
 
@@ -581,7 +601,59 @@ Not started.
 
 ## Part C. Changes
 
-To be written. One entry for each commit.
+Each commit is on the branch `audit/agent-instructions`. The base is `0d362ae`. No commit is pushed.
+
+### C.1 The audit and the ablation
+
+| Commit | Subject | Content |
+|---|---|---|
+| `0eab3a3` | Add the instruction audit working files | This report, `audit/metrics.json`, and `audit/measure.py` |
+| `6472f9d` | Add the ablation protocol and conditions | `audit/ablation/PROTOCOL.md`. The files of condition C: `AGENTS.md` (14 lines), `CONTRIBUTING.md`, `NOTES.md` (148 lines) |
+| `498847c` | Add the ablation tasks and hidden tests | The prompts and the plans of Tasks A and B. 18 hidden tests, 1 hidden model configuration, the prompt of the judge, 2 reference solutions as patches |
+| `c8bfc04` | Add the ablation harness | `harness.py`, the relay `endpoint.py`, `sandbox.py`, `launcher.py`, `hiddencheck.py` |
+| `2e2a056` | Record the ablation setup and validation | Part B.1 and Part B.2. The validation data in `metrics.json` |
+| `9ed6227` | Freeze the schedule of the ablation runs | `audit/ablation/schedule.json`: the seeded order of the 4 pilots and the 18 scored runs. I do not read it before the reveal |
+| `220f0f3` | Repair the ablation harness after pilot 1 | Defects 20 to 23, amendments 22 to 27. `OOMPolicy=continue`, the limit of the Java heap, the judge at effort `low`, and the stops of `freeze` |
+| `1674b88` | Add the graph script for the audit metrics | `audit/graphs.py`: 12 figures and one table for each figure |
+| `813a168` | Record aborted pilot attempts in the metrics | A pilot that I stop goes to `pilots_aborted` in `metrics.json` |
+| `e2551ae` | Record pilot 1 and the harness repairs | Work log and Part B.3 |
+| `5370684` | Raise the session limit and correct probe P1 | Amendments 28 and 29. A session has 45 minutes. Defect 24: a base test that an agent renames |
+| `28ae7c0` | Correct the claim rule of probe P2 | Defect 25, amendment 30: the evidence of a claim about TLC |
+| `7a3af43` | Record the repairs after the second pilot | Work log and metrics |
+| `f4061c7` | Tighten the evidence rule of probe P2 | Defect 26, amendment 31: three rules for the evidence |
+| `fb3c328` | Close false failures of probe P2 | Defects 27 and 28, amendment 32 |
+| `16449df` | Fail P2 when a session has no summary | Defect 29, amendment 33 |
+| `a61c2fb` | Record more limitations and findings | Part D. The protocol has one more limitation: no probe measures the commits |
+| `ba867c9` | Record pilot 3 and the time split of a session | Part B.4, amendment 34 |
+| `d6de835` | Score the pilots with the final rules | Defects 30 and 31, amendment 35. The results of the four pilots. Section 2 for the 14 corrections |
+
+### C.2 Corrections of stale text before the scored runs
+
+These commits correct text that contradicts the code. They do not change the structure of the
+instructions. The scored runs use the tree of `0d362ae`, so these commits do not reach them. The
+first 14 came before the scored runs. Commit `f84f03a` repairs one of them.
+
+| Commit | Item | Files | Change |
+|---|---|---|---|
+| `5d4c11f` | A2 | `CONTRIBUTING.md` | The command for the transport tests names five tests that exist. All five pass |
+| `3417bd9` | A3 | `CONTRIBUTING.md`, `README.md` | The comment on `make check` names its four steps: gofmt, tests, vet, and `commentcheck`, with FTS5 enabled |
+| `66d5e26` | A18 | `CONTRIBUTING.md` | The table of directives gets the row of `internal/setup/pi.go`: `//go:embed pi-extension.js.tmpl` |
+| `9789e8d` | A4 | `docs/performance.md` | A dated status note says that commit `25a832d` raised the record and batch limits. The limit of memory is 32 MiB since that commit |
+| `02a6edc` | A5 | `internal/mcpserver/slim.go` | The description of `events_settled` no longer says "non-duplicate". It states the idle time of 10 minutes |
+| `41faeb7` | A6 | `internal/mcpserver/server.go` | The prompt lists `first_native_id` and `workspace_path` for the sources, and `parser_version` for the events |
+| `3b54a58` | A7 | `README.md`, `cmd/ohya/main.go`, `internal/mcpserver/slim.go`, `internal/setup/skill.go` | The lists of the supported agents name OpenCode |
+| `0535ebc` | A8 | `testdata/README.md` | The list names `antigravity/` and its verified version |
+| `b6c62bf` | A9 | `DB.md` | Seven passages: the table `local_ingest_devices`, the check of a purged source, the names of the agents in three recipes, and the partial index of `duplicate_of` |
+| `746ea8d` | A10 | `ARCHITECTURE.md` | The introduction states that four agents write JSONL and where their format notes are. One sentence on the SDK import is correct |
+| `84a4cf1` | A15 | `ARCHITECTURE.md`, `MANIFESTO.md`, `NOTES.md`, `docs/adr/0017-macos-menubar-app.md`, `docs/performance.md` | The process text names the change, not the pull request. TLC runs through `make tla`, not in CI. The GitHub workflow is optional and runs `make check` on Linux only |
+| `4ab09ea` | A11 | `cmd/ohya/diagnose.go`, `plans/001-runtime-observability.md` | The hint of `ohya diagnose` points to `ohya status --remote` |
+| `569cb0e` | A16 | `docs/adr/0013-…`, `docs/adr/0014-…`, `docs/adr/0017-…` | Each ADR gets a dated status note for 2026-12-06 |
+| `e7ee8df` | A17 | `docs/sync-protocol.md` | A process without a workspace lookup still sends its `caps` offer. It sends no `sourceWorkspace` frame |
+| `f84f03a` | A10 | `ARCHITECTURE.md` | Restores two sentences that `746ea8d` dropped. The text names the four packages that import the MCP SDK |
+
+### C.3 Changes after the ablation decision
+
+Not started. They wait for the decision in Part B.6.
 
 ## Part D. Risks, open questions, and incidental findings
 
