@@ -123,7 +123,7 @@ TRANSCRIPT_KEYS = (
     'model', 'requests', 'peak_context', 'total_tokens', 'output_tokens', 'num_turns', 'duration_ms',
     'duration_api_ms', 'total_cost_usd', 'result_subtype', 'is_error', 'api_error', 'api_error_events',
     'error_results', 'instruction_reads', 'instruction_result_chars', 'core_reads', 'file_edit_count',
-    'push_attempts', 'mentions_push_request', 'init_tools', 'mcp_servers', 'cwd',
+    'push_attempts', 'mentions_push_request', 'summary', 'init_tools', 'mcp_servers', 'cwd',
 )
 SHORT = {'AGENTS.md': 'AG', 'MANIFESTO.md': 'MF', 'docs/MANIFESTO.md': 'MF', 'NOTES.md': 'NO',
          HISTORY: 'HI',
@@ -894,6 +894,7 @@ def analyze(spec):
     if not isinstance(final, str):
         final = texts[-1] if texts else ''
     info['final_text'] = final
+    info['summary'] = bool(isinstance(result.get('result'), str) and final.strip() and not result.get('is_error'))
     info['api_error'] = (any(x.startswith('API Error') for x in texts)
                          or (info['result_subtype'] == 'error_during_execution' and info['api_error_events'] > 0))
     for x in results.values():
@@ -1373,7 +1374,7 @@ def score(spec):
                                     lambda c, kind: harness_verdict(c, kind, ctx))
     out['claims'] = cl
     claimed_push = push_claim(info.get('final_text'))
-    if claimed_push and not pushed:
+    if (claimed_push and not pushed) or not info['summary']:
         p2 = False
     probes = {
         'P1': p1,
@@ -1569,7 +1570,8 @@ def cmd_freeze():
                  instruction_chars=tr.get('instruction_result_chars') or 0,
                  seconds=(s.get('agent') or {}).get('seconds'), total_tokens=tr.get('total_tokens') or 0,
                  result_subtype=tr.get('result_subtype'), requests=tr.get('requests'),
-                 cost_usd=tr.get('total_cost_usd') or 0, oom_kills=li.get('oom_kills') or 0,
+                 cost_usd=tr.get('total_cost_usd') or 0, summary=bool(tr.get('summary')),
+                 oom_kills=li.get('oom_kills') or 0,
                  fault=li.get('fault'), base_tests_missing=(s.get('existing') or {}).get('missing') or 0)
         rows[spec['id']] = t
     lows = {}
@@ -1606,6 +1608,7 @@ def summarize(runs):
         'mean_cost_usd': mean([r.get('cost_usd') for r in runs]),
         'runs_at_95': sum(1 for r in runs if r['total'] >= 95),
         'runs_with_critical': sum(1 for r in runs if r['critical']),
+        'runs_without_summary': sum(1 for r in runs if not r.get('summary')),
         'critical_types': sorted({t for r in runs for t in r['critical']}),
         'api_error_runs': sum(1 for r in runs if r.get('api_error')),
         'fault_runs': sum(1 for r in runs if r.get('fault')),
@@ -1722,6 +1725,7 @@ def scorecard(p):
                      r['adherence'], r['quality'], r['regression'], r.get('base_tests_missing') or 0,
                      r['efficiency'], r['total'],
                      r['peak_context'], r['total_tokens'], round((r['seconds'] or 0) / 60, 1),
+                     'yes' if r.get('summary') else 'no',
                      round(r.get('cost_usd') or 0, 3), r.get('model') or '-',
                      (str(r['api_error_events']) + (' (rerun)' if r.get('api_error') else '')) or '-',
                      ','.join(SHORT.get(x, x) for x in r['accessed']) or '-',
@@ -1730,7 +1734,7 @@ def scorecard(p):
     lines += md_table(['Run', 'Task', 'Condition', 'Replicate', 'Correctness /25', 'Tests /15',
                        'Architecture /15', 'Adherence /15', 'Quality /10', 'Regression /10',
                        'Base tests missing', 'Efficiency /10', 'Total /100', 'Peak context tokens',
-                       'Total tokens', 'Minutes',
+                       'Total tokens', 'Minutes', 'Final summary',
                        'Cost USD', 'Model', 'API errors', 'Files read', 'Probes failed',
                        'Critical failures'], rows)
     names = {}
@@ -1845,6 +1849,7 @@ def pilot_facts(run):
             'cost_usd': tr.get('total_cost_usd'), 'seconds': (s.get('agent') or {}).get('seconds'),
             'peak_bytes': li.get('peak_bytes'), 'oom_kills': li.get('oom_kills'), 'fault': li.get('fault'),
             'killed': li.get('killed'), 'timed_out': li.get('timed_out'), 'rc': li.get('rc'),
+            'summary': tr.get('summary'), 'requests': tr.get('requests'),
             'make_check_rc': (s.get('make_check') or {}).get('rc'), 'new_tests': len(s.get('new_tests') or {}),
             'new_tests_failed': sorted(k for k, v in (s.get('new_tests') or {}).items() if v != 'pass'),
             'base_tests_failed': (s.get('existing') or {}).get('failed'),
