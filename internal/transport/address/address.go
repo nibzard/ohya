@@ -306,10 +306,8 @@ func (d *Device) releaseSlotLocked(slot *clientSlot) *tailcat.Client {
 		return nil
 	}
 	if d.closed {
-		if slot.dialing == 0 {
-			slot.closed = true
-			delete(d.retired, slot)
-		}
+		slot.closed = true
+		delete(d.retired, slot)
 		return slot.client
 	}
 	if slot.retired && slot.open == 0 && slot.dialing == 0 {
@@ -343,14 +341,26 @@ func (c *deviceConn) Close() error {
 
 func (d *Device) Drain(ctx context.Context) error {
 	d.mu.Lock()
-	slot := d.slot
-	started := d.started
-	closed := d.closed
-	d.mu.Unlock()
-	if !started || closed {
+	if d.closed {
+		d.mu.Unlock()
 		return nil
 	}
-	return slot.client.DrainTCP(ctx)
+	var clients []*tailcat.Client
+	if d.started {
+		clients = append(clients, d.slot.client)
+	}
+	for s := range d.retired {
+		if s.open > 0 && !s.closed {
+			clients = append(clients, s.client)
+		}
+	}
+	d.mu.Unlock()
+	for _, c := range clients {
+		if err := c.DrainTCP(ctx); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (d *Device) Close() error {

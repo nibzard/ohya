@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -212,5 +213,96 @@ func TestRemoteSessionKeepalivePreventsIdleDisconnect(t *testing.T) {
 	}
 	if got := dials.Load(); got != 1 {
 		t.Fatalf("session dialed %d times; want 1 warm connection kept alive", got)
+	}
+}
+
+func TestRemoteSessionDropsClientAfterFailedRetry(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var dials atomic.Int32
+	conn2Closed := make(chan error, 1)
+	var wg sync.WaitGroup
+	defer wg.Wait()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			seq := dials.Add(1)
+			wg.Add(1)
+			go func(c net.Conn, n int32) {
+				defer wg.Done()
+				defer c.Close()
+				if _, _, err := ReadAuthFrame(c); err != nil {
+					return
+				}
+				frame, err := ReadFrame(c)
+				if err != nil || frame.Query == nil {
+					return
+				}
+				switch n {
+				case 1:
+					return
+				case 2:
+					buf := make([]byte, 1)
+					_, rerr := c.Read(buf)
+					select {
+					case conn2Closed <- rerr:
+					default:
+					}
+				default:
+					_ = WriteQueryResult(c, mcpserver.Result{
+						Columns:  []string{"n"},
+						RowCount: 1,
+						Rows:     [][]any{{int64(1)}},
+					})
+				}
+			}(conn, seq)
+		}
+	}()
+
+	session := NewRemoteSession(
+		func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", ln.Addr().String())
+		}, "cred-1", RemoteSessionOptions{})
+	session.timeout = 40 * time.Millisecond
+	t.Cleanup(func() { session.Close() })
+
+	_, err = session.Query(context.Background(), "SELECT 1")
+	if err == nil {
+		t.Fatal("first Query unexpectedly succeeded")
+	}
+
+	session.mu.Lock()
+	clientAfterFail := session.client
+	session.mu.Unlock()
+	if clientAfterFail != nil {
+		t.Fatalf("session.client = %v after failed retry; want nil", clientAfterFail)
+	}
+
+	select {
+	case <-conn2Closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for failed retry connection to close")
+	}
+
+	res, err := session.Query(context.Background(), "SELECT 1")
+	if err != nil {
+		t.Fatalf("Query after dropped retry: %v", err)
+	}
+	if res.RowCount != 1 {
+		t.Fatalf("RowCount = %d; want 1", res.RowCount)
+	}
+	if got := dials.Load(); got != 3 {
+		t.Fatalf("dials = %d; want 3 (initial, retry, fresh post-drop)", got)
 	}
 }

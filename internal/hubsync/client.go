@@ -54,6 +54,10 @@ func (c *RemoteClient) Alive() bool {
 func (c *RemoteClient) Keepalive(ctx context.Context) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.sendCapabilities(ctx, "remote keepalive", ErrKeepaliveUnsupported)
+}
+
+func (c *RemoteClient) sendCapabilities(ctx context.Context, op string, unsupported error) error {
 	var caps Capabilities
 	var perr *Error
 	err := c.roundTrip(ctx,
@@ -64,13 +68,13 @@ func (c *RemoteClient) Keepalive(ctx context.Context) error {
 			return rerr
 		})
 	if err != nil {
-		return fmt.Errorf("hubsync: remote keepalive: %w", err)
+		return fmt.Errorf("hubsync: %s: %w", op, err)
 	}
 	if perr != nil {
 		if perr.Code == CodeMalformed || perr.Code == CodeVersion {
 			c.negotiated = true
 			c.caps = 0
-			return ErrKeepaliveUnsupported
+			return unsupported
 		}
 		return perr
 	}
@@ -125,28 +129,9 @@ func (c *RemoteClient) Diagnostics(ctx context.Context) (RemoteStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.negotiated {
-		var caps Capabilities
-		var perr *Error
-		err := c.roundTrip(ctx,
-			func(w io.Writer) error { return WriteCapabilities(w, CapRemoteStatus) },
-			func(r io.Reader) error {
-				var rerr error
-				caps, perr, rerr = ReadWelcome(r)
-				return rerr
-			})
-		if err != nil {
-			return RemoteStatus{}, fmt.Errorf("hubsync: remote status negotiate: %w", err)
+		if err := c.sendCapabilities(ctx, "remote status negotiate", ErrRemoteStatusUnsupported); err != nil {
+			return RemoteStatus{}, err
 		}
-		if perr != nil {
-			if perr.Code == CodeMalformed {
-				c.negotiated = true
-				c.caps = 0
-				return RemoteStatus{}, ErrRemoteStatusUnsupported
-			}
-			return RemoteStatus{}, perr
-		}
-		c.negotiated = true
-		c.caps = caps
 	}
 	if c.caps&CapRemoteStatus == 0 {
 		return RemoteStatus{}, ErrRemoteStatusUnsupported
@@ -189,6 +174,7 @@ func (c *RemoteClient) roundTrip(ctx context.Context, write func(io.Writer) erro
 		deadline = d
 	}
 	_ = c.conn.SetDeadline(deadline)
+	defer func() { _ = c.conn.SetDeadline(time.Time{}) }()
 	stop := context.AfterFunc(ctx, func() { _ = c.conn.SetDeadline(time.Unix(1, 0)) })
 	defer stop()
 
