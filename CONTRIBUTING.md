@@ -36,7 +36,7 @@ run their own local DERP relay and keep synthetic state under
 
 ```sh
 go test -tags sqlite_fts5 -timeout 10m -count=1 -v ./cmd/ohya \
-  -run '^(TestServeJoinEndToEnd|TestJoinRebind|TestHubRestartReconnect)$'
+  -run '^(TestServeJoinEndToEnd|TestJoinRebindKeepsDevice|TestJoinRebindRevokedRejected|TestJoinRebindDifferentHubRejected|TestHubRestartReconnect)$'
 ```
 
 The development environment runs the full checks:
