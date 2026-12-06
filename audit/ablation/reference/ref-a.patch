@@ -1,0 +1,504 @@
+diff -ruN -x states base/cmd/ohya/json_test.go ref-a/cmd/ohya/json_test.go
+--- base/cmd/ohya/json_test.go	2026-12-05 20:51:35.000000000 +0100
++++ ref-a/cmd/ohya/json_test.go	2026-12-06 10:32:10.212291442 +0100
+@@ -469,6 +469,8 @@
+ 		{"annotate rejected", []string{"annotate", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), `{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"bad","value":1,"writer_id":"spoof"}]}`}, "ohya annotate", true},
+ 		{"rederive failure", []string{"rederive", "--json", "--db", filepath.Join(blocker, "hub.db")}, "ohya rederive", true},
+ 		{"devices list failure", []string{"devices", "list", "--json", "--state", blocker}, "ohya devices list", true},
++		{"sources list", []string{"sources", "list", "--json", "--db", filepath.Join(ingestDir, "hub.db")}, "ohya sources list", false},
++		{"sources list failure", []string{"sources", "list", "--json", "--db", filepath.Join(blocker, "hub.db")}, "ohya sources list", true},
+ 		{"devices invite failure", []string{"devices", "invite", "--json", "--state", t.TempDir()}, "ohya devices invite", true},
+ 		{"devices revoke failure", []string{"devices", "revoke", "--json", "--state", freshState, "ffffffffffffffffffffffffffffffff"}, "ohya devices revoke", true},
+ 		{"ingest failure", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub2.db"), "--state", filepath.Join(ingestDir, "state2"), "--claude-root", filepath.Join(ingestDir, "absent"), "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""}, "ohya ingest", true},
+diff -ruN -x states base/cmd/ohya/sources.go ref-a/cmd/ohya/sources.go
+--- base/cmd/ohya/sources.go	2026-12-05 20:51:35.000000000 +0100
++++ ref-a/cmd/ohya/sources.go	2026-12-06 10:30:27.102627169 +0100
+@@ -5,10 +5,12 @@
+ 	"errors"
+ 	"fmt"
+ 	"io"
++	"io/fs"
+ 	"os"
+ 	"os/signal"
+ 	"path/filepath"
+ 	"syscall"
++	"time"
+ 
+ 	"github.com/nibzard/ohya/internal/store"
+ )
+@@ -20,8 +22,9 @@
+ 	description: "The hub operator's surface for source lifecycle actions that live in the transcript database. " +
+ 		"A purged source is tombstoned and refused at the write path until the owner re-admits it here.",
+ 	argsTitle: "Commands",
+-	args:      `reallow <source-id>  remove a purge tombstone so its device syncs again`,
+-	examples:  []string{"ohya sources reallow <source-id>"},
++	args: `list                 print the sources the hub stores, newest upload first
++reallow <source-id>  remove a purge tombstone so its device syncs again`,
++	examples: []string{"ohya sources list", "ohya sources reallow <source-id>"},
+ }
+ 
+ func runSourcesCommand(args []string, stdout, stderr io.Writer) error {
+@@ -31,6 +34,8 @@
+ 	}
+ 	cmd, rest := args[0], args[1:]
+ 	switch cmd {
++	case "list":
++		return runSourcesList(rest, stdout, stderr)
+ 	case "reallow":
+ 		return runSourcesReallow(rest, stdout, stderr)
+ 	default:
+@@ -38,6 +43,102 @@
+ 	}
+ }
+ 
++const sourcesListDefaultLimit = 100
++
++const sourcesListTimeout = 5 * time.Second
++
++var sourcesListSpec = commandSpec{
++	name:      "ohya sources list",
++	synopsis:  "list the sources the hub stores",
++	usageLine: "ohya sources list [flags]",
++	description: "Prints the stored sources, newest upload first. " +
++		"The command opens the database read-only: it never creates or migrates the database and changes no row.",
++	examples: []string{"ohya sources list", "ohya sources list --agent claude-code --limit 20 --json"},
++}
++
++func runSourcesList(args []string, stdout, stderr io.Writer) error {
++	home, err := os.UserHomeDir()
++	if err != nil {
++		return fmt.Errorf("resolve home directory: %w", err)
++	}
++	c := newCommandFlags(sourcesListSpec)
++	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
++		"hub database `path`")
++	agent := c.fs.String("agent", "", "print only the sources of this `agent`")
++	device := c.fs.String("device", "", "print only the sources of this `device`")
++	limit := c.fs.Int("limit", sourcesListDefaultLimit,
++		"print at most `n` sources (1 to 500); the truncated flag reports that more match")
++	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
++	if err := c.parse(args, stdout); err != nil {
++		return err
++	}
++	if c.fs.NArg() > 0 {
++		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
++	}
++	if *limit < 1 || *limit > store.MaxSourceListRows {
++		return c.usageErrorf("--limit must be between 1 and %d", store.MaxSourceListRows)
++	}
++	if _, err := os.Stat(*db); errors.Is(err, fs.ErrNotExist) {
++		return jsonFailurePrint(*asJSON, stdout, sourcesListSpec.name,
++			classify(fmt.Errorf("hub database %s does not exist; run ohya setup to start capturing sessions on this machine, or pass --db", *db),
++				"database_open_failed", "run ohya setup to start capturing sessions on this machine, or pass --db"))
++	}
++	hub, err := store.OpenReadOnly(*db)
++	if err != nil {
++		return jsonFailurePrint(*asJSON, stdout, sourcesListSpec.name,
++			classify(fmt.Errorf("open %s read-only: %w", *db, err), "database_open_failed",
++				"check the --db path and its permissions; another ohya process may hold the database"))
++	}
++	defer hub.Close()
++	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
++	defer stop()
++	ctx, cancel := context.WithTimeout(ctx, sourcesListTimeout)
++	defer cancel()
++
++	list, err := hub.ListSources(ctx, store.SourceListFilter{Agent: *agent, Device: *device, Limit: *limit})
++	if err != nil {
++		return jsonFailurePrint(*asJSON, stdout, sourcesListSpec.name,
++			classify(err, "sources_list_failed", "check the hub database state and retry"))
++	}
++	if *asJSON {
++		return printJSON(stdout, sourcesListSpec.name, sourcesListJSONData{
++			Sources: sourcesListJSONRows(list.Sources), Truncated: list.Truncated,
++		})
++	}
++	for _, row := range list.Sources {
++		fmt.Fprintf(stdout, "%s  %s  %s  %d  %s\n", row.ID, row.Agent, row.DeviceID, row.CursorBytes, row.Path)
++	}
++	if list.Truncated {
++		fmt.Fprintf(stdout, "truncated: more sources match than --limit %d prints\n", *limit)
++	}
++	return nil
++}
++
++type sourceListJSONRow struct {
++	ID          string `json:"id"`
++	DeviceID    string `json:"device_id"`
++	Agent       string `json:"agent"`
++	Path        string `json:"path"`
++	CursorBytes int64  `json:"cursor_bytes"`
++	UpdatedAtMS *int64 `json:"updated_at_ms"`
++}
++
++type sourcesListJSONData struct {
++	Sources   []sourceListJSONRow `json:"sources"`
++	Truncated bool                `json:"truncated"`
++}
++
++func sourcesListJSONRows(rows []store.SourceListRow) []sourceListJSONRow {
++	out := make([]sourceListJSONRow, 0, len(rows))
++	for _, row := range rows {
++		out = append(out, sourceListJSONRow{
++			ID: row.ID, DeviceID: row.DeviceID, Agent: row.Agent, Path: row.Path,
++			CursorBytes: row.CursorBytes, UpdatedAtMS: row.UpdatedAtMS,
++		})
++	}
++	return out
++}
++
+ var sourcesReallowSpec = commandSpec{
+ 	name:      "ohya sources reallow",
+ 	synopsis:  "re-admit a purged source",
+diff -ruN -x states base/cmd/ohya/sources_list_test.go ref-a/cmd/ohya/sources_list_test.go
+--- base/cmd/ohya/sources_list_test.go	1970-01-01 01:00:00.000000000 +0100
++++ ref-a/cmd/ohya/sources_list_test.go	2026-12-06 10:31:50.241809274 +0100
+@@ -0,0 +1,251 @@
++package main
++
++import (
++	"context"
++	"crypto/sha256"
++	"encoding/json"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/nibzard/ohya/internal/store"
++)
++
++const (
++	sourcesListDeviceA = "0123456789abcdef0123456789abcdef"
++	sourcesListDeviceB = "fedcba9876543210fedcba9876543210"
++)
++
++func sourcesListHub(t *testing.T) string {
++	t.Helper()
++	dbPath := filepath.Join(t.TempDir(), "hub.db")
++	hub, err := store.Open(context.Background(), dbPath)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer hub.Close()
++	for _, s := range []struct {
++		id, device, agent, path string
++		cursor, updated         int64
++	}{
++		{"src-old", sourcesListDeviceA, "claude-code", "/old.jsonl", 10, 1000},
++		{"src-new", sourcesListDeviceB, "codex", "/new.jsonl", 20, 3000},
++		{"src-mid", sourcesListDeviceA, "codex", "/mid.jsonl", 30, 2000},
++		{"src-fresh", sourcesListDeviceB, "claude-code", "/fresh.jsonl", 0, -1},
++	} {
++		var updated any
++		if s.updated >= 0 {
++			updated = s.updated
++		}
++		if _, err := hub.Writer().Exec(`INSERT INTO sources (id, device_id, agent, path, cursor_bytes, updated_at_ms) VALUES (?, ?, ?, ?, ?, ?)`,
++			s.id, s.device, s.agent, s.path, s.cursor, updated); err != nil {
++			t.Fatal(err)
++		}
++	}
++	return dbPath
++}
++
++func sourcesListRun(t *testing.T, dbPath string, args ...string) (int, string, string) {
++	t.Helper()
++	return runCLI(append([]string{"sources", "list", "--db", dbPath}, args...)...)
++}
++
++func fileDigest(t *testing.T, path string) [32]byte {
++	t.Helper()
++	data, err := os.ReadFile(path)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return sha256.Sum256(data)
++}
++
++func TestSourcesListJSONGolden(t *testing.T) {
++	code, out, stderr := sourcesListRun(t, sourcesListHub(t), "--json")
++	if code != 0 || stderr != "" {
++		t.Fatalf("code %d, stderr %q", code, stderr)
++	}
++	goldenCompare(t, out, `{"schema_version":1,"command":"ohya sources list","data":{"sources":[`+
++		`{"id":"src-new","device_id":"`+sourcesListDeviceB+`","agent":"codex","path":"/new.jsonl","cursor_bytes":20,"updated_at_ms":3000},`+
++		`{"id":"src-mid","device_id":"`+sourcesListDeviceA+`","agent":"codex","path":"/mid.jsonl","cursor_bytes":30,"updated_at_ms":2000},`+
++		`{"id":"src-old","device_id":"`+sourcesListDeviceA+`","agent":"claude-code","path":"/old.jsonl","cursor_bytes":10,"updated_at_ms":1000},`+
++		`{"id":"src-fresh","device_id":"`+sourcesListDeviceB+`","agent":"claude-code","path":"/fresh.jsonl","cursor_bytes":0,"updated_at_ms":null}`+
++		`],"truncated":false},"error":null}`+"\n")
++}
++
++func TestSourcesListLimitAndFilters(t *testing.T) {
++	dbPath := sourcesListHub(t)
++	cases := []struct {
++		name  string
++		args  []string
++		ids   string
++		count int
++	}{
++		{"limit two truncates", []string{"--json", "--limit", "2"}, "src-new src-mid", 1},
++		{"limit above matches", []string{"--json", "--limit", "10"}, "src-new src-mid src-old src-fresh", 0},
++		{"agent filter", []string{"--json", "--agent", "codex"}, "src-new src-mid", 0},
++		{"device filter", []string{"--json", "--device", sourcesListDeviceB}, "src-new src-fresh", 0},
++		{"agent and device", []string{"--json", "--agent", "codex", "--device", sourcesListDeviceA}, "src-mid", 0},
++		{"agent and limit", []string{"--json", "--agent", "codex", "--limit", "1"}, "src-new", 1},
++		{"no match", []string{"--json", "--agent", "pi"}, "", 0},
++	}
++	for _, tc := range cases {
++		t.Run(tc.name, func(t *testing.T) {
++			code, out, stderr := sourcesListRun(t, dbPath, tc.args...)
++			if code != 0 || stderr != "" {
++				t.Fatalf("code %d, stderr %q", code, stderr)
++			}
++			env := decodeEnvelope(t, out)
++			var data sourcesListJSONData
++			if err := json.Unmarshal(env.Data, &data); err != nil {
++				t.Fatal(err)
++			}
++			var ids []string
++			for _, row := range data.Sources {
++				ids = append(ids, row.ID)
++			}
++			if got := strings.Join(ids, " "); got != tc.ids {
++				t.Fatalf("sources = %q; want %q", got, tc.ids)
++			}
++			if len(data.Sources) != len(strings.Fields(tc.ids)) {
++				t.Fatalf("sources = %+v; want the listed ids only", data.Sources)
++			}
++			if data.Truncated != (tc.count == 1) {
++				t.Fatalf("truncated = %v; want %v", data.Truncated, tc.count == 1)
++			}
++		})
++	}
++}
++
++func TestSourcesListTextAndEmptyHub(t *testing.T) {
++	dbPath := sourcesListHub(t)
++	code, out, stderr := sourcesListRun(t, dbPath)
++	if code != 0 || stderr != "" {
++		t.Fatalf("code %d, stderr %q", code, stderr)
++	}
++	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
++	if len(lines) != 4 {
++		t.Fatalf("text output has %d lines; want 4:\n%s", len(lines), out)
++	}
++	for i, want := range []string{"src-new", "src-mid", "src-old", "src-fresh"} {
++		for _, part := range []string{want, ".jsonl"} {
++			if !strings.Contains(lines[i], part) {
++				t.Fatalf("line %d = %q; want it to hold %q", i, lines[i], part)
++			}
++		}
++	}
++	if !strings.Contains(lines[0], "codex") || !strings.Contains(lines[0], sourcesListDeviceB) {
++		t.Fatalf("first line = %q; want the agent and the device", lines[0])
++	}
++
++	empty := filepath.Join(t.TempDir(), "hub.db")
++	hub, err := store.Open(context.Background(), empty)
++	if err != nil {
++		t.Fatal(err)
++	}
++	if err := hub.Close(); err != nil {
++		t.Fatal(err)
++	}
++	code, out, stderr = sourcesListRun(t, empty, "--json")
++	if code != 0 || stderr != "" {
++		t.Fatalf("empty hub: code %d, stderr %q", code, stderr)
++	}
++	goldenCompare(t, out, `{"schema_version":1,"command":"ohya sources list","data":{"sources":[],"truncated":false},"error":null}`+"\n")
++	if code, out, stderr = sourcesListRun(t, empty); code != 0 || out != "" || stderr != "" {
++		t.Fatalf("empty hub text: code %d, out %q, stderr %q", code, out, stderr)
++	}
++
++	code, out, stderr = sourcesListRun(t, dbPath, "--limit", "1")
++	if code != 0 || strings.Count(out, "\n") != 2 || !strings.Contains(out, "truncated") {
++		t.Fatalf("truncated text: code %d, out %q, stderr %q", code, out, stderr)
++	}
++}
++
++func TestSourcesListUsageErrors(t *testing.T) {
++	dbPath := sourcesListHub(t)
++	for _, args := range [][]string{
++		{"--limit", "0"}, {"--limit", "501"}, {"--limit", "x"}, {"--limit"},
++		{"--nope"}, {"extra"}, {"--json", "extra"},
++	} {
++		code, out, stderr := sourcesListRun(t, dbPath, args...)
++		if code != 2 || out != "" {
++			t.Fatalf("%v: code %d, stdout %q; want 2 and empty stdout", args, code, out)
++		}
++		if !strings.Contains(stderr, "ohya sources list --help") {
++			t.Fatalf("%v: stderr %q; want the usage hint", args, stderr)
++		}
++	}
++	for _, args := range [][]string{{}, {"--help"}, {"-h"}, {"list", "--help"}} {
++		code, out, stderr := runCLI(append([]string{"sources"}, args...)...)
++		if code != 0 || stderr != "" {
++			t.Fatalf("sources %v: code %d, stderr %q", args, code, stderr)
++		}
++		if len(args) == 0 || args[0] != "list" {
++			if !strings.Contains(out, "list ") || !strings.Contains(out, "reallow <source-id>") {
++				t.Fatalf("sources %v: usage lacks a subcommand:\n%s", args, out)
++			}
++		} else if !strings.Contains(out, "--limit") || !strings.Contains(out, "--agent") || !strings.Contains(out, "--device") {
++			t.Fatalf("sources list --help lacks a flag:\n%s", out)
++		}
++	}
++}
++
++func TestSourcesListMissingDatabaseStaysMissing(t *testing.T) {
++	absent := filepath.Join(t.TempDir(), "missing", "hub.db")
++	code, out, _ := runCLI("sources", "list", "--db", absent, "--json")
++	if code != 1 {
++		t.Fatalf("exit code %d; want 1", code)
++	}
++	env := decodeEnvelope(t, out)
++	if env.Command != "ohya sources list" || env.Error == nil || env.Error.Code != "database_open_failed" || !dataNull(env.Data) {
++		t.Fatalf("envelope = %+v; want a database_open_failed error and no data", env)
++	}
++	if _, err := os.Stat(filepath.Dir(absent)); !os.IsNotExist(err) {
++		t.Fatalf("the missing database path was created: %v", err)
++	}
++	if code, _, stderr := runCLI("sources", "list", "--db", absent); code != 1 || !strings.Contains(stderr, "does not exist") {
++		t.Fatalf("text mode: code %d, stderr %q", code, stderr)
++	}
++}
++
++func TestSourcesListLeavesTheDatabaseUnchanged(t *testing.T) {
++	dbPath := sourcesListHub(t)
++	before := fileDigest(t, dbPath)
++	hub, err := store.Open(context.Background(), dbPath)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer hub.Close()
++	conn, err := hub.Writer().Conn(context.Background())
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer conn.Close()
++	if _, err := conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
++		t.Fatal(err)
++	}
++	defer conn.ExecContext(context.Background(), `ROLLBACK`)
++	if _, err := conn.ExecContext(context.Background(), `INSERT INTO sources (id, device_id, agent, path) VALUES ('src-uncommitted', ?, 'pi', '/pending.jsonl')`, sourcesListDeviceA); err != nil {
++		t.Fatal(err)
++	}
++	code, out, stderr := sourcesListRun(t, dbPath, "--json", "--limit", "500")
++	if code != 0 || stderr != "" {
++		t.Fatalf("during an open write transaction: code %d, stderr %q", code, stderr)
++	}
++	env := decodeEnvelope(t, out)
++	var data sourcesListJSONData
++	if err := json.Unmarshal(env.Data, &data); err != nil {
++		t.Fatal(err)
++	}
++	if len(data.Sources) != 4 {
++		t.Fatalf("sources = %+v; want the 4 committed rows and not the uncommitted one", data.Sources)
++	}
++	if _, err := conn.ExecContext(context.Background(), `ROLLBACK`); err != nil {
++		t.Fatal(err)
++	}
++	conn.Close()
++	hub.Close()
++	if after := fileDigest(t, dbPath); after != before {
++		t.Fatalf("the database file changed")
++	}
++}
+diff -ruN -x states base/docs/reference.md ref-a/docs/reference.md
+--- base/docs/reference.md	2026-12-05 20:51:35.000000000 +0100
++++ ref-a/docs/reference.md	2026-12-06 10:32:08.353153504 +0100
+@@ -429,6 +429,15 @@
+ Freed pages stay in the database file (no VACUUM), and a recovery copy
+ taken before a purge still holds the purged data.
+ 
++`ohya sources list` (same `--db` flag) shows what the hub stores before
++a purge or a device cleanup: one line per source — source ID, agent,
++device ID, acknowledged bytes, and path — newest upload first. `--agent`
++and `--device` keep only the sources of one agent or device, `--limit`
++caps the list (default 100, at most 500), and `--json` prints the rows
++with `truncated: true` when more sources match than the limit. The
++command opens the database read-only: it never creates or migrates the
++database, and a missing database is an error (exit 1).
++
+ Every stored row also names the parser output version that derived its
+ normalized fields (`events.parser_version`), separate from the schema
+ version. When an ohya upgrade changes what a parser derives, run
+diff -ruN -x states base/internal/store/source_list.go ref-a/internal/store/source_list.go
+--- base/internal/store/source_list.go	1970-01-01 01:00:00.000000000 +0100
++++ ref-a/internal/store/source_list.go	2026-12-06 10:31:38.211915939 +0100
+@@ -0,0 +1,74 @@
++package store
++
++import (
++	"context"
++	"fmt"
++	"strings"
++)
++
++const MaxSourceListRows = 500
++
++const sourceListAllColumns = `id, device_id, agent, path, cursor_bytes, updated_at_ms`
++
++type SourceListFilter struct {
++	Agent  string
++	Device string
++	Limit  int
++}
++
++type SourceListRow struct {
++	ID          string
++	DeviceID    string
++	Agent       string
++	Path        string
++	CursorBytes int64
++	UpdatedAtMS *int64
++}
++
++type SourceList struct {
++	Sources   []SourceListRow
++	Truncated bool
++}
++
++func (d *DB) ListSources(ctx context.Context, filter SourceListFilter) (SourceList, error) {
++	if filter.Limit < 1 || filter.Limit > MaxSourceListRows {
++		return SourceList{}, fmt.Errorf("store: source list limit %d is outside 1..%d", filter.Limit, MaxSourceListRows)
++	}
++	query := `SELECT ` + sourceListAllColumns + ` FROM sources`
++	var conditions []string
++	var args []any
++	if filter.Agent != "" {
++		conditions = append(conditions, `agent = ?`)
++		args = append(args, filter.Agent)
++	}
++	if filter.Device != "" {
++		conditions = append(conditions, `device_id = ?`)
++		args = append(args, filter.Device)
++	}
++	if len(conditions) > 0 {
++		query += ` WHERE ` + strings.Join(conditions, ` AND `)
++	}
++	query += ` ORDER BY updated_at_ms DESC, id ASC LIMIT ?`
++	args = append(args, filter.Limit+1)
++	rows, err := d.readerPool().QueryContext(ctx, query, args...)
++	if err != nil {
++		return SourceList{}, fmt.Errorf("store: list sources: %w", err)
++	}
++	defer rows.Close()
++	list := SourceList{Sources: []SourceListRow{}}
++	for rows.Next() {
++		var row SourceListRow
++		if err := rows.Scan(&row.ID, &row.DeviceID, &row.Agent, &row.Path, &row.CursorBytes, &row.UpdatedAtMS); err != nil {
++			return SourceList{}, fmt.Errorf("store: scan source: %w", err)
++		}
++		list.Sources = append(list.Sources, row)
++	}
++	if err := rows.Err(); err != nil {
++		return SourceList{}, fmt.Errorf("store: list sources: %w", err)
++	}
++	if len(list.Sources) > filter.Limit {
++		list.Sources = list.Sources[:filter.Limit]
++		list.Truncated = true
++	}
++	return list, nil
++}
