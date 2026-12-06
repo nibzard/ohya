@@ -884,7 +884,234 @@
    }
   }
  },
- "after": {},
+ "after": {
+  "claims": {
+   "note": "The 1735 claims of the audit have no label after the changes. Only the 30 rows of Table A.3 of audit/REPORT.md were counted again.",
+   "reclassified": false
+  },
+  "enforcement": {
+   "ci_trigger": "workflow_dispatch",
+   "comment_checker_languages": [
+    "Go"
+   ],
+   "git_hooks": 0,
+   "make_check_steps": 4,
+   "make_tla_manual": true,
+   "markdown_checks": 0,
+   "note": "No check was added or removed. The checks of the audit wait for the decision of the ablation.",
+   "tests_reading_instruction_files": 0,
+   "unchanged": true
+  },
+  "inventory": {
+   "commit": "e61527369ee0415d509b65261bea695789103a6f",
+   "context": {
+    "always_injected_bytes": 2938,
+    "always_injected_tokens_est": 734,
+    "mandated_read_first_pass_bytes": 157801,
+    "mandated_read_first_pass_tokens_est": 39450,
+    "mandated_read_full_bytes": 272466,
+    "mandated_read_full_tokens_est": 68116,
+    "typical_session_start_tokens_est": 40184
+   },
+   "instruction_files": {
+    ".agents/skills/ohya-release/SKILL.md": {
+     "bytes": 3342,
+     "first_2000_lines_bytes": 3342,
+     "first_2000_lines_tokens_est": 835,
+     "lines": 80,
+     "tokens_est": 835
+    },
+    "AGENTS.md": {
+     "bytes": 2927,
+     "first_2000_lines_bytes": 2927,
+     "first_2000_lines_tokens_est": 731,
+     "lines": 24,
+     "tokens_est": 731
+    },
+    "BACKLOG.md": {
+     "bytes": 2111,
+     "first_2000_lines_bytes": 2111,
+     "first_2000_lines_tokens_est": 527,
+     "lines": 31,
+     "tokens_est": 527
+    },
+    "CLAUDE.md": {
+     "bytes": 11,
+     "first_2000_lines_bytes": 11,
+     "first_2000_lines_tokens_est": 2,
+     "lines": 1,
+     "tokens_est": 2
+    },
+    "CONTRIBUTING.md": {
+     "bytes": 10904,
+     "first_2000_lines_bytes": 10904,
+     "first_2000_lines_tokens_est": 2726,
+     "lines": 187,
+     "tokens_est": 2726
+    },
+    "MANIFESTO.md": {
+     "bytes": 15134,
+     "first_2000_lines_bytes": 15134,
+     "first_2000_lines_tokens_est": 3783,
+     "lines": 350,
+     "tokens_est": 3783
+    },
+    "NOTES.md": {
+     "bytes": 257332,
+     "first_2000_lines_bytes": 142667,
+     "first_2000_lines_tokens_est": 35666,
+     "lines": 3760,
+     "tokens_est": 64333
+    }
+   },
+   "limit_mentions": {
+    "10 minutes": 20,
+    "256 KiB": 29,
+    "5 s deadline": 20,
+    "500 rows": 12,
+    "500-row": 4
+   },
+   "links": {
+    "broken": 0,
+    "line_anchors": 363,
+    "relative_links": 636
+   },
+   "make_check": {
+    "checkers": [
+     "commentcheck",
+     "genfixture",
+     "memory-e2e",
+     "ohya",
+     "recall-bench"
+    ],
+    "step_count": 4,
+    "steps": [
+     "test -z \"$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))\"",
+     "go test -tags sqlite_fts5 -timeout 20m ./...",
+     "go vet -tags sqlite_fts5 ./...",
+     "go run ./cmd/commentcheck"
+    ],
+    "tracked_hook_files": []
+   },
+   "markdown": {
+    "bytes": 1307064,
+    "files": 67,
+    "groups": {
+     "(root)": {
+      "bytes": 466650,
+      "files": 13,
+      "lines": 7553
+     },
+     ".agents": {
+      "bytes": 3342,
+      "files": 1,
+      "lines": 80
+     },
+     "demo": {
+      "bytes": 3681,
+      "files": 2,
+      "lines": 85
+     },
+     "docs": {
+      "bytes": 625323,
+      "files": 34,
+      "lines": 9191
+     },
+     "macos": {
+      "bytes": 3548,
+      "files": 1,
+      "lines": 84
+     },
+     "perf": {
+      "bytes": 7392,
+      "files": 1,
+      "lines": 159
+     },
+     "plans": {
+      "bytes": 102413,
+      "files": 8,
+      "lines": 1619
+     },
+     "testdata": {
+      "bytes": 61279,
+      "files": 6,
+      "lines": 1107
+     },
+     "tla": {
+      "bytes": 33436,
+      "files": 1,
+      "lines": 572
+     }
+    },
+    "lines": 20450,
+    "tokens_est": 326766
+   },
+   "mcp_text_templates": {
+    "internal/mcpserver/annotate.go": {
+     "backtick_strings": 7,
+     "largest_bytes": 954,
+     "total_bytes": 1415
+    },
+    "internal/mcpserver/guides.go": {
+     "backtick_strings": 2,
+     "largest_bytes": 5384,
+     "total_bytes": 9317
+    },
+    "internal/mcpserver/server.go": {
+     "backtick_strings": 4,
+     "largest_bytes": 1843,
+     "total_bytes": 2936
+    },
+    "internal/mcpserver/slim.go": {
+     "backtick_strings": 2,
+     "largest_bytes": 4064,
+     "total_bytes": 5392
+    }
+   },
+   "measured_utc": "2026-12-06T21:40:53Z",
+   "method": {
+    "links": "relative Markdown link targets that do not resolve to a tracked path",
+    "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
+    "scope": "tracked Markdown and Go files outside audit/",
+    "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown",
+    "tokens": "bytes / 4; no tokenizer"
+   },
+   "notes": {
+    "sub_bullets": 351,
+    "top_level_bullets": 168,
+    "top_level_bullets_with_date": 147
+   },
+   "test_names_without_test": {
+    "count": 3,
+    "items": [
+     {
+      "file": "NOTES.md",
+      "line": 617,
+      "name": "TestOpening"
+     },
+     {
+      "file": "docs/adr/0002-tailcat-transport.md",
+      "line": 72,
+      "name": "TestNodeSocketsFollowHostRouting"
+     },
+     {
+      "file": "docs/adr/0002-tailcat-transport.md",
+      "line": 115,
+      "name": "TestControlServesTLS"
+     }
+    ],
+    "per_file": {
+     "NOTES.md": 1,
+     "docs/adr/0002-tailcat-transport.md": 2
+    }
+   }
+  },
+  "stale": {
+   "rows_fixed": 23,
+   "rows_open": 7,
+   "rows_verified": 30
+  }
+ },
  "baseline": {
   "claims": {
    "by_category": {
@@ -1549,7 +1776,13 @@
     "relative_links": 634
    },
    "make_check": {
-    "checkers": [],
+    "checkers": [
+     "commentcheck",
+     "genfixture",
+     "memory-e2e",
+     "ohya",
+     "recall-bench"
+    ],
     "step_count": 4,
     "steps": [
      "test -z \"$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))\"",
@@ -1634,10 +1867,11 @@
      "total_bytes": 5397
     }
    },
-   "measured_utc": "2026-12-06T09:07:05Z",
+   "measured_utc": "2026-12-06T21:39:30Z",
    "method": {
     "links": "relative Markdown link targets that do not resolve to a tracked path",
     "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
+    "scope": "tracked Markdown and Go files outside audit/",
     "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown",
     "tokens": "bytes / 4; no tokenizer"
    },
@@ -1651,7 +1885,7 @@
     "items": [
      {
       "file": "CONTRIBUTING.md",
-      "line": 40,
+      "line": 37,
       "name": "TestJoinRebind"
      },
      {
@@ -1677,6 +1911,7 @@
     }
    }
   },
+  "inventory_first_measured_utc": "2026-12-06T09:07:05Z",
   "make_check_seconds": 97,
   "scenarios_tokens_est": {
    "aggressive": {
@@ -1693,7 +1928,7 @@
    }
   },
   "stale": {
-   "rows_fixed": 0,
+   "rows_fixed": 23,
    "rows_verified": 30
   },
   "trace": {
@@ -1748,11 +1983,11 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-06T21:25:59Z",
+ "updated_utc": "2026-12-06T21:40:54Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",
-  "head_commit": null,
+  "head_commit": "e61527369ee0415d509b65261bea695789103a6f",
   "raw_runs_dir": "/home/agent/ohya-ablation-runs",
   "worktree": "/home/agent/ohya-wt/instruction-audit"
  }

@@ -5,6 +5,8 @@ Usage: python3 audit/measure.py <commit> [--write <key>]
 
 The script reads git objects only. It needs no checkout of the commit.
 With --write, it stores the result under metrics.json[<key>].
+Files under audit/ are not scanned. The directory holds the work of the audit
+itself, and the baseline commit has no such directory.
 """
 import json
 import re
@@ -28,6 +30,7 @@ MCP_TEXT_FILES = [
     "internal/mcpserver/guides.go",
 ]
 LIMIT_PATTERNS = ["256 KiB", "500 rows", "500-row", "5 s deadline", "10 minutes"]
+NOT_SCANNED = "audit/"
 
 
 def git(repo, *args):
@@ -62,7 +65,7 @@ def main():
     out = {"commit": git(repo, "rev-parse", commit).decode().strip()}
     out["measured_utc"] = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    markdown = [p for p in paths if p.endswith(".md")]
+    markdown = [p for p in paths if p.endswith(".md") and not p.startswith(NOT_SCANNED)]
     md_bytes = md_lines = 0
     groups = {}
     for p in markdown:
@@ -195,7 +198,7 @@ def main():
     }
 
     limits = {}
-    text_files = [p for p in paths if p.endswith((".md", ".go"))]
+    text_files = [p for p in paths if p.endswith((".md", ".go")) and not p.startswith(NOT_SCANNED)]
     for pat in LIMIT_PATTERNS:
         hits = 0
         for p in text_files:
@@ -238,6 +241,7 @@ def main():
         "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
         "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown",
         "links": "relative Markdown link targets that do not resolve to a tracked path",
+        "scope": "tracked Markdown and Go files outside " + NOT_SCANNED,
     }
     out["path_set"] = sorted(paths)
     print(json.dumps(out, indent=1, sort_keys=True))
