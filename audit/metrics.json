@@ -1976,7 +1976,19 @@
    }
   }
  },
- "graphs": {},
+ "graphs": {
+  "figures": [
+   "claims_by_category.png",
+   "instruction_files_tokens.png",
+   "session_reads.png",
+   "ablation_blind_runs.png",
+   "instruction_context_before_after.png",
+   "defects_before_after.png"
+  ],
+  "rendered_utc": "2026-12-06T21:46:52Z",
+  "script": "audit/graphs.py",
+  "tables": "audit/graphs/TABLES.md"
+ },
  "method": {
   "claims": "one claim is one instruction or statement unit; analyst subagents labeled each claim with one of seven categories",
   "measure": "python3 audit/measure.py <commit> reads git objects only",

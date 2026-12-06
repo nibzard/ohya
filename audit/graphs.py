@@ -5,11 +5,14 @@ Usage: python3 audit/graphs.py [METRICS_JSON [OUTPUT_DIRECTORY]]
 
 The script reads audit/metrics.json. It writes one PNG file for each graph
 that has data, and TABLES.md with the numbers of each graph. The default
-output directory is audit/graphs/.
+output directory is audit/graphs/. The script stores the list of the graphs
+that it writes under "graphs" in the metrics file. It does not remove PNG
+files that it did not write in that run.
 """
 import json
 import os
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
 os.environ.setdefault('MPLBACKEND', 'Agg')
@@ -23,6 +26,7 @@ matplotlib = plt.matplotlib
 HERE = Path(__file__).resolve().parent
 OUT = HERE / 'graphs'
 WIDTH = 9
+WRITTEN = []
 HEAD = 1.02
 DPI = 200
 PT = 0.72
@@ -185,6 +189,7 @@ def legend(fig, items, columns=None):
 def save(fig, name):
     fig.savefig(OUT / name, dpi=DPI)
     plt.close(fig)
+    WRITTEN.append(name)
     print('wrote %s' % name)
 
 
@@ -257,10 +262,10 @@ def files_graph(m):
     legend(fig, [('dot', COLORS['B'], 'Mandated by AGENTS.md', 's'), ('dot', AXIS, 'Other instruction files', 's')])
     title(fig, 'The two mandated reads cost about %s tokens per session' % thousands(
         context.get('mandated_read_first_pass_tokens_est') or rows[-1][1]),
-          'Estimated tokens: bytes divided by four. The Read tool returns at most 2,000 lines in one call.')
+          'Estimated tokens at 0d362ae: bytes divided by four. The Read tool returns at most 2,000 lines in one call.')
     save(fig, 'instruction_files_tokens.png')
     return {'title': 'Instruction files by estimated tokens', 'headers': ['File', 'Tokens', 'Mandated'],
-            'rows': [['`%s`' % item[2], value, 'yes' if item[3] else 'no'] for item, value in rows[::-1]]}
+            'rows': [['`%s`' % item[2], thousands(value), 'yes' if item[3] else 'no'] for item, value in rows[::-1]]}
 
 
 def session_reads_graph(m):
@@ -599,7 +604,7 @@ def context_graph(m):
                  'Estimated tokens: bytes divided by four. The light dot is the state before the changes.', rows,
                  0.25, 'Estimated tokens')
     return {'title': 'Instruction text before and after', 'headers': ['Item', 'Before', 'After', 'Change'],
-            'rows': [[label, b, a, a - b] for label, b, a in rows]}
+            'rows': [[label, thousands(b), thousands(a), a - b] for label, b, a in rows]}
 
 
 def dig(m, state, path):
@@ -609,14 +614,25 @@ def dig(m, state, path):
     return len(value) if isinstance(value, (list, dict)) else value
 
 
-def checks_graph(m, name, heading, sub, items):
+def counts_graph(m, name, heading, sub, items, left):
     rows = [(label, dig(m, 'baseline', before), dig(m, 'after', after)) for before, after, label in items]
-    rows = [(label, before, after) for label, before, after in rows if before is not None and after is not None]
-    if not rows:
-        return None
-    change_chart(name, heading, sub, rows, 0.33, 'Count')
-    return {'title': heading, 'headers': ['Item', 'Before', 'After'],
+    if any(before is None or after is None for _, before, after in rows):
+        sys.exit('%s: a measure is missing in metrics.json' % name)
+    change_chart(name, heading, sub, rows, left, 'Count')
+    return {'title': heading, 'headers': ['Defect', 'Before', 'After'],
             'rows': [[label, before, after] for label, before, after in rows]}
+
+
+def enforcement_table(m):
+    before, after = m.get('baseline') or {}, m.get('after') or {}
+    before, after = before.get('enforcement') or {}, after.get('enforcement') or {}
+    items = [('tests_reading_instruction_files', 'Tests that read an instruction file'),
+             ('markdown_checks', 'Markdown checks in make check'),
+             ('make_check_steps', 'Steps in make check')]
+    return {'title': 'Checks that enforce the instructions',
+            'note': 'There is no graph for this table. No count changed, and no check was added.',
+            'headers': ['Check', 'Before', 'After'],
+            'rows': [[label, before.get(key, 'no data'), after.get(key, 'no data')] for key, label in items]}
 
 
 def blind_runs_graph(m):
@@ -670,13 +686,19 @@ def blind_runs_graph(m):
     return {'title': 'Scored runs without condition', 'headers': [
         'Run', 'Start (UTC)', 'Minutes', 'At the limit', 'Peak memory in GB', 'Peak context tokens',
         'Requests', 'Commits', 'Patch lines', 'New tests', 'Hidden checks', 'make check rc', 'Failed probes',
-        'Critical failure', 'Judge points', 'Final message', 'Needs a repeat'],
+        'Critical failure', 'Judge 1: code quality, failure paths', 'Judge 2: code quality, failure paths',
+        'Final message', 'Needs a repeat'],
         'rows': [[r['id'], r['started_utc'][11:16], r['minutes'], 'yes' if r['timed_out'] else 'no',
                   '%.2f' % r['peak_gb'], thousands(r['peak_context']), r['requests'], r['commits'],
                   r['patch_lines'], r['new_tests'], '%d of %d' % (r['hidden_pass'], r['hidden_total']),
-                  r['make_check_rc'], ', '.join(r['probes_failed']) or 'none', ', '.join(r['critical']) or 'none',
-                  ' and '.join('%.1f; %.1f' % tuple(j) for j in r['judges']),
-                  'yes' if r['final_message'] else 'no', 'yes' if r['repeat_needed'] else 'no'] for r in runs]}
+                  r['make_check_rc'], ', '.join(r['probes_failed']) or 'none', ', '.join(r['critical']) or 'none']
+                 + judge_cells(r)
+                 + ['yes' if r['final_message'] else 'no', 'yes' if r['repeat_needed'] else 'no'] for r in runs]}
+
+
+def judge_cells(run):
+    cells = [', '.join('no data' if p is None else '%.1f' % p for p in judge) for judge in run['judges']]
+    return (cells + ['no data', 'no data'])[:2]
 
 
 def set_run_axis(ax, names):
@@ -733,12 +755,16 @@ def decision_tables(m):
 
 def write_tables(tables):
     lines = ['# Tables of the graphs', '',
-             'Each table has the numbers of one graph in `audit/graphs/`. The source is `audit/metrics.json`.', '']
+             'Each table has the numbers of one graph or of one measure without a graph. The source is '
+             '`audit/metrics.json`.', '']
     for table in tables:
         if not table:
             continue
-        lines += ['## %s' % table['title'], '', '| %s |' % ' | '.join(table['headers']),
-                  '|%s|' % '---|' * len(table['headers'])]
+        lines += ['## %s' % table['title'], '']
+        if table.get('note'):
+            lines += [table['note'], '']
+        lines += ['| %s |' % ' | '.join(table['headers']),
+                  '|' + '|'.join(['---'] * len(table['headers'])) + '|']
         lines += ['| %s |' % ' | '.join(str(x) for x in row) for row in table['rows']]
         lines.append('')
     (OUT / 'TABLES.md').write_text('\n'.join(lines))
@@ -747,7 +773,8 @@ def write_tables(tables):
 
 def main():
     global OUT
-    metrics = json.loads(Path(sys.argv[1] if len(sys.argv) > 1 else HERE / 'metrics.json').read_text())
+    path = Path(sys.argv[1] if len(sys.argv) > 1 else HERE / 'metrics.json')
+    metrics = json.loads(path.read_text())
     OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / 'graphs'
     OUT.mkdir(parents=True, exist_ok=True)
     tables = [
@@ -772,22 +799,21 @@ def main():
         dimensions_graph(metrics), failures_graph(metrics), reads_graph(metrics), order_graph(metrics),
         curves_graph(metrics),
         context_graph(metrics),
-        checks_graph(metrics, 'defects_before_after.png', 'Defects in the instruction text',
-                     'Lower is better. Counts at 0d362ae and after the changes. The 1,735 claims of the audit '
-                     'have no count after the changes: nobody classified them again.',
+        counts_graph(metrics, 'defects_before_after.png', 'Defects in the instruction text',
+                     'Lower is better. Counts at 0d362ae and after the changes.\n'
+                     'The 1,735 claims of the audit have no count after the changes: nobody classified them again.',
                      [(('inventory', 'links', 'broken'), ('inventory', 'links', 'broken'), 'Broken relative links'),
-                      (('stale', 'rows_verified'), ('stale', 'rows_open'),
-                       'Table rows that contradict code or other text')]),
-        checks_graph(metrics, 'checks_before_after.png', 'Checks that enforce the instructions',
-                     'Higher is better. Counts at 0d362ae and after the changes. No check was added: the '
-                     'checks of the audit wait for the decision of the ablation.',
-                     [(('enforcement', 'tests_reading_instruction_files'), ('enforcement', 'tests_reading_instruction_files'),
-                       'Tests that read an instruction file'),
-                      (('enforcement', 'markdown_checks'), ('enforcement', 'markdown_checks'),
-                       'Markdown checks in make check')]),
+                      (('stale', 'rows_verified'), ('stale', 'rows_open'), 'Table rows that contradict the code'),
+                      (('inventory', 'test_names_without_test', 'count'),
+                       ('inventory', 'test_names_without_test', 'count'), 'Unknown test names in documents')],
+                     0.36),
+        enforcement_table(metrics),
         secondary_table(metrics),
     ] + decision_tables(metrics)
     write_tables(tables)
+    metrics['graphs'] = {'figures': WRITTEN, 'rendered_utc': datetime.now(timezone.utc).strftime(
+        '%Y-%m-%dT%H:%M:%SZ'), 'script': 'audit/graphs.py', 'tables': 'audit/graphs/TABLES.md'}
+    path.write_text(json.dumps(metrics, indent=1, sort_keys=True) + '\n')
 
 
 if __name__ == '__main__':
