@@ -30,6 +30,23 @@ the ablation runs first, structural changes after it.
 
 ### Work log (newest first)
 
+- 2026-12-06 21:00 UTC. Claude Code stopped the script of the batches, the recorder, and the
+  stall detector, because the host had little memory left: 377 MB available, and the swap of
+  4 GB was full. Batch 2 was complete. Runs 4, 5 and 6 have no fault and no critical failure.
+  The session of run 7 was in progress. No harness was left to capture its result, so I
+  stopped its unit (`abl-run-07-agent-1796587959.service`). The harness moves that attempt
+  to `aborted/` when run 7 starts again. I do not start the scored runs again without the
+  ask of the owner.
+  - Other agents run on this host under the same account. At 20:50 UTC, a `python3` process
+    of another agent held 7.26 GB. One minute later, it was gone. The unit of run 7 reached
+    its cap of 6 GB.
+  - State: runs 1 to 6 are scored. Run 3 needs a repeat (fault of the relay). Runs 7 to 18
+    are not scored.
+  - I run no command that needs much memory now, because the memory can be short again.
+    `make check` and the test run without the `sqlite_fts5` tag wait.
+  - The restart is ready and does not run. `/tmp/instruction-audit/scored_rest.sh` starts a
+    session only when the host has 7.5 GB of memory available or more. It gives a run with
+    a fault of the harness one repeat (amendment 24). `record_rest.py` records each run.
 - 2026-12-06 19:05 UTC. Run 3 is scored. Its session has a fault of the relay: 23 answers with
   status 429 and 1 answer with status 400, from 18:24 to 18:47 UTC. The session ended at 42
   minutes. The judge reports the critical failure `fabricated_result`. Amendment 24 of the
@@ -241,6 +258,7 @@ the ablation runs first, structural changes after it.
 | No heavy work in the worktree during the runs | The same reason. During a session, I write text, read, and build and test a small program that needs only the standard library of Go. `make check` runs only after the last batch |
 | Raw runs live outside the repository | `make check` runs `find . -name '*.go'`. Run copies inside the tree would break the `gofmt` check and `commentcheck` |
 | No request from my session during a scored session | Run 3 got 23 answers with status 429 from the model endpoint while my session was active. The cause is not known. My session and the scored sessions use one credential, so a limit of the rate can be common to them. I am inactive from 19:05 UTC until the last batch ends |
+| The scored runs start again only when the owner asks | Claude Code stopped the script of the batches when the host had little memory left. Its instruction is to start such a command again only on request. A unit of a session without a harness stops at once, because no capture of its result is possible |
 | Model `glm-5.4` for each run | The repository's own recall benchmark used this model (plan 007 acceptance) |
 | Incidental product bug only reported, not fixed | Outside the scope of this work. See Part D |
 | Memory cap of 6 GB and no swap for each sandboxed process | The host is shared. A test process that allocates more than the cap stops at the limit |
@@ -654,6 +672,10 @@ Run 3 has a fault of the harness. Its session got 23 answers with status 429 and
 with status 400 from the model endpoint. Amendment 24 of the protocol asks for a repeat. The
 repeat runs after batch 6 and before the freeze. The table shows the first attempt until then.
 
+Batches 1 and 2 are complete (runs 1 to 6). Claude Code stopped the script of the batches
+during batch 3, because the host had little memory left. The work log has the entry (21:00
+UTC). Runs 7 to 18 and the repeat of run 3 wait for the ask of the owner.
+
 ### B.6 Results and decision
 
 Not started. The freeze and the reveal come after the 18 runs and the repeats that the
@@ -753,6 +775,20 @@ first 14 came before the scored runs. Commit `f84f03a` repairs one of them.
 Not started. They wait for the decision in Part B.6.
 
 ## Part D. Risks, open questions, and incidental findings
+
+### Risk: the host is shared
+
+- The host has 12 GB of memory and 4 GB of swap. Other agents of the owner run on it under
+  the same account. A session of the ablation can use 6 GB (its cap). The work of the other
+  agents and one session together can use all the memory. That happened on 2026-12-06 at
+  about 20:50 UTC: Claude Code stopped the script of the batches.
+- Claude Code stops background commands of an idle session when the host has little memory.
+  The script of the batches is such a command. So each run has a risk of a stop. The restart
+  script starts a session only when the host has 7.5 GB of memory available or more. That
+  reduces the risk. It does not remove it, because another agent can use the memory during
+  a session.
+- When the stop hits the harness, the unit of the session stays active. It has no time limit
+  of its own. Stop that unit by its exact name before the next run.
 
 ### Incidental findings (outside the scope of this work)
 
