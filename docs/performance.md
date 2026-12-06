@@ -258,6 +258,11 @@ treating a number as a current-transport baseline.
 | Batch limits | sync batches 8 MiB / 65,536 records; record size limit 1 MiB (ADR 0004); sql tool 5 s deadline, 500 rows, 256 KiB |
 | Cache state | OS page cache warm: same-host processes, repeated runs on the same fixtures; fsync-bound numbers still swing with tenant load |
 
+Status 2026-12-06: the row "Batch limits" describes the code at the measurement.
+Commit `25a832d` (2026-11-15) raised the record bound to 32 MiB and the sync
+batch window to 64 MiB (`internal/hubsync/protocol.go`). The limits of the
+`sql` tool did not change.
+
 ### Workload 1: steady appends on an idle hub
 
 Configuration: 1,000 marker appends at 200 ms (±10% jitter, random phase),
@@ -1240,7 +1245,8 @@ still dominates the binary over ohya's own code.
 The import streams bounded batches, so memory does not grow with corpus
 size: peak resident set size of the full 138.7 MiB end-to-end import was
 27.7 MB (about 28 MB including the SQLite page cache). The in-process bound
-is one 8 MiB batch plus at most one record at the 1 MiB record limit.
+is one 8 MiB batch plus at most one record at the 1 MiB record limit
+(32 MiB since commit `25a832d`).
 Benchmark allocations through parse plus commit run about 7.3 bytes of
 garbage per input byte. Query memory per call is bounded by the row and
 byte limits (500 rows, 256 KiB); observed allocations per call are 9–320 KB
