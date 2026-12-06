@@ -222,7 +222,7 @@ func buildDiagnose(ctx context.Context, o diagnoseOptions, maxBytes int) diagnos
 			Code:     "remote_diagnostics_unsupported",
 			Severity: sevWarn,
 			Evidence: "this build cannot fetch hub-side aggregates over the sync connection yet",
-			Hint:     "remote aggregate delivery is plan 001 milestone 5; run ohya diagnose on the hub host until then",
+			Hint:     "run ohya diagnose on the hub host; ohya status --remote reports the hub-side aggregates",
 		})
 	}
 	data.Dropped = dropOversize(&data, maxBytes)
