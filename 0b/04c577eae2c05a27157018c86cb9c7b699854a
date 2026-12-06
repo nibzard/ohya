@@ -1,0 +1,15 @@
+# Context
+
+## Background
+This is the stash "On main: round8 materialization pre-merge snapshot"
+of 2026-11-15. On 2026-12-06 the owner asked for a copy of all
+uncommitted work on GitHub. The stash commit is now on the branch
+stash/2026-11-15-round8-materialization-pre-merge. The local stash
+stays in refs/stash.
+
+## Gotchas
+- Parent 1 is the base, parent 2 is the index state, and parent 3
+  holds the untracked files.
+- Read it with: git diff <sha>^ <sha>
+- Apply it with: git stash apply <sha>, after a fetch of the branch.
+  A test in a scratch clone on 2026-12-06 confirmed that this works.
