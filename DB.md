@@ -204,6 +204,7 @@ attempt, so an open that is stopped during the wait returns up to one busy timeo
 | `events_settled` | View over `events` holding only records of sessions idle at least 10 minutes |
 | `workspaces` | Write-once repository observation for one session working directory on one device |
 | `purged_sources` | Tombstone of one owner-purged source; refuses the write path until the owner re-admits it |
+| `local_ingest_devices` | Device ID of each local `ohya ingest` host that writes into this database |
 
 `store.Backup` copies the hub to a new file through the SQLite backup API. `ohya setup` uses it for
 a recovery point ([ADR 0008](docs/adr/0008-integrated-setup.md), "Recovery points"), and the deep
@@ -240,9 +241,10 @@ registered --ohya purge --apply--> purged --ohya sources reallow--> registered (
 - **registered again**: reallow deletes the tombstone and restores the
   source row with `cursor_bytes`, `first_native_id`, and `workspace_path`
   from the tombstone (so header-first parsers such as Codex and Pi can resume and re-derive past
-  offset 0 after their offset-0 event was evicted). Because a running
-  `ohya join` caches refused sources for its process lifetime, restart
-  `ohya join` on the device after reallow; its probe finds the hub cursor at
+  offset 0 after their offset-0 event was evicted). A running
+  `ohya join` needs no restart: it checks a purged source again on its next
+  connection, every 30 seconds (`PurgeRecheckInterval`), and when the file
+  grows. Its probe finds the hub cursor at
   (or past) its checkpoint and resumes from there, while a below-cursor
   replay is refused by the existing write-path rule because no stored records
   sit below that cursor. Purged bytes never return automatically.
@@ -764,13 +766,13 @@ cause.
 
 **Sessions by agent and time window.** Scope `sessions` by `agent` and
 `last_event_at_ms` first, then inspect the chosen `session_id` through
-`events`. Replace `'claude'` with `'codex'`, `'pi'`, or `'antigravity'`,
-or bound one UTC day with `CAST(strftime('%s','2026-11-20') AS INTEGER) * 1000`:
+`events`. Replace `'claude-code'` with `'codex'`, `'pi'`, `'antigravity'`, or
+`'opencode'`, or bound one UTC day with `CAST(strftime('%s','2026-11-20') AS INTEGER) * 1000`:
 
 ```sql
 SELECT s.id, s.device_id, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, s.last_event_at_ms
 FROM sessions s
-WHERE s.agent = 'claude'
+WHERE s.agent = 'claude-code'
   AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400) * 1000
 ORDER BY s.last_event_at_ms DESC LIMIT 20;
 ```
@@ -816,7 +818,7 @@ search text of their own.
 ```sql
 SELECT e.id, e.time_ms, e.kind, e.role, e.tool_name, substr(e.text, 1, 400) AS excerpt
 FROM events e WHERE e.id IN (
-  SELECT ev.id FROM events ev WHERE ev.session_id = 'claude:dev1:s1'
+  SELECT ev.id FROM events ev WHERE ev.session_id = 'claude-code:dev1:s1'
     AND ev.duplicate_of IS NULL
   ORDER BY ev.time_ms DESC, ev.id DESC LIMIT 50)
 ORDER BY e.time_ms, e.id;
@@ -996,13 +998,12 @@ ORDER BY s.event_count, s.last_event_at_ms DESC, s.id LIMIT 50;
 
 **Replay copies inside one session.** Byte-identical re-pages (Codex
 resumed pages) hold no text of their own and add nothing to totals; 0
-means none. The count is per session on purpose: `duplicate_of` carries
-no index, so a hub-wide scan would read every stored record and can
-exceed the `sql` deadline on a large hub:
+means none. The count is per session. `duplicate_of` has a partial index
+on its non-null values (migration 011):
 
 ```sql
 SELECT count(*) AS replay_copies FROM events e
-WHERE e.session_id = 'claude:dev1:s2' AND e.duplicate_of IS NOT NULL;
+WHERE e.session_id = 'claude-code:dev1:s2' AND e.duplicate_of IS NOT NULL;
 ```
 
 **Model distribution.** A stale model shows as its own row with old
