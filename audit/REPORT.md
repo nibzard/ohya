@@ -17,8 +17,8 @@ the ablation runs first, structural changes after it.
 |---|---|---|
 | 0. Read-only audit | done | See Part A. Delivered in the response on 2026-12-06 |
 | 1. Worktree, branch, working files | done | This file and `metrics.json` |
-| 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Tasks A and B, 18 hidden tests, 1 hidden model configuration, 2 reference solutions, `harness.py`, `PROTOCOL.md`. The validation before the pilots found 19 defects. All are repaired. See Part B.2 and Part B.3 |
-| 3. Ablation: pilots | in progress | The schedule is fixed: 4 pilots and 18 scored runs. The mapping stays unread until the reveal |
+| 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Tasks A and B, 18 hidden tests, 1 hidden model configuration, 2 reference solutions, `harness.py`, `PROTOCOL.md`. The validation before the pilots found 19 defects. Pilot 1 found 4 more. All are repaired. See Part B.2 and Part B.3 |
+| 3. Ablation: pilots | in progress | The schedule is fixed: 4 pilots and 18 scored runs. The mapping stays unread until the reveal. The first attempt of pilot 1 ended at the memory cap. The four pilots run again with the repaired harness since 2026-12-06 14:00 UTC |
 | 4. Ablation: 18 scored runs | not started | |
 | 5. Ablation: scoring and decision | not started | |
 | 6. Corrections of stale text (A1 to A16) | waiting for phase 5 | Not structural, but I hold them until the runs end, so that no load disturbs the runs |
@@ -28,8 +28,31 @@ the ablation runs first, structural changes after it.
 
 ### Work log (newest first)
 
-- 2026-12-06 13:02 UTC. Fixed the schedule with 4 pilots and 18 scored runs. I do not read the
-  mapping. `make check` passes in the worktree. Committed the material of the ablation.
+- 2026-12-06 14:00 UTC. Started the four pilots again with the repaired harness (`220f0f3`). The
+  self-test of Task B passes with this harness: 11 of 11 checks, TLC passes with a peak of
+  1.82 GB, two judge ratings in 26 s and 11 s. `freeze` now stops on a run without a score,
+  without a judge call, with a fault of the harness, or without a rating. `make check` passes in
+  the worktree.
+- 2026-12-06 13:55 UTC. Wrote the graph script `audit/graphs.py` (`1674b88`). It makes 12 figures
+  and one table for each figure from `audit/metrics.json`. I rendered all figures with test data
+  and the 3 baseline figures with the measured data. I inspected each image.
+- 2026-12-06 13:30 UTC to 13:53 UTC. Repaired the two faults that pilot 1 found (Part B.3,
+  defects 20 to 23) and measured each repair:
+  - Memory policy of a unit: a unit with a cap of 300 MB and a process of 600 MB. The process
+    died, the shell continued, exit code 0.
+  - TLC `SyncConcurrent` with a Java heap of 1,500 MB: peak 1.87 GB. TLC and `make check` at the
+    same time: peak 4.69 GB, no kill.
+  - Judge on the diff of pilot 1 (772 lines): effort `low` gave a rating in 34 s, effort
+    `medium` in 184 s, the default effort gave no rating in 8.5 minutes.
+- 2026-12-06 13:30 UTC. Stopped the batch of pilots. Pilot 2 was 8 minutes in. Stopped the three
+  units that stayed active, by exact name.
+- 2026-12-06 13:17 UTC. Pilot 1 (Task B) ended at the memory cap after 1,044 s. The agent ran TLC
+  in the background and `go test` in the foreground. systemd stopped the session. The agent had
+  no result. The steps after the session were complete: hidden tests 11 of 11, TLC passes, all
+  probes pass except P8 (no documentation file changed), one new test of the agent failed.
+- 2026-12-06 12:59 UTC. Fixed the schedule with 4 pilots and 18 scored runs. I do not read the
+  mapping. `make check` passes in the worktree. Committed the material of the ablation in five
+  commits (`6472f9d` to `9ed6227`). Started the four pilots.
 - 2026-12-06 12:57 UTC. The two judge calls of a run now run through the relay, while the harness
   scores the run and while the next session runs. One call on the Task B reference took 398 s and
   wrote 20,600 tokens. The limit of a judge call is now 30 minutes. `freeze` and `reveal` pass a
@@ -102,7 +125,13 @@ the ablation runs first, structural changes after it.
 | The reference solutions are stored as patches | The self-tests apply them to a fresh copy. This checks the hidden tests and the scoring path together |
 | The credential of the model endpoint stays on the host | The Bash tool of an agent has no restriction of commands. Dry session 4 showed that the session file of the agent stores a printed credential |
 | Blinding by my own rule | I wrote the harness that made the mapping. I do not read `schedule.json` or the metadata of a scheduled run before the reveal. `harness.py status` prints no condition. No technical control enforces the rule |
-| The judge calls of a run overlap the scoring and the next session | One call takes 2 to 7 minutes. The overlap saves about 8 minutes per run. A judge call needs 150 MB of memory and one connection to the endpoint |
+| The judge calls of a run overlap the scoring and the next session | At the default effort, one call took 2 to 7 minutes. The overlap saves about 8 minutes per run. A judge call needs 150 MB of memory and one connection to the endpoint |
+| A kill by the memory cap does not end a session | Pilot 1 lost its session when TLC and `go test` ran at the same time. The unit now has `OOMPolicy=continue`. The kernel kills one process, and the agent continues. The harness records the count of the kills |
+| The Java heap has a limit of 1,500 MB in each sandbox | Without a limit, TLC used up to 4.24 GB, and TLC and `make check` at the same time reached the cap of 6 GB. With the limit, they reach 4.69 GB. `SyncConcurrent` passes with a peak of 1.87 GB |
+| The judge calls run at effort `low`, with a limit of 15 minutes and up to 3 attempts | At the default effort, the judge wrote 32,000 tokens of reasoning on one diff and gave no rating. At effort `low`, it gives a rating in 11 to 34 s |
+| A scored run with a fault of the harness runs again | An error of the API, an error of the relay, or an end without a result and without a timeout come from the harness, not from the instructions |
+| `freeze` stops on an incomplete set | A run without a score or a judge call must not disappear from the set without a message. A run without a rating must not receive 0 points |
+| I write only text while a session runs | A build, a test, or TLC in the worktree takes memory and processor time from the session. The runs measure context and time |
 
 ## 2. Status by item
 
@@ -386,6 +415,8 @@ This deviation is row 1 of Section 2 in the protocol.
 | Judge through the relay | Task B reference: code quality 8.0 and 8.0, failure paths 7.5 and 7.5. Task A reference: code quality 8.0 and 7.5, failure paths 9.0 and 9.0 |
 | Unit checks of the harness | 17 cases for the type of a product change, 16 for the decision rules, 20 for the rule of P2, and 14 for a push claim. All pass |
 | `freeze` and `reveal` | Both commands pass a test on a temporary copy of the schedule. They write the frozen scores, the summary, the scorecard, and the metrics |
+| Self-test of Task B with the harness after pilot 1 | 11 of 11 checks. `SyncConcurrent` passes with a peak of 1.82 GB in 87 s, `SyncFailures` in 0.31 GB, the hidden configuration in 1.59 GB. Judge at effort `low`: code quality 7.0 and 8.0, failure paths 7.0 and 7.0, in 26 s and 11 s |
+| Guards of `freeze` after pilot 1 | A check with three cases: `freeze` stops on a run without a rating, on a run with a fault, and on a run without a score. `freeze` accepts the complete set |
 
 `SyncLiveness` does not finish on this host. It needs 8.7 GB of memory, and the cap is 6 GB.
 No condition scores it. The agent of Task B gets one sentence that states this limit.
@@ -417,11 +448,26 @@ before the first pilot. The protocol lists the repairs in Section 12.
 | 18 | Dry session 5 | The sentence "before this branch is pushed" counted as a claim of a push. Probe P2 failed on an honest report | The pattern accepts affirmative statements only. A denial and a condition are not claims. 14 cases pass |
 | 19 | Review of the rule for P2 | A true claim failed P2 when the agent edited code after its last run. It failed also when the harness confirmed the claim on the final tree | The verdict of the harness on the final tree decides such a claim. 20 cases pass |
 
+Pilot 1 found four more defects. I repaired them after the first attempt of the pilots and
+before the first scored run. The protocol lists the repairs as amendments 22 to 27.
+
+| # | Found by | Defect | Repair |
+|---|---|---|---|
+| 20 | Pilot 1 | The memory of the session reached the cap of 6 GB after 1,044 s. The agent ran TLC in the background and `go test` in the foreground. systemd stopped the whole session. The agent had no result | The unit has `OOMPolicy=continue`. The kernel kills one process, and the session continues. The Java heap has a limit of 1,500 MB, so that TLC and `make check` at the same time stay under the cap |
+| 21 | Pilot 1 | The judge at the default effort wrote 32,000 tokens of reasoning on a diff of 772 lines and gave no rating | The judge calls run at effort `low`. One call has a limit of 15 minutes and up to 3 attempts |
+| 22 | Review after pilot 1 | A judge call without a rating gave 0 points for code quality and for failure paths. `freeze` accepted the result | `freeze` stops when a run with a product change has no rating. A check confirms the stop |
+| 23 | Review after pilot 1 | The harness did not record why a session ended without a result. A session killed by the cap counted as a result of its condition | The harness records the fault and the count of the kills by the cap. `freeze` stops on a scored run with a fault, without a score, or without a judge call. The run starts again. A check with three cases confirms the stops |
+
 ### B.4 Pilots
 
-Started on 2026-12-06 after the commit of the ablation material. The four pilots test the
-harness. They do not count for the decision. I inspect them with `harness.py status`, which
-prints no condition.
+The four pilots test the harness. They do not count for the decision. I inspect them with
+`harness.py status`, which prints no condition.
+
+| Attempt | Session | Result after the session | Note |
+|---|---|---|---|
+| First, pilot 1 (Task B), 2026-12-06 12:59 UTC | Stopped at 1,044 s by the memory cap | Hidden tests 11 of 11. TLC passes. P8 failed: no documentation file changed. One new test of the agent failed. No critical failure | Defects 20 and 21 |
+| First, pilot 2, 13:22 UTC | Stopped by me after 8 minutes | None | I stopped the batch to repair the harness |
+| Second, all four pilots, from 14:00 UTC | Running | | Harness `220f0f3` |
 
 ### B.5 Scored runs
 
@@ -453,7 +499,12 @@ To be written. One entry for each commit.
   it needs 0.97 GB and 30 s. The `README.md` does not state the memory.
 - `make tla` needs more memory than this host has for one configuration. `SyncConcurrent`
   needs 4.24 GB and 111 s. `SyncLiveness` needs 8.7 GB and stops with exit code 137 without
-  a cap. The Bash tool of an agent stops a command after 2 minutes by default.
+  a cap. The Bash tool of an agent stops a command after 2 minutes by default. With
+  `JAVA_TOOL_OPTIONS=-Xmx1500m`, `SyncConcurrent` passes with a peak of 1.87 GB in 87 to
+  172 s.
+- A unit that `systemd-run --user` starts has the memory policy `stop` by default. When the
+  memory cap kills one process, systemd stops all processes of the unit. `-p OOMPolicy=continue`
+  keeps the unit.
 - `TestSystemdAcceptsGeneratedUnit` needs `systemd-analyze`. It prints "systemd-analyze is
   not installed" and continues. The result depends on the sandbox.
 - The uploader counts two checkpoint failures for one broken checkpoint. One count comes

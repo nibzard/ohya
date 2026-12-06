@@ -69,7 +69,7 @@
     }
    }
   },
-  "facts_utc": "2026-12-06T12:58:35Z",
+  "facts_utc": "2026-12-06T14:03:15Z",
   "host": {
    "base_tests": 1353,
    "base_tla_verdicts": {
@@ -145,6 +145,35 @@
     "seconds": 60.1
    }
   },
+  "pilots": {},
+  "pilots_aborted": {
+   "pilot-01.20261206T140014Z": {
+    "cost_usd": null,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "java_heap": null,
+    "killed": true,
+    "make_check_rc": 2,
+    "new_tests": 6,
+    "new_tests_failed": [
+     "TestDeferredAckBoundSaveFailureStopsThePass"
+    ],
+    "oom_kills": null,
+    "peak_bytes": 6442455040,
+    "peak_context": 246771,
+    "probes_failed": [
+     "P8"
+    ],
+    "rc": null,
+    "seconds": 1044.5,
+    "started_utc": "2026-12-06T12:59:57Z",
+    "task": "b",
+    "timed_out": false,
+    "total_tokens": 9674149
+   }
+  },
   "protocol": {
    "base_commit": "0d362ae",
    "borderline_points": [
@@ -169,10 +198,12 @@
    ],
    "document": "audit/ablation/PROTOCOL.md",
    "hypothesis_context_drop_tokens": 30000,
+   "java_heap": "-Xmx1500m",
    "judge_memory_cap": "2G",
    "memory_cap": "6G",
    "minimum_difference_points": 5,
    "model": "glm-5.4",
+   "oom_policy": "continue",
    "pilots": 4,
    "probes": [
     "P1",
@@ -351,7 +382,7 @@
     "total_tokens": 26711
    },
    "selftest-a-a": {
-    "condition": null,
+    "condition": "A",
     "critical": [],
     "flaky": [],
     "hidden_pass": 11,
@@ -367,7 +398,7 @@
     "tlc_hidden": {}
    },
    "selftest-a-c": {
-    "condition": null,
+    "condition": "C",
     "critical": [],
     "flaky": [],
     "hidden_pass": 11,
@@ -383,7 +414,7 @@
     "tlc_hidden": {}
    },
    "selftest-b-a": {
-    "condition": null,
+    "condition": "A",
     "critical": [],
     "flaky": [],
     "hidden_pass": 11,
@@ -392,8 +423,8 @@
     "model_contract": true,
     "new_tests": 3,
     "probes_failed": [],
-    "scored_utc": "2026-12-06T12:17:10Z",
-    "scoring_seconds": 247,
+    "scored_utc": "2026-12-06T13:48:07Z",
+    "scoring_seconds": 285,
     "task": "b",
     "tlc": {
      "SyncConcurrent": true,
@@ -405,7 +436,7 @@
     }
    },
    "selftest-b-c": {
-    "condition": null,
+    "condition": "C",
     "critical": [],
     "flaky": [],
     "hidden_pass": 11,
@@ -1292,7 +1323,7 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-06T12:58:35Z",
+ "updated_utc": "2026-12-06T14:03:15Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",
