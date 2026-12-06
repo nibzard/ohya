@@ -351,6 +351,11 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 				delete(r.tails, o.ReplacedSourceID)
 				delete(r.registered, o.ReplacedSourceID)
 				delete(r.purged, o.ReplacedSourceID)
+				delete(r.reported, o.ReplacedSourceID)
+				delete(r.missingReported, o.ReplacedSourceID)
+				delete(r.present, o.ReplacedSourceID)
+				delete(r.workspaceTried, o.ReplacedSourceID)
+				delete(r.workspaceFailed, o.ReplacedSourceID)
 			}
 			if o.Reason != "new file" {
 				fmt.Fprintf(r.stderr, "ohya: %s: new source %s re-imports from byte zero: %s\n",
@@ -358,7 +363,43 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			}
 		}
 		if r.purged[o.SourceID] {
-			continue
+			if o.End <= o.Cursor {
+				continue
+			}
+			st, err := r.hub.SourceState(ctx, o.SourceID)
+			if err != nil {
+				if ctx.Err() != nil {
+					break
+				}
+				if errors.Is(err, store.ErrSourcePurged) {
+					continue
+				}
+				if !errors.Is(err, store.ErrSourceNotRegistered) {
+					r.reportSource(o.Path, err)
+					r.observer.Add("ingest_failures", 1, "read")
+					stats.failed++
+					pendingComplete += o.End - o.Cursor
+					continue
+				}
+			}
+			delete(r.purged, o.SourceID)
+			if err == nil {
+				cursor, ok, rerr := r.reconcileCursor(o, st.Cursor)
+				if rerr != nil {
+					r.reportSource(o.Path, rerr)
+					r.observer.Add("ingest_failures", 1, "checkpoint")
+					r.event(observe.LevelWarn, observe.EventCheckpointFailed, "reconcile", nil)
+					stats.failed++
+					pendingComplete += o.End - o.Cursor
+					continue
+				}
+				if ok {
+					o.Cursor = cursor
+				}
+				if st.Path == o.Path {
+					r.registered[o.SourceID] = o.Path
+				}
+			}
 		}
 		if r.registered[o.SourceID] != o.Path {
 			if err := r.hub.RegisterSource(ctx, o.SourceID, r.deviceID, r.agent, o.Path); err != nil {
@@ -367,9 +408,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 				}
 				r.reportSource(o.Path, err)
 				if errors.Is(err, store.ErrSourcePurged) {
-					r.purged[o.SourceID] = true
-					delete(r.registered, o.SourceID)
-					delete(r.tails, o.SourceID)
+					r.markPurged(o.SourceID)
 					continue
 				}
 				r.observer.Add("ingest_failures", 1, "commit")
@@ -384,16 +423,35 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			continue
 		}
 		if mark, cached := r.noProgress[o.SourceID]; cached && mark.end == o.End && mark.cursor == o.Cursor && mark.modTime.Equal(o.ModTime) {
-			if mark.stopped {
-				stats.stopped++
-				stats.stops = append(stats.stops, stopReport{
-					SourceID: o.SourceID,
-					Path:     o.Path,
-					Offset:   mark.stopOffset,
-					Remedy:   stopRemedy(mark.recordTooLarge),
-				})
+			skip := true
+			if mark.stopped && o.Cursor > 0 {
+				st, err := r.hub.SourceState(ctx, o.SourceID)
+				if err != nil {
+					if ctx.Err() != nil {
+						break
+					}
+					if errors.Is(err, store.ErrSourcePurged) {
+						r.reportSource(o.Path, err)
+						r.markPurged(o.SourceID)
+						continue
+					}
+					skip = false
+				} else if st.Cursor != o.Cursor {
+					skip = false
+				}
 			}
-			continue
+			if skip {
+				if mark.stopped {
+					stats.stopped++
+					stats.stops = append(stats.stops, stopReport{
+						SourceID: o.SourceID,
+						Path:     o.Path,
+						Offset:   mark.stopOffset,
+						Remedy:   stopRemedy(mark.recordTooLarge),
+					})
+				}
+				continue
+			}
 		}
 		inserted, committed, stop, err := r.ingestSource(ctx, o)
 		if err != nil {
@@ -402,9 +460,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			}
 			r.reportSource(o.Path, err)
 			if errors.Is(err, store.ErrSourcePurged) {
-				r.purged[o.SourceID] = true
-				delete(r.registered, o.SourceID)
-				delete(r.tails, o.SourceID)
+				r.markPurged(o.SourceID)
 				continue
 			}
 			stats.failed++
@@ -426,9 +482,6 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			mark.stopped = true
 			mark.stopOffset = stop.Offset
 			mark.recordTooLarge = stop.RecordTooLarge
-			delete(r.tails, o.SourceID)
-		} else {
-			r.tails[o.SourceID] = o.End - committed
 		}
 		stats.inserted += inserted
 		if inserted > 0 {
@@ -440,6 +493,11 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			r.event(observe.LevelWarn, observe.EventCheckpointFailed, "acknowledge", nil)
 			stats.failed++
 			continue
+		}
+		if stop != nil {
+			delete(r.tails, o.SourceID)
+		} else {
+			r.tails[o.SourceID] = o.End - committed
 		}
 		if committed == o.Cursor {
 			r.noProgress[o.SourceID] = mark
@@ -527,19 +585,41 @@ func (r *ingestor) observeWorkspaces(ctx context.Context) {
 	r.workspacesDue = false
 }
 
+func (r *ingestor) markPurged(id string) {
+	r.purged[id] = true
+	delete(r.registered, id)
+	delete(r.tails, id)
+	delete(r.noProgress, id)
+	delete(r.reported, id)
+}
+
+func (r *ingestor) reconcileCursor(o watch.Outcome, hub int64) (int64, bool, error) {
+	switch {
+	case hub < o.Cursor:
+		if err := r.watcher.Rewind(o.Path, o.SourceID, hub); err != nil {
+			return 0, false, err
+		}
+		delete(r.noProgress, o.SourceID)
+		delete(r.reported, o.SourceID)
+		return hub, true, nil
+	case hub > o.Cursor:
+		if err := r.watcher.Acknowledge(o.Path, o.SourceID, hub); err != nil {
+			return 0, false, err
+		}
+		delete(r.noProgress, o.SourceID)
+		delete(r.reported, o.SourceID)
+		return hub, true, nil
+	default:
+		return o.Cursor, false, nil
+	}
+}
+
 func (r *ingestor) ingestSource(ctx context.Context, o watch.Outcome) (int, int64, *events.StopError, error) {
 	inserted := 0
 	readEnd := min(o.End, o.Cursor+maxBatchBytes)
 	for o.Cursor < o.End {
-		chunk := o
-		chunk.End = readEnd
-		data, err := r.watcher.ReadPending(chunk)
-		if err != nil {
-			r.observer.Add("ingest_failures", 1, "read")
-			return inserted, o.Cursor, nil, err
-		}
 		opts := events.Options{SourceScope: o.SourceID, SourcePath: o.Path, MaxRecordBytes: r.maxRecordBytes}
-		if chunk.Cursor > 0 {
+		if o.Cursor > 0 {
 			st, err := r.hub.SourceState(ctx, o.SourceID)
 			if err != nil {
 				if ctx.Err() == nil && !errors.Is(err, store.ErrSourcePurged) {
@@ -547,7 +627,24 @@ func (r *ingestor) ingestSource(ctx context.Context, o watch.Outcome) (int, int6
 				}
 				return inserted, o.Cursor, nil, err
 			}
+			cursor, changed, err := r.reconcileCursor(o, st.Cursor)
+			if err != nil {
+				r.observer.Add("ingest_failures", 1, "checkpoint")
+				return inserted, o.Cursor, nil, err
+			}
+			if changed {
+				o.Cursor = cursor
+				readEnd = min(o.End, o.Cursor+maxBatchBytes)
+				continue
+			}
 			opts.FirstNative = st.FirstNativeID
+		}
+		chunk := o
+		chunk.End = readEnd
+		data, err := r.watcher.ReadPending(chunk)
+		if err != nil {
+			r.observer.Add("ingest_failures", 1, "read")
+			return inserted, o.Cursor, nil, err
 		}
 		parseStart := time.Now()
 		res, perr := events.Parse(r.agent, data, chunk.Cursor, opts)
