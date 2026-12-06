@@ -1,0 +1,14 @@
+# ohya — Agent Instructions
+- Mission: shared, near-real-time, local-first memory for Claude Code, Codex, and other coding agents.
+- Before editing, inspect relevant code, tests, `README.md`, and applicable nested `AGENTS.md` files.
+- Use domain-driven language: Device, Source, Session, Event, Cursor, Batch, Acknowledgment; make invariants explicit.
+- Follow KISS, DRY, and YAGNI: smallest correct change; no speculative layers, services, or dependencies.
+- Never make quick fixes. Address root causes and make decisions for long-term correctness and maintainability.
+- Preserve original transcript records; normalize deterministically; never require LLMs for ingestion or search.
+- Model-check changes to sync/authorization state machines with TLA+/TLC; record assumptions and invariants.
+- Add regression, parser, SQLite, and failure-path tests appropriate to each change; fuzz risky parsers.
+- Avoid embeddings, mandatory AI classification, extra infrastructure, or new dependencies without evidence.
+- Preserve unrelated edits; never fabricate test results; report changes, checks run, and remaining risks.
+- Commit continuously: make small, focused commits after each tested, coherent increment; use descriptive messages.
+- Never include unrelated changes in commits; do not push unless explicitly requested.
+- On demand: `CONTRIBUTING.md` has the checks and the comment rule, `ARCHITECTURE.md` the structure and the sync contract, `docs/MANIFESTO.md` the principles, `NOTES.md` the open items.
