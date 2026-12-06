@@ -30,6 +30,16 @@ the ablation runs first, structural changes after it.
 
 ### Work log (newest first)
 
+- 2026-12-06 18:25 UTC. Changed the way I record the scored runs, to protect the budget of the
+  session. Each wake-up after more than 5 minutes reads the full context again. So one script
+  (`/tmp/instruction-audit/record.py`) now adds the three blind rows of each ended batch to
+  Part B.5 and commits them. It wakes me after batch 6, or at once when two runs of one batch
+  have no clean status. The script prints fields from the allowlist only.
+  - There is no pause after batch 1 now. I run `make check` and the one test run without the
+    `sqlite_fts5` tag after batch 6, before the first structural change.
+  - The dry run of the script for the archive move (A13) gave a wrong count for one file. The
+    cause was link text in inline code. The script protects inline code now. New count: 398
+    relative links change in five files, and the 8 broken links stay for a repair by hand.
 - 2026-12-06 17:25 UTC. Run 1 is scored: 45 minutes at the limit, 3 commits, 23 new tests, 10
   of 11 hidden checks. P2 fails, because the session has no final message. No critical failure.
   Three notes:
@@ -41,8 +51,8 @@ the ablation runs first, structural changes after it.
     note.
   - The audit is wrong on item F2. No test skips silently without the `sqlite_fts5` tag. No Go
     file has that build constraint. The tag lets the driver build FTS5, and migration 001
-    creates an FTS5 table. I confirm this with one test run in the pause after batch 1. No
-    guard test is needed.
+    creates an FTS5 table. I confirm this with one test run after the last batch. No guard
+    test is needed.
 - 2026-12-06 17:15 UTC. Compared the decision code of the harness with rules 1 to 8 of the
   protocol. The code matches: the order of the checks, the limit of 5 points, the fall of 10 %
   of the context, the ceiling of 95, and the 6 replicates. The draft of the mechanical checker
@@ -55,7 +65,7 @@ the ablation runs first, structural changes after it.
   Commit `f84f03a` restores both. The new text names the four packages that import the MCP SDK.
   `go list -deps` shows that the sync layer, the uploader, and the registry have no dependency on
   the SDK. The other 13 diffs lose no text. The change is in a Markdown file only, so I commit it
-  without `make check`. I run `make check` in the pause after batch 1.
+  without `make check`. I run `make check` after the last batch.
 - 2026-12-06 16:35 UTC. Started the 18 scored runs, in six batches of three. One session runs at
   a time. The limit of a session is 45 minutes. I do only text work while a session runs. Part C
   now lists the 33 commits: 19 for the audit and the ablation, and 14 corrections.
@@ -213,7 +223,7 @@ the ablation runs first, structural changes after it.
 | The text corrections come before the scored runs | A2 to A11 and A15 to A18 correct stale text. They do not change the structure, so the instruction of the owner allows them. The runs use the archive of `0d362ae`, so the edits cannot reach them. `make check` ran before the first scored run |
 | The process text names the change, not the pull request | The audit asked for a decision of the owner (A15, G1). The owner delegated the decisions. The repository has one optional Linux workflow, no macOS job, and 67 local merges with no pull request number. Three phrases of `MANIFESTO.md` keep their rule with the word "change". The owner can reverse them in one commit |
 | One ablation run at a time | 11 GB RAM in total. Two `make check` runs at the same time risk memory exhaustion and timing failures in the runs |
-| No heavy work in the worktree during the runs | The same reason. During a session, I write text, read, and build and test a small program that needs only the standard library of Go. `make check` runs only in a pause between batches |
+| No heavy work in the worktree during the runs | The same reason. During a session, I write text, read, and build and test a small program that needs only the standard library of Go. `make check` runs only after the last batch |
 | Raw runs live outside the repository | `make check` runs `find . -name '*.go'`. Run copies inside the tree would break the `gofmt` check and `commentcheck` |
 | Model `glm-5.4` for each run | The repository's own recall benchmark used this model (plan 007 acceptance) |
 | Incidental product bug only reported, not fixed | Outside the scope of this work. See Part D |
