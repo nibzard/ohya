@@ -43,7 +43,7 @@ func SkillContent() []byte {
 	b.WriteString(`---
 name: ohya
 description: >-
-  Shared local-first memory across Claude Code, Codex, Pi, and Antigravity sessions
+  Shared local-first memory across Claude Code, Codex, Pi, Antigravity, and OpenCode sessions
   on all paired devices. Use when recalling prior decisions, handoffs, debugging
   history, unfinished work, cross-device context, or auditing and marking stale
   ohya history for owner purge.
@@ -74,7 +74,7 @@ ORDER BY last_event_at_ms DESC LIMIT 10;
 
 A repo filter skips sessions whose working directory resolved to no repository (` + "`repo IS NULL`" + `), for example sessions outside a git tree. When the results look thin, also try a ` + "`cwd`" + ` filter or the agent and time window recipe below.
 
-Find sessions by agent and time window (` + "`claude-code`" + `, ` + "`codex`" + `, ` + "`pi`" + `, ` + "`antigravity`" + `):
+Find sessions by agent and time window (` + "`claude-code`" + `, ` + "`codex`" + `, ` + "`pi`" + `, ` + "`antigravity`" + `, ` + "`opencode`" + `):
 
 ` + "```sql" + `
 SELECT s.id, s.device_id, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc

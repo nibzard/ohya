@@ -19,7 +19,7 @@ var rootSpec = commandSpec{
 	name:      "ohya",
 	synopsis:  "one memory for all your coding agents",
 	usageLine: "ohya <command> [flags]",
-	description: "ohya captures Claude Code, Codex, Pi, and Antigravity agent sessions into one hub-owned SQLite database with full-text search, serves the read-only sql and bounded annotate MCP tools to coding agents, and synchronizes devices over an encrypted tailnet through serve and join. " +
+	description: "ohya captures Claude Code, Codex, Pi, Antigravity, and OpenCode agent sessions into one hub-owned SQLite database with full-text search, serves the read-only sql and bounded annotate MCP tools to coding agents, and synchronizes devices over an encrypted tailnet through serve and join. " +
 		"No command prompts for input: ohya is non-interactive by design.\n" +
 		"Exit codes: 0 success, 1 failure, 2 usage error, 3 degraded (ingest --once: at least one source failed or stopped; status, metrics, logs, and diagnose: partial, stale, or degraded observation).",
 	argsTitle: "Commands",
