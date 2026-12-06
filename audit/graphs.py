@@ -118,16 +118,16 @@ def px(ax, size, vertical=False):
     return device / (unit[1] - origin[1]) if vertical else device / (unit[0] - origin[0])
 
 
-def canvas(cols=1, height=4.4, left=0.09, bottom=0.5, wspace=0.24):
+def canvas(cols=1, height=4.4, left=0.09, bottom=0.5, wspace=0.24, head=HEAD):
     fig, axes = plt.subplots(1, cols, figsize=(WIDTH, height), dpi=DPI, squeeze=False)
-    fig.subplots_adjust(left=left, right=0.97, top=1 - HEAD / height, bottom=bottom / height, wspace=wspace)
+    fig.subplots_adjust(left=left, right=0.97, top=1 - head / height, bottom=bottom / height, wspace=wspace)
     return fig, list(axes[0])
 
 
 def cells_canvas(rows):
     height = HEAD + 0.28 + 0.52 + 0.44 * rows
     fig = plt.figure(figsize=(WIDTH, height), dpi=DPI)
-    return fig, [fig.add_axes([(2.95 + i * 2.75) / WIDTH, 0.52 / height, 1.5 / WIDTH, 0.44 * rows / height])
+    return fig, [fig.add_axes([(3.1 + i * 3.0) / WIDTH, 0.52 / height, 1.5 / WIDTH, 0.44 * rows / height])
                  for i in range(2)]
 
 
@@ -139,8 +139,8 @@ def frame(ax, grid='y'):
     ax.tick_params(length=0)
 
 
-def numbered(ax, axis='x'):
-    formatter = FuncFormatter(lambda value, _: thousands(value))
+def numbered(ax, axis='x', fmt=thousands):
+    formatter = FuncFormatter(lambda value, _: fmt(value))
     (ax.xaxis if axis == 'x' else ax.yaxis).set_major_formatter(formatter)
 
 
@@ -167,6 +167,10 @@ def legend(fig, items, columns=None):
             handles.append(plt.Line2D([], [], marker=marker, linestyle='none', markersize=9 * PT,
                                       markerfacecolor=color, markeredgecolor=SURFACE, markeredgewidth=2 * PT,
                                       label=label))
+        elif kind == 'run':
+            handles.append(plt.Line2D([], [], color=color, linewidth=PT, alpha=0.5, label=label))
+        elif kind == 'dashed':
+            handles.append(plt.Line2D([], [], color=color, linewidth=PT, linestyle=(0, (4, 3)), label=label))
         else:
             handles.append(plt.Line2D([], [], color=color, linewidth=2 * PT, label=label))
     fig.legend(handles=handles, loc='lower center', ncol=columns, frameon=False, fontsize=9,
@@ -281,25 +285,30 @@ def cell_runs(runs, task, cond):
     return sorted((r for r in runs if r['task'] == task and r['condition'] == cond), key=lambda r: r['replicate'])
 
 
-def condition_graph(m, key, name, heading, sub, unit, fmt, limit):
+MEAN_OF = {'total': 'mean_total', 'peak_context': 'mean_context', 'total_tokens': 'mean_total_tokens',
+           'cost_usd': 'mean_cost_usd'}
+
+
+def condition_graph(m, key, name, heading, sub, unit, fmt, limits):
     summary, runs = cells(m)
     if not summary:
         return None
-    fig, axes = canvas(2, height=5.0, bottom=1.06 if key == 'total' else 0.78)
-    top = max(r[key] for r in runs)
+    fig, axes = canvas(2, height=5.2, bottom=1.2)
+    floor, top = limits([r[key] for r in runs])
     table = {'title': heading, 'headers': ['Task', 'Condition', 'Runs', 'Mean', 'Lowest', 'Highest'], 'rows': []}
     for ax, (task, label) in zip(axes, TASKS):
         ax.set_xlim(-0.5, 2.75)
-        ax.set_ylim(0, limit(top))
+        ax.set_ylim(floor, top)
         frame(ax)
-        numbered(ax, 'y')
+        numbered(ax, 'y', fmt)
         ax.set_xticks(range(3))
         ax.set_xticklabels(list('ABC'), fontsize=11, color=INK2)
         ax.set_ylabel(unit, fontsize=10)
         panel_title(ax, label)
         if key == 'total':
-            for level, color in ((95, AXIS), (summary[task + 'A']['mean_total'] - 5, MUTED)):
-                ax.axhline(level, color=color, linewidth=PT, zorder=1)
+            ax.axhline(95, color=AXIS, linewidth=PT, zorder=1)
+            ax.axhline(summary[task + 'A']['mean_total'] - 5, color=MUTED, linewidth=PT, linestyle=(0, (4, 3)),
+                       zorder=1)
         for i, cond in enumerate('ABC'):
             members = cell_runs(runs, task, cond)
             if not members:
@@ -308,20 +317,44 @@ def condition_graph(m, key, name, heading, sub, unit, fmt, limit):
             spread = px(ax, 13)
             for j, value in enumerate(sorted(values)):
                 dot(ax, i + (j - (len(values) - 1) / 2) * spread, value, COLORS[cond], MARKERS[cond])
-            mean = summary[task + cond]['mean_total' if key == 'total' else 'mean_context']
+            mean = summary[task + cond][MEAN_OF[key]]
             half = px(ax, 19) / 2
             ax.plot([i - half, i + half], [mean, mean], color=INK, linewidth=2 * PT, solid_capstyle='butt',
                     zorder=6)
-            ax.text(i + 0.24, mean, fmt(mean), fontsize=10, color=INK, weight='semibold', ha='left', va='center',
-                    zorder=7)
+            ax.text(i, -0.1, fmt(mean), transform=ax.get_xaxis_transform(), fontsize=10.5, color=INK,
+                    weight='semibold', ha='center', va='top', zorder=7)
             table['rows'].append([task.upper(), cond, len(members), fmt(mean), fmt(min(values)), fmt(max(values))])
     items = [('dot', COLORS[c], NAMES[c], MARKERS[c]) for c in 'ABC'] + [('line', INK, 'mean of the runs', None)]
     if key == 'total':
-        items += [('line', AXIS, 'ceiling, 95 points', None), ('line', MUTED, 'mean of A minus 5 points', None)]
+        items += [('line', AXIS, 'ceiling, 95 points', None),
+                  ('dashed', MUTED, 'mean of A minus 5 points: a loss of 5 or more', None)]
     legend(fig, items, columns=4 if key == 'total' else None)
     title(fig, heading, sub)
     save(fig, name)
     return table
+
+
+def score_limits(values):
+    low = min(values)
+    return (0, 100) if low < 50 else (max(0, low - 7), 100)
+
+
+def ratio_limits(values, low_share=0.8, high_share=1.12):
+    low = min(v for v in values if v) if any(values) else 0
+    high = max(values)
+    return ((low * low_share if low >= 0.25 * high else 0), high * high_share or 1)
+
+
+def millions(value):
+    return ('%.1f' % (value / 1e6)).rstrip('0').rstrip('.') + 'M' if value >= 1e6 else thousands(value)
+
+
+def minutes(value):
+    return '%.1f' % (value / 60)
+
+
+def usd(value):
+    return '$%.2f' % value
 
 
 def heatmap(ax, grid, labels, show, shares=None):
@@ -441,9 +474,10 @@ def order_graph(m):
     if not scored:
         return None
     fig, axes = canvas(2, height=4.8, bottom=0.78)
+    floor, top = score_limits([r['total'] for r in scored])
     for ax, (task, label) in zip(axes, TASKS):
         ax.set_xlim(0.5, number(scored[-1]) + 0.5)
-        ax.set_ylim(0, 100)
+        ax.set_ylim(floor, top)
         frame(ax)
         ax.xaxis.set_major_locator(MaxNLocator(integer=True, steps=[1, 2, 5, 10]))
         ax.set_xlabel('Run number in the fixed order', fontsize=10)
@@ -462,6 +496,54 @@ def order_graph(m):
 
 def number(run):
     return int(str(run['id']).rsplit('-', 1)[-1])
+
+
+def curves_graph(m):
+    ab = m.get('ablation') or {}
+    series, runs = ab.get('context_series') or {}, ab.get('runs') or []
+    lines = [(r, series[r['id']]) for r in runs if series.get(r['id'])]
+    if not lines:
+        return None
+    floor, top = ratio_limits([v for _, s in lines for v in s])
+    fig, axes = canvas(2, height=5.3, bottom=0.78, head=HEAD + 0.28)
+    table = {'title': 'Context in a session by condition', 'headers': [
+        'Task', 'Condition', 'Runs', 'Requests, mean', 'At the first request', 'Highest mean',
+        'At the last request'], 'rows': []}
+    for ax, (task, label) in zip(axes, TASKS):
+        ax.set_ylim(floor, top)
+        frame(ax)
+        numbered(ax)
+        numbered(ax, 'y')
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True, steps=[1, 2, 5, 10]))
+        ax.set_xlabel('Request of the session', fontsize=10)
+        ax.set_ylabel('Context tokens', fontsize=10)
+        panel_title(ax, label)
+        widest = 0
+        for cond in 'ABC':
+            members = [(r, s) for r, s in lines if r['task'] == task and r['condition'] == cond]
+            if not members:
+                continue
+            for _, s in members:
+                ax.plot(range(1, len(s) + 1), s, color=COLORS[cond], linewidth=PT, alpha=0.4, zorder=3)
+            count = max(len(s) for _, s in members)
+            mean = []
+            for i in range(count):
+                at = [s[i] for _, s in members if i < len(s)]
+                mean.append(sum(at) / len(at))
+            ax.plot(range(1, count + 1), mean, color=COLORS[cond], linewidth=2 * PT, zorder=4,
+                    solid_capstyle='round')
+            widest = max(widest, count)
+            table['rows'].append([task.upper(), cond, len(members),
+                                  '%.0f' % (sum(len(s) for _, s in members) / len(members)),
+                                  thousands(mean[0]), thousands(max(mean)), thousands(mean[-1])])
+        ax.set_xlim(1, widest * 1.03)
+    legend(fig, [('line', COLORS[c], NAMES[c], None) for c in 'ABC']
+           + [('run', MUTED, 'one run, thin line', None), ('line', INK, 'mean of the runs of the condition', None)])
+    title(fig, 'Context tokens of each request, by condition',
+          'Each thin line is one run. The thick line is the mean of the runs of the condition at that request.\n'
+          + CONDITIONS)
+    save(fig, 'ablation_context_curve.png')
+    return table
 
 
 def dumbbell(ax, rows, unit):
@@ -601,12 +683,19 @@ def main():
     tables = [
         claims_graph(metrics), files_graph(metrics), session_reads_graph(metrics),
         condition_graph(metrics, 'total', 'ablation_score.png', 'Total score by condition',
-                        'Dots: runs. Short line: mean of the runs. Lower is worse.', 'Total score',
-                        lambda v: '%.1f' % v, lambda top: 100),
+                        'Dots: runs. Short line and bold number: mean of the runs. Lower is worse.', 'Total score',
+                        lambda v: '%.1f' % v, score_limits),
         condition_graph(metrics, 'peak_context', 'ablation_context.png', 'Peak context tokens by condition',
                         'The largest context of one request in a run. Lower is better.', 'Peak context tokens',
-                        thousands, lambda top: top * 1.15),
+                        thousands, ratio_limits),
+        condition_graph(metrics, 'total_tokens', 'ablation_tokens.png', 'Tokens of a session by condition',
+                        'Input and output tokens of all requests in a run. Lower is better. M is one million.',
+                        'Tokens', millions, ratio_limits),
+        condition_graph(metrics, 'cost_usd', 'ablation_cost.png', 'Cost of a session by condition',
+                        'Cost that the endpoint reports for a run. Lower is better.', 'US dollars',
+                        usd, ratio_limits),
         dimensions_graph(metrics), failures_graph(metrics), reads_graph(metrics), order_graph(metrics),
+        curves_graph(metrics),
         context_graph(metrics),
         checks_graph(metrics, 'defects_before_after.png', 'Defects in the instruction text',
                      'Lower is better. Counts at 0d362ae and after the changes.',
