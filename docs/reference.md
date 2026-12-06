@@ -1198,7 +1198,12 @@ ingest pipeline and the ten-minute settle gate (bounded by
 Each run directory is self-contained for later comparison: `manifest.json`
 records the harness commit, the ohya binary and its version, the hub
 size, the canary seed, and the question files' hashes, and
-`questions-used.json` snapshots the exact question set.
+`questions-used.json` snapshots the exact question set. The manifest also
+holds the parser state of the hub in one read snapshot, read directly from
+the database: `hub_parser_rows` lists the events and sources of each agent
+per stored parser output version, and `hub_sessions_without_first_prompt`
+counts the real sessions that have no first prompt. Compare these fields
+of two runs to see what an `ohya rederive` changed.
 
 To measure whether a change to ohya improves recall, plant once and run
 twice over the same canaries with different binaries — the arm runs are

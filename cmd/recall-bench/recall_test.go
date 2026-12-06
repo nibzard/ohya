@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func writeRunTree(t *testing.T, dir string, questions []Question, records []runRecord) {
@@ -191,6 +193,60 @@ func TestManifestHelpers(t *testing.T) {
 	}
 	if len(sum) != 64 {
 		t.Fatalf("sha256 hex length: %d", len(sum))
+	}
+}
+
+func TestHubParserStateCountsRowsAndSourcesPerVersion(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "hub.db")
+	hub, err := store.Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	const device = "0123456789abcdef0123456789abcdef"
+	for _, src := range []struct{ id, agent string }{{"c1", "claude-code"}, {"c2", "claude-code"}, {"x1", "codex"}} {
+		if err := hub.RegisterSource(ctx, src.id, device, src.agent, "/"+src.id+".jsonl"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cursors := map[string]int64{}
+	ingest := func(source, native string, version int, prompt string) {
+		t.Helper()
+		raw := fmt.Sprintf(`{"type":"user","sessionId":%q,"note":%d}`, native, len(cursors)+len(source))
+		ev := store.Event{
+			Offset: cursors[source], End: cursors[source] + int64(len(raw)+1), NativeID: native,
+			Kind: "user", Role: "user", Text: "note " + native, RawJSON: raw, Prompt: prompt, ParserVersion: version,
+		}
+		if _, err := hub.Ingest(ctx, store.Batch{SourceID: source, DeviceID: device, Events: []store.Event{ev}}); err != nil {
+			t.Fatal(err)
+		}
+		cursors[source] = ev.End
+	}
+	ingest("c1", "s-old", 2, "")
+	ingest("c2", "s-new", 3, "find the parser state")
+	ingest("c2", "s-new", 3, "")
+	ingest("x1", "s-codex", 4, "")
+	if _, err := hub.Writer().Exec(`INSERT INTO sessions (id, agent, device_id, native_id) VALUES (?, ?, ?, ?)`,
+		store.SessionID(device, "claude-code", "ohya-synthetic:c1"), "claude-code", device, "ohya-synthetic:c1"); err != nil {
+		t.Fatal(err)
+	}
+
+	rows, prompts := hubParserState(ctx, path)
+	wantRows := []manifestParserRows{
+		{Agent: "claude-code", ParserVersion: 2, Events: 1, Sources: 1},
+		{Agent: "claude-code", ParserVersion: 3, Events: 2, Sources: 1},
+		{Agent: "codex", ParserVersion: 4, Events: 1, Sources: 1},
+	}
+	wantPrompts := []manifestAgentCount{{Agent: "claude-code", Sessions: 1}, {Agent: "codex", Sessions: 1}}
+	if !slices.Equal(rows, wantRows) {
+		t.Fatalf("hub parser rows = %+v, want %+v", rows, wantRows)
+	}
+	if !slices.Equal(prompts, wantPrompts) {
+		t.Fatalf("sessions without a first prompt = %+v, want %+v (the synthetic session stays out)", prompts, wantPrompts)
+	}
+	if rows, prompts := hubParserState(ctx, filepath.Join(t.TempDir(), "absent.db")); rows != nil || prompts != nil {
+		t.Fatalf("hubParserState on an absent database = %+v, %+v; want nothing", rows, prompts)
 	}
 }
 

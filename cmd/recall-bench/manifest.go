@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -11,26 +12,51 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/nibzard/ohya/internal/store"
 )
 
 type manifest struct {
-	StartedAt     string             `json:"started_at"`
-	HarnessCommit string             `json:"harness_commit,omitempty"`
-	HarnessDirty  bool               `json:"harness_dirty,omitempty"`
-	OhyaBinary    string             `json:"ohya_binary"`
-	OhyaVersion   string             `json:"ohya_version,omitempty"`
-	Model         string             `json:"model,omitempty"`
-	Arms          []string           `json:"arms,omitempty"`
-	HubDB         string             `json:"hub_db"`
-	LocalDeviceID string             `json:"local_device_id,omitempty"`
-	HubSessions   int                `json:"hub_sessions"`
-	HubEvents     int64              `json:"hub_events,omitempty"`
-	CanarySeed    int64              `json:"canary_seed,omitempty"`
-	Repeats       int                `json:"repeats"`
-	Timeout       string             `json:"timeout"`
-	Roots         []string           `json:"roots"`
-	Questions     []manifestQuestion `json:"questions"`
+	StartedAt                string               `json:"started_at"`
+	HarnessCommit            string               `json:"harness_commit,omitempty"`
+	HarnessDirty             bool                 `json:"harness_dirty,omitempty"`
+	OhyaBinary               string               `json:"ohya_binary"`
+	OhyaVersion              string               `json:"ohya_version,omitempty"`
+	Model                    string               `json:"model,omitempty"`
+	Arms                     []string             `json:"arms,omitempty"`
+	HubDB                    string               `json:"hub_db"`
+	LocalDeviceID            string               `json:"local_device_id,omitempty"`
+	HubSessions              int                  `json:"hub_sessions"`
+	HubEvents                int64                `json:"hub_events,omitempty"`
+	HubParserRows            []manifestParserRows `json:"hub_parser_rows,omitempty"`
+	HubSessionsWithoutPrompt []manifestAgentCount `json:"hub_sessions_without_first_prompt,omitempty"`
+	CanarySeed               int64                `json:"canary_seed,omitempty"`
+	Repeats                  int                  `json:"repeats"`
+	Timeout                  string               `json:"timeout"`
+	Roots                    []string             `json:"roots"`
+	Questions                []manifestQuestion   `json:"questions"`
 }
+
+type manifestParserRows struct {
+	Agent         string `json:"agent"`
+	ParserVersion int    `json:"parser_version"`
+	Events        int64  `json:"events"`
+	Sources       int64  `json:"sources"`
+}
+
+type manifestAgentCount struct {
+	Agent    string `json:"agent"`
+	Sessions int64  `json:"sessions"`
+}
+
+const hubParserRowsQuery = `SELECT s.agent, e.parser_version, count(*), count(DISTINCT e.source_id)
+	FROM sources s JOIN events e ON e.source_id = s.id
+	GROUP BY s.agent, e.parser_version
+	ORDER BY s.agent, e.parser_version`
+
+const hubSessionsWithoutPromptQuery = `SELECT agent, count(*) FROM sessions
+	WHERE first_prompt IS NULL AND native_id NOT LIKE 'ohya-synthetic:%'
+	GROUP BY agent ORDER BY agent`
 
 type manifestQuestion struct {
 	Path   string `json:"path"`
@@ -67,6 +93,7 @@ func writeManifestFor(ctx context.Context, opts benchOptions, ohya string, res *
 			m.HubEvents = int64(n)
 		}
 	}
+	m.HubParserRows, m.HubSessionsWithoutPrompt = hubParserState(ctx, opts.hubDB)
 	m.CanarySeed = canarySeedOf(opts.out)
 	for _, p := range paths {
 		sum, err := fileSHA256(p)
@@ -79,6 +106,64 @@ func writeManifestFor(ctx context.Context, opts benchOptions, ohya string, res *
 		return err
 	}
 	return writeJSON(questionsSnapshotPath(opts.out), questions)
+}
+
+func hubParserState(ctx context.Context, database string) (rows []manifestParserRows, prompts []manifestAgentCount) {
+	hub, err := store.OpenReadOnly(database)
+	if err != nil {
+		return nil, nil
+	}
+	defer hub.Close()
+	reader, err := hub.Reader()
+	if err != nil {
+		return nil, nil
+	}
+	defer reader.Close()
+	if _, err := reader.ExecContext(ctx, `BEGIN`); err != nil {
+		return nil, nil
+	}
+	defer reader.ExecContext(context.Background(), `ROLLBACK`)
+	if rows, err = parserRowsOf(ctx, reader); err != nil {
+		return nil, nil
+	}
+	if prompts, err = agentCountsOf(ctx, reader); err != nil {
+		return nil, nil
+	}
+	return rows, prompts
+}
+
+func parserRowsOf(ctx context.Context, reader *sql.DB) ([]manifestParserRows, error) {
+	result, err := reader.QueryContext(ctx, hubParserRowsQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	var out []manifestParserRows
+	for result.Next() {
+		var r manifestParserRows
+		if err := result.Scan(&r.Agent, &r.ParserVersion, &r.Events, &r.Sources); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, result.Err()
+}
+
+func agentCountsOf(ctx context.Context, reader *sql.DB) ([]manifestAgentCount, error) {
+	result, err := reader.QueryContext(ctx, hubSessionsWithoutPromptQuery)
+	if err != nil {
+		return nil, err
+	}
+	defer result.Close()
+	var out []manifestAgentCount
+	for result.Next() {
+		var c manifestAgentCount
+		if err := result.Scan(&c.Agent, &c.Sessions); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, result.Err()
 }
 
 func harnessIdentity() (commit string, dirty bool) {
