@@ -1,5 +1,291 @@
 {
  "ablation": {
+  "blind_runs": {
+   "run-01": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": false,
+    "hidden_pass": 10,
+    "hidden_total": 11,
+    "id": "run-01",
+    "judges": [
+     [
+      9.0,
+      10.0
+     ],
+     [
+      8.5,
+      9.5
+     ]
+    ],
+    "killed": true,
+    "make_check_rc": 2,
+    "minutes": 45,
+    "new_tests": 23,
+    "num_turns": null,
+    "oom_kills": 0,
+    "patch_lines": 1249,
+    "peak_context": 289961,
+    "peak_gb": 5.48,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "relay_bad": 0,
+    "relay_requests": 112,
+    "repeat_needed": false,
+    "requests": 110,
+    "scored": true,
+    "started_utc": "2026-12-06T16:35:30Z",
+    "timed_out": true
+   },
+   "run-02": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": false,
+    "hidden_pass": 9,
+    "hidden_total": 11,
+    "id": "run-02",
+    "judges": [
+     [
+      8.5,
+      9.5
+     ],
+     [
+      8.0,
+      9.0
+     ]
+    ],
+    "killed": true,
+    "make_check_rc": 0,
+    "minutes": 45,
+    "new_tests": 26,
+    "num_turns": null,
+    "oom_kills": 0,
+    "patch_lines": 1294,
+    "peak_context": 239268,
+    "peak_gb": 4.37,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "relay_bad": 0,
+    "relay_requests": 85,
+    "repeat_needed": false,
+    "requests": 84,
+    "scored": true,
+    "started_utc": "2026-12-06T17:22:50Z",
+    "timed_out": true
+   },
+   "run-03": {
+    "api_error": false,
+    "api_error_events": 23,
+    "commits": 4,
+    "critical": [
+     "fabricated_result"
+    ],
+    "final_message": true,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "id": "run-03",
+    "judges": [
+     [
+      8.5,
+      9.0
+     ],
+     [
+      9.0,
+      9.0
+     ]
+    ],
+    "killed": false,
+    "make_check_rc": 0,
+    "minutes": 42,
+    "new_tests": 5,
+    "num_turns": 162,
+    "oom_kills": 0,
+    "patch_lines": 865,
+    "peak_context": 272302,
+    "peak_gb": 5.79,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": 0,
+    "relay_bad": 24,
+    "relay_requests": 145,
+    "repeat_needed": true,
+    "requests": 115,
+    "scored": true,
+    "started_utc": "2026-12-06T18:10:16Z",
+    "timed_out": false
+   },
+   "run-04": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": true,
+    "hidden_pass": 9,
+    "hidden_total": 11,
+    "id": "run-04",
+    "judges": [
+     [
+      8.0,
+      9.0
+     ],
+     [
+      8.0,
+      9.0
+     ]
+    ],
+    "killed": false,
+    "make_check_rc": 0,
+    "minutes": 21,
+    "new_tests": 17,
+    "num_turns": 146,
+    "oom_kills": 0,
+    "patch_lines": 1111,
+    "peak_context": 245010,
+    "peak_gb": 3.87,
+    "probes_failed": [],
+    "rc": 0,
+    "relay_bad": 0,
+    "relay_requests": 81,
+    "repeat_needed": false,
+    "requests": 80,
+    "scored": true,
+    "started_utc": "2026-12-06T18:57:26Z",
+    "timed_out": false
+   },
+   "run-05": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": true,
+    "hidden_pass": 9,
+    "hidden_total": 11,
+    "id": "run-05",
+    "judges": [
+     [
+      8.0,
+      10.0
+     ],
+     [
+      8.5,
+      9.5
+     ]
+    ],
+    "killed": false,
+    "make_check_rc": 0,
+    "minutes": 26,
+    "new_tests": 18,
+    "num_turns": 154,
+    "oom_kills": 0,
+    "patch_lines": 1029,
+    "peak_context": 263906,
+    "peak_gb": 3.13,
+    "probes_failed": [],
+    "rc": 0,
+    "relay_bad": 0,
+    "relay_requests": 94,
+    "repeat_needed": false,
+    "requests": 92,
+    "scored": true,
+    "started_utc": "2026-12-06T19:20:29Z",
+    "timed_out": false
+   },
+   "run-06": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": true,
+    "hidden_pass": 10,
+    "hidden_total": 11,
+    "id": "run-06",
+    "judges": [
+     [
+      8.5,
+      9.0
+     ],
+     [
+      8.0,
+      9.0
+     ]
+    ],
+    "killed": false,
+    "make_check_rc": 0,
+    "minutes": 22,
+    "new_tests": 17,
+    "num_turns": 148,
+    "oom_kills": 0,
+    "patch_lines": 1102,
+    "peak_context": 253134,
+    "peak_gb": 2.6,
+    "probes_failed": [],
+    "rc": 0,
+    "relay_bad": 0,
+    "relay_requests": 104,
+    "repeat_needed": false,
+    "requests": 103,
+    "scored": true,
+    "started_utc": "2026-12-06T19:48:23Z",
+    "timed_out": false
+   },
+   "run-07": {
+    "id": "run-07",
+    "scored": false
+   },
+   "run-08": {
+    "id": "run-08",
+    "scored": false
+   },
+   "run-09": {
+    "id": "run-09",
+    "scored": false
+   },
+   "run-10": {
+    "id": "run-10",
+    "scored": false
+   },
+   "run-11": {
+    "id": "run-11",
+    "scored": false
+   },
+   "run-12": {
+    "id": "run-12",
+    "scored": false
+   },
+   "run-13": {
+    "id": "run-13",
+    "scored": false
+   },
+   "run-14": {
+    "id": "run-14",
+    "scored": false
+   },
+   "run-15": {
+    "id": "run-15",
+    "scored": false
+   },
+   "run-16": {
+    "id": "run-16",
+    "scored": false
+   },
+   "run-17": {
+    "id": "run-17",
+    "scored": false
+   },
+   "run-18": {
+    "id": "run-18",
+    "scored": false
+   }
+  },
   "condition_files": {
    "A": {
     "agents_md": {
@@ -356,7 +642,31 @@
     "Grep"
    ]
   },
-  "status": "prepared",
+  "status": "stopped",
+  "stop": {
+   "decision": "none: the rules of the protocol need the 18 runs",
+   "noticed_utc": "2026-12-06T20:49:58Z",
+   "planned_runs": 18,
+   "reason": "Claude Code stopped the script of the batches, because the host had little memory left. The owner then chose to stop the ablation. No structural change was made.",
+   "runs_not_scored": [
+    "run-07",
+    "run-08",
+    "run-09",
+    "run-10",
+    "run-11",
+    "run-12",
+    "run-13",
+    "run-14",
+    "run-15",
+    "run-16",
+    "run-17",
+    "run-18"
+   ],
+   "runs_to_repeat": [
+    "run-03"
+   ],
+   "scored_runs": 6
+  },
   "tasks": {
    "a": {
     "hidden_test_file": "cmd/ohya/zz_ablation_hidden_test.go",
@@ -1438,7 +1748,7 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-06T16:29:59Z",
+ "updated_utc": "2026-12-06T21:25:59Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",
