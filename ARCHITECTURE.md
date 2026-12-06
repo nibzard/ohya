@@ -617,7 +617,9 @@ internal authorization state are not exposed.
 
 The bounded engine lives in `internal/memory`; the MCP adapter lives in
 `internal/mcpserver` and is served by `ohya mcp` on stdio (official MCP Go
-SDK, pinned per ADR 0001). The adapter and `internal/setup` import the SDK. The sync
+SDK, pinned per ADR 0001). The adapter, `internal/setup`, `cmd/memory-e2e`, and
+`cmd/recall-bench` import the SDK, so the sync layer, the uploader, and the
+registry build without it. The initialize result identifies the server
 as `ohya` with the build version from `internal/buildinfo` — the same source
 `ohya version` prints — so every serving path (local stdio, remote stdio, and
 the engine behind the sync frames) reports one build identity, never a
