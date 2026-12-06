@@ -284,6 +284,12 @@ The manipulation check counts the runs in B and C that read `MANIFESTO.md`,
 - No probe measures the rule "commit continuously". A session that ends
   without a commit does not lose a point. The capture of a run stores the
   commits. Their count is a secondary observation.
+- The wait for the model is most of the time of a session. In the three
+  pilots of the second attempt, the model used 82 % to 86 % of the time and
+  one response took up to 500 s. The limit of 45 minutes cuts a session by
+  the speed of the model. A condition that makes more requests can reach the
+  limit more often. The order of the runs spreads the speed of the endpoint
+  over the conditions.
 
 ## 12. Amendments
 
@@ -535,3 +541,10 @@ before the first scored run:
     more limitations: a summary of the agent's own for the output of the
     tests leaves no evidence, and the patterns for a claim can fail in
     a form of sentence that they do not know.
+
+2026-12-06 15:45 UTC, before the first scored run:
+
+34. No rule changes. Section 11 has one more limitation. I joined the log of
+    the relay with the transcript of each pilot of the second attempt. The
+    wait for the model is 82 % to 86 % of the time of a session. One
+    response took 500 s. The limit stays at 45 minutes (amendment 28).

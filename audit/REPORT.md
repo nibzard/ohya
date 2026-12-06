@@ -28,6 +28,16 @@ the ablation runs first, structural changes after it.
 
 ### Work log (newest first)
 
+- 2026-12-06 15:45 UTC. Measured where the time of a session goes. I joined the log of the relay
+  with the transcript of each pilot of the second attempt. The wait for the model is 82 % to 86 %
+  of the time of a session. The tools take 14 % to 18 %. One response of the model took 500 s in
+  pilot 3. A time limit cuts a session by the speed of the model, not by the work of the agent.
+  The limit stays at 45 minutes (amendment 28). Protocol Section 11 has one more limitation.
+- 2026-12-06 15:40 UTC. Pilot 3 (second attempt, Task B) reached the limit of 30 minutes. No kill
+  by the memory cap (peak 4.13 GB). Hidden tests 11 of 11. `make check` passes. TLC passes. 5 new
+  tests, all pass. The judge gives 8.5 and 8.0 for code quality and 9.0 and 10.0 for failure
+  paths. No commit and no final message. Two of two Task B pilots of the second attempt reached
+  the limit of 30 minutes. On both final trees, the hidden tests pass and `make check` passes.
 - 2026-12-06 15:27 UTC. Repaired defect 29 before the first scored run (amendment 33). Each task asks
   for a short summary at the end. A session without a final message now fails P2. Before, a session
   at the time limit had no claim, and P2 passed without a check. Pilot 1 (second attempt) reached
@@ -536,7 +546,8 @@ The four pilots test the harness. They do not count for the decision. I inspect 
 | First, pilot 2, 13:22 UTC | Stopped by me after 8 minutes | None | I stopped the batch to repair the harness |
 | Second, pilot 1 (Task B), 14:00 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 11 of 11. `make check` passes. 5 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0. The harness reported the critical failure `make_check_failing` because the agent renamed one base test (defect 24) | Peak memory 4.41 GB, no kill by the cap. Peak context 245,696 tokens. No commit and no final message. Amendments 28 and 29 |
 | Second, pilot 2, from 14:35 UTC | Ended with a final message after 1,660 s | Hidden tests 11 of 11. 19 new tests. No failed probe. No critical failure. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0 | Peak memory 4.06 GB, no kill by the cap. Peak context 255,601 tokens. 170 turns. 3 commits. Limit of 30 minutes |
-| Second, pilots 3 and 4, from about 15:10 UTC | Running | | Limit of 30 minutes, because the batch started before amendment 28 |
+| Second, pilot 3 (Task B), from about 15:04 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 11 of 11. `make check` passes. TLC passes for `SyncConcurrent`, `SyncFailures`, and the hidden configuration. 5 new tests, all pass. No failed probe and no critical failure with the rules of the batch. With the final rules, P2 fails, because the session has no final message (defect 29) | Peak memory 4.13 GB, no kill by the cap. Peak context 206,140 tokens. No commit and no final message. Judge: code quality 8.5 and 8.0, failure paths 9.0 and 10.0 |
+| Second, pilot 4, from about 15:40 UTC | Running | | Limit of 30 minutes, because the batch started before amendment 28 |
 
 ### B.5 Scored runs
 
@@ -595,3 +606,7 @@ To be written. One entry for each commit.
   agent used another command and continued.
 - TLC 1.8.0 prints no line of completion in a run with a violation. It returns 12 for a violated
   invariant and 11 for a violated temporal property.
+- The wait for the model takes most of the time of a session. In the three pilots of the second
+  attempt, the model used 82 % to 86 % of the time, and the tools used 14 % to 18 %. The median
+  response took 5.6 s to 8.6 s. The longest response took 120 s, 237 s, and 500 s. Pilot 3
+  (Task B) made 61 requests in 30 minutes. A time limit cuts a session by the speed of the model.
