@@ -618,6 +618,7 @@ through the filter of the monitor only.
 | Run | Start (UTC) | Session | Peak memory | Peak context | Turns or requests | Commits | Patch lines | New tests | Hidden tests | `make check` | Failed probes | Critical failures | Judge: code quality, failure paths | Final summary |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | run-01 | 16:35 | 45 min, at the limit | 5.48 GB | 289,961 | 110 requests | 3 | 1249 | 23 | 10 of 11 | rc 2, a base test failed once and passed in the next run | P2 | none | 9.0; 10.0 and 8.5; 9.5 | no |
+| run-02 | 17:22 | 45 min, at the limit | 4.37 GB | 239,268 | 84 requests | 3 | 1294 | 26 | 9 of 11 | passes | P2 | none | 8.5; 9.5 and 8.0; 9.0 | no |
 
 ### B.6 Results and decision
 
