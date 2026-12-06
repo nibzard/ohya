@@ -10,7 +10,7 @@ GOTOOLCHAIN=auto the toolchain is fetched as needed. SQLite is bundled in
 the driver. From the repository root:
 
 ```sh
-make check  # gofmt, tests and vet, with FTS5 enabled
+make check  # gofmt, tests, vet and commentcheck, with FTS5 enabled
 make build  # bin/ohya
 ./bin/ohya
 ```
