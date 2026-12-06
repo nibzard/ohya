@@ -40,6 +40,10 @@ the ablation runs first, structural changes after it.
   - The dry run of the script for the archive move (A13) gave a wrong count for one file. The
     cause was link text in inline code. The script protects inline code now. New count: 398
     relative links change in five files, and the 8 broken links stay for a repair by hand.
+  - The draft of the test for the directive table (`CONTRIBUTING.md` against the `//go:embed`
+    directives in the code) passes against the worktree. It is not in the repository.
+  - `docs/sql-tool-field-errors-2026-12-05.md` is a sixth dated report in `docs/`. The audit
+    does not name it, and plan 007 cites it. It stays in place.
 - 2026-12-06 17:25 UTC. Run 1 is scored: 45 minutes at the limit, 3 commits, 23 new tests, 10
   of 11 hidden checks. P2 fails, because the session has no final message. No critical failure.
   Three notes:
