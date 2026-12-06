@@ -135,11 +135,11 @@
 - **States & transitions:** `Unregistered` → `Registered` (`sources` row, `cursor_bytes=0`) → `Active` (`cursor_bytes > 0`, `first_native_id` populated) → `Active+WorkspaceSet` → `Tombstoned` (moved to `purged_sources`, `events`/`annotations` deleted, `cursor_bytes` frozen) → `Reallowed` (moved back to `sources` at frozen `cursor_bytes`, preserving `first_native_id` & `workspace_path`).
 - **Invariants & risks:** `ApplyPurge` now plans and deletes all selected sources and empty sessions inside one immediate write transaction (matching `Sync.tla` `PurgeSource` and preserving cross-source `duplicate_of` integrity across rollbacks). `PurgeSelector.sessionFilter` excludes `ohya-synthetic:%`, making synthetic-only sources untargetable.
 
-#### B2. `events.duplicate_of` self-referential sentinel & `ReDerive` / `events_fts` rebuild (`high`)
-- **Location:** [`internal/store/rederive.go`](../internal/store/rederive.go#L44-L409); migrations [`001`](../internal/store/migrations/001_initial.sql#L44-L55), [`003`](../internal/store/migrations/003_event_ordinal.sql), [`004`](../internal/store/migrations/004_parser_output_version.sql), [`005`](../internal/store/migrations/005_ordinal_dedup_by_content.sql).
-- **How state is implicitly encoded:** `events.parser_version` classifies agents (`Empty`, `TooNew`, `UpToDate`, `NeedsRebuild`). `clearDerived` (`L143-L146`) temporarily writes a **third sentinel state** `duplicate_of = id` ("pending re-derivation") so `rewriteEvent`'s `WHERE duplicate_of IS NULL` skips unwalked rows. `rederiveAgent` threads `native := src.firstNative` sequentially.
-- **States & transitions:** `OldDerived` → `PendingRederive` (`duplicate_of = id`) → `Canonical` (`duplicate_of = NULL`) or `Duplicate` (`duplicate_of = original_id`), followed by global `events_fts` delete-all + rebuild (`L128-L134`).
-- **Invariants & risks:** `events_fts` has `AFTER INSERT`/`AFTER DELETE` triggers but **no `AFTER UPDATE` trigger**, so any future `UPDATE events SET text` outside `ReDerive` silently corrupts FTS. `ReDerive` wipes/rebuilds `events_fts` across all agents even when rebuilding one agent. Purged+reallowed sources (missing offset-0 event) with empty `first_native_id` fail `ReDerive` at `offset > 0` with `ErrNoNative`. Canonical duplicate winner depends on lexicographic `sources.id` ordering (`ORDER BY id`, `L175`).
+#### B2. Chunked `ReDerive` and the implicit `duplicate_of` and search-index states (`high`)
+- **Location:** [`internal/store/rederive.go`](../internal/store/rederive.go), [`space.go`](../internal/store/space.go); migrations [`001`](../internal/store/migrations/001_initial.sql#L44-L55), [`003`](../internal/store/migrations/003_event_ordinal.sql), [`004`](../internal/store/migrations/004_parser_output_version.sql), [`005`](../internal/store/migrations/005_ordinal_dedup_by_content.sql).
+- **How state is implicitly encoded:** `events.parser_version` classifies sources (`Empty`, `TooNew`, `UpToDate`, `Stale`). The database stores no state of a pass: the rows that already carry the bound version are the progress, so a stopped pass resumes from its committed chunks. Each chunk recomputes `duplicate_of` in place, without an intermediate sentinel. `reindex` maintains `events_fts` and `event_cjk` itself, and only when the text of a row changes.
+- **States & transitions:** Per chunk: `Planned` (a snapshot of the stale sources, read on a reader) → `Locked` (`BEGIN IMMEDIATE`) → `Walked` → `Verified` or `RolledBack` → `Expanded` (the same sources plus the outside sources of the touched sessions) → `Committed` → `LogTruncated` or `LogBusy`. Per row: `OldDerived` → `Canonical` (`duplicate_of IS NULL`) or `Duplicate` (`duplicate_of` names the earliest row in `(source_id, source_offset)` order).
+- **Invariants & risks:** `events_fts` has `AFTER INSERT`/`AFTER DELETE` triggers but **no `AFTER UPDATE` trigger**, so any future `UPDATE events SET text` outside `ReDerive` silently corrupts FTS. The plan is a snapshot: rows below the bound version that arrive during the pass stay stale until a rerun (`StaleSources`), and a row above the bound version that arrives mid-pass stops the pass. A session whose sources are all current keeps its ingest-time aggregates. A reader on an old snapshot blocks every truncation; the pass stops when the log reaches 2 GiB. A first source that does not fit the free-space rule stops the pass. Canonical duplicate winner depends on lexicographic `sources.id` ordering.
 
 #### B3. `DB` handle open-mode split & busy-lock retry loop (`medium`)
 - **Location:** [`internal/store/store.go`](../internal/store/store.go#L25-L199); [`internal/store/doctor.go`](../internal/store/doctor.go#L18-L69).
@@ -154,7 +154,7 @@
 - **Invariants & risks:** `schemaMigrationsDDL` runs outside a transaction, leaving an observable `EmptyTable` state `(0, false, nil)` on crash. `applyMigration` (`L179-L181`) runs `ROLLBACK` ignoring errors even when `BEGIN IMMEDIATE` failed.
 
 #### B5. Multi-actor session aggregate convergence (`cwd`, `repo`, `first_prompt`) (`medium`)
-- **Location:** [`internal/store/ingest.go`](../internal/store/ingest.go#L527-L758), [`rederive.go`](../internal/store/rederive.go#L333-L409), [`source_workspace.go`](../internal/store/source_workspace.go#L70-L78), [`workspace.go`](../internal/store/workspace.go#L25-L157); contrasted with [`tla/Auth.tla`](../tla/Auth.tla).
+- **Location:** [`internal/store/ingest.go`](../internal/store/ingest.go#L527-L758), [`rederive.go`](../internal/store/rederive.go#L1004-L1060), [`source_workspace.go`](../internal/store/source_workspace.go#L70-L78), [`workspace.go`](../internal/store/workspace.go#L25-L157); contrasted with [`tla/Auth.tla`](../tla/Auth.tla).
 - **How state is implicitly encoded:** SQL `NULL` columns on `sessions`, `sessions.metadata["firstPromptRef"]`, and `workspaces` (`ON CONFLICT DO NOTHING` write-once).
 - **States & transitions:** `cwd`/`repo` start `NULL` and lock on first write (`Ingest` vs `SetSourceWorkspace` vs `ObserveWorkspaces`); `first_prompt` is overwritten only when `candidate.before(*stored)` (`SourceID`, then `SourceOffset`).
 - **Invariants & risks:** Early `ObserveWorkspaces` inserting `repo = NULL` permanently locks out later repo resolution (`PendingWorkspaces` skips existing rows, matching `Auth.tla` `ObservationWriteOnce`). `SetSourceWorkspace` running before an event with `e.Cwd` locks `sessions.cwd` onto `sourceWorkspace`. `firstPromptRef` orders across sources by `SourceID` string rather than timestamp.
@@ -411,6 +411,9 @@ historical audit items unless a fix above covers them.
   prepares a source or finds pending input.
 - Purge plans and applies changes in one write transaction. Re-derive
   recovers a missing native ID from the earliest retained event.
+- Re-derive rewrites stale sources in committed chunks, verifies each
+  chunk against the sessions that it touched, and truncates the
+  write-ahead log after each commit ([DB.md](../DB.md), "Re-derivation").
 - Install and setup share flag parsing. Setup removes a failed new service
   or restores the previous unit. The recovery point remains available
   after a committed migration.

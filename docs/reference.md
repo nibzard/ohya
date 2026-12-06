@@ -436,28 +436,35 @@ version. When an ohya upgrade changes what a parser derives, run
 uses only the database, without device identity, pairing credentials, or
 source checkpoints. Run it on the hub; use `--db` to select its database.
 It re-derives stale rows from the stored
-raw records — inside the hub, with no access to the original files — in one
-transaction, recomputing sessions and token totals and rebuilding the search
-index. Event IDs and annotations survive. An up-to-date hub is a no-op.
+raw records — inside the hub, with no access to the original files — chunk
+by chunk. Each chunk rewrites whole sessions in one short transaction,
+recomputes sessions and token totals, and updates the search index for each
+changed text. Sources that are current stay as they are. Event IDs and
+annotations survive. An up-to-date hub is a no-op.
 
 When there is work, progress goes to stderr, including with `--json`.
 The command reports each stage when it starts and prints cumulative event
-counts about every ten seconds while it re-parses records. The count
-measures work in the transaction. The final result on stdout reports
-completion after the commit and checkpoint step.
+counts about every ten seconds while it re-parses records. The final result
+on stdout reports completion after the last commit and checkpoint. With
+`--json`, the `data` object has `events`, `sessions`, `chunks`,
+`expansions`, `stale_sources` and `duration_ms`.
 
-Before a pass with work to do, `ohya rederive` checks free space and refuses
-with `insufficient_disk_space` when it is short. The write-ahead log grows to
-about one database size next to the database. SQLite temporary files need
-about one database size in the directory that SQLite uses: `SQLITE_TMPDIR`,
-then `TMPDIR`, `/var/tmp`, `/usr/tmp`, and `/tmp`. Each part needs its size
-plus 10 percent and 64 MiB. When both parts are on one filesystem, that
-filesystem needs both. To use another filesystem for the temporary files, pass
-`--temp-dir`:
+Each chunk aims at about two seconds of writes. Then it commits and
+truncates the write-ahead log, so other writers reach the hub database
+between chunks and the hub can ingest during a pass. A large source is
+rewritten alone and can take longer. A stopped pass (an interrupt, a crash,
+an error) keeps its committed chunks; rerun `ohya rederive` to continue,
+and the exit is `rederive_stopped`. When sources receive rows from a device
+on an older build during the pass, the result counts them in
+`stale_sources`. Rerun after that device is up to date.
 
-```sh
-ohya rederive --temp-dir /mnt/scratch
-```
+The command has no `--temp-dir` flag and moves no temporary files. For each
+chunk it needs free space for about four times the source bytes of the
+chunk plus 64 MiB next to the database. When that space is short, the
+command stops with `insufficient_disk_space`. A long reader (for example
+`ohya doctor --deep`) can keep the log from truncating. When the log then
+reaches 2 GiB, the command stops with `write_ahead_log_blocked`. Rerun it
+when that reader is gone; the committed chunks stay in both cases.
 
 `ohya mcp` serves the read-only `sql` tool to any MCP client over stdio
 (same `--db` and `--state` flags). The initialize result identifies the

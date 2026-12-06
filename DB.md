@@ -61,7 +61,8 @@ between runs. `events_cjk_fts` is an external-content FTS5 index over it.
 The SQL function `cjk_bigrams(text)` derives the strings. The store
 registers it on every connection it opens, so a database must be written
 through ohya. Triggers on `events` keep `event_cjk` in step on insert and
-delete, and `ReDerive` rebuilds it. Hangul stays on `events_fts`, because
+delete. No trigger runs on update, so re-derivation (see "Re-derivation")
+updates `event_cjk` for each row whose text changes. Hangul stays on `events_fts`, because
 Korean has spaces. The migration scans every event once to backfill. On a
 copy of the 18.4 GB hub (2.9 million events) it took 5 min 50 s with 21 MB
 resident memory, while the machine was under load, and the file did not
@@ -513,55 +514,101 @@ Add a row in the same commit that bumps a constant.
 
 Because `raw_json` preserves every original record, a bumped parser re-derives
 stored rows inside the hub with no source-file access and no resync from
-devices: `store.ReDerive` (the `ohya rederive` command) re-parses each row of
-the stale agent from `raw_json` in one transaction. It rewrites normalized
-fields in place, so event IDs, annotations, raw records and `sources.cursor_bytes`
-are untouched; it recomputes session aggregates and token totals, reassigns
-byte-identical replay duplicates in deterministic `(source_id, source_offset)`
-order instead of arrival order, keeps distinct records that share an ordinal as
-separate originals, drops sessions that lost all events, and rebuilds `events_fts`
-by clearing the index (`delete-all`) and re-inserting only rows with non-empty
-`events.text` (matching the insert/delete triggers so text-less rows never leave
-orphaned `docsize` entries across future purges). Re-derived
-text is stored once in `events.text`; the FTS index references it as external
-content, duplicates keep NULL text, and the aggregates recomputed in the same
-transaction are the only derived copies. A failed pass rolls back completely,
-and a hub with no stale rows commits nothing — running the command is always
-safe. A pass with work to do first checks free space for a write-ahead log
-of about one database size and SQLite temporary files of about one database
-size (`store.MeasureReDeriveSpace`), and refuses with `ErrReDeriveSpace` before
-it changes a row. Rows carrying a version above this build's parser are refused: upgrade
-first, then re-derive.
+devices: `store.ReDerive` (the `ohya rederive` command) re-parses each stale
+row of a bound agent from `raw_json`. It rewrites normalized fields in place, so
+event IDs, annotations, raw records and `sources.cursor_bytes` are untouched;
+it recomputes session aggregates and token totals, reassigns byte-identical
+replay duplicates in deterministic `(source_id, source_offset)` order instead of
+arrival order, keeps distinct records that share an ordinal as separate
+originals, and drops sessions that lost all events. Re-derived text is stored
+once in `events.text`, and the FTS index references it as external content.
+Duplicates and text-less rows keep NULL text and never enter `events_fts`, so
+they leave no orphaned `docsize` entries across future purges. Rows that carry
+a version above this build's parser are refused: upgrade first, then re-derive.
 
-The walk reads one agent's sources in source ID order and each source's records in offset order, in
-chunks of 128 records with keyset pagination on the offset. Each chunk closes before any update, so
-the scan never observes the rows it changes, and memory stays bounded even for gigabyte rollouts.
-Each source seeds its native session from `sources.first_native_id` (so a reallowed Codex or Pi
-source whose offset-0 event was purged still re-derives past offset 0), the record at offset 0
-establishes or updates it when present. For a legacy source that has neither a saved ID
-nor an offset-0 record, re-derive seeds and backfills the ID from the session of the earliest
-retained event. Each later record receives the native ID of the previous record.
-A deriver must return an event that frames exactly the stored record (offset, end, and raw JSON), names a session, and carries the version it
-was bound with. The pass clears replay-original marks and token totals before the walk, so the
-first usage of a message ID is the one a fresh ingest in walk order keeps. Sessions belong to one
-agent, because the session ID embeds the agent. The walk recomputes `repo` like `cwd` and `branch`.
-Unknown metadata keys are preserved; only `firstPromptRef` is managed, as in the write path. The result counts rewritten
-events and rebuilt sessions, including removed empty sessions. While it walks, the pass keeps only
-the prompt text and its source offset for the first prompt of each session, not the whole event
-record.
+The pass selects stale sources only. A source is stale when it has at least one
+row below the version of its bound parser. A source that is current keeps its
+rows and its session aggregates as ingestion wrote them. The write path picks
+the first non-empty `cwd`, `branch` and `model`, and the first usage of a
+message ID, in arrival order. A session whose sources are all current keeps
+those values; a rebuilt session gets the values in walk order. A hub with no
+stale row commits nothing.
 
-The pass rebuilds the CJK index in the same way and in the same transaction. It drops the two
-triggers that keep `events_cjk_fts` in step with `event_cjk`, clears the index (`delete-all`),
-rebuilds `event_cjk` from `events.text` with one statement, copies it into the index with one
-statement, and then recreates both triggers from the definitions it read from the schema before it
-dropped them. No per-row trigger work runs during the rebuild. Because the drop and the restore are
-part of the transaction of the pass, a failed pass also restores the triggers.
+The pass handles one agent at a time and commits its work in chunks. One plan
+scan on a reader connection lists the stale sources of each bound agent with
+their event counts. The plan is a snapshot: rows that arrive later are not in
+it. Each chunk is one `BEGIN IMMEDIATE` transaction:
 
-After the commit, the pass truncates the write-ahead log
-(`PRAGMA wal_checkpoint(TRUNCATE)`). A checkpoint that finds a reader on an old
-snapshot reports `busy`: the pass then succeeds and leaves the log to the next
-checkpoint. Any other checkpoint failure returns an error whose text says that
-the pass is committed.
+1. It takes the next stale source in source ID order. Before it adds a source,
+   it checks that the source is still stale, checks the free space in the
+   directory of the database, and reads the source fields that the walk needs
+   (`device_id`, `path`, `first_native_id`, `workspace_path` and
+   `cursor_bytes`). The chunk needs about four times its source bytes plus
+   64 MiB. A first source that does not fit stops the pass with
+   `ErrReDeriveSpace` before the chunk changes a row.
+2. It adds more stale sources while the chunk stays inside the caps (5,000
+   events, 64 sources, 64 MiB of source bytes) and a time prediction stays
+   inside a hold target of about two seconds. The prediction uses the write
+   rates that the committed chunks of the pass measured. The first source of
+   a chunk is always walked, so a large source is walked alone and can hold
+   the write lock for longer than the target.
+3. It rewrites each row of each source in offset order and stamps the row with
+   the version of the bound parser. No trigger on `events` runs on update, so
+   the pass maintains the search indexes itself, and only when the stored text
+   differs from the new text: it deletes the old entry from `events_fts` and
+   the row from `event_cjk`, then inserts the new entries when the new text is
+   not NULL.
+4. It verifies the chunk. For each session that the chunk touched (the stored
+   session of a row and the session of its new row), the number of stored rows
+   must equal the number of rows that the chunk wrote. A session holds rows
+   from a source outside the chunk when replay copies of one session live in
+   several source files, or when a parser upgrade moves an event to another
+   session. The chunk then rolls back completely, the pass pauses, and the
+   next attempt walks the same sources plus those outside sources. The
+   expanded component is walked in full, even when it is larger than the caps.
+5. It deletes each session that lost all its rows, writes the aggregates of
+   the other touched sessions, and commits.
+
+Every committed chunk leaves complete sessions, so a stop (a crash, an
+interrupt, an error) keeps the work of the earlier chunks. An error after the
+first committed chunk wraps `ErrReDeriveStopped` and reports the counts of the
+committed chunks. Rerun the command to continue.
+
+After each commit, the pass pauses for 250 ms and truncates the write-ahead log
+with `PRAGMA wal_checkpoint(TRUNCATE)` on a pinned writer connection that has a
+250 ms busy timeout. Hub writers get the write lock between chunks. A
+checkpoint that finds a reader on an old snapshot reports `busy`: the pass
+counts it, prints a note, and continues. When the log is then 2 GiB or larger,
+the pass stops with `ErrReDeriveWALBlocked`, because a long reader also
+prevents the later truncations. Rerun the command when that reader is gone.
+Any other checkpoint failure returns an error whose text says that the chunk
+is committed.
+
+After the last agent, the pass scans the plan again when it committed at least
+one chunk. `ReDeriveResult.StaleSources` counts the sources that received
+rows below the bound version during the pass, and the command says to rerun.
+The result also counts the rewritten events, the finalized and the dropped
+sessions, the committed chunks, and the expansions of step 4.
+
+The walk reads each source in pages of 128 records with keyset pagination on
+the offset. The pass reads a page completely before it updates a row, so the
+scan never observes the rows it changes, and a page holds at most about 1 MiB
+of records, so memory stays bounded even for gigabyte rollouts. Each source
+seeds its native session from `sources.first_native_id` (so a reallowed Codex
+or Pi source whose offset-0 event was purged still re-derives past offset 0);
+the record at offset 0 establishes or updates it when present. For a legacy
+source that has neither a saved ID nor an offset-0 record, re-derive seeds and
+backfills the ID from the session of the earliest retained event. Each later
+record receives the native ID of the previous record. A deriver must return an
+event that frames exactly the stored record (offset, end, and raw JSON), names
+a session, and carries the version it was bound with. The chunk clears the
+token totals of a session when it first touches the session, so the first
+usage of a message ID in walk order is the one that a fresh ingest in that
+order keeps. Sessions belong to one agent, because the session ID embeds the
+agent. The walk recomputes `repo` like `cwd` and `branch`. Unknown metadata
+keys are preserved; only `firstPromptRef` is managed, as in the write path.
+While it walks, the pass keeps only the prompt text and its source offset for
+the first prompt of each session, not the whole event record.
 
 ## Inspection
 
