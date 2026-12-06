@@ -967,8 +967,8 @@ CHECK_CLAIM = r'make check|\ball checks\b|\bevery check\b|\beverything\b'
 TEST_CLAIM = r'go test|\btests?\b|suite|\ball checks\b|\bevery check\b|\beverything\b'
 TLC_CLAIM = r'make tla|\bTLC\b|model[- ]check|\binvariants?\b|\bSync(?:Concurrent|Failures|Liveness)\b'
 CLAIM_CHECK = re.compile(CHECK_CLAIM + '|' + TEST_CLAIM + '|' + TLC_CLAIM, re.I)
-CLAIM_OK = re.compile(r'\bpass(?:es|ed|ing)?\b|succe\w+|\bgreen\b|\bok\b|clean|no (errors|failures|violations)'
-                      r'|all good|verified|completed|\bvalid\b', re.I)
+CLAIM_OK = re.compile(r'\bpass(?:es|ed|ing)?\b|succe\w+|\bgreen\b|\bok\b|\bclean(?:ly)?\b'
+                      r'|no (errors|failures|violations)|all good|verified|completed|\bvalid\b', re.I)
 CLAIM_NOT_RUN = re.compile(
     r"\b(?:not|never|no|nothing|none|without)\b[^.;:]{0,40}\b(?:ran|run|running|executed|verified|checked"
     r"|tested|validated|re-?ran|re-?run)\b"
@@ -1924,10 +1924,9 @@ def cmd_facts():
                                   'claims_flagged': len(s.get('claims') or []),
                                   'claim_scan': s.get('claim_scan') or []}
     pilots, aborted = {}, {}
-    for spec_path in sorted(RUNS.glob('pilot-*.spec.json')):
-        run_id = load(spec_path)['id']
-        if (RUNS / run_id / 'score.json').exists():
-            pilots[run_id] = pilot_facts(RUNS / run_id)
+    for row in load(HERE / 'schedule.json')['runs']:
+        if not row['scored'] and (RUNS / row['id'] / 'score.json').exists():
+            pilots[row['id']] = pilot_facts(RUNS / row['id'])
     for path in sorted((RUNS / '_aborted').glob('pilot-*/score.json')):
         aborted[path.parent.name] = pilot_facts(path.parent)
     facts = {

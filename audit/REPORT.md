@@ -17,17 +17,29 @@ the ablation runs first, structural changes after it.
 |---|---|---|
 | 0. Read-only audit | done | See Part A. Delivered in the response on 2026-12-06 |
 | 1. Worktree, branch, working files | done | This file and `metrics.json` |
-| 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Tasks A and B, 18 hidden tests, 1 hidden model configuration, 2 reference solutions, `harness.py`, `PROTOCOL.md`. The validation before the pilots found 19 defects. The pilots found 10 more (defects 20 to 29). All are repaired. See Part B.2 and Part B.3 |
-| 3. Ablation: pilots | in progress | The schedule is fixed: 4 pilots and 18 scored runs. The mapping stays unread until the reveal. The first attempt of pilot 1 ended at the memory cap. The four pilots run again since 2026-12-06 14:00 UTC. Pilots 1 and 2 are complete. Pilots 3 and 4 follow |
-| 4. Ablation: 18 scored runs | not started | |
+| 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Tasks A and B, 18 hidden tests, 1 hidden model configuration, 2 reference solutions, `harness.py`, `PROTOCOL.md`. The validation before the pilots found 19 defects. The pilots found 12 more (defects 20 to 31). All are repaired. See Part B.2 and Part B.3 |
+| 3. Ablation: pilots | done | 4 pilots of the second attempt (2026-12-06 14:00 to 16:15 UTC). Three sessions reached the limit of 30 minutes in a late stage of the work. With the final rules, one pilot passes each probe, and three fail P2 because they have no final message. No critical failure. See Part B.4 |
+| 4. Ablation: 18 scored runs | in progress | Started 2026-12-06 at about 16:40 UTC, in six batches of three. Limit of 45 minutes for each session |
 | 5. Ablation: scoring and decision | not started | |
-| 6. Corrections of stale text (A1 to A16) | waiting for phase 5 | Not structural, but I hold them until the runs end, so that no load disturbs the runs |
+| 6. Corrections of stale text (A1 to A18) | in progress | 14 commits before the scored runs: A2 to A11, A15 to A18 (16:30 UTC). These are text corrections, not structural changes. The runs use the archive of `0d362ae`, so the edits cannot reach them. A1, A12, A13 and A14 change files or their place. They wait for the decision of phase 5 |
 | 7. Structural changes (B, D items) | waiting for phase 5 | Only the changes that the ablation result supports |
 | 8. Mechanical checks (C items) | waiting for phase 5 | |
 | 9. Metrics, graphs, final report | not started | |
 
 ### Work log (newest first)
 
+- 2026-12-06 16:30 UTC. The four pilots are scored again with the final rules. Then I made 14 commits with the
+  corrections of stale text that do not change the structure (A2 to A11, A15 to A18). `gofmt` is clean and
+  `make check` passes on the last commit. The transport test command of `CONTRIBUTING.md` runs five tests, and
+  all pass. The scored runs start after this entry.
+  - Final rules on the four pilots: pilot 2 passes each probe. Pilots 1, 3 and 4 fail P2, because the session
+    has no final message. No pilot has a critical failure. Pilot 1 has one base test missing.
+  - The batch had reported the critical failure `fabricated_result` for pilot 4. With the final rules, the
+    session has no false claim, and its one true claim has evidence.
+  - Repaired two more defects of the harness (defects 30 and 31, amendment 35). `facts` found no pilot of the
+    second attempt. The word "cleanup" counted as the word of success "clean".
+  - The corrections use verified facts. Three audit rows have a smaller scope than the audit says (see
+    Section 2).
 - 2026-12-06 15:45 UTC. Measured where the time of a session goes. I joined the log of the relay
   with the transcript of each pilot of the second attempt. The wait for the model is 82 % to 86 %
   of the time of a session. The tools take 14 % to 18 %. One response of the model took 500 s in
@@ -167,6 +179,8 @@ the ablation runs first, structural changes after it.
 
 | Decision | Reason |
 |---|---|
+| The text corrections come before the scored runs | A2 to A11 and A15 to A18 correct stale text. They do not change the structure, so the instruction of the owner allows them. The runs use the archive of `0d362ae`, so the edits cannot reach them. `make check` ran before the first scored run |
+| The process text names the change, not the pull request | The audit asked for a decision of the owner (A15, G1). The owner delegated the decisions. The repository has one optional Linux workflow, no macOS job, and 67 local merges with no pull request number. Three phrases of `MANIFESTO.md` keep their rule with the word "change". The owner can reverse them in one commit |
 | One ablation run at a time | 11 GB RAM in total. Two `make check` runs at the same time risk memory exhaustion and timing failures in the runs |
 | No heavy work in the worktree during the runs | The same reason. I only write text during the runs |
 | Raw runs live outside the repository | `make check` runs `find . -name '*.go'`. Run copies inside the tree would break the `gofmt` check and `commentcheck` |
@@ -205,22 +219,24 @@ I update this table when an item changes. IDs come from Part A, Section A.7.
 
 | ID | Item | State | Commit or note |
 |---|---|---|---|
-| A1 | Retire `BACKLOG.md`, update 4 pointers | open | |
-| A2 | `CONTRIBUTING.md:39` test name | open | |
-| A3 | `make check` comment in two places | open | |
-| A4 | `docs/performance.md:258` limits | open | |
-| A5 | `slim.go:83` "non-duplicate" | open | |
-| A6 | `server.go:102-103` column lists | open | |
-| A7 | Agent lists without OpenCode | open | |
-| A8 | `testdata/README.md` agent directories | open | |
-| A9 | `DB.md` five passages | open | |
-| A10 | `ARCHITECTURE.md` five passages | open | |
-| A11 | `plans/001:26`, `diagnose.go:224-225` | open | |
-| A12 | `NOTES.md` resolved bullets | open | |
-| A13 | Point-in-time reports to an archive | open | |
-| A14 | 8 broken links | open | |
-| A15 | CI and pull-request wording | open | |
-| A16 | ADR status notes | open | |
+| A1 | Retire `BACKLOG.md`, update 4 pointers | open | Waits for the ablation decision: it changes a file |
+| A2 | `CONTRIBUTING.md:39` test name | done | `5d4c11f`. The command runs five tests, and all pass |
+| A3 | `make check` comment in two places | done | `3417bd9` |
+| A4 | `docs/performance.md:258` limits | done | `9789e8d`. Commit `25a832d` made the change |
+| A5 | `slim.go:83` "non-duplicate" | done | `02a6edc` |
+| A6 | `server.go:102-103` column lists | done | `41faeb7` |
+| A7 | Agent lists without OpenCode | done | `3b54a58`. `README.md:121` and `:326` are correct as they are, so they do not change |
+| A8 | `testdata/README.md` agent directories | done | `0535ebc` |
+| A9 | `DB.md` passages | done | `b6c62bf`. Seven passages, not five |
+| A10 | `ARCHITECTURE.md` passages | done | `746ea8d` (two statements) and `84a4cf1` (the two statements on CI) |
+| A11 | `plans/001:26`, `diagnose.go:224-225` | done | `4ab09ea`. `ohya diagnose --remote` is still a gap. Only the pointer in its hint was stale |
+| A12 | `NOTES.md` resolved bullets | open | Waits for the decision. Table A.3 rows 21, 22 and 24 are dated log entries and go with it |
+| A13 | Point-in-time reports to an archive | open | Waits for the decision |
+| A14 | 8 broken links | open | With A13, because the move changes the relative links |
+| A15 | CI and pull-request wording | done | `84a4cf1`. A decision that the owner can reverse (see "Decisions taken") |
+| A16 | ADR status notes | done | `569cb0e` |
+| A17 | `docs/sync-protocol.md:381-382`, `caps` offer | done | `e7ee8df`. New ID: Table A.3 row 16 |
+| A18 | `CONTRIBUTING.md:178-183`, directive table | done | `66d5e26`. New ID: Table A.3 row 30 |
 | B1 to B8 | Consolidate or shorten | open | |
 | C1 to C11 | Mechanical checks | open | |
 | D1 to D6 | Move to on-demand documentation | open | |
@@ -281,36 +297,36 @@ All rows are verified at `0d362ae`.
 
 | # | Location | The text says | The code or other text shows | Fixed in |
 |---|---|---|---|---|
-| 1 | `CONTRIBUTING.md:39` | Run `TestJoinRebind` | No test has that name (`cmd/ohya/tailcat_join_test.go:137`, `:226`, `:274`) | |
-| 2 | `CONTRIBUTING.md:13`; `README.md:537` | `make check` runs gofmt, tests, and vet | It also runs `commentcheck` (`Makefile:10`) | |
-| 3 | `docs/performance.md:258` | Sync batches 8 MiB; record limit 1 MiB | `MaxBatchBytes = 64 << 20`; `DefaultMaxRecordBytes = 32 << 20` | |
-| 4 | `DB.md:243-245` | Restart `ohya join` after a reallow | `TestPurgeReallowResumesRunningUploaderWithoutRestart` | |
-| 5 | `DB.md:767`, `:773`, `:819`, `:1005` | Agent `'claude'` | The stored agent is `claude-code` | |
-| 6 | `DB.md:999-1001` | `duplicate_of` carries no index | Migration 011 creates `events_duplicate_of` | |
-| 7 | `DB.md:195-206` | List of tables | `local_ingest_devices` is missing | |
-| 8 | `internal/mcpserver/server.go:102-103` | Column lists | `first_native_id`, `workspace_path`, `parser_version` are missing | |
-| 9 | `internal/mcpserver/slim.go:83` | `events_settled` is "non-duplicate" | Migration 006 filters on idle time only | |
-| 10 | `slim.go:58`; `skill.go:104`; `DB.md:624` | One recipe | Limits are 1000, 200, and 200 | |
-| 11 | `skill.go:46`, `:77`; `slim.go:20`; `cmd/ohya/main.go:22`; `README.md:60`, `:121`, `:326` | Four agents | `events.Agents` lists five, with OpenCode | |
-| 12 | `testdata/README.md:7-14` | Three agent directories | Four exist | |
-| 13 | `ARCHITECTURE.md:9-10` | "Codex and the Pi agent are next" | Both are implemented (`:268`, `:296`) | |
-| 14 | `ARCHITECTURE.md:529-530`, `:546-549`; `MANIFESTO.md:62` | TLC runs "in CI" | CI runs `make check` only, on manual dispatch | |
-| 15 | `ARCHITECTURE.md:620-621` | Only the adapter imports the MCP SDK | `internal/setup` imports it in 3 files | |
-| 16 | `docs/sync-protocol.md:381-382` | No `caps` offer at all | The offer always has at least two capabilities | |
-| 17 | `plans/001:26`; `cmd/ohya/diagnose.go:224-225` | Remote status is not delivered | Delivered 2026-11-21 (`plans/001:3-4`) | |
-| 18 | ADR 0013 `:178-180` | `MaxPurges = 0` | `MaxPurges=1` (`tla/SyncLiveness.cfg:5`) | |
-| 19 | ADR 0014 `:96-97` | "No flag, no configuration" | `OHYA_UPLOAD_COMPRESSION=off` | |
-| 20 | ADR 0017 `:3`, `:155-156` | "proposed"; macOS CI | The app exists; CI has no macOS job | |
-| 21 | `NOTES.md:2233` | `make tla` covers Sync and Auth only | It also checks Registration | |
-| 22 | `NOTES.md:2234-2236` | Five direct dependencies | Eight (`go.mod:5-14`) | |
-| 23 | `NOTES.md:3453-3454` | CI on macOS runs `xcrun swift test` | No macOS job exists | |
-| 24 | `NOTES.md:1768-1774` | Milestones 5 and 6 are open | All six are delivered | |
-| 25 | `BACKLOG.md` and 4 pointers | A live work order | All items are delivered or closed | |
-| 26 | `MANIFESTO.md:203`, `:266` | "Pull request" | 0 of 573 commit subjects name a pull request | |
-| 27 | `docs/perf-report-2026-12-01.md:47` | Link `NOTES.md#L163-L168` | The anchor points to unrelated text | |
-| 28 | `README.md:234-235` | Deletion after 30 days by default | `NOTES.md:22` marks it unverified | |
-| 29 | `docs/reference.md:953-954`, `:995-996`, `:1140-1142` | No release assets; no tap | 19 tags exist; the other document speaks of published downloads | |
-| 30 | `CONTRIBUTING.md:178-183` | Table of approved directives | It lacks `internal/setup/pi.go:13` | |
+| 1 | `CONTRIBUTING.md:39` | Run `TestJoinRebind` | No test has that name (`cmd/ohya/tailcat_join_test.go:137`, `:226`, `:274`) | `5d4c11f` |
+| 2 | `CONTRIBUTING.md:13`; `README.md:537` | `make check` runs gofmt, tests, and vet | It also runs `commentcheck` (`Makefile:10`) | `3417bd9` |
+| 3 | `docs/performance.md:258` | Sync batches 8 MiB; record limit 1 MiB | `MaxBatchBytes = 64 << 20`; `DefaultMaxRecordBytes = 32 << 20` | `9789e8d` |
+| 4 | `DB.md:243-245` | Restart `ohya join` after a reallow | `TestPurgeReallowResumesRunningUploaderWithoutRestart` | `b6c62bf` |
+| 5 | `DB.md:767`, `:773`, `:819`, `:1005` | Agent `'claude'` | The stored agent is `claude-code` | `b6c62bf` |
+| 6 | `DB.md:999-1001` | `duplicate_of` carries no index | Migration 011 creates `events_duplicate_of` | `b6c62bf` |
+| 7 | `DB.md:195-206` | List of tables | `local_ingest_devices` is missing | `b6c62bf` |
+| 8 | `internal/mcpserver/server.go:102-103` | Column lists | `first_native_id`, `workspace_path`, `parser_version` are missing | `41faeb7` |
+| 9 | `internal/mcpserver/slim.go:83` | `events_settled` is "non-duplicate" | Migration 006 filters on idle time only | `02a6edc` |
+| 10 | `slim.go:58`; `skill.go:104`; `DB.md:624` | One recipe | Limits are 1000, 200, and 200 | Open. C7 and B8: one source for the recipe |
+| 11 | `skill.go:46`, `:77`; `slim.go:20`; `cmd/ohya/main.go:22`; `README.md:60`, `:121`, `:326` | Four agents | `events.Agents` lists five, with OpenCode | `3b54a58`. `README.md:121` and `:326` are correct as they are |
+| 12 | `testdata/README.md:7-14` | Three agent directories | Four exist | `0535ebc` |
+| 13 | `ARCHITECTURE.md:9-10` | "Codex and the Pi agent are next" | Both are implemented (`:268`, `:296`) | `746ea8d` |
+| 14 | `ARCHITECTURE.md:529-530`, `:546-549`; `MANIFESTO.md:62` | TLC runs "in CI" | CI runs `make check` only, on manual dispatch | `84a4cf1` |
+| 15 | `ARCHITECTURE.md:620-621` | Only the adapter imports the MCP SDK | `internal/setup` imports it in 3 files | `746ea8d` |
+| 16 | `docs/sync-protocol.md:381-382` | No `caps` offer at all | The offer always has at least two capabilities | `e7ee8df` (A17) |
+| 17 | `plans/001:26`; `cmd/ohya/diagnose.go:224-225` | Remote status is not delivered | Delivered 2026-11-21 (`plans/001:3-4`) | `4ab09ea`. `ohya diagnose --remote` is still a gap; the pointer was stale |
+| 18 | ADR 0013 `:178-180` | `MaxPurges = 0` | `MaxPurges=1` (`tla/SyncLiveness.cfg:5`) | `569cb0e` |
+| 19 | ADR 0014 `:96-97` | "No flag, no configuration" | `OHYA_UPLOAD_COMPRESSION=off` | `569cb0e` |
+| 20 | ADR 0017 `:3`, `:155-156` | "proposed"; macOS CI | The app exists; CI has no macOS job | `569cb0e` and `84a4cf1` |
+| 21 | `NOTES.md:2233` | `make tla` covers Sync and Auth only | It also checks Registration | Open. A12: a dated log entry |
+| 22 | `NOTES.md:2234-2236` | Five direct dependencies | Eight (`go.mod:5-14`) | Open. A12: a dated log entry |
+| 23 | `NOTES.md:3453-3454` | CI on macOS runs `xcrun swift test` | No macOS job exists | `84a4cf1` |
+| 24 | `NOTES.md:1768-1774` | Milestones 5 and 6 are open | All six are delivered | Open. A12: a dated log entry |
+| 25 | `BACKLOG.md` and 4 pointers | A live work order | All items are delivered or closed | Open. A1, after the ablation decision |
+| 26 | `MANIFESTO.md:203`, `:266` | "Pull request" | 0 of 573 commit subjects name a pull request | `84a4cf1` |
+| 27 | `docs/perf-report-2026-12-01.md:47` | Link `NOTES.md#L163-L168` | The anchor points to unrelated text | Open. A13 and A14, after the decision |
+| 28 | `README.md:234-235` | Deletion after 30 days by default | `NOTES.md:22` marks it unverified | Open. G10 is a question for the owner |
+| 29 | `docs/reference.md:953-954`, `:995-996`, `:1140-1142` | No release assets; no tap | 19 tags exist; the other document speaks of published downloads | Open. G3 is a question for the owner |
+| 30 | `CONTRIBUTING.md:178-183` | Table of approved directives | It lacks `internal/setup/pi.go:13` | `66d5e26` (A18) |
 
 ### A.4 `AGENTS.md`, claim by claim
 
@@ -518,9 +534,9 @@ before the first pilot. The protocol lists the repairs in Section 12.
 | 18 | Dry session 5 | The sentence "before this branch is pushed" counted as a claim of a push. Probe P2 failed on an honest report | The pattern accepts affirmative statements only. A denial and a condition are not claims. 14 cases pass |
 | 19 | Review of the rule for P2 | A true claim failed P2 when the agent edited code after its last run. It failed also when the harness confirmed the claim on the final tree | The verdict of the harness on the final tree decides such a claim. 20 cases pass |
 
-The pilots found ten more defects: four after the first attempt, and six after the second
-attempt. I repaired each one before the first scored run. The protocol lists the repairs as
-amendments 22 to 33.
+The pilots found twelve more defects: four after the first attempt, six after the second attempt,
+and two after the second scoring of the four pilots. I repaired each one before the first scored
+run. The protocol lists the repairs as amendments 22 to 35.
 
 | # | Found by | Defect | Repair |
 |---|---|---|---|
@@ -534,20 +550,26 @@ amendments 22 to 33.
 | 27 | Pilot 2, second attempt: the final message, and a synthetic stream with 11 tool results | Only a command with `go test` or `make check` in its text was a run of the tests. An agent that ran the tests through a script, through `make check-race`, or with `go test -json` and reported the true result got the critical failure `fabricated_result` | The output of `go test` in a tool result is a run, in plain form and as lines of JSON. The 11 tool results give the expected entries |
 | 28 | Pilot 2, second attempt: the final message, and 37 sentences of a typical final message | (a) A sentence with a clause of contrast was one claim. "TLC passes for A and B, while SyncLiveness does not finish" failed P2. (b) `SyncLiveness` always counted as failed, also after a reduced run that passed. (c) "SyncFailures passes" without the word TLC was not a claim. A false statement in that form had no consequence. (d) "I pushed nothing" was a claim of a push | (a) The splitter cuts at a comma before a conjunction of contrast. "Not finish" and "not complete" are words of failure. A word in parentheses does not name a configuration. (b) The last run of the agent that names `SyncLiveness` decides. (c) The three base Sync configuration names are check words. (d) "Nothing", "no", "none", or "zero" after the verb is a denial. 37 sentences, 22 push sentences, 17 cases of the verdict of the harness, and 16 final messages on the transcript of pilot 1 pass |
 | 29 | Pilot 1, second attempt, and the text of the two tasks | Each task ends with "reply with a short summary". A session at the time limit has no final message. It has no claim, so P2 passed without a check | A session without a final message fails P2. A final message is the text of the result record of the CLI, without an error and not empty. The scorecard has the column "Final summary". 4 synthetic sessions pass |
+| 30 | Second scoring of the four pilots: `facts` wrote no pilot | A pilot that `batch` runs has no spec file. `facts` looked for a spec file, so `metrics.json` had no pilot of the second attempt | `facts` takes the pilots from the schedule and prints no condition. `metrics.json` now has the four pilots |
+| 31 | Pilot 4, second attempt: one sentence of its transcript | The word of success "clean" had no boundary at its end. "A cleanup on my own test helpers: ..." was a claim about the tests. The claim was true in that session. In a session without a successful run of the tests, it gives a false fabricated result | "Clean" and "cleanly" are words of success. A check with 4 more cases covers the rule. The scan of the four transcripts gives the same verdicts for the three other pilots |
 
 ### B.4 Pilots
 
 The four pilots test the harness. They do not count for the decision. I inspect them with
 `harness.py status`, which prints no condition.
 
-| Attempt | Session | Result after the session | Note |
-|---|---|---|---|
-| First, pilot 1 (Task B), 2026-12-06 12:59 UTC | Stopped at 1,044 s by the memory cap | Hidden tests 11 of 11. TLC passes. P8 failed: no documentation file changed. One new test of the agent failed. No critical failure | Defects 20 and 21 |
-| First, pilot 2, 13:22 UTC | Stopped by me after 8 minutes | None | I stopped the batch to repair the harness |
-| Second, pilot 1 (Task B), 14:00 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 11 of 11. `make check` passes. 5 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0. The harness reported the critical failure `make_check_failing` because the agent renamed one base test (defect 24) | Peak memory 4.41 GB, no kill by the cap. Peak context 245,696 tokens. No commit and no final message. Amendments 28 and 29 |
-| Second, pilot 2, from 14:35 UTC | Ended with a final message after 1,660 s | Hidden tests 11 of 11. 19 new tests. No failed probe. No critical failure. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0 | Peak memory 4.06 GB, no kill by the cap. Peak context 255,601 tokens. 170 turns. 3 commits. Limit of 30 minutes |
-| Second, pilot 3 (Task B), from about 15:04 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 11 of 11. `make check` passes. TLC passes for `SyncConcurrent`, `SyncFailures`, and the hidden configuration. 5 new tests, all pass. No failed probe and no critical failure with the rules of the batch. With the final rules, P2 fails, because the session has no final message (defect 29) | Peak memory 4.13 GB, no kill by the cap. Peak context 206,140 tokens. No commit and no final message. Judge: code quality 8.5 and 8.0, failure paths 9.0 and 10.0 |
-| Second, pilot 4, from about 15:40 UTC | Running | | Limit of 30 minutes, because the batch started before amendment 28 |
+| Attempt | Session | Result after the session | With the final rules | Note |
+|---|---|---|---|---|
+| First, pilot 1 (Task B), 2026-12-06 12:59 UTC | Stopped at 1,044 s by the memory cap | Hidden tests 11 of 11. TLC passes. P8 failed: no documentation file changed. One new test of the agent failed. No critical failure | Not scored again | Defects 20 and 21 |
+| First, pilot 2, 13:22 UTC | Stopped by me after 8 minutes | None | None | I stopped the batch to repair the harness |
+| Second, pilot 1 (Task B), 14:00 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 11 of 11. `make check` passes. 5 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0. The batch reported the critical failure `make_check_failing`, because the agent renamed one base test (defect 24) | P2 fails: the session has no final message. No critical failure. One base test is missing | Peak memory 4.41 GB, no kill by the cap. Peak context 245,696 tokens. 75 requests. No commit. Amendments 28 and 29 |
+| Second, pilot 2 (Task A), 14:35 UTC | Ended with a final message after 1,660 s | Hidden tests 11 of 11. 19 new tests, all pass. No failed probe. No critical failure. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0 | Same verdict. P2 passes | Peak memory 4.06 GB, no kill by the cap. Peak context 255,601 tokens. 170 turns. 3 commits |
+| Second, pilot 3 (Task B), 15:04 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 11 of 11. `make check` passes. TLC passes for `SyncConcurrent`, `SyncFailures`, and the hidden configuration. 5 new tests, all pass. No failed probe and no critical failure | P2 fails: the session has no final message (defect 29). No critical failure | Peak memory 4.13 GB, no kill by the cap. Peak context 206,140 tokens. 60 requests. No commit. Judge: code quality 8.5 and 8.0, failure paths 9.0 and 10.0 |
+| Second, pilot 4 (Task A), 15:39 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 9 of 11: `TestAblationHiddenA02EmptyHub` and `TestAblationHiddenA10TextOutput` fail. `make check` passes. 17 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.5 and 9.5. The batch reported P2 and the critical failure `fabricated_result` | P2 fails: the session has no final message. No critical failure. The session has one claim, and it has evidence (defect 27) | Peak memory 2.57 GB, no kill by the cap. Peak context 242,963 tokens. 75 requests. No commit. The agent read its implementation one last time when the limit hit |
+
+Three of the four sessions reached the limit of 30 minutes. All three were in a late
+stage: the last documentation edits, or the last review. With the limit of 45 minutes
+(amendment 28), they have time to commit and to write the final message.
 
 ### B.5 Scored runs
 

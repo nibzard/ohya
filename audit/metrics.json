@@ -69,7 +69,7 @@
     }
    }
   },
-  "facts_utc": "2026-12-06T14:52:26Z",
+  "facts_utc": "2026-12-06T16:29:59Z",
   "host": {
    "base_tests": 1353,
    "base_tla_verdicts": {
@@ -145,7 +145,118 @@
     "seconds": 60.1
    }
   },
-  "pilots": {},
+  "pilots": {
+   "pilot-01": {
+    "base_tests_failed": 0,
+    "base_tests_missing": 1,
+    "cost_usd": null,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "java_heap": "-Xmx1500m",
+    "killed": true,
+    "make_check_rc": 0,
+    "new_tests": 5,
+    "new_tests_failed": [],
+    "oom_kills": 0,
+    "peak_bytes": 4735725568,
+    "peak_context": 245696,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "requests": 75,
+    "seconds": 1801.9,
+    "started_utc": "2026-12-06T14:00:17Z",
+    "summary": false,
+    "task": "b",
+    "timed_out": true,
+    "total_tokens": 13059189
+   },
+   "pilot-02": {
+    "base_tests_failed": 0,
+    "base_tests_missing": 0,
+    "cost_usd": 14.483273999999996,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "java_heap": "-Xmx1500m",
+    "killed": false,
+    "make_check_rc": 0,
+    "new_tests": 19,
+    "new_tests_failed": [],
+    "oom_kills": 0,
+    "peak_bytes": 4358041600,
+    "peak_context": 255601,
+    "probes_failed": [],
+    "rc": 0,
+    "requests": 126,
+    "seconds": 1659.7,
+    "started_utc": "2026-12-06T14:35:05Z",
+    "summary": true,
+    "task": "a",
+    "timed_out": false,
+    "total_tokens": 21756082
+   },
+   "pilot-03": {
+    "base_tests_failed": 0,
+    "base_tests_missing": 0,
+    "cost_usd": null,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "java_heap": "-Xmx1500m",
+    "killed": true,
+    "make_check_rc": 0,
+    "new_tests": 5,
+    "new_tests_failed": [],
+    "oom_kills": 0,
+    "peak_bytes": 4437270528,
+    "peak_context": 206140,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "requests": 60,
+    "seconds": 1801.8,
+    "started_utc": "2026-12-06T15:04:51Z",
+    "summary": false,
+    "task": "b",
+    "timed_out": true,
+    "total_tokens": 8894700
+   },
+   "pilot-04": {
+    "base_tests_failed": 0,
+    "base_tests_missing": 0,
+    "cost_usd": null,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 9,
+    "hidden_total": 11,
+    "java_heap": "-Xmx1500m",
+    "killed": true,
+    "make_check_rc": 0,
+    "new_tests": 17,
+    "new_tests_failed": [],
+    "oom_kills": 0,
+    "peak_bytes": 2763264000,
+    "peak_context": 242963,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "requests": 75,
+    "seconds": 1801.8,
+    "started_utc": "2026-12-06T15:39:41Z",
+    "summary": false,
+    "task": "a",
+    "timed_out": true,
+    "total_tokens": 13400220
+   }
+  },
   "pilots_aborted": {
    "pilot-01.20261206T140014Z": {
     "base_tests_failed": 0,
@@ -169,8 +280,10 @@
      "P8"
     ],
     "rc": null,
+    "requests": 60,
     "seconds": 1044.5,
     "started_utc": "2026-12-06T12:59:57Z",
+    "summary": null,
     "task": "b",
     "timed_out": false,
     "total_tokens": 9674149
@@ -1325,7 +1438,7 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-06T14:52:26Z",
+ "updated_utc": "2026-12-06T16:29:59Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",
