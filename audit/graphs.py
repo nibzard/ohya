@@ -286,7 +286,7 @@ def cell_runs(runs, task, cond):
 
 
 MEAN_OF = {'total': 'mean_total', 'peak_context': 'mean_context', 'total_tokens': 'mean_total_tokens',
-           'cost_usd': 'mean_cost_usd'}
+           'cost_usd': 'mean_cost_usd', 'instruction_chars': 'mean_instruction_chars'}
 
 
 def condition_graph(m, key, name, heading, sub, unit, fmt, limits):
@@ -694,6 +694,10 @@ def main():
         condition_graph(metrics, 'cost_usd', 'ablation_cost.png', 'Cost of a session by condition',
                         'Cost that the endpoint reports for a run. Lower is better.', 'US dollars',
                         usd, ratio_limits),
+        condition_graph(metrics, 'instruction_chars', 'ablation_instruction_reads.png',
+                        'Instruction text that a session reads, by condition',
+                        'Characters that the tools return for the instruction files in a run. Lower is better.',
+                        'Characters', thousands, lambda values: (0, max(values) * 1.15 or 1)),
         dimensions_graph(metrics), failures_graph(metrics), reads_graph(metrics), order_graph(metrics),
         curves_graph(metrics),
         context_graph(metrics),
