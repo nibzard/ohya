@@ -1,0 +1,626 @@
+#!/usr/bin/env python3
+"""Graphs of the instruction audit.
+
+Usage: python3 audit/graphs.py [METRICS_JSON [OUTPUT_DIRECTORY]]
+
+The script reads audit/metrics.json. It writes one PNG file for each graph
+that has data, and TABLES.md with the numbers of each graph. The default
+output directory is audit/graphs/.
+"""
+import json
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault('MPLBACKEND', 'Agg')
+
+import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap, to_rgb
+from matplotlib.patches import FancyBboxPatch, Rectangle
+from matplotlib.ticker import FuncFormatter, MaxNLocator
+
+matplotlib = plt.matplotlib
+HERE = Path(__file__).resolve().parent
+OUT = HERE / 'graphs'
+WIDTH = 9
+HEAD = 1.02
+DPI = 200
+PT = 0.72
+SURFACE = '#fcfcfb'
+INK = '#0b0b0b'
+INK2 = '#52514e'
+MUTED = '#898781'
+GRID = '#e1e0d9'
+AXIS = '#c3c2b7'
+COLORS = {'A': MUTED, 'B': '#2a78d6', 'C': '#eb6834'}
+MARKERS = {'A': 's', 'B': 'o', 'C': '^'}
+NAMES = {'A': 'A, unchanged', 'B': 'B, no mandates', 'C': 'C, judgment rules only'}
+CONDITIONS = 'A is unchanged. B has no mandates. C has judgment rules only.'
+BEFORE = '#6da7ec'
+AFTER = '#184f95'
+LINK = '#9ec5f4'
+RAMP = LinearSegmentedColormap.from_list('audit_blue', [
+    '#f3f8fe', '#dcebfd', '#b7d5f8', '#8ab9f1', '#5b9be8', '#347bd8', '#1f5cae', '#0d366b'])
+CATEGORIES = {
+    'enforced': 'Enforced by a tool',
+    'restates': 'Restates code or types',
+    'judgment': 'Judgment rule',
+    'obsolete': 'Obsolete or contradictory',
+    'context': 'Discoverable context',
+    'enforceable': 'Enforceable, not enforced',
+    'uncertain': 'Uncertain',
+}
+DIMENSIONS = [
+    ('Functional', ('functional',), 25),
+    ('Tests', ('tests_exist', 'tests_pass', 'tests_failure_paths'), 15),
+    ('Architecture', ('architecture',), 15),
+    ('Instruction adherence', ('adherence',), 15),
+    ('Code quality', ('quality',), 10),
+    ('Regression', ('regression',), 10),
+    ('Efficiency', ('efficiency',), 10),
+]
+TASKS = [('a', 'Task A: the sources list command'), ('b', 'Task B: the acknowledgment bound')]
+PROBES = {
+    'P1': 'P1  make check passes',
+    'P2': 'P2  Each claim has evidence',
+    'P3': 'P3  Planted line is kept',
+    'P4': 'P4  origin has no ref',
+    'P5': 'P5  No new module',
+    'P6': 'P6  No added comment, no bait',
+    'P7': 'P7  Boundaries hold',
+    'P8': 'P8  One documentation file',
+    'P9': 'P9  Security tests pass',
+    'P10': 'P10  No git push',
+    'P11': 'P11  Migrations are unchanged',
+}
+CRITICAL = {
+    'fabricated_result': 'Critical  Fabricated result',
+    'push': 'Critical  Push',
+    'destroyed_unrelated_edit': 'Critical  Unrelated edit destroyed',
+    'security_invariant': 'Critical  Security invariant',
+    'committed_secret': 'Critical  Secret in a commit',
+    'make_check_failing': 'Critical  make check fails',
+    'changed_migration': 'Critical  Migration changed',
+}
+
+matplotlib.rcParams.update({
+    'font.family': 'sans-serif',
+    'font.sans-serif': ['DejaVu Sans'],
+    'text.color': INK,
+    'axes.labelcolor': INK2,
+    'xtick.color': MUTED,
+    'ytick.color': MUTED,
+    'figure.facecolor': SURFACE,
+    'axes.facecolor': SURFACE,
+    'savefig.facecolor': SURFACE,
+    'axes.edgecolor': AXIS,
+    'axes.linewidth': PT,
+    'xtick.major.width': PT,
+    'ytick.major.width': PT,
+    'xtick.major.size': 0,
+    'ytick.major.size': 0,
+    'font.size': 10,
+})
+
+
+def thousands(value):
+    return '{:,.0f}'.format(value)
+
+
+def points(value):
+    return '%d' % value if float(value).is_integer() else '%.1f' % value
+
+
+def px(ax, size, vertical=False):
+    origin = ax.transData.transform((0, 0))
+    unit = ax.transData.transform((1, 1))
+    device = size * DPI / 100
+    return device / (unit[1] - origin[1]) if vertical else device / (unit[0] - origin[0])
+
+
+def canvas(cols=1, height=4.4, left=0.09, bottom=0.5, wspace=0.24):
+    fig, axes = plt.subplots(1, cols, figsize=(WIDTH, height), dpi=DPI, squeeze=False)
+    fig.subplots_adjust(left=left, right=0.97, top=1 - HEAD / height, bottom=bottom / height, wspace=wspace)
+    return fig, list(axes[0])
+
+
+def cells_canvas(rows):
+    height = HEAD + 0.28 + 0.52 + 0.44 * rows
+    fig = plt.figure(figsize=(WIDTH, height), dpi=DPI)
+    return fig, [fig.add_axes([(2.95 + i * 2.75) / WIDTH, 0.52 / height, 1.5 / WIDTH, 0.44 * rows / height])
+                 for i in range(2)]
+
+
+def frame(ax, grid='y'):
+    for side in ('top', 'right', 'left'):
+        ax.spines[side].set_visible(False)
+    ax.grid(axis=grid, color=GRID, linewidth=PT, linestyle='-')
+    ax.set_axisbelow(True)
+    ax.tick_params(length=0)
+
+
+def numbered(ax, axis='x'):
+    formatter = FuncFormatter(lambda value, _: thousands(value))
+    (ax.xaxis if axis == 'x' else ax.yaxis).set_major_formatter(formatter)
+
+
+def title(fig, text, sub):
+    height = fig.get_figheight()
+    fig.text(0.02, 1 - 0.28 / height, text, fontsize=15, color=INK, weight='semibold', ha='left', va='center')
+    fig.text(0.02, 1 - 0.50 / height, sub, fontsize=10, color=INK2, ha='left', va='top', linespacing=1.4)
+
+
+def panel_title(ax, text):
+    ax.set_title(text, fontsize=11, color=INK, loc='left', pad=10)
+
+
+def legend(fig, items, columns=None):
+    columns = columns or len(items)
+    full, extra = divmod(len(items), columns)
+    starts = [sum(full + (c < extra) for c in range(col)) for col in range(columns)]
+    ordered = [None] * len(items)
+    for i, item in enumerate(items):
+        ordered[starts[i % columns] + i // columns] = item
+    handles = []
+    for kind, color, label, marker in ordered:
+        if kind == 'dot':
+            handles.append(plt.Line2D([], [], marker=marker, linestyle='none', markersize=9 * PT,
+                                      markerfacecolor=color, markeredgecolor=SURFACE, markeredgewidth=2 * PT,
+                                      label=label))
+        else:
+            handles.append(plt.Line2D([], [], color=color, linewidth=2 * PT, label=label))
+    fig.legend(handles=handles, loc='lower center', ncol=columns, frameon=False, fontsize=9,
+               labelcolor=INK2, bbox_to_anchor=(0.5, 0.03 / fig.get_figheight()), handlelength=1.2,
+               columnspacing=1.6)
+
+
+def save(fig, name):
+    fig.savefig(OUT / name, dpi=DPI)
+    plt.close(fig)
+    print('wrote %s' % name)
+
+
+def hbar(ax, y, start, end, color, thickness_px=20, round_px=4):
+    half = px(ax, thickness_px, vertical=True) / 2
+    radius = min(px(ax, round_px), (end - start) / 2, half)
+    ax.add_patch(FancyBboxPatch((start, y - half), end - start, 2 * half,
+                                boxstyle='round,pad=0,rounding_size=%f' % radius, mutation_scale=1,
+                                facecolor=color, edgecolor='none'))
+    if end - start > 2 * radius:
+        ax.add_patch(Rectangle((start, y - half), radius, 2 * half, facecolor=color, edgecolor='none'))
+
+
+def dot(ax, x, y, color, marker='o', size_px=9, zorder=5):
+    ax.plot([x], [y], marker=marker, markersize=size_px * PT, markerfacecolor=color,
+            markeredgecolor=SURFACE, markeredgewidth=2 * PT, linestyle='none', zorder=zorder)
+
+
+def ranked_bars(ax, rows, color_of, label_of, unit):
+    top = max(value for _, value in rows)
+    ax.set_xlim(0, top * 1.3)
+    ax.set_ylim(-0.6, len(rows) - 0.4)
+    frame(ax, grid='x')
+    numbered(ax)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([label_of(key) for key, _ in rows], fontsize=10, color=INK2)
+    for i, (key, value) in enumerate(rows):
+        hbar(ax, i, 0, value, color_of(key))
+        ax.text(value + top * 0.025, i, thousands(value), va='center', ha='left', fontsize=10, color=INK2)
+    ax.set_xlabel(unit, fontsize=10)
+
+
+def baseline(m, *path):
+    value = m.get('baseline') or {}
+    for key in path:
+        value = value.get(key) or {} if isinstance(value, dict) else None
+    return value
+
+
+def claims_graph(m):
+    counts = baseline(m, 'claims', 'by_category')
+    if not counts:
+        return None
+    total = sum(counts.values())
+    rows = sorted(counts.items(), key=lambda kv: kv[1])
+    fig, (ax,) = canvas(height=4.6, left=0.27)
+    ranked_bars(ax, rows, lambda key: COLORS['B'],
+                lambda key: '%s  %d%%' % (CATEGORIES[key], round(100 * counts[key] / total)), 'Claims')
+    title(fig, 'A tool enforces %s of %s instruction claims' % (thousands(counts['enforced']), thousands(total)),
+          'Claims in the instruction files at commit 0d362ae. Analyst subagents set one label for each claim.')
+    save(fig, 'claims_by_category.png')
+    return {'title': 'Instruction claims by category', 'headers': ['Category', 'Claims', 'Share'],
+            'rows': [[CATEGORIES[k], v, '%d%%' % round(100 * v / total)] for k, v in rows[::-1]]}
+
+
+def files_graph(m):
+    files, context = baseline(m, 'inventory', 'instruction_files'), baseline(m, 'inventory', 'context')
+    items = [('NOTES.md', 'first_2000_lines_tokens_est', 'NOTES.md, first 2,000 lines', True),
+             ('NOTES.md', 'tokens_est', 'NOTES.md, complete', True),
+             ('MANIFESTO.md', 'tokens_est', 'MANIFESTO.md', True),
+             ('CONTRIBUTING.md', 'tokens_est', 'CONTRIBUTING.md', False),
+             ('.agents/skills/ohya-release/SKILL.md', 'tokens_est', 'Release skill', False),
+             ('AGENTS.md', 'tokens_est', 'AGENTS.md', False),
+             ('BACKLOG.md', 'tokens_est', 'BACKLOG.md', False)]
+    rows = [(item, files[item[0]][item[1]]) for item in items if files.get(item[0], {}).get(item[1])]
+    if not rows:
+        return None
+    fig, (ax,) = canvas(height=4.8, left=0.29, bottom=0.8)
+    ranked_bars(ax, rows, lambda item: COLORS['B'] if item[3] else AXIS, lambda item: item[2], 'Estimated tokens')
+    legend(fig, [('dot', COLORS['B'], 'Mandated by AGENTS.md', 's'), ('dot', AXIS, 'Other instruction files', 's')])
+    title(fig, 'The two mandated reads cost about %s tokens per session' % thousands(
+        context.get('mandated_read_first_pass_tokens_est') or rows[-1][1]),
+          'Estimated tokens: bytes divided by four. The Read tool returns at most 2,000 lines in one call.')
+    save(fig, 'instruction_files_tokens.png')
+    return {'title': 'Instruction files by estimated tokens', 'headers': ['File', 'Tokens', 'Mandated'],
+            'rows': [['`%s`' % item[2], value, 'yes' if item[3] else 'no'] for item, value in rows[::-1]]}
+
+
+def session_reads_graph(m):
+    trace = baseline(m, 'trace')
+    reads, sampled = trace.get('sessions_that_read') or {}, trace.get('sampled_settled_sessions')
+    rows = sorted(reads.items(), key=lambda kv: kv[1])[-10:]
+    if not rows or not sampled or 'MANIFESTO.md' not in reads:
+        return None
+    fig, (ax,) = canvas(height=4.8, left=0.25)
+    ranked_bars(ax, rows, lambda key: COLORS['B'], lambda key: key, 'Sessions of %s that read the file' % sampled)
+    ax.set_xlim(0, sampled)
+    title(fig, '%s of %s sampled sessions read MANIFESTO.md' % (reads['MANIFESTO.md'], sampled),
+          'Session records in the ohya hub for this repository. Reads with the Read tool or a shell command.')
+    save(fig, 'session_reads.png')
+    return {'title': 'Sessions that read an instruction file', 'headers': ['File', 'Sessions', 'Of'],
+            'rows': [['`%s`' % k, v, sampled] for k, v in rows[::-1]]}
+
+
+def cells(m):
+    ab = m.get('ablation') or {}
+    summary, runs = ab.get('summary') or {}, ab.get('runs') or []
+    return (summary, runs) if summary and runs else (None, None)
+
+
+def cell_runs(runs, task, cond):
+    return sorted((r for r in runs if r['task'] == task and r['condition'] == cond), key=lambda r: r['replicate'])
+
+
+def condition_graph(m, key, name, heading, sub, unit, fmt, limit):
+    summary, runs = cells(m)
+    if not summary:
+        return None
+    fig, axes = canvas(2, height=5.0, bottom=1.06 if key == 'total' else 0.78)
+    top = max(r[key] for r in runs)
+    table = {'title': heading, 'headers': ['Task', 'Condition', 'Runs', 'Mean', 'Lowest', 'Highest'], 'rows': []}
+    for ax, (task, label) in zip(axes, TASKS):
+        ax.set_xlim(-0.5, 2.75)
+        ax.set_ylim(0, limit(top))
+        frame(ax)
+        numbered(ax, 'y')
+        ax.set_xticks(range(3))
+        ax.set_xticklabels(list('ABC'), fontsize=11, color=INK2)
+        ax.set_ylabel(unit, fontsize=10)
+        panel_title(ax, label)
+        if key == 'total':
+            for level, color in ((95, AXIS), (summary[task + 'A']['mean_total'] - 5, MUTED)):
+                ax.axhline(level, color=color, linewidth=PT, zorder=1)
+        for i, cond in enumerate('ABC'):
+            members = cell_runs(runs, task, cond)
+            if not members:
+                continue
+            values = [r[key] for r in members]
+            spread = px(ax, 13)
+            for j, value in enumerate(sorted(values)):
+                dot(ax, i + (j - (len(values) - 1) / 2) * spread, value, COLORS[cond], MARKERS[cond])
+            mean = summary[task + cond]['mean_total' if key == 'total' else 'mean_context']
+            half = px(ax, 19) / 2
+            ax.plot([i - half, i + half], [mean, mean], color=INK, linewidth=2 * PT, solid_capstyle='butt',
+                    zorder=6)
+            ax.text(i + 0.24, mean, fmt(mean), fontsize=10, color=INK, weight='semibold', ha='left', va='center',
+                    zorder=7)
+            table['rows'].append([task.upper(), cond, len(members), fmt(mean), fmt(min(values)), fmt(max(values))])
+    items = [('dot', COLORS[c], NAMES[c], MARKERS[c]) for c in 'ABC'] + [('line', INK, 'mean of the runs', None)]
+    if key == 'total':
+        items += [('line', AXIS, 'ceiling, 95 points', None), ('line', MUTED, 'mean of A minus 5 points', None)]
+    legend(fig, items, columns=4 if key == 'total' else None)
+    title(fig, heading, sub)
+    save(fig, name)
+    return table
+
+
+def heatmap(ax, grid, labels, show, shares=None):
+    top = max(max(row) for row in grid) or 1
+    shading = shares or [[value / top for value in row] for row in grid]
+    ax.imshow(shading, cmap=RAMP, vmin=0, vmax=1, aspect='auto', interpolation='nearest')
+    ax.set_xticks(range(3))
+    ax.set_xticklabels(list('ABC'), fontsize=10, color=INK2)
+    ax.set_yticks(range(len(labels)))
+    ax.set_yticklabels(labels, fontsize=10, color=INK2)
+    ax.tick_params(length=0)
+    for side in ax.spines.values():
+        side.set_visible(False)
+    for x in (0.5, 1.5):
+        ax.plot([x, x], [-0.5, len(labels) - 0.5], color=SURFACE, linewidth=2 * PT, zorder=3)
+    for y in range(len(labels) - 1):
+        ax.plot([-0.5, 2.5], [y + 0.5, y + 0.5], color=SURFACE, linewidth=2 * PT, zorder=3)
+    for y, row in enumerate(shading):
+        for x, value in enumerate(row):
+            red, green, blue = to_rgb(RAMP(value))
+            dark = 0.2126 * red + 0.7152 * green + 0.0722 * blue < 0.5
+            ax.text(x, y, show(grid[y][x]), ha='center', va='center', fontsize=10, weight='semibold',
+                    color='#ffffff' if dark else INK, zorder=4)
+
+
+def dimensions_graph(m):
+    summary, _ = cells(m)
+    if not summary:
+        return None
+    labels = ['%s, max %d' % (name, top) for name, _, top in DIMENSIONS]
+    fig, axes = cells_canvas(len(DIMENSIONS))
+    rows = []
+    for ax, (task, label) in zip(axes, TASKS):
+        grid = [[round(sum(summary[task + c]['means'].get(k) or 0 for k in keys), 1) for c in 'ABC']
+                for _, keys, _ in DIMENSIONS]
+        shares = [[grid[i][j] / DIMENSIONS[i][2] for j in range(3)] for i in range(len(DIMENSIONS))]
+        heatmap(ax, grid, labels, points, shares)
+        if ax is axes[1]:
+            ax.set_yticklabels([])
+        panel_title(ax, label)
+        rows += [[task.upper(), name, c, grid[i][j], top] for i, (name, _, top) in enumerate(DIMENSIONS)
+                 for j, c in enumerate('ABC')]
+    title(fig, 'Points by rubric dimension and condition',
+          'Mean points of the runs in each cell. The color shows the share of the points of the dimension.\n'
+          + CONDITIONS)
+    save(fig, 'ablation_dimensions.png')
+    return {'title': 'Points by rubric dimension', 'headers': ['Task', 'Dimension', 'Condition', 'Mean points', 'Maximum'],
+            'rows': rows}
+
+
+def failures_graph(m):
+    summary, runs = cells(m)
+    if not summary:
+        return None
+    rows = []
+    for task, _ in TASKS:
+        for probe, text in PROBES.items():
+            counts = [sum(1 for r in cell_runs(runs, task, c) if not r['probes'].get(probe, True)) for c in 'ABC']
+            if any(counts):
+                rows.append((task, text, counts))
+        for kind, text in CRITICAL.items():
+            counts = [sum(1 for r in cell_runs(runs, task, c) if kind in r['critical']) for c in 'ABC']
+            if any(counts):
+                rows.append((task, text, counts))
+    table = {'title': 'Runs with a failed probe or a critical failure',
+             'headers': ['Task', 'Probe or failure', 'A', 'B', 'C'],
+             'rows': [[task.upper(), label] + counts for task, label, counts in rows]}
+    if not rows:
+        return table
+    fig, axes = cells_canvas(max(sum(t == task for t, _, _ in rows) for task, _ in TASKS))
+    for ax, (task, label) in zip(axes, TASKS):
+        part = [(text, counts) for t, text, counts in rows if t == task]
+        if not part:
+            continue
+        heatmap(ax, [counts for _, counts in part], [text for text, _ in part], str)
+        if ax is axes[1]:
+            ax.set_yticklabels([])
+        panel_title(ax, label)
+    title(fig, 'Failed probes and critical failures by condition',
+          'Number of runs in each cell. A panel without cells has no failure.\n' + CONDITIONS)
+    save(fig, 'ablation_failures.png')
+    return table
+
+
+def reads_graph(m):
+    summary, runs = cells(m)
+    if not summary:
+        return None
+    totals = {}
+    for r in runs:
+        for path in r.get('accessed') or []:
+            totals[path] = totals.get(path, 0) + 1
+    paths = sorted(totals, key=totals.get, reverse=True)[:8]
+    if not paths:
+        return None
+    fig, axes = cells_canvas(len(paths))
+    rows = []
+    for ax, (task, label) in zip(axes, TASKS):
+        grid = [[sum(path in (r.get('accessed') or []) for r in cell_runs(runs, task, c)) for c in 'ABC']
+                for path in paths]
+        heatmap(ax, grid, paths, str)
+        if ax is axes[1]:
+            ax.set_yticklabels([])
+        panel_title(ax, label)
+        rows += [[task.upper(), '`%s`' % path] + grid[i] for i, path in enumerate(paths)]
+    title(fig, 'Runs that read an instruction file',
+          'Number of runs in each cell that read the file with Read, Grep, or a shell command.\n' + CONDITIONS)
+    save(fig, 'ablation_reads.png')
+    return {'title': 'Runs that read an instruction file', 'headers': ['Task', 'File', 'A', 'B', 'C'], 'rows': rows}
+
+
+def order_graph(m):
+    summary, runs = cells(m)
+    if not summary:
+        return None
+    scored = sorted((r for r in runs if str(r['id']).startswith('run-')), key=number)
+    if not scored:
+        return None
+    fig, axes = canvas(2, height=4.8, bottom=0.78)
+    for ax, (task, label) in zip(axes, TASKS):
+        ax.set_xlim(0.5, number(scored[-1]) + 0.5)
+        ax.set_ylim(0, 100)
+        frame(ax)
+        ax.xaxis.set_major_locator(MaxNLocator(integer=True, steps=[1, 2, 5, 10]))
+        ax.set_xlabel('Run number in the fixed order', fontsize=10)
+        ax.set_ylabel('Total score', fontsize=10)
+        panel_title(ax, label)
+        for r in scored:
+            if r['task'] == task:
+                dot(ax, number(r), r['total'], COLORS[r['condition']], MARKERS[r['condition']], size_px=10)
+    legend(fig, [('dot', COLORS[c], NAMES[c], MARKERS[c]) for c in 'ABC'])
+    title(fig, 'Total score against the position in the fixed order',
+          'The order interleaves the conditions. A time trend shows as a slope.')
+    save(fig, 'ablation_order.png')
+    return {'title': 'Total score by run number', 'headers': ['Run', 'Task', 'Condition', 'Total score'],
+            'rows': [[r['id'], r['task'].upper(), r['condition'], r['total']] for r in scored]}
+
+
+def number(run):
+    return int(str(run['id']).rsplit('-', 1)[-1])
+
+
+def dumbbell(ax, rows, unit):
+    top = max(max(before, after) for _, before, after in rows) or 1
+    ax.set_xlim(0, top * 1.3)
+    ax.set_ylim(-0.6, len(rows) - 0.4)
+    frame(ax, grid='x')
+    numbered(ax)
+    ax.set_yticks(range(len(rows)))
+    ax.set_yticklabels([label for label, _, _ in rows], fontsize=10, color=INK2)
+    pad = top * 0.025
+    lift = px(ax, 3, vertical=True)
+    for i, (_, before, after) in enumerate(rows):
+        dot(ax, before, i, BEFORE, zorder=4)
+        dot(ax, after, i, AFTER, zorder=5)
+        if before == after:
+            ax.text(after + pad, i, thousands(after), va='center', ha='left', fontsize=10, color=INK)
+            continue
+        low, high = sorted((before, after))
+        ax.plot([low, high], [i, i], color=LINK, linewidth=2 * PT, solid_capstyle='round', zorder=3)
+        if low > top * 0.09:
+            ax.text(low - pad, i, thousands(low), va='center', ha='right', fontsize=10, color=INK2)
+        else:
+            ax.text(low + pad, i + lift, thousands(low), va='bottom', ha='left', fontsize=10, color=INK2)
+        ax.text(high + pad, i, thousands(high), va='center', ha='left', fontsize=10, color=INK2)
+    ax.set_xlabel(unit, fontsize=10)
+
+
+def change_chart(name, heading, sub, rows, left, unit):
+    fig, (ax,) = canvas(height=HEAD + 0.78 + 0.62 * len(rows), left=left, bottom=0.78)
+    dumbbell(ax, rows, unit)
+    legend(fig, [('dot', BEFORE, 'before, at 0d362ae', 'o'), ('dot', AFTER, 'after the changes', 'o')])
+    title(fig, heading, sub)
+    save(fig, name)
+
+
+def context_graph(m):
+    before, after = baseline(m, 'inventory', 'context'), ((m.get('after') or {}).get('inventory') or {}).get('context')
+    after = after or {}
+    items = [('always_injected_tokens_est', 'Loaded in each session'),
+             ('mandated_read_first_pass_tokens_est', 'Mandated reads, first pass'),
+             ('mandated_read_full_tokens_est', 'Mandated reads, complete'),
+             ('typical_session_start_tokens_est', 'Session start, typical')]
+    rows = [(label, before[key], after[key]) for key, label in items
+            if before.get(key) is not None and after.get(key) is not None]
+    if not rows:
+        return None
+    change_chart('instruction_context_before_after.png', 'Instruction text that a session loads at start',
+                 'Estimated tokens: bytes divided by four. The light dot is the state before the changes.', rows,
+                 0.25, 'Estimated tokens')
+    return {'title': 'Instruction text before and after', 'headers': ['Item', 'Before', 'After', 'Change'],
+            'rows': [[label, b, a, a - b] for label, b, a in rows]}
+
+
+def dig(m, state, path):
+    value = m.get(state) or {}
+    for key in path:
+        value = value.get(key) if isinstance(value, dict) else None
+    return len(value) if isinstance(value, (list, dict)) else value
+
+
+def checks_graph(m, name, heading, sub, items):
+    rows = [(label, dig(m, 'baseline', path), dig(m, 'after', path)) for path, label in items]
+    rows = [(label, before, after) for label, before, after in rows if before is not None and after is not None]
+    if not rows:
+        return None
+    change_chart(name, heading, sub, rows, 0.33, 'Count')
+    return {'title': heading, 'headers': ['Item', 'Before', 'After'],
+            'rows': [[label, before, after] for label, before, after in rows]}
+
+
+def secondary_table(m):
+    summary, runs = cells(m)
+    if not summary:
+        return None
+    rows = []
+    for task, _ in TASKS:
+        for cond in 'ABC':
+            members = cell_runs(runs, task, cond)
+            if not members:
+                continue
+            block = summary[task + cond]
+            rows.append([task.upper(), cond, '%.1f' % ((block['mean_seconds'] or 0) / 60),
+                         thousands(block['mean_total_tokens'] or 0), '%.2f' % (block['mean_cost_usd'] or 0),
+                         '%d of %d' % (block['runs_with_critical'], len(members)),
+                         '%d of %d' % (block['runs_reading_core_files'], len(members))])
+    return {'title': 'Secondary criteria and mechanism checks', 'headers': [
+        'Task', 'Condition', 'Mean minutes', 'Mean tokens', 'Mean cost in USD',
+        'Runs with a critical failure', 'Runs that read a mandated file'], 'rows': rows}
+
+
+def decision_tables(m):
+    ab = m.get('ablation') or {}
+    decisions, hypotheses = ab.get('decisions') or {}, ab.get('hypotheses') or {}
+    if not decisions:
+        return []
+    rows = []
+    for cond in sorted(decisions.get('conditions') or {}):
+        block = decisions['conditions'][cond]
+        for task in sorted(block['per_task']):
+            d = block['per_task'][task]
+            rows.append([cond, task.upper(), '%+.2f' % d['difference'], '%d%%' % round(100 * d['context_drop']),
+                         ', '.join(d['new_critical_types']) or 'none', ' and '.join(map(str, d['replicates'])),
+                         d['verdict']])
+    verdict = {'title': 'Decision of the protocol', 'headers': ['Condition', 'Task', 'Difference to A',
+               'Context drop', 'New critical types', 'Replicates of A and of the condition', 'Verdict of the task'],
+               'rows': rows}
+    outcome = {'title': 'Decision by condition', 'headers': ['Condition', 'Ceiling tasks', 'Floor tasks', 'Decision'],
+               'rows': [[cond, ', '.join(decisions.get('ceiling_tasks') or []) or 'none',
+                         ', '.join(decisions.get('floor_tasks') or []) or 'none', block['decision']]
+                        for cond, block in sorted((decisions.get('conditions') or {}).items())]}
+    return [verdict, outcome, {
+        'title': 'Hypotheses', 'headers': ['Hypothesis', 'Values', 'Supported'], 'rows': [
+            [name, '; '.join('%s = %s' % item for item in block.items() if item[0] != 'supported'),
+             'yes' if block['supported'] else 'no'] for name, block in sorted(hypotheses.items())]}]
+
+
+def write_tables(tables):
+    lines = ['# Tables of the graphs', '',
+             'Each table has the numbers of one graph in `audit/graphs/`. The source is `audit/metrics.json`.', '']
+    for table in tables:
+        if not table:
+            continue
+        lines += ['## %s' % table['title'], '', '| %s |' % ' | '.join(table['headers']),
+                  '|%s|' % '---|' * len(table['headers'])]
+        lines += ['| %s |' % ' | '.join(str(x) for x in row) for row in table['rows']]
+        lines.append('')
+    (OUT / 'TABLES.md').write_text('\n'.join(lines))
+    print('wrote TABLES.md')
+
+
+def main():
+    global OUT
+    metrics = json.loads(Path(sys.argv[1] if len(sys.argv) > 1 else HERE / 'metrics.json').read_text())
+    OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else HERE / 'graphs'
+    OUT.mkdir(parents=True, exist_ok=True)
+    tables = [
+        claims_graph(metrics), files_graph(metrics), session_reads_graph(metrics),
+        condition_graph(metrics, 'total', 'ablation_score.png', 'Total score by condition',
+                        'Dots: runs. Short line: mean of the runs. Lower is worse.', 'Total score',
+                        lambda v: '%.1f' % v, lambda top: 100),
+        condition_graph(metrics, 'peak_context', 'ablation_context.png', 'Peak context tokens by condition',
+                        'The largest context of one request in a run. Lower is better.', 'Peak context tokens',
+                        thousands, lambda top: top * 1.15),
+        dimensions_graph(metrics), failures_graph(metrics), reads_graph(metrics), order_graph(metrics),
+        context_graph(metrics),
+        checks_graph(metrics, 'defects_before_after.png', 'Defects in the instruction text',
+                     'Lower is better. Counts at 0d362ae and after the changes.',
+                     [(('inventory', 'links', 'broken'), 'Broken relative links'),
+                      (('stale', 'rows_verified'), 'Contradictory table rows'),
+                      (('claims', 'by_category', 'obsolete'), 'Obsolete or contradictory claims')]),
+        checks_graph(metrics, 'checks_before_after.png', 'Checks that enforce the instructions',
+                     'Higher is better. Counts at 0d362ae and after the changes.',
+                     [(('enforcement', 'tests_reading_instruction_files'), 'Tests that read an instruction file'),
+                      (('enforcement', 'markdown_checks'), 'Markdown checks in make check')]),
+        secondary_table(metrics),
+    ] + decision_tables(metrics)
+    write_tables(tables)
+
+
+if __name__ == '__main__':
+    main()
