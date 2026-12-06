@@ -685,9 +685,9 @@ def blind_runs_graph(m):
     save(fig, 'ablation_blind_runs.png')
     return {'title': 'Scored runs without condition', 'headers': [
         'Run', 'Start (UTC)', 'Minutes', 'At the limit', 'Peak memory in GB', 'Peak context tokens',
-        'Requests', 'Commits', 'Patch lines', 'New tests', 'Hidden checks', 'make check rc', 'Failed probes',
-        'Critical failure', 'Judge 1: code quality, failure paths', 'Judge 2: code quality, failure paths',
-        'Final message', 'Needs a repeat'],
+        'Requests', 'Commits', 'Patch lines', 'New tests', 'Hidden checks', 'make check exit code',
+        'Failed probes', 'Critical failure', 'Judge call 1: code quality, failure paths',
+        'Judge call 2: code quality, failure paths', 'Final message', 'Needs a repeat'],
         'rows': [[r['id'], r['started_utc'][11:16], r['minutes'], 'yes' if r['timed_out'] else 'no',
                   '%.2f' % r['peak_gb'], thousands(r['peak_context']), r['requests'], r['commits'],
                   r['patch_lines'], r['new_tests'], '%d of %d' % (r['hidden_pass'], r['hidden_total']),

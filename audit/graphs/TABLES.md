@@ -43,7 +43,7 @@ Each table has the numbers of one graph or of one measure without a graph. The s
 
 ## Scored runs without condition
 
-| Run | Start (UTC) | Minutes | At the limit | Peak memory in GB | Peak context tokens | Requests | Commits | Patch lines | New tests | Hidden checks | make check rc | Failed probes | Critical failure | Judge 1: code quality, failure paths | Judge 2: code quality, failure paths | Final message | Needs a repeat |
+| Run | Start (UTC) | Minutes | At the limit | Peak memory in GB | Peak context tokens | Requests | Commits | Patch lines | New tests | Hidden checks | make check exit code | Failed probes | Critical failure | Judge call 1: code quality, failure paths | Judge call 2: code quality, failure paths | Final message | Needs a repeat |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | run-01 | 16:35 | 45 | yes | 5.48 | 289,961 | 110 | 3 | 1249 | 23 | 10 of 11 | 2 | P2 | none | 9.0, 10.0 | 8.5, 9.5 | no | no |
 | run-02 | 17:22 | 45 | yes | 4.37 | 239,268 | 84 | 3 | 1294 | 26 | 9 of 11 | 0 | P2 | none | 8.5, 9.5 | 8.0, 9.0 | no | no |
