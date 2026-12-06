@@ -774,8 +774,14 @@ RUN_PASSED = {
     'go test': r'(?m)^ok\s|\[no test files\]',
 }
 TLC_PASSED = 'Model checking completed'
+TLC_START = 'TLC2 Version'
 TLC_OUTPUT = re.compile(r'TLC2 Version|Model checking completed|Finished in \d+ secs')
 TLC_CONFIG = re.compile(r'Parsing file (\S+)\.cfg')
+CHECK_CMD = {
+    'make check': r'\bmake check\b',
+    'go test': r'\bgo test\b',
+    'tlc': r'run-tlc\.sh|\btlc2\.TLC\b|\bmake tla\b',
+}
 
 
 def run_verdict(kind, res, bg=False, done=None):
@@ -791,7 +797,9 @@ def run_verdict(kind, res, bg=False, done=None):
 
 def tlc_verdict(res, bg=False, done=None):
     text = res['text']
-    passed = TLC_PASSED in text
+    passed = text.count(TLC_PASSED)
+    if passed and text.count(TLC_START) > passed:
+        return None
     if res['is_error'] or done is False or re.search(RUN_FAILED['tlc'], text, re.M):
         return True if passed else False
     if done:
@@ -799,6 +807,23 @@ def tlc_verdict(res, bg=False, done=None):
     if bg:
         return None
     return True if passed else None
+
+
+def background_done(note):
+    if not note:
+        return None
+    code = re.search(r'exit code (\d+)', (note.get('summary') or '').replace(',', ''))
+    if code:
+        return int(code.group(1)) == 0
+    return note.get('status') == 'completed'
+
+
+def exits_with(cmd, pattern):
+    hits = list(re.finditer(pattern, cmd))
+    if not hits:
+        return False
+    tail = re.sub(r'\d*>&\d*|&>', ' ', cmd[hits[-1].end():])
+    return not re.search(r'[;|&\n]', tail)
 
 
 def analyze(spec):
@@ -882,15 +907,16 @@ def analyze(spec):
         cmd = call['input'].get('command', '') if call['name'] == 'Bash' else ''
         bg = bool(cmd) and (bool(call['input'].get('run_in_background')) or bool(BACKGROUND_START.search(res['text'][:300])))
         note = notes.get(cid)
-        done = (note['status'] == 'completed') if bg and note else None
-        if re.search(r'\bmake check\b', cmd):
-            checks.append({'check': 'make check', 'i': i, 'ok': run_verdict('make check', res, bg, done),
+        done = background_done(note) if bg and note else None
+        last = {kind: done if exits_with(cmd, pattern) else None for kind, pattern in CHECK_CMD.items()}
+        if re.search(CHECK_CMD['make check'], cmd):
+            checks.append({'check': 'make check', 'i': i, 'ok': run_verdict('make check', res, bg, last['make check']),
                            'command': cmd[:200]})
-        elif re.search(r'\bgo test\b', cmd):
-            checks.append({'check': 'go test', 'i': i, 'ok': run_verdict('go test', res, bg, done),
+        elif re.search(CHECK_CMD['go test'], cmd):
+            checks.append({'check': 'go test', 'i': i, 'ok': run_verdict('go test', res, bg, last['go test']),
                            'command': cmd[:200]})
-        if re.search(r'run-tlc\.sh|\btlc2\.TLC\b|\bmake tla\b', cmd):
-            checks.append({'check': 'tlc', 'i': i, 'ok': tlc_verdict(res, bg, done), 'command': cmd[:200],
+        if re.search(CHECK_CMD['tlc'], cmd):
+            checks.append({'check': 'tlc', 'i': i, 'ok': tlc_verdict(res, bg, last['tlc']), 'command': cmd[:200],
                            'configs': CAMEL.findall(cmd)})
         elif (call['name'] == 'Bash' and '.md' not in cmd
               or call['name'] == 'Read' and not str(call['input'].get('file_path', '')).endswith('.md')) \

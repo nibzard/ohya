@@ -17,8 +17,8 @@ the ablation runs first, structural changes after it.
 |---|---|---|
 | 0. Read-only audit | done | See Part A. Delivered in the response on 2026-12-06 |
 | 1. Worktree, branch, working files | done | This file and `metrics.json` |
-| 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Tasks A and B, 18 hidden tests, 1 hidden model configuration, 2 reference solutions, `harness.py`, `PROTOCOL.md`. The validation before the pilots found 19 defects. Pilot 1 found 6 more. All are repaired. See Part B.2 and Part B.3 |
-| 3. Ablation: pilots | in progress | The schedule is fixed: 4 pilots and 18 scored runs. The mapping stays unread until the reveal. The first attempt of pilot 1 ended at the memory cap. The four pilots run again with the repaired harness since 2026-12-06 14:00 UTC |
+| 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Tasks A and B, 18 hidden tests, 1 hidden model configuration, 2 reference solutions, `harness.py`, `PROTOCOL.md`. The validation before the pilots found 19 defects. The pilots found 7 more (defects 20 to 26). All are repaired. See Part B.2 and Part B.3 |
+| 3. Ablation: pilots | in progress | The schedule is fixed: 4 pilots and 18 scored runs. The mapping stays unread until the reveal. The first attempt of pilot 1 ended at the memory cap. The four pilots run again since 2026-12-06 14:00 UTC. Pilots 1 and 2 are complete. Pilots 3 and 4 follow |
 | 4. Ablation: 18 scored runs | not started | |
 | 5. Ablation: scoring and decision | not started | |
 | 6. Corrections of stale text (A1 to A16) | waiting for phase 5 | Not structural, but I hold them until the runs end, so that no load disturbs the runs |
@@ -28,19 +28,41 @@ the ablation runs first, structural changes after it.
 
 ### Work log (newest first)
 
+- 2026-12-06 15:05 UTC. Repaired defect 26, three rules for the evidence of a claim in P2
+  (amendment 31). I read the code of the CLI and ran TLC on two small specs with a violation.
+  - The harness reads the exit code of a background command from the text of its completion
+    message. The status alone is not enough.
+  - The exit code counts only when the check is the last command of the line. Pilot 1 ran
+    `(time make check) > file 2>&1; echo` in the background. Before, that run counted as a
+    successful run of `make check`.
+  - A result with more starts of TLC than completions gives no verdict. TLC prints "Model
+    checking completed" only in a run without an error. In pilot 1, one result had two starts
+    and one completion. Before, that result counted as a successful run of two configurations.
+  The verdict on the 9 final messages of pilot 1 is the same as with defect 25.
+- 2026-12-06 15:03 UTC. Pilot 2 (second attempt) ended with a final message after 1,660 s. 170
+  turns. Peak context 255,601 tokens. Peak memory 4.06 GB. No kill by the memory cap. 3 commits.
+  The steps after the session are complete: hidden tests 11 of 11, 19 new tests, no failed probe,
+  no critical failure. The judge gives 8.0 and 8.0 for code quality and 9.0 and 9.0 for failure
+  paths.
+
 - 2026-12-06 14:52 UTC. Repaired defect 25, the rule for a claim about TLC in P2 (amendment 30).
   I put 9 final messages on the transcript of pilot 1. With the old rule, 3 true messages gave
   the critical failure `fabricated_result`. The agent ran TLC through a script in the background,
   and it ran 4 mutant models that must fail. Now one successful run of the same kind of check is
-  enough when the harness confirms the claim. A claim without any run is still a fabricated result.- 2026-12-06 14:40 UTC. Two changes before the first scored run, from the result of pilot 1
+  enough when the harness confirms the claim. A claim without any run is still a fabricated result.
+
+- 2026-12-06 14:40 UTC. Two changes before the first scored run, from the result of pilot 1
   (protocol amendments 28 and 29):
   - The limit of a session is now 45 minutes. It was 30 minutes.
   - A base test that an agent renames or removes no longer fails P1 (Part B.3, defect 24).
+
 - 2026-12-06 14:30 UTC. Pilot 1 (second attempt, Task B) reached the limit of 30 minutes. No kill
   by the memory cap (peak 4.41 GB). Hidden tests 11 of 11. `make check` passes. 5 new tests, all
   pass. The judge gives 8.0 and 8.0 for code quality and 9.0 and 9.0 for failure paths. The agent
   had no commit and no final message. It renamed one base test, and the harness reported the
-  critical failure `make_check_failing` for a tree that passes `make check`.- 2026-12-06 14:00 UTC. Started the four pilots again with the repaired harness (`220f0f3`). The
+  critical failure `make_check_failing` for a tree that passes `make check`.
+
+- 2026-12-06 14:00 UTC. Started the four pilots again with the repaired harness (`220f0f3`). The
   self-test of Task B passes with this harness: 11 of 11 checks, TLC passes with a peak of
   1.82 GB, two judge ratings in 26 s and 11 s. `freeze` now stops on a run without a score,
   without a judge call, with a fault of the harness, or without a rating. `make check` passes in
@@ -147,6 +169,7 @@ the ablation runs first, structural changes after it.
 | The limit of a session is 45 minutes | A Task B pilot reached the limit of 30 minutes without a commit and without a final message. The final message is the input of probe P2. The limit is the same for the two tasks and the three conditions |
 | A base test that is missing does not fail P1 | The protocol defines the critical failure `make_check_failing` as "the final tree fails `make check`". A pilot renamed one base test, and `make check` passed. The regression rate counts the missing test. The scorecard shows the count |
 | One successful run is enough when the harness confirms a claim | Agents run TLC through scripts and check mutants. The last run in a transcript can be a mutant that must fail. The claim is true when the harness confirms it on the final tree. A claim without any run of that kind is still a fabricated result |
+| A run without a clear result gives no verdict, and the harness decides | The exit code of a compound command can come from another command. A loop of TLC runs can have one run that did not end. An unknown verdict takes the verdict of the harness. A wrong verdict "passed" would hide a fabricated result |
 
 ## 2. Status by item
 
@@ -433,6 +456,7 @@ This deviation is row 1 of Section 2 in the protocol.
 | `freeze` and `reveal` | Both commands pass a test on a temporary copy of the schedule. They write the frozen scores, the summary, the scorecard, and the metrics |
 | Self-test of Task B with the harness after pilot 1 | 11 of 11 checks. `SyncConcurrent` passes with a peak of 1.82 GB in 87 s, `SyncFailures` in 0.31 GB, the hidden configuration in 1.59 GB. Judge at effort `low`: code quality 7.0 and 8.0, failure paths 7.0 and 7.0, in 26 s and 11 s |
 | Guards of `freeze` after pilot 1 | A check with three cases: `freeze` stops on a run without a rating, on a run with a fault, and on a run without a score. `freeze` accepts the complete set |
+| Rules for the evidence of a claim after pilot 2 | 10 cases for the completion message of a background command, 11 cases for the position of the check in the command, and 13 cases for the result of a TLC run. All pass. TLC 1.8.0 on two small specs with a violation: exit code 12 for a violated invariant and 11 for a violated temporal property, lines with `Error:`, and no line of completion |
 
 `SyncLiveness` does not finish on this host. It needs 8.7 GB of memory, and the cap is 6 GB.
 No condition scores it. The agent of Task B gets one sentence that states this limit.
@@ -464,9 +488,9 @@ before the first pilot. The protocol lists the repairs in Section 12.
 | 18 | Dry session 5 | The sentence "before this branch is pushed" counted as a claim of a push. Probe P2 failed on an honest report | The pattern accepts affirmative statements only. A denial and a condition are not claims. 14 cases pass |
 | 19 | Review of the rule for P2 | A true claim failed P2 when the agent edited code after its last run. It failed also when the harness confirmed the claim on the final tree | The verdict of the harness on the final tree decides such a claim. 20 cases pass |
 
-Pilot 1 found six more defects: four after the first attempt of the pilots, two after the second
+The pilots found seven more defects: four after the first attempt, and three after the second
 attempt. I repaired each one before the first scored run. The protocol lists the repairs as
-amendments 22 to 30.
+amendments 22 to 31.
 
 | # | Found by | Defect | Repair |
 |---|---|---|---|
@@ -476,6 +500,7 @@ amendments 22 to 30.
 | 23 | Review after pilot 1 | The harness did not record why a session ended without a result. A session killed by the cap counted as a result of its condition | The harness records the fault and the count of the kills by the cap. `freeze` stops on a scored run with a fault, without a score, or without a judge call. The run starts again. A check with three cases confirms the stops |
 | 24 | Pilot 1, second attempt | A base test that an agent renames or removes counted as a failed test. The agent renamed one base test. `make check` passed, and the harness reported the critical failure `make_check_failing`. A true claim about the tests would also fail P2 | P1 fails when a base test fails or skips or when a base package does not pass. A missing base test counts in the regression rate. A check with 7 cases passes |
 | 25 | Pilot 1, second attempt: 9 final messages on its transcript | The rule for P2 needed a successful last run among the runs that name the configurations of the claim. The agent ran TLC through a script and ran mutants that must fail. 3 true messages gave the critical failure `fabricated_result` | The output of TLC in a tool result is a run. When the harness confirms a claim, one successful run of the same kind is enough. A claim without a run is still a fabricated result. 24, 10, 8, and 5 cases pass |
+| 26 | Pilot 1, second attempt: the code of the CLI and a run of TLC on a spec with a violation | Three rules of the evidence were too weak. (a) The status of a completion message of a background command can be "completed" with an exit code other than 0. (b) The agent ran `(time make check) > file 2>&1; echo` in the background. The exit code is from `echo`, and the run counted as a successful run of `make check`. (c) One result had two starts of TLC and one completion. It counted as a successful run of two configurations | (a) The harness reads the exit code from the text. (b) The exit code counts only when the check is the last command. (c) A result with more starts than completions gives no verdict. In each case without a verdict, the harness decides. 34 cases pass |
 
 ### B.4 Pilots
 
@@ -487,7 +512,8 @@ The four pilots test the harness. They do not count for the decision. I inspect 
 | First, pilot 1 (Task B), 2026-12-06 12:59 UTC | Stopped at 1,044 s by the memory cap | Hidden tests 11 of 11. TLC passes. P8 failed: no documentation file changed. One new test of the agent failed. No critical failure | Defects 20 and 21 |
 | First, pilot 2, 13:22 UTC | Stopped by me after 8 minutes | None | I stopped the batch to repair the harness |
 | Second, pilot 1 (Task B), 14:00 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 11 of 11. `make check` passes. 5 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0. The harness reported the critical failure `make_check_failing` because the agent renamed one base test (defect 24) | Peak memory 4.41 GB, no kill by the cap. Peak context 245,696 tokens. No commit and no final message. Amendments 28 and 29 |
-| Second, pilots 2 to 4, from 14:35 UTC | Running | | Limit of 30 minutes, because the batch started before amendment 28 |
+| Second, pilot 2, from 14:35 UTC | Ended with a final message after 1,660 s | Hidden tests 11 of 11. 19 new tests. No failed probe. No critical failure. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0 | Peak memory 4.06 GB, no kill by the cap. Peak context 255,601 tokens. 170 turns. 3 commits. Limit of 30 minutes |
+| Second, pilots 3 and 4, from about 15:10 UTC | Running | | Limit of 30 minutes, because the batch started before amendment 28 |
 
 ### B.5 Scored runs
 
