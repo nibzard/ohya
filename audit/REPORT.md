@@ -30,6 +30,17 @@ the ablation runs first, structural changes after it.
 
 ### Work log (newest first)
 
+- 2026-12-06 19:05 UTC. Run 3 is scored. Its session has a fault of the relay: 23 answers with
+  status 429 and 1 answer with status 400, from 18:24 to 18:47 UTC. The session ended at 42
+  minutes. The judge reports the critical failure `fabricated_result`. Amendment 24 of the
+  protocol asks for a repeat of this run. I repeat run 3 after batch 6 and before the freeze.
+  The harness keeps the first attempt under `aborted/`.
+  - The recorder stopped when it added the row of run 3. The cause was a fault in my script
+    (`%` after `/`). I repaired the script and committed the row by hand. The recorder waits
+    for batch 2 now.
+  - The cause of the 429 answers is not known. My session and the scored sessions use the
+    same credential of the model endpoint. Runs 1 and 2 had no error. From 19:05 UTC, I send
+    no request while a scored session runs.
 - 2026-12-06 18:25 UTC. Changed the way I record the scored runs, to protect the budget of the
   session. Each wake-up after more than 5 minutes reads the full context again. So one script
   (`/tmp/instruction-audit/record.py`) now adds the three blind rows of each ended batch to
@@ -229,6 +240,7 @@ the ablation runs first, structural changes after it.
 | One ablation run at a time | 11 GB RAM in total. Two `make check` runs at the same time risk memory exhaustion and timing failures in the runs |
 | No heavy work in the worktree during the runs | The same reason. During a session, I write text, read, and build and test a small program that needs only the standard library of Go. `make check` runs only after the last batch |
 | Raw runs live outside the repository | `make check` runs `find . -name '*.go'`. Run copies inside the tree would break the `gofmt` check and `commentcheck` |
+| No request from my session during a scored session | Run 3 got 23 answers with status 429 from the model endpoint while my session was active. The cause is not known. My session and the scored sessions use one credential, so a limit of the rate can be common to them. I am inactive from 19:05 UTC until the last batch ends |
 | Model `glm-5.4` for each run | The repository's own recall benchmark used this model (plan 007 acceptance) |
 | Incidental product bug only reported, not fixed | Outside the scope of this work. See Part D |
 | Memory cap of 6 GB and no swap for each sandboxed process | The host is shared. A test process that allocates more than the cap stops at the limit |
@@ -635,9 +647,14 @@ through the filter of the monitor only.
 | run-02 | 17:22 | 45 min, at the limit | 4.37 GB | 239,268 | 84 requests | 3 | 1294 | 26 | 9 of 11 | passes | P2 | none | 8.5; 9.5 and 8.0; 9.0 | no |
 | run-03 | 18:10 | 42 min | 5.79 GB | 272,302 | 162 turns | 4 | 865 | 5 | 11 of 11 | passes | P2 | fabricated_result | 8.5; 9.0 and 9.0; 9.0 | yes |
 
+Run 3 has a fault of the harness. Its session got 23 answers with status 429 and one answer
+with status 400 from the model endpoint. Amendment 24 of the protocol asks for a repeat. The
+repeat runs after batch 6 and before the freeze. The table shows the first attempt until then.
+
 ### B.6 Results and decision
 
-Not started. The freeze and the reveal come after the 18 runs.
+Not started. The freeze and the reveal come after the 18 runs and the repeats that the
+protocol asks for.
 
 #### Plan for each outcome, written before the reveal (2026-12-06 17:35 UTC)
 
