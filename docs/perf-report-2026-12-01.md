@@ -1,5 +1,7 @@
 # ohya Performance & Perceived-Performance Report (2026-12-01)
 
+Note of 2026-12-06: commit `f0661b0` moved `internal/mcpserver/query.go` to `internal/memory/query.go`. The links of this report point to the new paths.
+
 Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.md](../MANIFESTO.md) and [performance.md](../docs/performance.md).
 
 ---
@@ -65,7 +67,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 ### 5. Secret Redaction & Scanning Fast-Path (`ohya secrets scan` & MCP Egress)
 
 > **Status (2026-12-01): done in [PR #2](https://github.com/nibzard/ohya/pull/2).** Per-pattern anchors, a `0xE2` byte scan for invisible runes, and an `InjectionFlags` word prefilter. `Redact` is 3.1x and `InjectionFlags` 9.4x faster on the testdata corpus. Not done: a rewrite-free `Count` (it must count what the sequential redaction counts, and its allocations come from the result map), and scan workers (deferred until a live-hub measurement).
-- **Where:** [secrets.go](../internal/secrets/secrets.go#L42-L130), [query.go](../internal/mcpserver/query.go#L249-L265), [secrets.go](../cmd/ohya/secrets.go#L120-L169)
+- **Where:** [secrets.go](../internal/secrets/secrets.go#L42-L130), [query.go](../internal/memory/query.go#L276-L292), [secrets.go](../cmd/ohya/secrets.go#L120-L169)
 - **What happens today:**
   - `anchors` contains `"="`. Because almost every JSONL transcript record contains `=` (code, URLs, base64, markdown), `anchored(s)` returns `true` for nearly 100% of records, forcing `apply()` to run **all 9 Go `regexp` scans** (including multiline `private-key-block` and the heavy `env-assignment` pattern) over 11.5+ GiB of text.
   - `secrets.Count(s)` calls `apply()` which allocates and builds a brand-new redacted string via `strings.Builder` on every match, then throws the string away.
@@ -101,14 +103,14 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 ### 8. Query Plan Bottlenecks (`ohya sessions`, `ohya usage`, `ohya mcp` Row Sizing)
 
 > **Status (2026-12-01): partly done in [PR #5](https://github.com/nibzard/ohya/pull/5).** `ohya sessions` walks the recency indexes, and migration 015 adds `sessions(agent, last_event_at_ms DESC)` (live hub: 7 ms down to under 1 ms). Rejected with evidence: the `metadata` prefilter in `ohya usage` (no gain, because `metadata` is stored after `raw_json`; 0.46 to 0.50 s either way), and the double `json.Marshal` (below 1% of CPU in a `BenchmarkQuery` profile).
-- **Where:** [recall.go](../cmd/ohya/recall.go#L596-L608), [usage.go](../cmd/ohya/usage.go#L571-L589), [usage.go](../cmd/ohya/usage.go#L741-L753), [query.go](../internal/mcpserver/query.go#L213-L238)
+- **Where:** [recall.go](../cmd/ohya/recall.go#L596-L608), [usage.go](../cmd/ohya/usage.go#L571-L589), [usage.go](../cmd/ohya/usage.go#L741-L753), [query.go](../internal/memory/query.go#L220-L245)
 - **What happens today:**
   - **`ohya sessions` defeats its indexes:** `sessionsQuery` orders by `COALESCE(s.last_event_at_ms, s.started_at_ms, 0) DESC, s.id DESC`, which prevents SQLite from using `sessions_recent(last_event_at_ms DESC)` or `sessions_repo_recent(repo, last_event_at_ms DESC)`, forcing a full scan + temp B-tree sort of `sessions` on every call (including every Recall tab open in `Ohya.app`). Ordering by `s.last_event_at_ms DESC` (or indexing the expression / splitting null-timestamp fallback) makes it O(limit).
   - **`ohya usage` reads `raw_json` overflow pages unnecessarily:**
     - `collectCodexCalls` evaluates 5 `json_extract(e.raw_json, ...)` predicates on every `event_msg` event in every Codex session in the window, even though `e.metadata` already stores `payloadType` ([codex/parser.go](../internal/codex/parser.go#L168)). Filtering `json_extract(e.metadata, '$.payloadType') IN ('item_completed', 'mcp_tool_call_end')` first avoids touching `raw_json` overflow pages for all other `event_msg` rows.
     - `collectAvailability` evaluates `json_extract(e.raw_json, '$.attachment.type')` on every `attachment` row, even though `e.metadata` already stores `attachmentType` ([claudecode/parser.go](../internal/claudecode/parser.go#L245)).
     - `Ohya.app` runs `ohya usage --since 24h --json` every 60 s when the popover is open solely to display `max(usage.transcript.calls, usage.server.records)`.
-  - **Double JSON marshaling in `mcpserver.Engine.query`:** [query.go](../internal/mcpserver/query.go#L226-L237) calls `json.Marshal(row)` per row solely to measure `len(encoded)` and discards the bytes, then marshals the full `Result` again for MCP/wire output; `scanRawRow` also allocates fresh `values` and `targets` slices on every row instead of reusing `targets`.
+  - **Double JSON marshaling in `mcpserver.Engine.query`:** [query.go](../internal/memory/query.go#L233-L244) calls `json.Marshal(row)` per row solely to measure `len(encoded)` and discards the bytes, then marshals the full `Result` again for MCP/wire output; `scanRawRow` also allocates fresh `values` and `targets` slices on every row instead of reusing `targets`.
 
 ### 9. Hub Sync Memory & CPU Overhead (`Endpoint.normalize`, `registry.Authorize`)
 

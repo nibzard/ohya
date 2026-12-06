@@ -1,5 +1,7 @@
 # Implicit State Machines Audit
 
+Note of 2026-12-06: commit `f0661b0` moved `query.go`, `usage.go`, `observer.go`, and `statement.go` from `internal/mcpserver/` to `internal/memory/`. The links to these files point to the new paths.
+
 **Date:** 2026-11-26
 
 **Scope:** Full `ohya` Go codebase (`cmd/ohya/`, `internal/`) and macOS menu bar app (`macos/OhyaMenuBar/`), contrasted with the formal TLA+ specifications ([`Sync.tla`](../tla/Sync.tla), [`Auth.tla`](../tla/Auth.tla)).
@@ -200,7 +202,7 @@
 - **Invariants & risks:** `Close()` waits `<-o.done` (`L67`) *before* calling `o.cancel()` (`L68`), hanging shutdown when `open(ctx)` is blocked on a hub write lock. Calling `Close()` twice invokes `o.close()` twice; calling `Query`/`AnnotateAs` after `Close()` still passes `ready()`; `open` returning `(nil, _, nil)` panics.
 
 #### C2. `Engine` concurrency, tracing & pooled-connection guard (`medium`)
-- **Location:** [`internal/mcpserver/query.go`](../internal/mcpserver/query.go#L95-L246), [`usage.go`](../internal/mcpserver/usage.go#L38-L160), [`annotate.go`](../internal/mcpserver/annotate.go#L50-L127), [`observer.go`](../internal/mcpserver/observer.go#L11-L23).
+- **Location:** [`internal/memory/query.go`](../internal/memory/query.go#L99-L262), [`usage.go`](../internal/memory/usage.go#L65-L223), [`annotate.go`](../internal/mcpserver/annotate.go#L50-L127), [`observer.go`](../internal/memory/observer.go#L11-L23).
 - **How state is implicitly encoded:** `slots chan struct{}`, `active int64`, nullable `writer *sql.DB`, `traced bool`, `queryTrace.closed`, `annotateOps != nil`, and sticky `RegisterAuthorizer`/`SetLimit` on pooled `*sqlite3.SQLiteConn`s in `e.readers`.
 - **States & transitions:** `queryTrace`: `collecting` → `finished` (`closed=true`); pooled `SQLiteConn`: `unconfigured` → `bound_to_trace_N` → returned to pool via `defer conn.Close()` without clearing `RegisterAuthorizer(nil)`.
 - **Invariants & risks:** Pooled reader connections retain the prior query's `trace.authorizer` + `e.authorize` + `SetLimit`. `annotateAs` shares `e.slots` without updating `sql_busy_rejections` or `sql_active`, and `e.readers.Conn(ctx)` timeouts (`L176`) bypass `queryError` and `ErrDeadline`.
@@ -381,7 +383,7 @@
 
 ## 4. Rejected False Positives
 
-1. [`internal/mcpserver/statement.go`](../internal/mcpserver/statement.go#L8-L80) (`singleStatement` / `mark`): Pure single-call lexical scanner over a query string, not a persistent component lifecycle (edge note: `(false, true, false)` rejects `; SELECT 1` as `ErrMultipleStatements`).
+1. [`internal/memory/statement.go`](../internal/memory/statement.go#L8-L80) (`singleStatement` / `mark`): Pure single-call lexical scanner over a query string, not a persistent component lifecycle (edge note: `(false, true, false)` rejects `; SELECT 1` as `ErrMultipleStatements`).
 2. [`internal/workspace/config.go`](../internal/workspace/config.go#L10-L128) (`parseRemotes` / `parseSection` / `parseValue`): Stateless git INI config parser.
 3. [`internal/buildinfo/buildinfo.go`](../internal/buildinfo/buildinfo.go#L8-L37) (`Identity`) & [`cmd/ohya/doctor_mcp.go`](../cmd/ohya/doctor_mcp.go#L12-L90) (`buildIdentity` / `checkMCPBuilds`): Stateless sentinel string evaluation (`"unknown"`, `"devel"`).
 
