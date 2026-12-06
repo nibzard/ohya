@@ -15,7 +15,10 @@ type eventWriter struct {
 	ensured       map[string]bool
 }
 
-func prepareEventWriter(ctx context.Context, tx *sql.Tx, writeEvent string) (*eventWriter, error) {
+const arrivalOriginalQuery = `SELECT id FROM events
+ WHERE session_id = ? AND ordinal = ? AND raw_json = ? AND duplicate_of IS NULL`
+
+func prepareEventWriter(ctx context.Context, tx *sql.Tx, findOriginal, writeEvent string) (*eventWriter, error) {
 	w := &eventWriter{ensured: map[string]bool{}}
 	stmts := []struct {
 		dst   **sql.Stmt
@@ -23,8 +26,7 @@ func prepareEventWriter(ctx context.Context, tx *sql.Tx, writeEvent string) (*ev
 	}{
 		{&w.ensureSession, `INSERT INTO sessions (id, agent, device_id, native_id) VALUES (?, ?, ?, ?)
 			 ON CONFLICT (id) DO NOTHING`},
-		{&w.findOriginal, `SELECT id FROM events
-			 WHERE session_id = ? AND ordinal = ? AND raw_json = ? AND duplicate_of IS NULL`},
+		{&w.findOriginal, findOriginal},
 		{&w.addUsage, `INSERT INTO session_token_usage
 			   (session_id, message_id, input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens)
 			 VALUES (?, ?, ?, ?, ?, ?)

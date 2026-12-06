@@ -17,12 +17,13 @@ import (
 
 var rederiveSpec = commandSpec{
 	name:      "ohya rederive",
-	synopsis:  "rebuild normalized rows and events_fts after a parser upgrade",
+	synopsis:  "rebuild stale rows and search index entries after a parser upgrade",
 	usageLine: "ohya rederive [flags]",
-	description: "Re-derives stale normalized event rows from the stored raw records — inside the hub, with no access to the original files — in one transaction, recomputing sessions and token totals and rebuilding the search index. " +
-		"The pass refuses to start without free space for a write-ahead log of about one database size next to the database and SQLite temporary files of about one database size in the temporary directory. " +
-		"During a rebuild, stages and event counts go to stderr. Event IDs and annotations survive, and an up-to-date hub is a no-op.",
-	examples: []string{"ohya rederive", "ohya rederive --db ~/.ohya/hub.db", "ohya rederive --temp-dir /mnt/scratch"},
+	description: "Re-derives stale normalized event rows from the stored raw records — inside the hub, with no access to the original files — chunk by chunk, recomputing sessions and token totals and keeping events_fts and the CJK index in step with each changed text. " +
+		"Each chunk is one transaction of about two seconds of writes that rewrites whole sessions, commits, and truncates the write-ahead log, so other writers get the database between chunks and a stopped pass keeps its committed chunks; rerun to continue. " +
+		"The pass refuses a chunk without free space for about four times the source bytes of the chunk next to the database. " +
+		"During a pass, stages and event counts go to stderr. Event IDs and annotations survive, and an up-to-date hub is a no-op.",
+	examples: []string{"ohya rederive", "ohya rederive --db ~/.ohya/hub.db"},
 }
 
 func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
@@ -33,8 +34,6 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 	c := newCommandFlags(rederiveSpec)
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
 		"hub database `path`")
-	tempDir := c.fs.String("temp-dir", "",
-		"`directory` for SQLite temporary files (default: SQLITE_TMPDIR, TMPDIR, /var/tmp, /usr/tmp, then /tmp)")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
 	if err := c.parse(args, stdout); err != nil {
 		return err
@@ -42,15 +41,10 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 	if c.fs.NArg() > 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
-	if *tempDir != "" {
-		if err := useSQLiteTempDir(*tempDir); err != nil {
-			return c.usageErrorf("--temp-dir: %v", err)
-		}
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	hub, err := store.Open(ctx, *db)
+	hub, err := store.Open(ctx, *db, store.WaitForLock(reportLockWait(stderr)))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name,
 			classify(err, "database_open_failed", "check the --db path and its permissions; another ohya process may hold the database"))
@@ -58,58 +52,59 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 	defer hub.Close()
 	start := time.Now()
 	res, err := hub.ReDeriveWithProgress(ctx, events.Derivers(), rederiveProgress(stderr))
-	if errors.Is(err, store.ErrReDeriveSpace) {
-		err = classify(err, "insufficient_disk_space", "free space, or rerun with --temp-dir on a filesystem with more room")
+	switch {
+	case errors.Is(err, store.ErrReDeriveSpace):
+		err = classify(err, "insufficient_disk_space", "free space next to the database, then rerun; the committed chunks stay")
+	case errors.Is(err, store.ErrReDeriveWALBlocked):
+		err = classify(err, "write_ahead_log_blocked",
+			"wait until long readers such as doctor --deep, a recovery copy, or a long sql query finish, then rerun; the committed chunks stay")
+	case errors.Is(err, store.ErrReDeriveStopped):
+		err = classify(err, "rederive_stopped", "the committed chunks stay; rerun ohya rederive to continue")
 	}
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name, err)
 	}
 	if *asJSON {
 		return printJSON(stdout, rederiveSpec.name, rederiveJSONData{
-			Events:     res.Events,
-			Sessions:   res.Sessions,
-			DurationMS: time.Since(start).Milliseconds(),
+			Events:       res.Events,
+			Sessions:     res.Sessions,
+			Chunks:       res.Chunks,
+			Expansions:   res.Expansions,
+			StaleSources: res.StaleSources,
+			DurationMS:   time.Since(start).Milliseconds(),
 		})
 	}
 	if res.Events == 0 {
 		fmt.Fprintln(stdout, "all stored rows carry the current parser output version; nothing re-derived")
 		return nil
 	}
-	fmt.Fprintf(stdout, "re-derived %d events across %d sessions; events_fts rebuilt\n", res.Events, res.Sessions)
+	fmt.Fprintf(stdout, "re-derived %d events across %d sessions in %d chunks\n", res.Events, res.Sessions, res.Chunks)
+	if res.StaleSources > 0 {
+		fmt.Fprintf(stdout, "%d sources received rows from a device on an older parser version during the pass; rerun ohya rederive\n",
+			res.StaleSources)
+	}
 	return nil
 }
 
 type rederiveJSONData struct {
-	Events     int   `json:"events"`
-	Sessions   int   `json:"sessions"`
-	DurationMS int64 `json:"duration_ms"`
+	Events       int   `json:"events"`
+	Sessions     int   `json:"sessions"`
+	Chunks       int   `json:"chunks"`
+	Expansions   int   `json:"expansions"`
+	StaleSources int   `json:"stale_sources"`
+	DurationMS   int64 `json:"duration_ms"`
 }
 
-func rederiveProgress(stderr io.Writer) func(string, int) {
+func rederiveProgress(stderr io.Writer) func(stage string, done, total int) {
 	const interval = 10 * time.Second
 	var lastStage string
 	var lastReport time.Time
-	return func(stage string, events int) {
+	return func(stage string, done, total int) {
 		now := time.Now()
 		if stage == lastStage && now.Sub(lastReport) < interval {
 			return
 		}
 		lastStage, lastReport = stage, now
-		fmt.Fprintf(stderr, "rederive: %s (%d events processed)\n", stage, events)
+		fmt.Fprintf(stderr, "rederive: %s (%d of %d events processed)\n", stage, done, total)
 	}
-}
-
-func useSQLiteTempDir(dir string) error {
-	abs, err := filepath.Abs(dir)
-	if err != nil {
-		return err
-	}
-	info, err := os.Stat(abs)
-	if err != nil {
-		return err
-	}
-	if !info.IsDir() {
-		return fmt.Errorf("%s is not a directory", abs)
-	}
-	return os.Setenv("SQLITE_TMPDIR", abs)
 }

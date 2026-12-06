@@ -3,96 +3,84 @@ package store
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nibzard/ohya/internal/claudecode"
 )
 
-func TestReDeriveSpaceCheck(t *testing.T) {
-	const size = 10 << 30
-	need := uint64(size + size/10 + reDeriveSpaceMarginBytes)
-	cases := []struct {
-		name  string
-		space ReDeriveSpace
-		names string
-	}{
-		{"shared filesystem passes", ReDeriveSpace{Size: size, DatabaseFree: 2 * need, TempFree: 2 * need, SameFilesystem: true}, ""},
-		{"shared filesystem needs both parts", ReDeriveSpace{Size: size, DatabaseDir: "/db", DatabaseFree: 2*need - 1, TempFree: 2*need - 1, SameFilesystem: true}, "share the filesystem of /db"},
-		{"separate filesystems pass", ReDeriveSpace{Size: size, DatabaseFree: need, TempFree: need}, ""},
-		{"database filesystem is short", ReDeriveSpace{Size: size, DatabaseDir: "/db", DatabaseFree: need - 1, TempFree: need}, "next to the database in /db"},
-		{"temporary filesystem is short", ReDeriveSpace{Size: size, TempDir: "/scratch", DatabaseFree: need, TempFree: need - 1}, "temporary files need about"},
+func TestReDeriveChunkNeedAndItsMessage(t *testing.T) {
+	const chunk = 10 << 30
+	if got, want := reDeriveChunkNeed(chunk), uint64(reDeriveChunkFactor)*chunk+reDeriveSpaceMarginBytes; got != want {
+		t.Fatalf("need = %d, want %d", got, want)
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			err := c.space.Check()
-			if c.names == "" {
-				if err != nil {
-					t.Fatalf("check = %v, want nil", err)
-				}
-				return
-			}
-			if !errors.Is(err, ErrReDeriveSpace) || !strings.Contains(err.Error(), c.names) {
-				t.Fatalf("check = %v, want ErrReDeriveSpace naming %q", err, c.names)
-			}
-		})
+	err := insufficientReDeriveSpace("/db/hub.db", chunk, 1<<20)
+	if !errors.Is(err, ErrReDeriveSpace) {
+		t.Fatalf("error = %v, want ErrReDeriveSpace", err)
+	}
+	for _, want := range []string{"a chunk of about 10.0 GB needs about 40.1 GB next to the database in /db", "1.0 MB is free", "then rerun"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("error = %q, want it to name %q", err, want)
+		}
 	}
 }
 
-func TestSQLiteTempDirFollowsSQLiteOrder(t *testing.T) {
-	sqliteDir, tmpDir := t.TempDir(), t.TempDir()
-	t.Setenv("SQLITE_TMPDIR", sqliteDir)
-	t.Setenv("TMPDIR", tmpDir)
-	if got := SQLiteTempDir(); got != sqliteDir {
-		t.Fatalf("temp dir = %s, want SQLITE_TMPDIR %s", got, sqliteDir)
-	}
-	t.Setenv("SQLITE_TMPDIR", filepath.Join(sqliteDir, "absent"))
-	if got := SQLiteTempDir(); got != tmpDir {
-		t.Fatalf("temp dir = %s, want TMPDIR %s", got, tmpDir)
-	}
-	t.Setenv("SQLITE_TMPDIR", "")
-	t.Setenv("TMPDIR", "")
-	if got := SQLiteTempDir(); got == "" || got == tmpDir {
-		t.Fatalf("temp dir = %q, want a system directory", got)
-	}
-}
-
-func TestReDeriveRefusesWithoutFreeSpaceAndChangesNothing(t *testing.T) {
+func TestReDeriveRefusesAChunkWithoutFreeSpaceAndKeepsCommittedChunks(t *testing.T) {
 	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "hub.db")
-	hub, err := Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
+	build := func() *DB {
+		hub := ingestHub(t)
+		for _, id := range []string{"s1", "s2"} {
+			mustRegister(t, hub, id, "/"+id+".jsonl")
+			mustIngest(t, hub, Batch{SourceID: id, Events: []Event{userEvent("sess-"+id, 0, "note from "+id, claudecode.OutputVersion)}})
+		}
+		chunkPerSource(hub)
+		return hub
 	}
-	mustRegister(t, hub, "s1", "/main-session.jsonl")
-	events, err := parseFixture(t, "main-session.jsonl", "s1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	mustIngest(t, hub, Batch{SourceID: "s1", Events: events})
-	if err := hub.Close(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Truncate(dbPath, 5<<40); err != nil {
-		t.Fatal(err)
-	}
-	hub, err = Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer hub.Close()
-	before := dumpHub(t, hub)
+	hub, whole := build(), build()
+	next := claudecode.OutputVersion + 1
 
 	if res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion, nil)}); err != nil || res.Events != 0 {
-		t.Fatalf("an up-to-date hub without free space: result %+v, err %v; want a no-op", res, err)
+		t.Fatalf("an up-to-date hub: result %+v, err %v; want a no-op before any space check", res, err)
 	}
-	_, err = hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, nil)})
-	if !errors.Is(err, ErrReDeriveSpace) {
-		t.Fatalf("re-derive = %v, want ErrReDeriveSpace", err)
+	var cursor int64
+	if err := hub.Writer().QueryRow(`SELECT cursor_bytes FROM sources WHERE id = 's2'`).Scan(&cursor); err != nil {
+		t.Fatal(err)
 	}
-	if after := dumpHub(t, hub); after != before {
-		t.Fatalf("a refused re-derive changed the hub:\n%s", diffSnip(before, after))
+	const giant = 50_000_000_000_000
+	if _, err := hub.Writer().Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = 's2'`, giant); err != nil {
+		t.Fatal(err)
+	}
+	rowsBefore := tableLines(t, hub, `SELECT id, session_id, text, parser_version FROM events WHERE source_id = 's2' ORDER BY id`)
+
+	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+	if !errors.Is(err, ErrReDeriveSpace) || !errors.Is(err, ErrReDeriveStopped) {
+		t.Fatalf("re-derive = %v; want ErrReDeriveSpace wrapped in ErrReDeriveStopped", err)
+	}
+	if res.Chunks != 1 || res.Events != 1 {
+		t.Fatalf("result = %+v; want the first chunk committed and nothing else", res)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != 1 {
+		t.Fatalf("version-%d rows = %d, want 1: the refused chunk changed nothing", next, n)
+	}
+	if got := tableLines(t, hub, `SELECT id, session_id, text, parser_version FROM events WHERE source_id = 's2' ORDER BY id`); !slices.Equal(got, rowsBefore) {
+		t.Fatalf("the refused chunk changed its source:\nbefore %v\nafter  %v", rowsBefore, got)
+	}
+
+	if _, err := hub.Writer().Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = 's2'`, cursor); err != nil {
+		t.Fatal(err)
+	}
+	again, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Events != 1 || again.Chunks != 1 || again.StaleSources != 0 {
+		t.Fatalf("rerun = %+v; want the refused source alone and nothing left stale", again)
+	}
+	if _, err := whole.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := dumpHub(t, hub), dumpHub(t, whole); got != want {
+		t.Fatalf("the resumed pass differs from one uninterrupted pass:\n%s", diffSnip(want, got))
 	}
 }

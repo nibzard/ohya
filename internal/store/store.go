@@ -50,6 +50,7 @@ type DB struct {
 	observer    observe.Observer
 	waitForLock bool
 	lockReport  func(error)
+	chunking    rederiveChunking
 }
 
 type OpenOption func(*DB)
@@ -80,7 +81,7 @@ func Open(ctx context.Context, path string, opts ...OpenOption) (*DB, error) {
 	}
 	writer.SetMaxOpenConns(1)
 	writer.SetMaxIdleConns(1)
-	d := &DB{path: abs, writer: writer, observer: observe.Disabled}
+	d := &DB{path: abs, writer: writer, observer: observe.Disabled, chunking: defaultReDeriveChunking}
 	for _, opt := range opts {
 		opt(d)
 	}

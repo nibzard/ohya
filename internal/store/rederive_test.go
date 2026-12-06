@@ -475,12 +475,12 @@ func TestReDeriveRejectsBadBindings(t *testing.T) {
 	fails([]ParserDeriver{good, {Agent: "claude-code", OutputVersion: 2, Derive: good.Derive}})
 }
 
-func TestReDeriveWalksMoreThanOneChunk(t *testing.T) {
+func TestReDeriveWalksMoreThanOnePage(t *testing.T) {
 	hub := ingestHub(t)
 	mustRegister(t, hub, "s1", "/big.jsonl")
 	var events []Event
 	off := int64(0)
-	for i := range rederiveChunk*2 + 7 {
+	for i := range rederiveReadRows*2 + 7 {
 		raw := rawUser(fmt.Sprintf("record %d of the long source", i))
 		events = append(events, mkEvent(off, raw))
 		off += int64(len(raw)) + 1
@@ -721,6 +721,8 @@ func codexEvent(r codex.Record, version int) Event {
 	}
 }
 
+var cjkIndexTriggers = []string{"event_cjk_fts_delete", "event_cjk_fts_insert"}
+
 func cjkIndexTriggerDefinitions(t *testing.T, hub *DB) map[string]string {
 	t.Helper()
 	rows, err := hub.Writer().Query(`SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND name IN (?, ?)`,
@@ -743,7 +745,7 @@ func cjkIndexTriggerDefinitions(t *testing.T, hub *DB) map[string]string {
 	return definitions
 }
 
-func TestReDeriveRebuildsCJKIndexAndRestoresItsTriggers(t *testing.T) {
+func TestReDeriveKeepsTheCJKIndexInStepAndItsTriggersInPlace(t *testing.T) {
 	ctx := context.Background()
 	hub := ingestHub(t)
 	mustRegister(t, hub, "s1", "/s1.jsonl")
@@ -781,7 +783,7 @@ func TestReDeriveRebuildsCJKIndexAndRestoresItsTriggers(t *testing.T) {
 	fresh.NativeID = "sess-2"
 	mustIngest(t, hub, Batch{SourceID: "s1", Events: []Event{fresh}})
 	if got := cjkMatch(t, hub, "令牌"); !slices.Equal(got, []int64{2}) {
-		t.Fatalf("an event that arrives after the pass matches %v, want [2] through the restored triggers", got)
+		t.Fatalf("an event that arrives after the pass matches %v, want [2] through the untouched triggers", got)
 	}
 	if _, err := hub.Writer().Exec(`DELETE FROM events WHERE id = 2`); err != nil {
 		t.Fatal(err)
@@ -793,7 +795,7 @@ func TestReDeriveRebuildsCJKIndexAndRestoresItsTriggers(t *testing.T) {
 		t.Fatalf("event_cjk holds %d rows, want 1", n)
 	}
 	if err := hub.FTSIndexConsistent(ctx); err != nil {
-		t.Fatalf("FTSIndexConsistent after insert and delete through the restored triggers: %v", err)
+		t.Fatalf("FTSIndexConsistent after insert and delete through the untouched triggers: %v", err)
 	}
 }
 
@@ -851,83 +853,91 @@ func cjkAuthorizerTrace(events []authorizerEvent) string {
 	return strings.Join(lines, "\n")
 }
 
-func TestReDeriveRebuildsTheCJKIndexWithItsTriggersDown(t *testing.T) {
+func TestReDeriveTouchesTheCJKIndexOnlyForChangedText(t *testing.T) {
 	ctx := context.Background()
 	hub := ingestHub(t)
 	mustRegister(t, hub, "cjk", "/cjk.jsonl")
-	event := mkEvent(0, rawUser("認証処理"))
-	event.Text = "認証処理"
-	event.NativeID = "sess-cjk"
-	mustIngest(t, hub, Batch{SourceID: "cjk", Events: []Event{event}})
+	kept := userEvent("sess-cjk", 0, "認証処理", claudecode.OutputVersion)
+	changed := userEvent("sess-cjk", kept.End, "古い処理", claudecode.OutputVersion)
+	plain := userEvent("sess-cjk", changed.End, "plain text", claudecode.OutputVersion)
+	mustIngest(t, hub, Batch{SourceID: "cjk", Events: []Event{kept, changed, plain}})
+	definitions := cjkIndexTriggerDefinitions(t, hub)
 
 	events := authorizerEvents(t, hub, func() {
-		if _, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, nil)}); err != nil {
+		if _, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, func(ev *Event) {
+			if ev.Text == "古い処理" {
+				ev.Text = "更新処理"
+			}
+		})}); err != nil {
 			t.Fatal(err)
 		}
 	})
-	var drops, creates, writes []int
-	for i, e := range events {
-		switch {
-		case e.action == sqlite3.SQLITE_DROP_TRIGGER && slices.Contains(cjkIndexTriggers, e.target):
-			drops = append(drops, i)
-		case e.action == sqlite3.SQLITE_CREATE_TRIGGER && slices.Contains(cjkIndexTriggers, e.target):
-			creates = append(creates, i)
-		case e.target == "event_cjk" && e.action != sqlite3.SQLITE_READ:
-			writes = append(writes, i)
-		}
-	}
 	trace := cjkAuthorizerTrace(events)
-	if len(drops) != 2 || len(creates) != 2 {
-		t.Fatalf("the pass dropped %d and restored %d of the %d CJK index triggers; it must drop and restore both. It saw:\n%s",
-			len(drops), len(creates), len(cjkIndexTriggers), trace)
-	}
-	if len(writes) == 0 {
-		t.Fatalf("the pass did not rebuild event_cjk. It saw:\n%s", trace)
-	}
-	if writes[0] < drops[1] || writes[len(writes)-1] >= creates[0] {
-		t.Fatalf("the pass wrote event_cjk while a trigger was in place, so each row went through a trigger; the writes must come after both triggers are dropped and before either is restored. It saw:\n%s", trace)
-	}
-
-	steps := []authorizerEvent{
-		{sqlite3.SQLITE_DROP_TRIGGER, cjkIndexTriggers[0]},
-		{sqlite3.SQLITE_DROP_TRIGGER, cjkIndexTriggers[1]},
-		{sqlite3.SQLITE_INSERT, "events_cjk_fts"},
-		{sqlite3.SQLITE_DELETE, "event_cjk"},
-		{sqlite3.SQLITE_INSERT, "event_cjk"},
-		{sqlite3.SQLITE_INSERT, "events_cjk_fts"},
-	}
-	const order = "the rebuild of the CJK index must drop both triggers, clear the index with delete-all, clear and rebuild event_cjk, insert the index rows in bulk, then restore both triggers, in that order"
-	at := 0
-	for _, step := range steps {
-		i := slices.Index(events[at:], step)
-		if i < 0 {
-			t.Fatalf("%s; the authorizer did not see %s in that position. It saw:\n%s", order, step, cjkAuthorizerTrace(events))
-		}
-		at += i + 1
-	}
 	for _, trigger := range cjkIndexTriggers {
-		if !slices.Contains(events[at:], authorizerEvent{sqlite3.SQLITE_CREATE_TRIGGER, trigger}) {
-			t.Fatalf("%s; the authorizer did not see the restore of %s after the bulk insert. It saw:\n%s", order, trigger, cjkAuthorizerTrace(events))
+		if slices.Contains(events, authorizerEvent{sqlite3.SQLITE_DROP_TRIGGER, trigger}) ||
+			slices.Contains(events, authorizerEvent{sqlite3.SQLITE_CREATE_TRIGGER, trigger}) {
+			t.Fatalf("the pass dropped or recreated %s; it must leave the CJK index triggers in place. It saw:\n%s", trigger, trace)
 		}
+	}
+	if after := cjkIndexTriggerDefinitions(t, hub); !maps.Equal(after, definitions) {
+		t.Fatalf("the CJK index triggers changed:\nbefore %v\nafter  %v", definitions, after)
+	}
+	writes := map[authorizerEvent]int{}
+	for _, e := range events {
+		if e.action == sqlite3.SQLITE_INSERT || e.action == sqlite3.SQLITE_DELETE {
+			writes[e]++
+		}
+	}
+	ran := func(e authorizerEvent, times int) {
+		t.Helper()
+		if writes[e] != times {
+			t.Fatalf("the pass ran %s %d times, want %d: only the row whose text changed may be re-indexed. It saw:\n%s", e, writes[e], times, trace)
+		}
+	}
+	ran(authorizerEvent{sqlite3.SQLITE_DELETE, "event_cjk"}, 1)
+	ran(authorizerEvent{sqlite3.SQLITE_INSERT, "event_cjk"}, 1)
+	ran(authorizerEvent{sqlite3.SQLITE_INSERT, "events_cjk_fts"}, 2)
+	ran(authorizerEvent{sqlite3.SQLITE_INSERT, "events_fts"}, 2)
+
+	keptID, changedID := eventIDAt(t, hub, "cjk", 0), eventIDAt(t, hub, "cjk", kept.End)
+	if got := cjkMatch(t, hub, "古い"); len(got) != 0 {
+		t.Fatalf("the removed text still matches: %v", got)
+	}
+	if got := cjkMatch(t, hub, "更新"); !slices.Equal(got, []int64{changedID}) {
+		t.Fatalf("the rewritten text matches %v, want [%d]", got, changedID)
+	}
+	if got := cjkMatch(t, hub, "認証"); !slices.Equal(got, []int64{keptID}) {
+		t.Fatalf("the unchanged text matches %v, want [%d]", got, keptID)
+	}
+	if err := hub.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("FTSIndexConsistent after re-derive: %v", err)
 	}
 }
 
-func TestReDeriveRollsBackWhenTheCJKTriggersCannotBeRestored(t *testing.T) {
+func TestReDeriveRollsBackLeavesTheIndexesConsistent(t *testing.T) {
 	ctx := context.Background()
 	hub, _ := ingestFixtureHub(t)
+	mustRegister(t, hub, "cjk", "/cjk.jsonl")
+	old := userEvent("sess-cjk", 0, "認証処理", claudecode.OutputVersion)
+	mustIngest(t, hub, Batch{SourceID: "cjk", Events: []Event{old}})
 	before := dumpHub(t, hub)
-	triggers := cjkIndexTriggerDefinitions(t, hub)
+	definitions := cjkIndexTriggerDefinitions(t, hub)
 
-	denyOnWriter(t, hub, func(action int, arg1 string) bool {
-		return action == sqlite3.SQLITE_CREATE_TRIGGER
-	})
-	_, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, nil)})
-	wantError(t, err, "restore CJK index triggers")
-	if after := cjkIndexTriggerDefinitions(t, hub); !maps.Equal(after, triggers) {
-		t.Fatalf("a failed pass left the CJK index triggers changed:\nbefore %v\nafter  %v", triggers, after)
-	}
+	_, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, func(ev *Event) {
+		ev.Text = "更新処理"
+		if ev.Offset > 0 {
+			ev.NativeID = ""
+		}
+	})})
+	wantError(t, err, "names no native session ID")
 	if after := dumpHub(t, hub); after != before {
 		t.Fatalf("a failed pass changed the hub:\n%s", diffSnip(before, after))
+	}
+	if after := cjkIndexTriggerDefinitions(t, hub); !maps.Equal(after, definitions) {
+		t.Fatalf("a failed pass left the CJK index triggers changed:\nbefore %v\nafter  %v", definitions, after)
+	}
+	if got := cjkMatch(t, hub, "認証"); !slices.Equal(got, []int64{eventIDAt(t, hub, "cjk", 0)}) {
+		t.Fatalf("CJK match after the failed pass = %v; want the untouched row", got)
 	}
 	if err := hub.FTSIndexConsistent(ctx); err != nil {
 		t.Fatalf("FTSIndexConsistent after a failed pass: %v", err)
@@ -960,9 +970,6 @@ func TestReDeriveSucceedsWhenTheWALCheckpointIsBusy(t *testing.T) {
 	defer func() {
 		_, _ = reader.ExecContext(context.Background(), `ROLLBACK`)
 	}()
-	if _, err := hub.Writer().ExecContext(ctx, `PRAGMA busy_timeout = 200`); err != nil {
-		t.Fatal(err)
-	}
 
 	next := claudecode.OutputVersion + 1
 	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
@@ -972,12 +979,19 @@ func TestReDeriveSucceedsWhenTheWALCheckpointIsBusy(t *testing.T) {
 	if got := obs.Counter("sqlite_outcomes", "busy"); got != 1 {
 		t.Fatalf("busy SQLite outcomes = %d, want 1 for the checkpoint that a reader blocked", got)
 	}
+	var timeout int
+	if err := hub.Writer().QueryRowContext(ctx, `PRAGMA busy_timeout`).Scan(&timeout); err != nil {
+		t.Fatal(err)
+	}
+	if timeout != busyTimeoutMs {
+		t.Fatalf("writer busy_timeout after the pass = %d ms, want %d", timeout, busyTimeoutMs)
+	}
 	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != 1 {
 		t.Fatalf("version-%d rows = %d, want 1: the pass is committed although the WAL stayed", next, n)
 	}
 }
 
-func TestReDeriveReportsAFailedWALCheckpointAfterThePassCommits(t *testing.T) {
+func TestReDeriveReportsAFailedWALCheckpointAfterTheChunkCommits(t *testing.T) {
 	ctx := context.Background()
 	hub, _ := ingestFixtureHub(t)
 	denyOnWriter(t, hub, func(action int, arg1 string) bool {
@@ -985,9 +999,12 @@ func TestReDeriveReportsAFailedWALCheckpointAfterThePassCommits(t *testing.T) {
 	})
 	next := claudecode.OutputVersion + 1
 	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
-	wantError(t, err, "the pass is committed, but the WAL checkpoint failed")
-	if res.Events == 0 {
-		t.Fatalf("result = %+v; want the counts of the committed pass", res)
+	wantError(t, err, "is committed, but the WAL checkpoint failed")
+	if !errors.Is(err, ErrReDeriveStopped) {
+		t.Fatalf("error = %v, want ErrReDeriveStopped: the chunk stays committed", err)
+	}
+	if res.Events == 0 || res.Chunks != 1 {
+		t.Fatalf("result = %+v; want the counts of the committed chunk", res)
 	}
 	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != res.Events {
 		t.Fatalf("version-%d rows = %d, want %d", next, n, res.Events)

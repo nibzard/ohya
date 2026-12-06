@@ -40,7 +40,7 @@ devices    manage device pairing and revocation
 sources    manage stored sources on the hub
 purge      plan or apply an owner-decided purge of stored sessions
 secrets    report secret-shaped values found in stored records
-rederive   rebuild normalized rows and events_fts after a parser upgrade
+rederive   rebuild stale rows and search index entries after a parser upgrade
 doctor     run read-only health checks the sql tool cannot answer
 status     report runtime state from published local snapshots
 metrics    report counter rates and durations over a time window

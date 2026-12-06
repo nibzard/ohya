@@ -137,7 +137,7 @@ func TestRederiveJSONGolden(t *testing.T) {
 			t.Fatalf("code %d, stderr %q", code, stderr)
 		}
 		goldenCompare(t, scrubJSONNumbers(t, out, "duration_ms"),
-			`{"schema_version":1,"command":"ohya rederive","data":{"events":0,"sessions":0,"duration_ms":<duration_ms>},"error":null}`+"\n")
+			`{"schema_version":1,"command":"ohya rederive","data":{"events":0,"sessions":0,"chunks":0,"expansions":0,"stale_sources":0,"duration_ms":<duration_ms>},"error":null}`+"\n")
 	})
 
 	t.Run("success rebuilds stale rows", func(t *testing.T) {
@@ -176,13 +176,7 @@ func TestRederiveJSONGolden(t *testing.T) {
 		}
 		remaining := stderr
 		for _, stage := range []string{
-			"preparing stale parser output (0 events processed)",
-			"re-deriving pi events (0 events processed)",
-			"updating session summaries (8 events processed)",
-			"rebuilding the full-text index",
-			"rebuilding the CJK index",
-			"committing the rebuild",
-			"checkpointing the write-ahead log",
+			"re-deriving pi events (0 of 8 events processed)",
 		} {
 			var ok bool
 			_, remaining, ok = strings.Cut(remaining, stage)
@@ -195,8 +189,32 @@ func TestRederiveJSONGolden(t *testing.T) {
 		if err := json.Unmarshal(env.Data, &report); err != nil {
 			t.Fatal(err)
 		}
-		if report.Events != 8 || report.Sessions != 1 {
-			t.Fatalf("re-derived %d events across %d sessions; want 8 across 1", report.Events, report.Sessions)
+		if report.Events != 8 || report.Sessions != 1 || report.Chunks != 1 || report.Expansions != 0 || report.StaleSources != 0 {
+			t.Fatalf("re-derived %+v; want 8 events across 1 session in 1 chunk without an expansion or a stale leftover", report)
+		}
+	})
+
+	t.Run("failure after committed chunks", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "hub.db")
+		ingestStaleSources(t, dbPath, 130)
+		hub, err := store.Open(context.Background(), dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hub.Writer().Exec(`UPDATE events SET raw_json = '{' WHERE source_id = 'src-129'`); err != nil {
+			t.Fatal(err)
+		}
+		if err := hub.Close(); err != nil {
+			t.Fatal(err)
+		}
+		code, out, _ := runCLI("rederive", "--json", "--db", dbPath)
+		if code != 1 {
+			t.Fatalf("exit code %d; want 1", code)
+		}
+		goldenCompare(t, scrubJSONKeys(t, out, "message"),
+			`{"schema_version":1,"command":"ohya rederive","data":null,"error":{"code":"rederive_stopped","message":"<message>","hint":"the committed chunks stay; rerun ohya rederive to continue"}}`+"\n")
+		if message := decodeEnvelope(t, out).Error.Message; !strings.Contains(message, "(2 chunks, 128 events, 128 sessions)") {
+			t.Fatalf("message %q does not report the two committed chunks", message)
 		}
 	})
 
