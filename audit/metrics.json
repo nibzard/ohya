@@ -69,7 +69,7 @@
     }
    }
   },
-  "facts_utc": "2026-12-06T14:03:15Z",
+  "facts_utc": "2026-12-06T14:52:26Z",
   "host": {
    "base_tests": 1353,
    "base_tla_verdicts": {
@@ -148,6 +148,8 @@
   "pilots": {},
   "pilots_aborted": {
    "pilot-01.20261206T140014Z": {
+    "base_tests_failed": 0,
+    "base_tests_missing": null,
     "cost_usd": null,
     "critical": [],
     "fault": null,
@@ -231,7 +233,7 @@
    "scored_runs": 18,
    "seed": 20261206,
    "tasks": 2,
-   "timeout_s": 1800,
+   "timeout_s": 2700,
    "tools": [
     "Bash",
     "Read",
@@ -1323,7 +1325,7 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-06T14:03:15Z",
+ "updated_utc": "2026-12-06T14:52:26Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",
