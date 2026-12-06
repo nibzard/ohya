@@ -315,12 +315,14 @@ in `events.parser_version` and independent of the schema version: it versions
 what the parser derives from one record, and any change to that output bumps
 it in the same commit. Because the hub preserves every raw record, a bumped
 parser re-derives stored rows inside the hub (`store.ReDerive`, the
-`ohya rederive` command) in one transaction — normalized fields are rewritten
-in place from `raw_json`, session aggregates, token totals and replay
-duplicates are recomputed deterministically, and `events_fts` is rebuilt from
-the content table — with no source-file access and no resync from devices.
-Rows written by a newer parser than the running build are refused until the
-binary is upgraded. See DB.md, "Re-derivation".
+`ohya rederive` command) — normalized fields are rewritten in place from
+`raw_json`, session aggregates, token totals and replay duplicates are
+recomputed deterministically, and `events_fts` follows each changed text —
+with no source-file access and no resync from devices. The pass commits one
+agent at a time in chunks that each hold whole sessions, so a stopped pass
+keeps its committed chunks and a rerun continues. Rows written by a newer
+parser than the running build are refused until the binary is upgraded. See
+DB.md, "Re-derivation".
 
 ## Sync contract
 

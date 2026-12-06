@@ -87,11 +87,13 @@ Timestamps are RFC 3339 UTC strings.
   `events` and `bytes` totals. The bytes are the evicted sources'
   committed cursors, the mirrored-transcript measure of ADR 0013.
 - `sources reallow`: `source_id` and `cursor_bytes` (the restored cursor).
-- `rederive`: `events` (rows rewritten), `sessions` (sessions finalized or
-  dropped), `chunks` (committed transactions), `expansions` (chunks that
-  grew because a touched session held rows from other sources),
-  `stale_sources` (sources that received rows from an older parser build
-  during the pass; rerun), and `duration_ms`.
+- `rederive`: `events` (rows of sources that were stale when their chunk
+  began; at the end of a complete pass, the stale rows of the plan),
+  `sessions` (sessions finalized or dropped), `chunks` (committed
+  transactions), `expansions` (chunks that rolled back because a touched
+  session held rows from other sources), `stale_sources` (sources that
+  received rows from an older parser build during the pass; rerun), and
+  `duration_ms`.
 - `doctor`: `findings`, one entry per check: `check`, `severity`
   (`ok`, `warn`, `error`), `detail`, and `remedy` (the one-line remedy, `""`
   when none is owed). Error findings ride in `data`, not in `error`: the

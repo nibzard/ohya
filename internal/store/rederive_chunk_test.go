@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/claudecode"
+	"github.com/nibzard/ohya/internal/codex"
 )
 
 func userEvent(native string, offset int64, text string, version int) Event {
@@ -148,6 +150,8 @@ func TestReDeriveCommitsOneChunkPerSourceAndLeavesCurrentSourcesAlone(t *testing
 	want := []string{
 		"re-deriving claude-code events 0/3",
 		"re-deriving claude-code events 1/3",
+		"re-deriving claude-code events 1/3",
+		"re-deriving claude-code events 2/3",
 		"re-deriving claude-code events 2/3",
 		"re-deriving claude-code events 3/3",
 	}
@@ -186,8 +190,8 @@ func TestReDeriveExpandsAChunkUntilItRewritesWholeSessions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Events != 4 || res.Sessions != 1 || res.Chunks != 1 {
-		t.Fatalf("re-derive = %+v; want 4 events of one session rewritten in one expanded chunk", res)
+	if res.Events != 2 || res.Sessions != 1 || res.Chunks != 1 {
+		t.Fatalf("re-derive = %+v; want the 2 stale events rewritten with the current source of their session in one expanded chunk", res)
 	}
 	orig, dup := eventAt(t, hub, "a", replayed.Offset), eventAt(t, hub, "m", 0)
 	if orig.DuplicateOf.Valid || !orig.Text.Valid || !dup.DuplicateOf.Valid || dup.DuplicateOf.Int64 != orig.ID || dup.Text.Valid {
@@ -297,37 +301,69 @@ func TestReDerivePacesChunksByTheMeasuredWriteTime(t *testing.T) {
 	}
 }
 
-func whenTheFirstChunkCommits(t *testing.T, hub *DB, betweenChunks func() error) <-chan error {
-	t.Helper()
-	viewer, err := OpenReadOnly(hub.path)
-	if err != nil {
-		t.Fatal(err)
+func TestReDeriveLearnsTheCostOfAChunkFromItsChunks(t *testing.T) {
+	ctx := context.Background()
+	next := claudecode.OutputVersion + 1
+	build := func(declared int64, perSource int) *DB {
+		hub := ingestHub(t)
+		for _, id := range []string{"s1", "s2", "s3", "s4"} {
+			mustRegister(t, hub, id, "/"+id+".jsonl")
+			var events []Event
+			var offset int64
+			for i := range perSource {
+				ev := userEvent("sess-"+id, offset, fmt.Sprintf("line %d of %s", i, id), next-1)
+				events = append(events, ev)
+				offset = ev.End
+			}
+			mustIngest(t, hub, Batch{SourceID: id, Events: events})
+			if declared > 0 {
+				if _, err := hub.Writer().Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = ?`, declared, id); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		hub.chunking = defaultReDeriveChunking
+		hub.chunking.pause = 0
+		return hub
 	}
-	t.Cleanup(func() { viewer.Close() })
-	done := make(chan error, 1)
-	go func() {
-		reader, err := viewer.Reader()
+	slow := func(version int) ParserDeriver {
+		inner := claudeDeriver(version, nil)
+		return ParserDeriver{
+			Agent:         inner.Agent,
+			OutputVersion: version,
+			Derive: func(in DeriveInput) (Event, error) {
+				time.Sleep(3 * time.Millisecond)
+				return inner.Derive(in)
+			},
+		}
+	}
+
+	t.Run("a cost above the guess keeps a source out", func(t *testing.T) {
+		hub := build(0, 10)
+		hub.chunking.sources = 2
+		hub.chunking.hold = 50 * time.Millisecond
+		res, err := hub.ReDerive(ctx, []ParserDeriver{slow(next)})
 		if err != nil {
-			done <- err
-			return
+			t.Fatal(err)
 		}
-		defer reader.Close()
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			var current int
-			err := reader.QueryRow(`SELECT count(*) FROM events WHERE parser_version > ?`, claudecode.OutputVersion).Scan(&current)
-			if err == nil && current > 0 {
-				break
-			}
-			if time.Now().After(deadline) {
-				done <- errors.New("no chunk committed within 10 seconds")
-				return
-			}
-			time.Sleep(2 * time.Millisecond)
+		if res.Chunks != 3 || res.Events != 40 {
+			t.Fatalf("re-derive = %+v; want 3 chunks: the first takes 2 sources, whose 10 records of 3 ms each teach the pacer to keep the fourth source out of the 50 ms hold", res)
 		}
-		done <- betweenChunks()
-	}()
-	return done
+	})
+
+	t.Run("a cost below the guess lets a source in", func(t *testing.T) {
+		const declared = 20 << 20
+		hub := build(declared, 1)
+		hub.chunking.hold = 1500 * time.Millisecond
+		res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Chunks != 2 || res.Events != 4 {
+			t.Fatalf("re-derive = %+v; want 2 chunks: the guess of 100 ms per MiB keeps the second source out of the first chunk, and the measured cost of that chunk lets the fourth join the third",
+				res)
+		}
+	})
 }
 
 func twoSourceHub(t *testing.T) *DB {
@@ -339,20 +375,25 @@ func twoSourceHub(t *testing.T) *DB {
 			userEvent("sess-"+id, 0, "first note from "+id, claudecode.OutputVersion),
 		}})
 	}
-	hub.chunking = rederiveChunking{events: 1, sources: 1, bytes: 1, hold: time.Hour, pause: 300 * time.Millisecond, walCap: defaultReDeriveChunking.walCap}
+	chunkPerSource(hub)
 	return hub
 }
 
-func waitIngest(t *testing.T, done <-chan error) {
-	t.Helper()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatalf("the batch that arrives between the chunks: %v", err)
+func whenTheNextChunkStarts(act func() error) (ReDeriveProgress, func() error) {
+	const stage = "re-deriving claude-code events"
+	armed, previous := true, -1
+	var failure error
+	report := func(name string, done, _ int) {
+		if !armed || name != stage {
+			return
 		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("the batch that arrives between the chunks did not finish")
+		if done == previous {
+			armed = false
+			failure = act()
+		}
+		previous = done
 	}
+	return report, func() error { return failure }
 }
 
 func TestReDeriveReportsSourcesThatTurnStaleDuringThePass(t *testing.T) {
@@ -361,13 +402,15 @@ func TestReDeriveReportsSourcesThatTurnStaleDuringThePass(t *testing.T) {
 	cur, next := claudecode.OutputVersion, claudecode.OutputVersion+1
 	first := userEvent("sess-s1", 0, "first note from s1", cur)
 	arrives := userEvent("sess-s1", first.End, "a late row from a device on the old build", cur)
-	done := whenTheFirstChunkCommits(t, hub, func() error {
+	report, ingestFailure := whenTheNextChunkStarts(func() error {
 		_, err := hub.Ingest(ctx, Batch{SourceID: "s1", DeviceID: deviceHex, Events: []Event{arrives}})
 		return err
 	})
 
-	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
-	waitIngest(t, done)
+	res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil)}, report)
+	if failure := ingestFailure(); failure != nil {
+		t.Fatalf("the batch that arrives between the chunks: %v", failure)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -393,17 +436,19 @@ func TestReDeriveRefusesRowsAboveItsVersionThatArriveMidPass(t *testing.T) {
 	cur, next := claudecode.OutputVersion, claudecode.OutputVersion+1
 	first := userEvent("sess-s2", 0, "first note from s2", cur)
 	newer := userEvent("sess-s2", first.End, "a row from a device on a newer build", next+1)
-	done := whenTheFirstChunkCommits(t, hub, func() error {
+	report, ingestFailure := whenTheNextChunkStarts(func() error {
 		_, err := hub.Ingest(ctx, Batch{SourceID: "s2", DeviceID: deviceHex, Events: []Event{newer}})
 		return err
 	})
 
-	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
-	waitIngest(t, done)
+	res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil)}, report)
+	if failure := ingestFailure(); failure != nil {
+		t.Fatalf("the batch that arrives between the chunks: %v", failure)
+	}
 	if err == nil || !strings.Contains(err.Error(), "upgrade") {
 		t.Fatalf("re-derive = %v; want the upgrade refusal", err)
 	}
-	if !errors.Is(err, ErrReDeriveStopped) || res.Chunks < 1 {
+	if !errors.Is(err, ErrReDeriveStopped) || res.Chunks != 1 {
 		t.Fatalf("re-derive = %+v, %v; want a stopped pass that keeps its committed chunk", res, err)
 	}
 	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ? AND text = ?`, next+1, newer.Text); n != 1 {
@@ -418,13 +463,15 @@ func TestReDeriveAbsorbsARowThatArrivesMidPassFromAnotherSource(t *testing.T) {
 	cur, next := claudecode.OutputVersion, claudecode.OutputVersion+1
 	mustRegister(t, hub, "s3", "/s3.jsonl")
 	arrives := userEvent("sess-s2", 0, "a late row for the session of the second chunk", cur)
-	done := whenTheFirstChunkCommits(t, hub, func() error {
+	report, ingestFailure := whenTheNextChunkStarts(func() error {
 		_, err := hub.Ingest(ctx, Batch{SourceID: "s3", DeviceID: deviceHex, Events: []Event{arrives}})
 		return err
 	})
 
-	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
-	waitIngest(t, done)
+	res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil)}, report)
+	if failure := ingestFailure(); failure != nil {
+		t.Fatalf("the batch that arrives between the chunks: %v", failure)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -433,6 +480,109 @@ func TestReDeriveAbsorbsARowThatArrivesMidPassFromAnotherSource(t *testing.T) {
 	}
 	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != 3 {
 		t.Fatalf("version-%d rows = %d, want all 3", next, n)
+	}
+	assertSessionAggregatesMatch(t, hub)
+}
+
+func TestReDeriveWalksEveryStaleAgent(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	cur, next := claudecode.OutputVersion, claudecode.OutputVersion+1
+	mustRegister(t, hub, "c1", "/c1.jsonl")
+	mustIngest(t, hub, Batch{SourceID: "c1", Events: []Event{userEvent("sess-c1", 0, "note from claude code", cur)}})
+
+	const source = "src-codex-item"
+	mustRegisterAs(t, hub, source, deviceHex, "codex", "/user-message-item.jsonl")
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "codex", "user-message-item.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := codex.Parse(data, 0, codex.Options{SourceScope: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored []Event
+	for _, r := range parsed.Records {
+		stored = append(stored, codexEvent(r, codex.OutputVersion-1))
+	}
+	mustIngest(t, hub, Batch{SourceID: source, Events: stored})
+	chunkPerSource(hub)
+
+	var stages []string
+	res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil), codexDeriver(codex.OutputVersion)},
+		func(stage string, _, total int) {
+			if strings.HasPrefix(stage, "re-deriving") && (len(stages) == 0 || stages[len(stages)-1] != fmt.Sprintf("%s of %d", stage, total)) {
+				stages = append(stages, fmt.Sprintf("%s of %d", stage, total))
+			}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := 1 + len(stored)
+	if want := []string{
+		fmt.Sprintf("re-deriving claude-code events of %d", stale),
+		fmt.Sprintf("re-deriving codex events of %d", stale),
+	}; !slices.Equal(stages, want) {
+		t.Fatalf("stages = %v; want both agents against the %d stale rows of the plan", stages, stale)
+	}
+	if res.Events != stale || res.Sessions != 2 || res.Chunks != 2 || res.StaleSources != 0 {
+		t.Fatalf("re-derive = %+v; want the %d stale rows of both agents and nothing left stale", res, stale)
+	}
+	const byAgent = `SELECT count(*) FROM events e JOIN sessions s ON s.id = e.session_id WHERE s.agent = ? AND e.parser_version < ?`
+	if n := countEvents(t, hub, byAgent, "claude-code", next); n != 0 {
+		t.Fatalf("%d claude-code rows are below version %d", n, next)
+	}
+	if n := countEvents(t, hub, byAgent, "codex", codex.OutputVersion); n != 0 {
+		t.Fatalf("%d codex rows are below version %d; the codex pass did not run", n, codex.OutputVersion)
+	}
+	assertSessionAggregatesMatch(t, hub)
+}
+
+func TestReDeriveReadsWideRecordsInPagesBoundedByBytes(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegister(t, hub, "s1", "/wide.jsonl")
+	cur, next := claudecode.OutputVersion, claudecode.OutputVersion+1
+	const records = 18
+	var events []Event
+	var raws []string
+	var offset int64
+	for i := range records {
+		ev := userEvent("sess-wide", offset, fmt.Sprintf("record %d ", i)+strings.Repeat("wide ", 31_984), cur)
+		events = append(events, ev)
+		raws = append(raws, ev.RawJSON)
+		offset = ev.End
+	}
+	if wide := len(raws[0]); 6*wide >= rederiveReadBytes || 7*wide < rederiveReadBytes || records >= rederiveReadRows {
+		t.Fatalf("precondition: a page of %d-byte records must grow past the %d-byte cap with its 7th record, and %d records must stay below the %d-row cap",
+			wide, rederiveReadBytes, records, rederiveReadRows)
+	}
+	mustIngest(t, hub, Batch{SourceID: "s1", Events: events})
+
+	var seen []int
+	res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, func(ev *Event) { ev.Text = strings.ToUpper(ev.Text) })},
+		func(stage string, done, _ int) {
+			if stage == "re-deriving claude-code events" {
+				seen = append(seen, done)
+			}
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{0, 7, 14, 18}; !slices.Equal(seen, want) {
+		t.Fatalf("progress = %v; want three pages that end where the records cross the byte cap: %v", seen, want)
+	}
+	if res.Events != records || res.Chunks != 1 {
+		t.Fatalf("re-derive = %+v; want the %d records in one chunk", res, records)
+	}
+	rows := tableLines(t, hub, `SELECT substr(text, 1, 10), length(text), parser_version FROM events WHERE source_id = 's1' ORDER BY source_offset`)
+	if len(rows) != records {
+		t.Fatalf("%d rows; want %d", len(rows), records)
+	}
+	for i, row := range rows {
+		if want := fmt.Sprintf("%q %q %q", strings.ToUpper(events[i].Text[:10]), strconv.Itoa(len(events[i].Text)), strconv.Itoa(next)); row != want {
+			t.Fatalf("row %d = %s; want the uppercased text of record %d at version %d", i, row, i, next)
+		}
 	}
 	assertSessionAggregatesMatch(t, hub)
 }
@@ -458,7 +608,7 @@ func TestReDeriveStopsWhenAReaderKeepsTheWriteAheadLogAboveItsCap(t *testing.T) 
 		chunks int
 	}{
 		{"a cap below the log after the first chunk", 1, 1},
-		{"a cap between the first and the second chunk", 1 << 20, 2},
+		{"a cap between the first and the second chunk", 512 << 10, 2},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -469,6 +619,9 @@ func TestReDeriveStopsWhenAReaderKeepsTheWriteAheadLogAboveItsCap(t *testing.T) 
 			}
 			chunkPerSource(hub)
 			hub.chunking.walCap = c.cap
+			if _, err := hub.Writer().Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+				t.Fatal(err)
+			}
 
 			other, err := sql.Open("sqlite3", hub.path)
 			if err != nil {
@@ -498,7 +651,8 @@ func TestReDeriveStopsWhenAReaderKeepsTheWriteAheadLogAboveItsCap(t *testing.T) 
 				t.Fatalf("re-derive with a reader on the log = %+v, %v; want a stopped pass that names the blocked log", res, err)
 			}
 			if res.Chunks != c.chunks || res.Events != c.chunks || len(notes) != c.chunks {
-				t.Fatalf("re-derive = %+v with notes %v; want %d committed chunks, each followed by a note about the reader", res, notes, c.chunks)
+				t.Fatalf("re-derive = %+v with notes %v and a log of %s; want %d committed chunks, each followed by a note about the reader",
+					res, notes, FormatBytes(walSize(hub.path)), c.chunks)
 			}
 			if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != c.chunks {
 				t.Fatalf("version-%d rows = %d, want the %d rows of the committed chunks", next, n, c.chunks)
@@ -750,11 +904,11 @@ func TestReDeriveMatchesASingleTransactionRebuild(t *testing.T) {
 	}{
 		{"one source per chunk",
 			rederiveChunking{events: 1, sources: 1, bytes: 1, hold: time.Hour, walCap: defaultReDeriveChunking.walCap},
-			3, 17, 3},
+			3, 13, 3},
 		{"two sources per chunk",
 			rederiveChunking{events: 16, sources: 2, bytes: 1 << 20, hold: time.Hour, walCap: defaultReDeriveChunking.walCap},
-			2, 17, 1},
-		{"the default bounds", defaultReDeriveChunking, 1, 17, 1},
+			2, 13, 1},
+		{"the default bounds", defaultReDeriveChunking, 1, 13, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -842,9 +996,9 @@ func TestReDeriveResumesAfterAnInterruptedPass(t *testing.T) {
 		remaining  int
 		chunksLeft int
 	}{
-		{"inside the first chunk", 2, 0, 17, 3},
-		{"inside the second chunk", 5, 1, 9, 2},
-		{"inside the expanded third chunk", 9, 2, 4, 1},
+		{"inside the first chunk", 2, 0, 13, 3},
+		{"inside the second chunk", 6, 1, 5, 2},
+		{"inside the expanded third chunk", 11, 2, 2, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -868,6 +1022,9 @@ func TestReDeriveResumesAfterAnInterruptedPass(t *testing.T) {
 			if res.Chunks != c.chunks {
 				t.Fatalf("interrupted pass committed %d chunks, want %d", res.Chunks, c.chunks)
 			}
+			if c.chunks == 0 && errors.Is(err, ErrReDeriveStopped) {
+				t.Fatalf("an interrupt before the first commit = %v; want the bare cancel, because nothing is committed to keep", err)
+			}
 			assertSessionAggregatesMatch(t, hub)
 
 			again, err := hub.ReDerive(ctx, mixPass())
@@ -881,6 +1038,110 @@ func TestReDeriveResumesAfterAnInterruptedPass(t *testing.T) {
 				t.Fatalf("the resumed pass differs from one uninterrupted pass:\n%s", diffSnip(want, got))
 			}
 		})
+	}
+}
+
+func movedRowHub(t *testing.T) *DB {
+	t.Helper()
+	hub := ingestHub(t)
+	ingestMixSource(t, hub, "a", mixStale,
+		mixRaw("s-m2", "first", `,"ms":100`),
+		mixRaw("s-m2", "second", `,"ms":200`),
+		mixRaw("s-m2", "third", `,"ms":300`))
+	ingestMixSource(t, hub, "m", mixStale,
+		mixRaw("s-m", "moved prompt", `,"prompt":true,"ms":500,"cwd":"/w/m","model":"mz"`))
+	return hub
+}
+
+const walkingStage = "re-deriving claude-code events"
+
+func TestReDeriveCountsEachStaleRowOnce(t *testing.T) {
+	ctx := context.Background()
+	hub := movedRowHub(t)
+	chunkPerSource(hub)
+
+	var seen []int
+	res, err := hub.ReDeriveWithProgress(ctx, mixPass(), func(stage string, done, _ int) {
+		if stage == walkingStage {
+			seen = append(seen, done)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Events != 4 || res.Chunks != 2 || res.Expansions != 1 || res.StaleSources != 0 {
+		t.Fatalf("re-derive = %+v; want the 4 stale rows in 2 chunks around 1 expansion and nothing left stale", res)
+	}
+	if want := []int{0, 3, 3, 4, 3, 3, 4}; !slices.Equal(seen, want) {
+		t.Fatalf("progress = %v; want %v: the expanded chunk rewrites the 3 current rows of source a without counting them again", seen, want)
+	}
+	assertSessionAggregatesMatch(t, hub)
+}
+
+func TestReDerivePausesAfterEachCommitAndEachRollback(t *testing.T) {
+	ctx := context.Background()
+	hub := movedRowHub(t)
+	const pause = 100 * time.Millisecond
+	hub.chunking = rederiveChunking{events: 1, sources: 1, bytes: 1, hold: time.Hour, pause: pause, walCap: defaultReDeriveChunking.walCap}
+
+	type report struct {
+		stage string
+		done  int
+		at    time.Time
+	}
+	var log []report
+	_, err := hub.ReDeriveWithProgress(ctx, mixPass(), func(stage string, done, _ int) {
+		log = append(log, report{stage: stage, done: done, at: time.Now()})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var expanded int
+	for expanded < len(log) && !strings.HasPrefix(log[expanded].stage, "expanding") {
+		expanded++
+	}
+	if len(log) != 8 || expanded != 4 || log[2].done != 3 || log[3].done != 4 || log[5].done != 3 {
+		t.Fatalf("progress = %+v; want a committed chunk, a rolled-back chunk, its expansion note and the expanded chunk", log)
+	}
+	if gaps := []time.Duration{log[2].at.Sub(log[1].at), log[5].at.Sub(log[4].at)}; gaps[0] < pause || gaps[1] < pause {
+		t.Fatalf("the pass waited %v between the last report of a chunk and the next chunk; want at least %v after the commit and after the rollback", gaps, pause)
+	}
+}
+
+func TestReDeriveStopsWhenAnExpansionCannotGrow(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	next := claudecode.OutputVersion + 1
+	mustRegister(t, hub, "a", "/a.jsonl")
+	mustRegister(t, hub, "b", "/b.jsonl")
+	kept := userEvent("sess-1", 0, "kept by another agent", next)
+	mustIngest(t, hub, Batch{SourceID: "b", Events: []Event{kept}})
+	mustIngest(t, hub, Batch{SourceID: "a", Events: []Event{userEvent("sess-1", 0, "stale row", next-1)}})
+	if _, err := hub.Writer().Exec(`UPDATE sources SET agent = 'codex' WHERE id = 'b'`); err != nil {
+		t.Fatal(err)
+	}
+	chunkPerSource(hub)
+	const rows = `SELECT id, session_id, source_id, text, duplicate_of, parser_version FROM events ORDER BY id`
+	before := tableLines(t, hub, rows)
+
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	notes := 0
+	res, err := hub.ReDeriveWithProgress(cctx, []ParserDeriver{claudeDeriver(next, nil)}, func(stage string, _, _ int) {
+		if strings.HasPrefix(stage, "expanding") {
+			if notes++; notes > 3 {
+				cancel()
+			}
+		}
+	})
+	if err == nil || !strings.Contains(err.Error(), "sessions hold rows from sources [b], which the chunk cannot absorb") {
+		t.Fatalf("re-derive = %v; want the refusal of an expansion that adds no source", err)
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, ErrReDeriveStopped) || res.Chunks != 0 {
+		t.Fatalf("re-derive = %+v, %v; want the pass to stop with that error before its first chunk", res, err)
+	}
+	if got := tableLines(t, hub, rows); !slices.Equal(got, before) {
+		t.Fatalf("the refused pass changed the rows:\nbefore %v\nafter  %v", before, got)
 	}
 }
 

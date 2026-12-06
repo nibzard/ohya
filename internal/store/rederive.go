@@ -171,10 +171,10 @@ func (r *rederiveReport) note(text string) {
 
 func (d *DB) rederiveAgent(ctx context.Context, p ParserDeriver, queue []staleSource, pacer *rederivePacer,
 	report *rederiveReport, result *ReDeriveResult, sessions map[string]struct{}) error {
-	report.walking(0)
 	next := 0
 	var component []string
 	for next < len(queue) || component != nil {
+		report.walking(0)
 		chunk, rest, err := d.rederiveChunk(ctx, p, queue, &next, component, pacer, report)
 		if err != nil {
 			return err
@@ -193,7 +193,7 @@ func (d *DB) rederiveAgent(ctx context.Context, p ParserDeriver, queue []staleSo
 		result.Events += chunk.events
 		result.Chunks++
 		report.done = result.Events
-		pacer.learned(chunk.events, chunk.bytes, chunk.held)
+		pacer.learned(chunk.walked, chunk.bytes, chunk.held)
 		for _, sid := range chunk.sessions {
 			sessions[sid] = struct{}{}
 		}
@@ -218,6 +218,7 @@ func (d *DB) rederiveAgent(ctx context.Context, p ParserDeriver, queue []staleSo
 type chunkResult struct {
 	committed bool
 	events    int
+	walked    int
 	sessions  []string
 	bytes     int64
 	held      time.Duration
@@ -271,7 +272,7 @@ func (d *DB) rederiveChunk(ctx context.Context, p ParserDeriver, queue []staleSo
 				}
 			} else {
 				src, ok, err = d.pullSeed(ctx, tx, p.OutputVersion, queue, next, pacer, rederiveChunkState{
-					sources: len(walked), events: chunk.events, bytes: chunk.bytes, elapsed: time.Since(began),
+					sources: len(walked), events: chunk.walked, bytes: chunk.bytes, elapsed: time.Since(began),
 				})
 				if err != nil {
 					return err
@@ -280,12 +281,21 @@ func (d *DB) rederiveChunk(ctx context.Context, p ParserDeriver, queue []staleSo
 			if !ok {
 				break
 			}
-			n, err := walkSource(ctx, w, p, &src, report.walking)
+			counted, before := src.stale, chunk.events
+			n, err := walkSource(ctx, w, p, &src, func(rows int) {
+				if !counted {
+					rows = 0
+				}
+				report.walking(before + rows)
+			})
 			if err != nil {
 				return err
 			}
 			walked = append(walked, src)
-			chunk.events += n
+			chunk.walked += n
+			if counted {
+				chunk.events += n
+			}
 			chunk.bytes += src.bytes
 		}
 		if len(walked) == 0 {
@@ -314,12 +324,11 @@ func (d *DB) rederiveChunk(ctx context.Context, p ParserDeriver, queue []staleSo
 	if chunk.committed || len(outside) == 0 {
 		return chunk, nil, nil
 	}
-	walkedIDs := sourceIDs(walked)
-	expanded := slices.Compact(slices.Sorted(slices.Values(slices.Concat(walkedIDs, outside))))
-	if slices.Equal(expanded, walkedIDs) {
+	expanded := slices.Compact(slices.Sorted(slices.Values(slices.Concat(sourceIDs(walked), outside))))
+	if slices.Equal(expanded, component) {
 		return chunkResult{}, nil, fmt.Errorf("store: re-derive agent %s: sessions hold rows from sources %v, which the chunk cannot absorb", p.Agent, outside)
 	}
-	report.note(fmt.Sprintf("expanding a chunk with %d more sources that share its sessions", len(expanded)-len(walkedIDs)))
+	report.note(fmt.Sprintf("expanding a chunk with %d more sources that share its sessions", len(expanded)-len(walked)))
 	return chunkResult{}, expanded, nil
 }
 
@@ -518,6 +527,7 @@ func (d *DB) pullSeed(ctx context.Context, tx *sql.Tx, version int, queue []stal
 		if !found {
 			continue
 		}
+		src.stale = true
 		return src, true, nil
 	}
 	return rederiveSource{}, false, nil
@@ -530,6 +540,7 @@ type rederiveSource struct {
 	firstNative string
 	workspace   string
 	bytes       int64
+	stale       bool
 }
 
 const rederiveSourceColumns = `id, device_id, path, first_native_id, workspace_path, cursor_bytes`
@@ -545,16 +556,18 @@ func staleComponent(ctx context.Context, tx *sql.Tx, p ParserDeriver, ids []stri
 	if err != nil {
 		return nil, fmt.Errorf("store: re-derive agent %s: list sources: %w", p.Agent, err)
 	}
-	for _, src := range sources {
-		stale, err := sourceIsStale(ctx, tx, p.OutputVersion, src.id)
+	stale := false
+	for i := range sources {
+		sources[i].stale, err = sourceIsStale(ctx, tx, p.OutputVersion, sources[i].id)
 		if err != nil {
 			return nil, err
 		}
-		if stale {
-			return sources, nil
-		}
+		stale = stale || sources[i].stale
 	}
-	return nil, nil
+	if !stale {
+		return nil, nil
+	}
+	return sources, nil
 }
 
 func loadSource(ctx context.Context, tx *sql.Tx, id string) (rederiveSource, bool, error) {

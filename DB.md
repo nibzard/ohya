@@ -545,7 +545,9 @@ it. Each chunk is one `BEGIN IMMEDIATE` transaction:
    (`device_id`, `path`, `first_native_id`, `workspace_path` and
    `cursor_bytes`). The chunk needs about four times its source bytes plus
    64 MiB. A first source that does not fit stops the pass with
-   `ErrReDeriveSpace` before the chunk changes a row.
+   `ErrReDeriveSpace` before the chunk changes a row. A later source that does
+   not fit ends the chunk. The chunk commits without it, and the pass stops
+   with `ErrReDeriveSpace` when that source leads the next chunk.
 2. It adds more stale sources while the chunk stays inside the caps (5,000
    events, 64 sources, 64 MiB of source bytes) and a time prediction stays
    inside a hold target of about two seconds. The prediction uses the write
@@ -565,7 +567,12 @@ it. Each chunk is one `BEGIN IMMEDIATE` transaction:
    several source files, or when a parser upgrade moves an event to another
    session. The chunk then rolls back completely, the pass pauses, and the
    next attempt walks the same sources plus those outside sources. The
-   expanded component is walked in full, even when it is larger than the caps.
+   expanded component is walked in full, even when it is larger than the caps,
+   after the pass checks the free space for the whole component. The next
+   attempt counts only the rows of the sources that are stale, so it does not
+   count the rows of a current source again. An expansion that adds no source
+   of the bound agent stops the pass with an error, because the next attempt
+   would repeat the same walk.
 5. It deletes each session that lost all its rows, writes the aggregates of
    the other touched sessions, and commits.
 
@@ -584,7 +591,8 @@ row and the second form 8 KiB per row (2026-12-07).
 Every committed chunk leaves complete sessions, so a stop (a crash, an
 interrupt, an error) keeps the work of the earlier chunks. An error after the
 first committed chunk wraps `ErrReDeriveStopped` and reports the counts of the
-committed chunks. Rerun the command to continue.
+committed chunks. An interrupt or an error before the first commit returns the
+error itself, because nothing stays committed. Rerun the command to continue.
 
 After each commit, the pass pauses for 250 ms and truncates the write-ahead log
 with `PRAGMA wal_checkpoint(TRUNCATE)` on a pinned writer connection that has a
@@ -599,8 +607,10 @@ is committed.
 After the last agent, the pass scans the plan again when it committed at least
 one chunk. `ReDeriveResult.StaleSources` counts the sources that received
 rows below the bound version during the pass, and the command says to rerun.
-The result also counts the rewritten events, the finalized and the dropped
-sessions, the committed chunks, and the expansions of step 4.
+The result also counts the finalized and the dropped sessions and the
+committed chunks. `Events` counts the rows of the sources that were stale when
+their chunk began, so at the end of a complete pass it equals the stale rows of
+the plan. `Expansions` counts the chunks that rolled back for step 4.
 
 The walk reads each source in pages of 128 records with keyset pagination on
 the offset. The pass reads a page completely before it updates a row, so the

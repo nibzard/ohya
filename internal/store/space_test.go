@@ -6,9 +6,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nibzard/ohya/internal/claudecode"
 )
+
+const giantSourceBytes = 50_000_000_000_000
 
 func TestReDeriveChunkNeedAndItsMessage(t *testing.T) {
 	const chunk = 10 << 30
@@ -28,59 +31,107 @@ func TestReDeriveChunkNeedAndItsMessage(t *testing.T) {
 
 func TestReDeriveRefusesAChunkWithoutFreeSpaceAndKeepsCommittedChunks(t *testing.T) {
 	ctx := context.Background()
-	build := func() *DB {
+	next := claudecode.OutputVersion + 1
+	build := func(bounds rederiveChunking) *DB {
 		hub := ingestHub(t)
 		for _, id := range []string{"s1", "s2"} {
 			mustRegister(t, hub, id, "/"+id+".jsonl")
 			mustIngest(t, hub, Batch{SourceID: id, Events: []Event{userEvent("sess-"+id, 0, "note from "+id, claudecode.OutputVersion)}})
 		}
-		chunkPerSource(hub)
+		hub.chunking = bounds
 		return hub
 	}
-	hub, whole := build(), build()
+	cases := []struct {
+		name   string
+		bounds rederiveChunking
+		joins  bool
+	}{
+		{"a source that starts the second chunk",
+			rederiveChunking{events: 1, sources: 1, bytes: 1, hold: time.Hour, walCap: defaultReDeriveChunking.walCap}, false},
+		{"a source that joins the first chunk",
+			rederiveChunking{events: 5000, sources: 64, bytes: 1 << 50, hold: 2400 * time.Hour, walCap: defaultReDeriveChunking.walCap}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			hub, whole := build(c.bounds), build(c.bounds)
+
+			if res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion, nil)}); err != nil || res.Events != 0 {
+				t.Fatalf("an up-to-date hub: result %+v, err %v; want a no-op before any space check", res, err)
+			}
+			var cursor int64
+			if err := hub.Writer().QueryRow(`SELECT cursor_bytes FROM sources WHERE id = 's2'`).Scan(&cursor); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := hub.Writer().Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = 's2'`, giantSourceBytes); err != nil {
+				t.Fatal(err)
+			}
+			pacer := newReDerivePacer(c.bounds)
+			if got := pacer.admit(staleSource{id: "s2", events: 1, bytes: giantSourceBytes},
+				rederiveChunkState{sources: 1, events: 1, bytes: cursor}); got != c.joins {
+				t.Fatalf("precondition: the bounds admit the giant source into the first chunk = %v, want %v", got, c.joins)
+			}
+			rowsBefore := tableLines(t, hub, `SELECT id, session_id, text, parser_version FROM events WHERE source_id = 's2' ORDER BY id`)
+
+			res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+			if !errors.Is(err, ErrReDeriveSpace) || !errors.Is(err, ErrReDeriveStopped) {
+				t.Fatalf("re-derive = %v; want ErrReDeriveSpace wrapped in ErrReDeriveStopped", err)
+			}
+			if res.Chunks != 1 || res.Events != 1 {
+				t.Fatalf("result = %+v; want the first chunk committed and nothing else", res)
+			}
+			if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != 1 {
+				t.Fatalf("version-%d rows = %d, want 1: the refused chunk changed nothing", next, n)
+			}
+			if got := tableLines(t, hub, `SELECT id, session_id, text, parser_version FROM events WHERE source_id = 's2' ORDER BY id`); !slices.Equal(got, rowsBefore) {
+				t.Fatalf("the refused chunk changed its source:\nbefore %v\nafter  %v", rowsBefore, got)
+			}
+
+			if _, err := hub.Writer().Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = 's2'`, cursor); err != nil {
+				t.Fatal(err)
+			}
+			again, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if again.Events != 1 || again.Chunks != 1 || again.StaleSources != 0 {
+				t.Fatalf("rerun = %+v; want the refused source alone and nothing left stale", again)
+			}
+			if _, err := whole.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)}); err != nil {
+				t.Fatal(err)
+			}
+			if got, want := dumpHub(t, hub), dumpHub(t, whole); got != want {
+				t.Fatalf("the resumed pass differs from one uninterrupted pass:\n%s", diffSnip(want, got))
+			}
+		})
+	}
+}
+
+func TestReDeriveRefusesAnExpandedChunkWithoutFreeSpace(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegister(t, hub, "a", "/a.jsonl")
+	mustRegister(t, hub, "m", "/m.jsonl")
 	next := claudecode.OutputVersion + 1
+	replay := rawOrdinal("replayed across files", 2)
+	first := ordinalEvent(0, 1, rawOrdinal("first step", 1))
+	replayed := ordinalEvent(first.End, 2, replay)
+	step := ordinalEvent(0, 2, replay)
+	step.ParserVersion = next
+	mustIngest(t, hub, Batch{SourceID: "m", Events: []Event{step}})
+	mustIngest(t, hub, Batch{SourceID: "a", Events: []Event{first, replayed}})
+	chunkPerSource(hub)
+	if _, err := hub.Writer().Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = 'm'`, giantSourceBytes); err != nil {
+		t.Fatal(err)
+	}
+	const rows = `SELECT id, session_id, source_offset, text, duplicate_of, parser_version FROM events ORDER BY id`
+	before := tableLines(t, hub, rows)
 
-	if res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion, nil)}); err != nil || res.Events != 0 {
-		t.Fatalf("an up-to-date hub: result %+v, err %v; want a no-op before any space check", res, err)
+	res, err := hub.ReDerive(ctx, []ParserDeriver{ordinalDeriver(next)})
+	if !errors.Is(err, ErrReDeriveSpace) || errors.Is(err, ErrReDeriveStopped) || res.Chunks != 0 || res.Expansions != 1 {
+		t.Fatalf("re-derive = %+v, %v; want the expanded chunk refused for space after one expansion and before any commit", res, err)
 	}
-	var cursor int64
-	if err := hub.Writer().QueryRow(`SELECT cursor_bytes FROM sources WHERE id = 's2'`).Scan(&cursor); err != nil {
-		t.Fatal(err)
+	if got := tableLines(t, hub, rows); !slices.Equal(got, before) {
+		t.Fatalf("the refused pass changed the rows:\nbefore %v\nafter  %v", before, got)
 	}
-	const giant = 50_000_000_000_000
-	if _, err := hub.Writer().Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = 's2'`, giant); err != nil {
-		t.Fatal(err)
-	}
-	rowsBefore := tableLines(t, hub, `SELECT id, session_id, text, parser_version FROM events WHERE source_id = 's2' ORDER BY id`)
-
-	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
-	if !errors.Is(err, ErrReDeriveSpace) || !errors.Is(err, ErrReDeriveStopped) {
-		t.Fatalf("re-derive = %v; want ErrReDeriveSpace wrapped in ErrReDeriveStopped", err)
-	}
-	if res.Chunks != 1 || res.Events != 1 {
-		t.Fatalf("result = %+v; want the first chunk committed and nothing else", res)
-	}
-	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != 1 {
-		t.Fatalf("version-%d rows = %d, want 1: the refused chunk changed nothing", next, n)
-	}
-	if got := tableLines(t, hub, `SELECT id, session_id, text, parser_version FROM events WHERE source_id = 's2' ORDER BY id`); !slices.Equal(got, rowsBefore) {
-		t.Fatalf("the refused chunk changed its source:\nbefore %v\nafter  %v", rowsBefore, got)
-	}
-
-	if _, err := hub.Writer().Exec(`UPDATE sources SET cursor_bytes = ? WHERE id = 's2'`, cursor); err != nil {
-		t.Fatal(err)
-	}
-	again, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if again.Events != 1 || again.Chunks != 1 || again.StaleSources != 0 {
-		t.Fatalf("rerun = %+v; want the refused source alone and nothing left stale", again)
-	}
-	if _, err := whole.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)}); err != nil {
-		t.Fatal(err)
-	}
-	if got, want := dumpHub(t, hub), dumpHub(t, whole); got != want {
-		t.Fatalf("the resumed pass differs from one uninterrupted pass:\n%s", diffSnip(want, got))
-	}
+	assertSessionAggregatesMatch(t, hub)
 }
