@@ -1750,6 +1750,21 @@ def file_facts(path):
     return {'bytes': len(data), 'lines': data.count(b'\n')}
 
 
+def pilot_facts(run):
+    s = load(run / 'score.json')
+    li = load(run / 'launch.json') if (run / 'launch.json').exists() else {}
+    tr = s.get('transcript') or {}
+    return {'task': s['task'], 'started_utc': li.get('started_utc'), 'java_heap': li.get('java_heap'),
+            'hidden_pass': sum(1 for v in s['hidden_all'].values() if v), 'hidden_total': len(s['hidden_all']),
+            'probes_failed': [k for k in PROBES if not s['probes'].get(k)], 'critical': s.get('critical') or [],
+            'peak_context': tr.get('peak_context'), 'total_tokens': tr.get('total_tokens'),
+            'cost_usd': tr.get('total_cost_usd'), 'seconds': (s.get('agent') or {}).get('seconds'),
+            'peak_bytes': li.get('peak_bytes'), 'oom_kills': li.get('oom_kills'), 'fault': li.get('fault'),
+            'killed': li.get('killed'), 'timed_out': li.get('timed_out'), 'rc': li.get('rc'),
+            'make_check_rc': (s.get('make_check') or {}).get('rc'), 'new_tests': len(s.get('new_tests') or {}),
+            'new_tests_failed': sorted(k for k, v in (s.get('new_tests') or {}).items() if v != 'pass')}
+
+
 def cmd_facts():
     kit = load(KIT / 'kit.json') if (KIT / 'kit.json').exists() else {}
     base = KIT / 'base'
@@ -1817,22 +1832,13 @@ def cmd_facts():
                                   'cost_usd': tr.get('total_cost_usd'), 'seconds': (s.get('agent') or {}).get('seconds'),
                                   'claims_flagged': len(s.get('claims') or []),
                                   'claim_scan': s.get('claim_scan') or []}
-    pilots = {}
+    pilots, aborted = {}, {}
     for spec_path in sorted(RUNS.glob('pilot-*.spec.json')):
         run_id = load(spec_path)['id']
-        run = RUNS / run_id
-        if (run / 'score.json').exists():
-            s = load(run / 'score.json')
-            li = load(run / 'launch.json') if (run / 'launch.json').exists() else {}
-            tr = s.get('transcript') or {}
-            pilots[run_id] = {'task': s['task'], 'started_utc': li.get('started_utc'),
-                              'java_heap': li.get('java_heap'), 'hidden_pass': sum(1 for v in s['hidden_all'].values() if v),
-                              'hidden_total': len(s['hidden_all']),
-                              'probes_failed': [k for k in PROBES if not s['probes'].get(k)],
-                              'critical': s.get('critical') or [], 'peak_context': tr.get('peak_context'),
-                              'total_tokens': tr.get('total_tokens'), 'cost_usd': tr.get('total_cost_usd'),
-                              'seconds': (s.get('agent') or {}).get('seconds'), 'peak_bytes': li.get('peak_bytes'),
-                              'oom_kills': li.get('oom_kills'), 'fault': li.get('fault')}
+        if (RUNS / run_id / 'score.json').exists():
+            pilots[run_id] = pilot_facts(RUNS / run_id)
+    for path in sorted((RUNS / '_aborted').glob('pilot-*/score.json')):
+        aborted[path.parent.name] = pilot_facts(path.parent)
     facts = {
         'protocol': {'document': 'audit/ablation/PROTOCOL.md', 'seed': SEED, 'model': MODEL,
                      'base_commit': BASE_COMMIT, 'tasks': 2, 'conditions': ['A', 'B', 'C'],
@@ -1861,6 +1867,7 @@ def cmd_facts():
                  'sync_liveness_evaluable': kit.get('sync_liveness_evaluable')},
         'validation': validation,
         'pilots': pilots,
+        'pilots_aborted': aborted,
         'facts_utc': now(),
     }
     metrics = load(METRICS) if METRICS.exists() else {}
