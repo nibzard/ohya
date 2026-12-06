@@ -178,6 +178,7 @@ Approved exceptions:
 | Path | Comment | Reason |
 |---|---|---|
 | `internal/store/migrate.go` | `//go:embed migrations/*.sql` | Embeds the migration files in the binary |
+| `internal/setup/pi.go` | `//go:embed pi-extension.js.tmpl` | Embeds the Pi extension template in the binary |
 | `internal/store/migrations/*.sql` | SQL comments | Applied migrations are immutable, and their checksums cover the comment bytes |
 | `testdata/` | Comment text in fixtures | Fixtures are parser input |
 | `internal/memory/*_test.go` | SQL comments inside string literals | Test input for the statement scanner |
