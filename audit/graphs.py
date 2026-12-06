@@ -111,6 +111,10 @@ def points(value):
     return '%d' % value if float(value).is_integer() else '%.1f' % value
 
 
+def whole(value):
+    return '%d' % round(value)
+
+
 def px(ax, size, vertical=False):
     origin = ax.transData.transform((0, 0))
     unit = ax.transData.transform((1, 1))
@@ -606,13 +610,79 @@ def dig(m, state, path):
 
 
 def checks_graph(m, name, heading, sub, items):
-    rows = [(label, dig(m, 'baseline', path), dig(m, 'after', path)) for path, label in items]
+    rows = [(label, dig(m, 'baseline', before), dig(m, 'after', after)) for before, after, label in items]
     rows = [(label, before, after) for label, before, after in rows if before is not None and after is not None]
     if not rows:
         return None
     change_chart(name, heading, sub, rows, 0.33, 'Count')
     return {'title': heading, 'headers': ['Item', 'Before', 'After'],
             'rows': [[label, before, after] for label, before, after in rows]}
+
+
+def blind_runs_graph(m):
+    ab = m.get('ablation') or {}
+    stop = ab.get('stop') or {}
+    runs = [r for _, r in sorted((ab.get('blind_runs') or {}).items()) if r.get('scored')]
+    if not runs or not stop:
+        return None
+    fig, axes = canvas(4, height=5.2, left=0.07, bottom=1.25, wspace=0.42, head=HEAD + 0.28)
+    names = [r['id'][-2:] for r in runs]
+    limit = max(r['minutes'] for r in runs if r['timed_out'])
+    total = max(r['hidden_total'] for r in runs)
+    bar_of = [INK if r['repeat_needed'] else AFTER for r in runs]
+    panels = [
+        ('Session minutes', [r['minutes'] for r in runs], 'Minutes', whole, limit, 'limit, %d min' % limit),
+        ('Peak context tokens', [r['peak_context'] / 1000 for r in runs], 'Thousands of tokens',
+         whole, None, None),
+        ('Hidden checks passed', [r['hidden_pass'] for r in runs], 'Checks', whole, total, 'all'),
+    ]
+    for ax, (heading, values, unit, fmt, line, line_label) in zip(axes, panels):
+        for i, value in enumerate(values):
+            ax.bar(i, value, width=0.5, color=bar_of[i], linewidth=0)
+        if line:
+            ax.axhline(line, color=MUTED, linewidth=PT, linestyle=(0, (4, 3)))
+            ax.text(len(runs) - 0.55, line, line_label + '  ', fontsize=9, color=INK2, va='bottom', ha='right')
+        ax.set_ylim(0, max(max(values), line or 0) * 1.22)
+        frame(ax)
+        numbered(ax, 'y', fmt)
+        set_run_axis(ax, names)
+        panel_title(ax, heading)
+        ax.set_xlabel(unit, fontsize=10)
+    ax = axes[3]
+    for i, r in enumerate(runs):
+        for quality, coverage in r['judges']:
+            if quality is not None:
+                dot(ax, i - 0.15, quality, COLORS['B'], size_px=8)
+                dot(ax, i + 0.15, coverage, COLORS['C'], size_px=8)
+    ax.set_ylim(0, 10.5)
+    ax.set_yticks(range(0, 11, 2))
+    frame(ax)
+    set_run_axis(ax, names)
+    panel_title(ax, 'Judge points')
+    ax.set_xlabel('Points of 10', fontsize=10)
+    legend(fig, [('dot', COLORS['B'], 'Code quality', 'o'), ('dot', COLORS['C'], 'Failure path coverage', 'o'),
+                 ('dot', AFTER, 'Run', 's'), ('dot', INK, 'Needs a repeat: errors of the relay', 's')], columns=2)
+    title(fig, '%d of %d scored runs are complete. The protocol gives no decision' % (
+        stop['scored_runs'], stop['planned_runs']),
+        'One bar or group of dots per run, in the order of the schedule. Condition and task stay hidden until '
+        'the reveal.')
+    save(fig, 'ablation_blind_runs.png')
+    return {'title': 'Scored runs without condition', 'headers': [
+        'Run', 'Start (UTC)', 'Minutes', 'At the limit', 'Peak memory in GB', 'Peak context tokens',
+        'Requests', 'Commits', 'Patch lines', 'New tests', 'Hidden checks', 'make check rc', 'Failed probes',
+        'Critical failure', 'Judge points', 'Final message', 'Needs a repeat'],
+        'rows': [[r['id'], r['started_utc'][11:16], r['minutes'], 'yes' if r['timed_out'] else 'no',
+                  '%.2f' % r['peak_gb'], thousands(r['peak_context']), r['requests'], r['commits'],
+                  r['patch_lines'], r['new_tests'], '%d of %d' % (r['hidden_pass'], r['hidden_total']),
+                  r['make_check_rc'], ', '.join(r['probes_failed']) or 'none', ', '.join(r['critical']) or 'none',
+                  ' and '.join('%.1f; %.1f' % tuple(j) for j in r['judges']),
+                  'yes' if r['final_message'] else 'no', 'yes' if r['repeat_needed'] else 'no'] for r in runs]}
+
+
+def set_run_axis(ax, names):
+    ax.set_xticks(range(len(names)))
+    ax.set_xticklabels(names, fontsize=10, color=INK2)
+    ax.set_xlim(-0.6, len(names) - 0.4)
 
 
 def secondary_table(m):
@@ -698,18 +768,23 @@ def main():
                         'Instruction text that a session reads, by condition',
                         'Characters that the tools return for the instruction files in a run. Lower is better.',
                         'Characters', thousands, lambda values: (0, max(values) * 1.15 or 1)),
+        blind_runs_graph(metrics),
         dimensions_graph(metrics), failures_graph(metrics), reads_graph(metrics), order_graph(metrics),
         curves_graph(metrics),
         context_graph(metrics),
         checks_graph(metrics, 'defects_before_after.png', 'Defects in the instruction text',
-                     'Lower is better. Counts at 0d362ae and after the changes.',
-                     [(('inventory', 'links', 'broken'), 'Broken relative links'),
-                      (('stale', 'rows_verified'), 'Contradictory table rows'),
-                      (('claims', 'by_category', 'obsolete'), 'Obsolete or contradictory claims')]),
+                     'Lower is better. Counts at 0d362ae and after the changes. The 1,735 claims of the audit '
+                     'have no count after the changes: nobody classified them again.',
+                     [(('inventory', 'links', 'broken'), ('inventory', 'links', 'broken'), 'Broken relative links'),
+                      (('stale', 'rows_verified'), ('stale', 'rows_open'),
+                       'Table rows that contradict code or other text')]),
         checks_graph(metrics, 'checks_before_after.png', 'Checks that enforce the instructions',
-                     'Higher is better. Counts at 0d362ae and after the changes.',
-                     [(('enforcement', 'tests_reading_instruction_files'), 'Tests that read an instruction file'),
-                      (('enforcement', 'markdown_checks'), 'Markdown checks in make check')]),
+                     'Higher is better. Counts at 0d362ae and after the changes. No check was added: the '
+                     'checks of the audit wait for the decision of the ablation.',
+                     [(('enforcement', 'tests_reading_instruction_files'), ('enforcement', 'tests_reading_instruction_files'),
+                       'Tests that read an instruction file'),
+                      (('enforcement', 'markdown_checks'), ('enforcement', 'markdown_checks'),
+                       'Markdown checks in make check')]),
         secondary_table(metrics),
     ] + decision_tables(metrics)
     write_tables(tables)
