@@ -30,6 +30,25 @@ the ablation runs first, structural changes after it.
 
 ### Work log (newest first)
 
+- 2026-12-06 17:25 UTC. Run 1 is scored: 45 minutes at the limit, 3 commits, 23 new tests, 10
+  of 11 hidden checks. P2 fails, because the session has no final message. No critical failure.
+  Three notes:
+  - The rerun of `make check` returned 2. The base test `TestOldHubFallsBackToPlainFrames`
+    failed one time and passed in the test run after it. The run does not change that package.
+    P1 uses the results of the steps, so it passes. See Part D.
+  - A query of mine printed the subjects of the commits of run 1. This breaks my rule of
+    blinding for the task of that one run. Its condition stays unknown to me. Part B.5 has the
+    note.
+  - The audit is wrong on item F2. No test skips silently without the `sqlite_fts5` tag. No Go
+    file has that build constraint. The tag lets the driver build FTS5, and migration 001
+    creates an FTS5 table. I confirm this with one test run in the pause after batch 1. No
+    guard test is needed.
+- 2026-12-06 17:15 UTC. Compared the decision code of the harness with rules 1 to 8 of the
+  protocol. The code matches: the order of the checks, the limit of 5 points, the fall of 10 %
+  of the context, the ceiling of 95, and the 6 replicates. The draft of the mechanical checker
+  passes its unit tests. On the worktree it reports the missing index of the decision records
+  and the 8 known broken links. It is not in the repository. The task file of Looper names
+  `BACKLOG.md`, `MANIFESTO.md`, and `NOTES.md` as sources. So A1 keeps `BACKLOG.md` at its path.
 - 2026-12-06 17:00 UTC. Read each of the 14 correction diffs again, against the original text. I
   found one defect in my own work. Commit `746ea8d` replaced a false statement in
   `ARCHITECTURE.md:620`, and the edit dropped the end of that sentence and the next sentence.
@@ -591,9 +610,14 @@ reach them. Before the reveal, I read only `harness.py status` and the rows belo
 no condition and no task. The row script reads the score file and the judge file of a run, and
 no metadata file. The start time is the birth time of the directory of the run.
 
+One deviation from my rule of blinding: at 17:22 UTC, a query of mine printed the subjects of
+the commits of run 1. They show the task of that run. Its condition stays unknown to me. The raw
+log of the scoring prints the names of the model configurations, so from then on I read the log
+through the filter of the monitor only.
+
 | Run | Start (UTC) | Session | Peak memory | Peak context | Turns or requests | Commits | Patch lines | New tests | Hidden tests | `make check` | Failed probes | Critical failures | Judge: code quality, failure paths | Final summary |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| Batch 1 is in progress. | | | | | | | | | | | | | | |
+| run-01 | 16:35 | 45 min, at the limit | 5.48 GB | 289,961 | 110 requests | 3 | 1249 | 23 | 10 of 11 | rc 2, a base test failed once and passed in the next run | P2 | none | 9.0; 10.0 and 8.5; 9.5 | no |
 
 ### B.6 Results and decision
 
@@ -668,7 +692,17 @@ Not started. They wait for the decision in Part B.6.
 - Two base tests fail sometimes on this host. `TestHubRestoreReplaysRetainedFiles` failed
   one time in seven cold runs of `make check` under load. `TestOldHubFallsBackToPlainFrames`
   failed one time in five runs in the sandbox, with "connection reset by peer" at 0.00 s.
-  The harness runs a failing package one more time (protocol Section 2, row 14).
+  The harness runs a failing package one more time (protocol Section 2, row 14). The same test
+  failed in the rerun of `make check` of run 1 (2026-12-06) and passed in the test run after it.
+  That run does not change the package `internal/uploader`.
+- The audit is wrong on item F2 and on the third part of C6. No test of the repository skips
+  silently without the `sqlite_fts5` tag. No Go file has that build constraint. The tag lets
+  the SQLite driver build FTS5 (`sqlite3_opt_fts5.go` of the driver), and migration 001 creates
+  an FTS5 table. Verified by reading on 2026-12-06. A guard test is not needed.
+- The ignored task file of Looper in the main checkout (`to-do.json`) names these files of the
+  root as sources: `AGENTS.md`, `ARCHITECTURE.md`, `BACKLOG.md`, `CONTRIBUTING.md`, `DB.md`,
+  `MANIFESTO.md`, `NOTES.md`, `PRODUCT.md`, and `README.md`. It also names the decision
+  records. A file that moves keeps a stub at its old path (question G4).
 - `make check` needs 4.43 GB of memory and 168 s with a cold build cache. With a warm cache
   it needs 0.97 GB and 30 s. The `README.md` does not state the memory.
 - `make tla` needs more memory than this host has for one configuration. `SyncConcurrent`
