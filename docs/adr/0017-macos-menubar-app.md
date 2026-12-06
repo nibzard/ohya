@@ -1,6 +1,7 @@
 # 0017: Native macOS menu bar companion app
 
-Status: proposed, 2026-11-21.
+Status: implemented; macOS CI, signing, and notarization pending, 2026-12-06
+(proposed 2026-11-21).
 
 ## Context
 
