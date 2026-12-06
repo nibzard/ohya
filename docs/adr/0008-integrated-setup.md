@@ -393,3 +393,11 @@ The decision stands. The hub probe of setup still allows 30 s, and a
 migration of minutes inside a starting service still outlasts it. Setup
 therefore still applies the pending migrations itself, and its own open
 stays bounded.
+
+## Amendment (2026-12-07): `ohya rederive` waits for the write lock
+
+`ohya rederive` now also opens the database with `store.WaitForLock`, like
+the services. Its pass can take minutes, so it starts when the lock is free
+instead of failing while a migration or a long write holds it. An interrupt
+during the wait stops the command with `rederive_stopped`; no chunk is
+committed then. The other one-shot commands keep the bounded open.

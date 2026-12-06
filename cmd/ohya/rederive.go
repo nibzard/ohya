@@ -27,6 +27,12 @@ var rederiveSpec = commandSpec{
 }
 
 func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return runRederive(ctx, args, stdout, stderr)
+}
+
+func runRederive(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
@@ -41,28 +47,15 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 	if c.fs.NArg() > 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
 	hub, err := store.Open(ctx, *db, store.WaitForLock(reportLockWait(stderr)))
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name,
-			classify(err, "database_open_failed", "check the --db path and its permissions; another ohya process may hold the database"))
+		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name, rederiveOpenFailure(err))
 	}
 	defer hub.Close()
 	start := time.Now()
 	res, err := hub.ReDeriveWithProgress(ctx, events.Derivers(), rederiveProgress(stderr))
-	switch {
-	case errors.Is(err, store.ErrReDeriveSpace):
-		err = classify(err, "insufficient_disk_space", "free space next to the database, then rerun; the committed chunks stay")
-	case errors.Is(err, store.ErrReDeriveWALBlocked):
-		err = classify(err, "write_ahead_log_blocked",
-			"wait until long readers such as doctor --deep, a recovery copy, or a long sql query finish, then rerun; the committed chunks stay")
-	case errors.Is(err, store.ErrReDeriveStopped):
-		err = classify(err, "rederive_stopped", "the committed chunks stay; rerun ohya rederive to continue")
-	}
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name, err)
+		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name, rederiveFailure(err))
 	}
 	if *asJSON {
 		return printJSON(stdout, rederiveSpec.name, rederiveJSONData{
@@ -84,6 +77,28 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 			res.StaleSources)
 	}
 	return nil
+}
+
+func rederiveFailure(err error) error {
+	switch {
+	case errors.Is(err, store.ErrReDeriveSpace):
+		return classify(err, "insufficient_disk_space", "free space next to the database, then rerun; the committed chunks stay")
+	case errors.Is(err, store.ErrReDeriveWALBlocked):
+		return classify(err, "write_ahead_log_blocked",
+			"wait until long readers such as doctor --deep, a recovery copy, or a long sql query finish, then rerun; the committed chunks stay")
+	case errors.Is(err, store.ErrReDeriveStopped):
+		return classify(err, "rederive_stopped", "the committed chunks stay; rerun ohya rederive to continue")
+	case errors.Is(err, context.Canceled):
+		return classify(err, "rederive_stopped", "no chunk was committed; rerun ohya rederive")
+	}
+	return err
+}
+
+func rederiveOpenFailure(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return rederiveFailure(err)
+	}
+	return classify(err, "database_open_failed", "check the --db path and its permissions; another ohya process may hold the database")
 }
 
 type rederiveJSONData struct {

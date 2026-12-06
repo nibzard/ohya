@@ -189,9 +189,10 @@ processes that open the same database at once without the busy timeout. `store.O
 attempt on a busy error until one busy timeout has passed since the attempt that first failed,
 and returns the error with a hint. `store.WaitForLock(report)` removes that limit: the open then
 repeats its attempt until its context ends and calls `report` after a busy attempt, at most once
-per busy timeout. `ohya mcp`, `ohya serve`, and the ingest service open with it. A one-shot
-command and `ohya setup` open without it. A context that ends does not shorten the wait of one
-attempt, so an open that is stopped during the wait returns up to one busy timeout later.
+per busy timeout. `ohya mcp`, `ohya serve`, `ohya rederive`, and the ingest service open with it.
+The other one-shot commands and `ohya setup` open without it. A context that ends does not shorten
+the wait of one attempt, so an open that is stopped during the wait returns up to one busy timeout
+later.
 
 | Table | Meaning |
 |---|---|

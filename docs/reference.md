@@ -284,9 +284,10 @@ SIGTERM; the process exits 0 whether the signal arrives during startup
 (identity creation, relay setup, database open) or while serving. When
 another process holds the write lock of the database at start, for example
 a migration, serve waits for the lock and logs `ohya: hub database is busy,
-waiting for its write lock` at most once per 5 s. The ingest service waits
-in the same way; `ohya ingest --once` and the other one-shot commands fail
-after one busy timeout (5 s) with `database is locked` and a hint. On its
+waiting for its write lock` at most once per 5 s. The ingest service and
+`ohya rederive` wait in the same way; `ohya ingest --once` and the other
+one-shot commands fail after one busy timeout (5 s) with `database is
+locked` and a hint. On its
 first start it creates the Tailcat hub identity — node key,
 pre-shared key, relay region — and saves it owner-only under `tailcat-hub/`
 in the state directory, so the hub's address stays the same across
@@ -446,17 +447,20 @@ When there is work, progress goes to stderr, including with `--json`.
 The command reports each stage when it starts and prints cumulative event
 counts about every ten seconds while it re-parses records. The final result
 on stdout reports completion after the last commit and checkpoint. With
-`--json`, the `data` object has `events`, `sessions`, `chunks`,
-`expansions`, `stale_sources` and `duration_ms`.
+`--json`, the `data` object has `events` (the stale rows that the pass
+rewrote), `sessions`, `chunks`, `expansions`, `stale_sources` and
+`duration_ms`.
 
 Each chunk aims at about two seconds of writes. Then it commits and
 truncates the write-ahead log, so other writers reach the hub database
 between chunks and the hub can ingest during a pass. A large source is
 rewritten alone and can take longer. A stopped pass (an interrupt, a crash,
 an error) keeps its committed chunks; rerun `ohya rederive` to continue,
-and the exit is `rederive_stopped`. When sources receive rows from a device
-on an older build during the pass, the result counts them in
-`stale_sources`. Rerun after that device is up to date.
+and the exit is `rederive_stopped`. The hint of that exit says whether
+committed chunks stay: an interrupt before the first commit leaves nothing
+to keep. When sources receive rows from a device on an older build during
+the pass, the result counts them in `stale_sources`. Rerun after that
+device is up to date.
 
 The command has no `--temp-dir` flag and moves no temporary files. For each
 chunk it needs free space for about four times the source bytes of the

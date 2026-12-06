@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -74,19 +75,111 @@ func TestRederiveProgressLimitsUpdatesWithinAStage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var stderr bytes.Buffer
 		report := rederiveProgress(&stderr)
-		report("scanning parser versions", 0, 0)
-		report("re-deriving events", 0, 300)
-		report("re-deriving events", 128, 300)
+		report("re-deriving pi events", 0, 300)
+		report("re-deriving pi events", 128, 300)
 		time.Sleep(10 * time.Second)
-		report("re-deriving events", 256, 300)
+		report("re-deriving pi events", 256, 300)
 		report("expanding a chunk with 2 more sources that share its sessions", 256, 300)
-		want := "rederive: scanning parser versions (0 of 0 events processed)\n" +
-			"rederive: re-deriving events (0 of 300 events processed)\n" +
-			"rederive: re-deriving events (256 of 300 events processed)\n" +
+		want := "rederive: re-deriving pi events (0 of 300 events processed)\n" +
+			"rederive: re-deriving pi events (256 of 300 events processed)\n" +
 			"rederive: expanding a chunk with 2 more sources that share its sessions (256 of 300 events processed)\n"
 		if stderr.String() != want {
 			t.Fatalf("progress = %q, want %q", stderr.String(), want)
 		}
+	})
+}
+
+func TestRederiveFailureCodes(t *testing.T) {
+	cause := errors.New("store: re-derive source s1: record at offset 0: no session")
+	cases := []struct {
+		name string
+		err  error
+		code string
+		hint string
+	}{
+		{"no free space",
+			fmt.Errorf("store: re-derive: %w", store.ErrReDeriveSpace),
+			"insufficient_disk_space", "free space next to the database, then rerun; the committed chunks stay"},
+		{"a blocked write-ahead log",
+			fmt.Errorf("store: re-derive: %w (2 chunks, 128 events, 128 sessions): %w", store.ErrReDeriveStopped, store.ErrReDeriveWALBlocked),
+			"write_ahead_log_blocked",
+			"wait until long readers such as doctor --deep, a recovery copy, or a long sql query finish, then rerun; the committed chunks stay"},
+		{"an error after committed chunks",
+			fmt.Errorf("store: re-derive: %w (2 chunks, 128 events, 128 sessions): %w", store.ErrReDeriveStopped, cause),
+			"rederive_stopped", "the committed chunks stay; rerun ohya rederive to continue"},
+		{"an interrupt after committed chunks",
+			fmt.Errorf("store: re-derive: %w (2 chunks, 128 events, 128 sessions): %w", store.ErrReDeriveStopped, context.Canceled),
+			"rederive_stopped", "the committed chunks stay; rerun ohya rederive to continue"},
+		{"an interrupt before the first commit",
+			fmt.Errorf("store: re-derive source s1: read parser versions: %w", context.Canceled),
+			"rederive_stopped", "no chunk was committed; rerun ohya rederive"},
+		{"an error that the command does not know",
+			cause, "internal_error", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			err := rederiveFailure(c.err)
+			if !errors.Is(err, c.err) {
+				t.Fatalf("rederiveFailure(%v) = %v; want it to keep the cause", c.err, err)
+			}
+			if code, hint := jsonClassOf(err); code != c.code || hint != c.hint {
+				t.Fatalf("code %q with hint %q; want %q with %q", code, hint, c.code, c.hint)
+			}
+		})
+	}
+}
+
+type cancelOnText struct {
+	mu      sync.Mutex
+	text    bytes.Buffer
+	marked  string
+	cancels int
+	cancel  context.CancelFunc
+}
+
+func (w *cancelOnText) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.text.Write(p)
+	if w.cancels == 0 && bytes.Contains(w.text.Bytes(), []byte(w.marked)) {
+		w.cancels++
+		w.cancel()
+	}
+	return len(p), nil
+}
+
+func TestRederiveReportsAnInterruptAsAStoppedPass(t *testing.T) {
+	const noCommit = `{"schema_version":1,"command":"ohya rederive","data":null,"error":{"code":"rederive_stopped","message":"<message>","hint":"no chunk was committed; rerun ohya rederive"}}` + "\n"
+
+	t.Run("before the first chunk", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "hub.db")
+		ingestStaleSources(t, dbPath, 3)
+		cctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var stdout bytes.Buffer
+		err := runRederive(cctx, []string{"--json", "--db", dbPath}, &stdout, &cancelOnText{marked: "re-deriving", cancel: cancel})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("an interrupt before the first chunk = %v; want context.Canceled", err)
+		}
+		goldenCompare(t, scrubJSONKeys(t, stdout.String(), "message"), noCommit)
+		if current, broken := currentRows(t, dbPath); current != 0 || broken != 0 {
+			t.Fatalf("the interrupted pass left %d current rows and %d broken sessions; want none", current, broken)
+		}
+	})
+
+	t.Run("while it waits for the write lock", func(t *testing.T) {
+		dbPath := filepath.Join(t.TempDir(), "hub.db")
+		ingestStaleSources(t, dbPath, 3)
+		release := holdHubDatabase(t, dbPath)
+		cctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		var stdout bytes.Buffer
+		err := runRederive(cctx, []string{"--json", "--db", dbPath}, &stdout, &cancelOnText{marked: lockWaitLine, cancel: cancel})
+		release()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("an interrupt while the command waits for the write lock = %v; want context.Canceled", err)
+		}
+		goldenCompare(t, scrubJSONKeys(t, stdout.String(), "message"), noCommit)
 	})
 }
 

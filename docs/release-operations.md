@@ -238,7 +238,8 @@ deadline and answers that the hub database is still opening, until the
 migration commits; the same session serves the tools after that. A
 one-shot command that opens the database with a writer, such as `ohya
 ingest --once`, fails after one busy timeout (5 s) with `database is
-locked` and a hint. Run it again after the migration.
+locked` and a hint. Run it again after the migration. `ohya rederive` waits
+for the lock instead.
 A batch that the running hub service (`ohya serve`) tries
 to commit waits for the lock on each of its three attempts and gives up
 after about 15 s with no acknowledgment for the batch, so the device keeps
