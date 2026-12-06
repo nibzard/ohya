@@ -617,8 +617,18 @@ func sourceIDs(sources []rederiveSource) []string {
 	return ids
 }
 
-const rederiveReadQuery = `SELECT id, source_offset, session_id, text, parser_version, raw_json FROM events
+const rederiveReadQuery = `SELECT id, source_offset, session_id, text, duplicate_of, parser_version, raw_json FROM events
  WHERE source_id = ? AND source_offset > ? ORDER BY source_offset LIMIT ?`
+
+const rederiveRewriteQuery = `UPDATE events SET
+  time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?,
+  metadata = ?, ordinal = ?, parser_version = ?
+WHERE id = ?`
+
+const rederiveMoveQuery = `UPDATE events SET
+  session_id = ?, time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?,
+  metadata = ?, ordinal = ?, duplicate_of = ?, parser_version = ?
+WHERE id = ?`
 
 const rederiveOriginalQuery = `SELECT id FROM events
  WHERE session_id = ? AND ordinal = ? AND raw_json = ? AND duplicate_of IS NULL
@@ -634,6 +644,7 @@ type rederiveWriter struct {
 	*eventWriter
 
 	read           *sql.Stmt
+	refill         *sql.Stmt
 	firstNativeOf  *sql.Stmt
 	setFirstNative *sql.Stmt
 	ftsDelete      *sql.Stmt
@@ -648,11 +659,7 @@ type rederiveWriter struct {
 }
 
 func prepareReDeriveWriter(ctx context.Context, tx *sql.Tx) (*rederiveWriter, error) {
-	w, err := prepareEventWriter(ctx, tx, rederiveOriginalQuery,
-		`UPDATE events SET
-		   session_id = ?, time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?,
-		   metadata = ?, ordinal = ?, duplicate_of = ?, parser_version = ?
-		 WHERE id = ?`)
+	w, err := prepareEventWriter(ctx, tx, rederiveOriginalQuery, rederiveMoveQuery)
 	if err != nil {
 		return nil, fmt.Errorf("store: re-derive: prepare statement: %w", err)
 	}
@@ -665,6 +672,7 @@ func prepareReDeriveWriter(ctx context.Context, tx *sql.Tx) (*rederiveWriter, er
 		query string
 	}{
 		{&rw.read, rederiveReadQuery},
+		{&rw.refill, rederiveRewriteQuery},
 		{&rw.firstNativeOf, `SELECT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id WHERE e.id = ?`},
 		{&rw.setFirstNative, `UPDATE sources SET first_native_id = ? WHERE id = ?`},
 		{&rw.ftsDelete, `INSERT INTO events_fts(events_fts, rowid, text) VALUES ('delete', ?, ?)`},
@@ -688,7 +696,7 @@ func prepareReDeriveWriter(ctx context.Context, tx *sql.Tx) (*rederiveWriter, er
 
 func (w *rederiveWriter) Close() {
 	for _, stmt := range []*sql.Stmt{
-		w.read, w.firstNativeOf, w.setFirstNative, w.ftsDelete, w.ftsInsert,
+		w.read, w.refill, w.firstNativeOf, w.setFirstNative, w.ftsDelete, w.ftsInsert,
 		w.cjkDelete, w.cjkInsert, w.clearUsage, w.sessionRows, w.sessionSources,
 	} {
 		if stmt != nil {
@@ -711,12 +719,13 @@ func (w *rederiveWriter) touch(ctx context.Context, sid string) (*touchedSession
 }
 
 type storedEvent struct {
-	id      int64
-	offset  int64
-	session string
-	text    sql.NullString
-	version int
-	raw     string
+	id        int64
+	offset    int64
+	session   string
+	text      sql.NullString
+	duplicate sql.NullInt64
+	version   int
+	raw       string
 }
 
 func walkSource(ctx context.Context, w *rederiveWriter, p ParserDeriver, src *rederiveSource, progress func(int)) (int, error) {
@@ -791,7 +800,7 @@ func (w *rederiveWriter) readPage(ctx context.Context, sourceID string, after in
 	complete := true
 	for rows.Next() {
 		var e storedEvent
-		if err := rows.Scan(&e.id, &e.offset, &e.session, &e.text, &e.version, &e.raw); err != nil {
+		if err := rows.Scan(&e.id, &e.offset, &e.session, &e.text, &e.duplicate, &e.version, &e.raw); err != nil {
 			return nil, false, err
 		}
 		page = append(page, e)
@@ -866,9 +875,13 @@ func (w *rederiveWriter) rewrite(ctx context.Context, src *rederiveSource, p Par
 	if ev.HasOrdinal {
 		ordinal = ev.Ordinal
 	}
-	if _, err := w.write.ExecContext(ctx,
-		sid, timeMS, ev.Kind, nullString(ev.Role), nullString(ev.ToolName), storedText,
-		metadata, ordinal, dup, p.OutputVersion, e.id); err != nil {
+	values := []any{timeMS, ev.Kind, nullString(ev.Role), nullString(ev.ToolName), storedText, metadata, ordinal}
+	write := w.refill
+	if sid != e.session || duplicateOf != e.duplicate {
+		write = w.write
+		values = append([]any{sid}, append(values, dup)...)
+	}
+	if _, err := write.ExecContext(ctx, append(values, p.OutputVersion, e.id)...); err != nil {
 		return fmt.Errorf("store: re-derive source %s: rewrite record at offset %d: %w", src.id, ev.Offset, err)
 	}
 	if text != e.text {

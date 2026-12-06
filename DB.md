@@ -569,6 +569,18 @@ it. Each chunk is one `BEGIN IMMEDIATE` transaction:
 5. It deletes each session that lost all its rows, writes the aggregates of
    the other touched sessions, and commits.
 
+A row rewrite uses one of two statements. A row that keeps its session and
+its replay original gets an `UPDATE` of the derived columns only. A row that
+moves to another session, or that gets or loses a replay original, gets an
+`UPDATE` that also sets `session_id` and `duplicate_of`. The split keeps the
+write volume low. `events` references itself through `duplicate_of`, so with
+foreign keys on, SQLite runs an `UPDATE` that sets a key column as a delete
+of the stored row plus an insert of a new row, and it writes a statement
+journal for each statement. The statement of the derived columns only
+overwrites the pages that changed and needs no statement journal. In a
+fixture with 12 KiB rows and unchanged text, the first form wrote 85 KiB per
+row and the second form 8 KiB per row (2026-12-07).
+
 Every committed chunk leaves complete sessions, so a stop (a crash, an
 interrupt, an error) keeps the work of the earlier chunks. An error after the
 first committed chunk wraps `ErrReDeriveStopped` and reports the counts of the

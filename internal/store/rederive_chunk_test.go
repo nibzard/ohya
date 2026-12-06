@@ -883,3 +883,37 @@ func TestReDeriveResumesAfterAnInterruptedPass(t *testing.T) {
 		})
 	}
 }
+
+func TestReDeriveRefillsARowInPlaceWhenItsKeysStay(t *testing.T) {
+	hub := ingestHub(t)
+	opcodes := func(query string, literals ...string) []string {
+		t.Helper()
+		for _, literal := range literals {
+			query = strings.Replace(query, "?", literal, 1)
+		}
+		rows, err := hub.Writer().Query(`EXPLAIN ` + query)
+		if err != nil {
+			t.Fatalf("explain %s: %v", query, err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var addr, p1, p2, p3, p5 int
+			var opcode string
+			var p4, comment any
+			if err := rows.Scan(&addr, &opcode, &p1, &p2, &p3, &p4, &p5, &comment); err != nil {
+				t.Fatalf("explain %s: %v", query, err)
+			}
+			out = append(out, opcode)
+		}
+		return out
+	}
+	refill := opcodes(rederiveRewriteQuery, "0", "'user'", "'user'", "'tool'", "'text'", "'{}'", "1", "5", "1")
+	move := opcodes(rederiveMoveQuery, "'claude-code:dev:sess'", "0", "'user'", "'user'", "'tool'", "'text'", "'{}'", "1", "NULL", "5", "1")
+	if slices.Contains(refill, "Delete") {
+		t.Fatalf("the refill of a row with unchanged keys deletes the stored row first; setting a foreign-key column of events makes SQLite rewrite every page of the row and journal the statement:\n%v", refill)
+	}
+	if !slices.Contains(move, "Delete") {
+		t.Fatalf("moving a row to another session or replay original no longer deletes the stored row first; SQLite changed its update plan, so re-measure the rewrite cost:\n%v", move)
+	}
+}
