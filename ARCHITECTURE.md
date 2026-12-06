@@ -527,7 +527,7 @@ Model-check cursor advancement, retries, crashes and lost acknowledgments before
 network sync implementation. State source-retention and durable-storage assumptions;
 liveness assumes eventual reconnection and retries. Test implementation separately.
 Done for this contract: `tla/Sync.tla` is the executable specification — TLC
-checks its invariants and liveness property in CI through `make tla`, and
+checks its invariants and liveness property through `make tla`, and
 tla/README.md records the assumptions, the covered failure scenarios, and what
 the model deliberately leaves to Go tests. Keep the specification in step with
 any change to this contract.
@@ -545,7 +545,7 @@ on revocation. Already returned data cannot be revoked. Model-check authorizatio
 and invitation consumption before shipping pairing; do not implement cryptography.
 Done for this contract: `tla/Auth.tla` is the executable specification — TLC checks
 its invariants (single-use invitations, no new session for a revoked device,
-immovable source ownership, session-derived annotation writers) in CI through
+immovable source ownership, session-derived annotation writers) through
 `make tla`, and tla/README.md records the assumptions, the checked scenarios, and
 the design decisions the model fixes: revocation is final for a device identity,
 and orphaned sources stay locked rather than rebindable. Pairing implementation

@@ -225,3 +225,10 @@ reports the correct state: `ohya service status --json` returns
 - Fixing "Copy fix" so it copies a command, or hiding it when the finding
   has no command, is a separate app defect and does not depend on this
   amendment.
+
+## Amendment (2026-12-06): no macOS CI job exists
+
+"Consequences" above says that macOS CI builds and tests the Swift package.
+That job was not added. `.github/workflows/ci.yml` is one optional Linux job
+that runs `make check`. On a Mac, `make check-macos` runs `xcrun swift test`
+and `xcrun swift build` for the package.

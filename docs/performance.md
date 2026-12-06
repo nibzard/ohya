@@ -499,7 +499,7 @@ Decided 2026-11-15 (T072) per the performance plan's Phase 0 steps 6 and 7,
 on the T070 and T071 baselines above. This section is the standing decision
 record: which acceptance thresholds hold, which budgets any change must
 respect, which optimization Phase 1 may test, and where performance checks
-run in continuous integration (CI).
+run (`make check`; the optional GitHub workflow runs the same target).
 
 ### Threshold verdicts
 

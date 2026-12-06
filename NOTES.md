@@ -3450,8 +3450,9 @@ How to use this file:
     `ohya join` creates `device.json` only to pair, and `ohya mcp --remote`
     takes its writer ID from the credential. An unusable `device.json` is
     an error in both commands.
-  - Swift, changed on 2026-11-26 and not built on this Linux VM (CI on
-    macOS runs `xcrun swift test`): the tag symbol and each `StatusDot`
+  - Swift, changed on 2026-11-26 and not built on this Linux VM
+    (`make check-macos` on a Mac runs `xcrun swift test`; no CI job builds
+    it): the tag symbol and each `StatusDot`
     are hidden from VoiceOver, `StatusDot` takes a `Health` value and owns
     its colors, and the "Hub reachable" row uses `row(_:value:dot:)`.
   - The two commit subjects have 57 and 65 characters, and their bodies
