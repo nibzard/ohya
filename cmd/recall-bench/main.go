@@ -89,6 +89,8 @@ func runBench(args []string) error {
 	repeats := fs.Int("repeats", 3, "repeats per question per arm")
 	timeout := fs.Duration("timeout", 3*time.Minute, "per-run `timeout` for one agent run")
 	settleWait := fs.Duration("settle-wait", 15*time.Minute, "budget for preflight to wait out the ingest pipeline and the 10-minute settle gate")
+	atuin := fs.String("atuin", "atuin", "`path` to the Atuin binary the atuin arm runs; its directory is prepended to PATH")
+	skipPreflight := fs.Bool("skip-preflight", false, "run without the canary session-count preflight, for questions over live history")
 	var roots stringSliceFlag
 	roots.values = defaultRoots()
 	fs.Var(&roots, "roots", "transcript root `directory` named to the raw arm; give three in claude,codex,pi order (defaults to the standard home locations)")
@@ -109,19 +111,21 @@ func runBench(args []string) error {
 		return err
 	}
 	return bench(context.Background(), benchOptions{
-		out:         *out,
-		questions:   questions.values,
-		ohya:        *ohya,
-		claude:      *claude,
-		model:       *model,
-		arms:        selected,
-		hubDB:       *hubDB,
-		state:       *state,
-		localDevice: *localDevice,
-		repeats:     *repeats,
-		timeout:     *timeout,
-		settleWait:  *settleWait,
-		roots:       roots.values,
+		out:           *out,
+		questions:     questions.values,
+		ohya:          *ohya,
+		claude:        *claude,
+		model:         *model,
+		arms:          selected,
+		hubDB:         *hubDB,
+		state:         *state,
+		localDevice:   *localDevice,
+		repeats:       *repeats,
+		timeout:       *timeout,
+		settleWait:    *settleWait,
+		roots:         roots.values,
+		atuin:         *atuin,
+		skipPreflight: *skipPreflight,
 	})
 }
 
