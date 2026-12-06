@@ -378,8 +378,8 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   and sets `uploader.Options.DisableCompression`; the uploader reads no
   environment), so the device sends plain
   frames even against a compression-capable hub — the escape hatch for
-  diagnosis and A/B measurement. A process that reports no source workspace
-  then sends no `caps` offer at all, the same behavior an old device shows.
+  diagnosis and A/B measurement. A process without a workspace lookup still
+  sends its `caps` offer; it sends no `sourceWorkspace` frame.
 - When the joining process has a workspace lookup
   (`uploader.Options.SourceWorkspace`), the uploader looks the workspace of
   a source up once per connection, when the hub confirms the source. A
