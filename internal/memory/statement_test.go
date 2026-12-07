@@ -27,8 +27,8 @@ func TestSingleStatement(t *testing.T) {
 		"-- lead\nselect 1;\n-- tail",
 	}
 	for _, q := range single {
-		if err := singleStatement(q); err != nil {
-			t.Errorf("singleStatement(%q) = %v, want nil", q, err)
+		if err := CheckStatement(q); err != nil {
+			t.Errorf("CheckStatement(%q) = %v, want nil", q, err)
 		}
 	}
 
@@ -47,8 +47,8 @@ func TestSingleStatement(t *testing.T) {
 		`;;;`,
 	}
 	for _, q := range multiple {
-		if err := singleStatement(q); !errors.Is(err, ErrMultipleStatements) {
-			t.Errorf("singleStatement(%q) = %v, want ErrMultipleStatements", q, err)
+		if err := CheckStatement(q); !errors.Is(err, ErrMultipleStatements) {
+			t.Errorf("CheckStatement(%q) = %v, want ErrMultipleStatements", q, err)
 		}
 	}
 
@@ -62,8 +62,8 @@ func TestSingleStatement(t *testing.T) {
 		`/* comment */ ; /* another */`,
 	}
 	for _, q := range empty {
-		if err := singleStatement(q); !errors.Is(err, ErrEmptyQuery) {
-			t.Errorf("singleStatement(%q) = %v, want ErrEmptyQuery", q, err)
+		if err := CheckStatement(q); !errors.Is(err, ErrEmptyQuery) {
+			t.Errorf("CheckStatement(%q) = %v, want ErrEmptyQuery", q, err)
 		}
 	}
 }
@@ -88,9 +88,9 @@ func FuzzSingleStatement(f *testing.F) {
 		}
 	}
 	f.Fuzz(func(t *testing.T, query string) {
-		base := classify(singleStatement(query))
+		base := classify(CheckStatement(query))
 		for _, suffix := range []string{"", " ", "\n", " -- tail", " /* ; */"} {
-			if got := classify(singleStatement(query + suffix)); got != base {
+			if got := classify(CheckStatement(query + suffix)); got != base {
 				t.Fatalf("trailing %q changed the verdict on %q: %s vs %s", suffix, query, got, base)
 			}
 		}

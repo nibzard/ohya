@@ -115,12 +115,12 @@ func ReadAnnotateReply(r io.Reader) (store.AnnotateResult, *Error, error) {
 }
 
 func WriteQuery(w io.Writer, sql string) error {
-	if sql == "" {
-		return fmt.Errorf("%w: hubsync: query has no SQL text", memory.ErrEmptyQuery)
-	}
 	if len(sql) > MaxQueryBytes {
-		return fmt.Errorf("%w: query holds %d bytes, want at most %d",
-			ErrTooLarge, len(sql), MaxQueryBytes)
+		return fmt.Errorf("%w: %w: query holds %d bytes, want at most %d",
+			ErrTooLarge, memory.ErrQueryTooLarge, len(sql), MaxQueryBytes)
+	}
+	if err := memory.CheckStatement(sql); err != nil {
+		return fmt.Errorf("hubsync: %w", err)
 	}
 	if err := writePayload(w, markerQuery, []byte(sql)); err != nil {
 		return fmt.Errorf("%w: hubsync: write query: %w", ErrTransport, err)

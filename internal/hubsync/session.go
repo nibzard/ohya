@@ -230,9 +230,7 @@ func (s *RemoteSession) finishAttemptLocked(ctx context.Context, err error) (ret
 	case errors.Is(err, ErrTooLarge):
 		_ = s.dropLocked()
 		return false, err
-	case errors.Is(err, memory.ErrEmptyQuery), errors.Is(err, memory.ErrAnnotateRejected):
-		return false, err
-	case errors.Is(err, ErrRemoteStatusUnsupported):
+	case refusedOnDevice(err), errors.Is(err, ErrRemoteStatusUnsupported):
 		return false, err
 	}
 	var perr *Error
@@ -331,6 +329,11 @@ func (s *RemoteSession) reportUsage(ctx context.Context, tool string, start time
 	}
 }
 
+func refusedOnDevice(err error) bool {
+	return errors.Is(err, memory.ErrEmptyQuery) || errors.Is(err, memory.ErrMultipleStatements) ||
+		errors.Is(err, memory.ErrDenied) || errors.Is(err, memory.ErrAnnotateRejected)
+}
+
 func remoteUsageOutcome(err error, result memory.Result) string {
 	switch {
 	case err == nil:
@@ -348,8 +351,7 @@ func remoteUsageOutcome(err error, result memory.Result) string {
 		return observe.UsageOutcomeCancelled
 	case errors.Is(err, context.DeadlineExceeded):
 		return observe.UsageOutcomeTimeout
-	case errors.Is(err, ErrRemoteUnauthorized), errors.Is(err, ErrTooLarge),
-		errors.Is(err, memory.ErrEmptyQuery), errors.Is(err, memory.ErrAnnotateRejected):
+	case errors.Is(err, ErrRemoteUnauthorized), errors.Is(err, ErrTooLarge), refusedOnDevice(err):
 		return observe.UsageOutcomeRejected
 	}
 	var perr *Error

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -44,6 +45,27 @@ func dialDevice(t *testing.T, s *server, auth *peerAuth, deviceID string) *Remot
 	client := NewRemoteClient(conn)
 	t.Cleanup(func() { client.Close() })
 	return client
+}
+
+func queryAsAnOlderDevice(ctx context.Context, c *RemoteClient, sql string) (memory.Result, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var result memory.Result
+	var perr *Error
+	err := c.roundTrip(ctx,
+		func(w io.Writer) error { return writePayload(w, markerQuery, []byte(sql)) },
+		func(r io.Reader) error {
+			var rerr error
+			result, perr, rerr = ReadQueryReply(r)
+			return rerr
+		})
+	if err != nil {
+		return memory.Result{}, fmt.Errorf("hubsync: remote query: %w", err)
+	}
+	if perr != nil {
+		return memory.Result{}, hubRefusal(perr)
+	}
+	return result, nil
 }
 
 func remoteError(t *testing.T, err error, code ErrorCode, sub string) *Error {
@@ -146,10 +168,14 @@ func TestRemoteQueryBoundsSurviveTheWire(t *testing.T) {
 
 	_, err = b.Query(ctx, `DELETE FROM events`)
 	remoteError(t, err, CodeRejected, "not authorized")
-	_, err = b.Query(ctx, `SELECT 1; SELECT 2`)
-	remoteError(t, err, CodeRejected, "exactly one")
-	_, err = b.Query(ctx, `   `)
-	remoteError(t, err, CodeRejected, "empty")
+	for _, refused := range []struct{ sql, want string }{
+		{`SELECT 1; SELECT 2`, "exactly one"},
+		{`   `, "empty"},
+		{"SELECT 1\x00", "NUL"},
+	} {
+		_, err = queryAsAnOlderDevice(ctx, b, refused.sql)
+		remoteError(t, err, CodeRejected, refused.want)
+	}
 
 	_, err = b.Query(ctx, `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c`)
 	refusal := remoteError(t, err, CodeDeadline, "deadline")

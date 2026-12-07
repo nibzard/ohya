@@ -161,7 +161,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 		return Result{}, fmt.Errorf("%w: %d bytes exceed the %d byte input limit",
 			ErrQueryTooLarge, len(query), e.options.MaxQueryBytes)
 	}
-	if err := singleStatement(query); err != nil {
+	if err := CheckStatement(query); err != nil {
 		return Result{}, err
 	}
 	waitStart := time.Now()

@@ -571,6 +571,10 @@ func TestRemoteSessionDoesNotRetryARequestItRefuses(t *testing.T) {
 		want error
 	}{
 		{"an empty query", "", memory.ErrEmptyQuery},
+		{"a query of spaces", "   ", memory.ErrEmptyQuery},
+		{"a query with a comment only", "-- nothing to run", memory.ErrEmptyQuery},
+		{"a query with two statements", "SELECT 1; SELECT 2", memory.ErrMultipleStatements},
+		{"a query with a NUL byte", "SELECT 1\x00", memory.ErrDenied},
 	} {
 		t.Run(row.name, func(t *testing.T) {
 			s := startUsageSessionHub(t, memory.Options{})

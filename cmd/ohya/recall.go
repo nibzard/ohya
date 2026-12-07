@@ -552,7 +552,7 @@ func recallQuery(ctx context.Context, backend recallBackend, query string) (memo
 		)
 	case errors.Is(err, memory.ErrDenied):
 		return res, classify(
-			fmt.Errorf("the hub rejected the read-only query: %w", err),
+			fmt.Errorf("the device refused the query: %w", err),
 			"query_denied",
 			"",
 		)

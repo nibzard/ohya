@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-func singleStatement(query string) error {
+func CheckStatement(query string) error {
 	if strings.IndexByte(query, 0) >= 0 {
 		return fmt.Errorf("%w: NUL byte is not allowed", ErrDenied)
 	}
