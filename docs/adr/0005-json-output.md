@@ -262,6 +262,8 @@ print the hint without it.
 
 A denial by the hub is `query_failed` over `--remote`, where the local
 engine reports the same denial as `query_denied`: the wire has one code
-for every rejection of the hub. The check of the device and the engine of
-the hub each use the read-only policy of their version, so the two codes
-differ only for a hub with another policy than the device.
+for every rejection of the hub. The device refuses only a query above
+64 KiB, without a statement, with more than one statement, or with a NUL
+byte. Over `--remote`, only the hub applies the read-only policy. The
+two codes differ for every statement that the policy denies, also when
+the device and the hub run one version.
