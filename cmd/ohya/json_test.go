@@ -427,6 +427,42 @@ func TestIngestOnceJSONGolden(t *testing.T) {
 	})
 }
 
+func TestWriterCommandsNameAHubThatCannotBeOpened(t *testing.T) {
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "hub.db")
+	if err := os.WriteFile(broken, []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Join(dir, "claude")
+	if err := os.Mkdir(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing", "hub.db")
+	const hint = "check the --db path and its permissions; another ohya process may hold the database"
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"ingest --once", []string{"ingest", "--once", "--db", broken, "--state", dir, "--claude-root", root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "", "--json"}},
+		{"purge on a missing directory", []string{"purge", "--db", missing, "--session", "nope", "--json"}},
+		{"sources reallow on a missing directory", []string{"sources", "reallow", "--db", missing, "--json", "src-x"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, _ := runCLI(tc.args...)
+			if code != 1 {
+				t.Fatalf("exit = %d (stdout %q); want 1", code, out)
+			}
+			env := decodeEnvelope(t, out)
+			if env.Error == nil || env.Error.Code != "database_open_failed" || env.Error.Hint != hint {
+				t.Fatalf("error = %+v; want database_open_failed with the hint of the open failure", env.Error)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Dir(missing)); !os.IsNotExist(err) {
+		t.Fatalf("a command created the directory of the missing hub: stat = %v", err)
+	}
+}
+
 func TestAnnotateJSONGolden(t *testing.T) {
 	dbPath := seedRecallDatabase(t)
 
