@@ -673,7 +673,9 @@ Any other checkpoint failure returns an error whose text says that the chunk
 is committed.
 
 After the last agent, the pass scans the plan again when it committed at least
-one chunk. `ReDeriveResult.StaleSources` counts the sources that received
+one chunk. The scan ignores an interrupt: every chunk is committed at that
+point, and the scan only takes the count. `ReDeriveResult.StaleSources`
+counts the sources that received
 rows below the bound version during the pass, and the command says to rerun.
 The result also counts the finalized and the dropped sessions and the
 committed chunks. `Events` counts the rows of the sources that were stale when

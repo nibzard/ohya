@@ -457,6 +457,78 @@ func TestReDeriveRefusesRowsAboveItsVersionThatArriveMidPass(t *testing.T) {
 	assertSessionAggregatesMatch(t, hub)
 }
 
+func TestReDeriveCountsStaleSourcesAfterAnInterruptDuringTheFinalScan(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub := twoSourceHub(t)
+	cur, next := claudecode.OutputVersion, claudecode.OutputVersion+1
+	first := userEvent("sess-s2", 0, "first note from s2", cur)
+	arrives := userEvent("sess-s2", first.End, "a late row from a device on the old build", cur)
+
+	pinnedReaders := make(chan []*sql.Conn, 1)
+	armed := true
+	pinReaders := func(name string, _, _ int) {
+		if !armed || name != "re-deriving claude-code events" {
+			return
+		}
+		armed = false
+		var pinned []*sql.Conn
+		for len(pinned) < readerMaxOpenConns {
+			conn, err := hub.readerPool().Conn(ctx)
+			if err != nil {
+				break
+			}
+			pinned = append(pinned, conn)
+		}
+		pinnedReaders <- pinned
+	}
+	type outcome struct {
+		res ReDeriveResult
+		err error
+	}
+	finished := make(chan outcome, 1)
+	waitsBefore := hub.readerPool().Stats().WaitCount
+	go func() {
+		res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil)}, pinReaders)
+		finished <- outcome{res, err}
+	}()
+
+	deadline := time.Now().Add(20 * time.Second)
+	for hub.readerPool().Stats().WaitCount == waitsBefore {
+		if time.Now().After(deadline) {
+			t.Fatal("the pass never waited for a reader connection; every chunk is committed, so it did not reach its final scan")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	pinned := <-pinnedReaders
+	if _, err := hub.Ingest(context.Background(), Batch{SourceID: "s2", DeviceID: deviceHex, Events: []Event{arrives}}); err != nil {
+		t.Fatalf("the batch that arrives during the final scan: %v", err)
+	}
+	cancel()
+	for _, conn := range pinned {
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out outcome
+	select {
+	case out = <-finished:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the pass did not return after the interrupt")
+	}
+	if out.err != nil || out.res.Events != 2 || out.res.Chunks != 2 || out.res.StaleSources != 1 {
+		t.Fatalf("re-derive = %+v, %v; want the two committed chunks and the count of the source that turned stale, with no error: every chunk was committed when the interrupt arrived", out.res, out.err)
+	}
+	again, err := hub.ReDerive(context.Background(), []ParserDeriver{claudeDeriver(next, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Events != 2 || again.Chunks != 1 || again.StaleSources != 0 {
+		t.Fatalf("rerun = %+v; want both rows of the late source rewritten and nothing left stale", again)
+	}
+	assertSessionAggregatesMatch(t, hub)
+}
+
 func TestReDeriveAbsorbsARowThatArrivesMidPassFromAnotherSource(t *testing.T) {
 	ctx := context.Background()
 	hub := twoSourceHub(t)

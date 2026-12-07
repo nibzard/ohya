@@ -115,7 +115,7 @@ func (d *DB) ReDeriveWithProgress(ctx context.Context, parsers []ParserDeriver, 
 		}
 	}
 	if result.Chunks > 0 {
-		remaining, err := d.planReDerive(ctx, byAgent)
+		remaining, err := d.planReDerive(context.WithoutCancel(ctx), byAgent)
 		if err != nil {
 			return result, result.stopped(err)
 		}

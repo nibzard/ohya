@@ -473,7 +473,8 @@ interrupt before the first commit leaves nothing to keep, and it exits
 stay. Any other error before the first commit exits `internal_error`. When
 sources receive rows from a device on an older build during the pass, the
 result counts them in `stale_sources`. Rerun after that device is up to
-date.
+date. An interrupt during that final count does not stop the command:
+every chunk is committed then, and the command prints its result.
 
 The command has no `--temp-dir` flag and moves no temporary files. For each
 chunk it needs free space for about four times the source bytes of the
