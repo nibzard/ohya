@@ -114,7 +114,7 @@ func ReadAnnotateReply(r io.Reader) (store.AnnotateResult, *Error, error) {
 	}
 }
 
-func WriteQuery(w io.Writer, sql string) error {
+func checkQuery(sql string) error {
 	if len(sql) > MaxQueryBytes {
 		return fmt.Errorf("%w: %w: query holds %d bytes, want at most %d",
 			ErrTooLarge, memory.ErrQueryTooLarge, len(sql), MaxQueryBytes)
@@ -122,19 +122,33 @@ func WriteQuery(w io.Writer, sql string) error {
 	if err := memory.CheckStatement(sql); err != nil {
 		return fmt.Errorf("hubsync: %w", err)
 	}
+	return nil
+}
+
+func WriteQuery(w io.Writer, sql string) error {
+	if err := checkQuery(sql); err != nil {
+		return err
+	}
 	if err := writePayload(w, markerQuery, []byte(sql)); err != nil {
 		return fmt.Errorf("%w: hubsync: write query: %w", ErrTransport, err)
 	}
 	return nil
 }
 
-func WriteAnnotate(w io.Writer, request []byte) error {
+func checkAnnotate(request []byte) error {
 	if len(request) == 0 {
 		return fmt.Errorf("%w: hubsync: annotate request has no JSON", memory.ErrAnnotateRejected)
 	}
 	if len(request) > MaxAnnotateRequestBytes {
 		return fmt.Errorf("%w: annotate request holds %d bytes, want at most %d",
 			ErrTooLarge, len(request), MaxAnnotateRequestBytes)
+	}
+	return nil
+}
+
+func WriteAnnotate(w io.Writer, request []byte) error {
+	if err := checkAnnotate(request); err != nil {
+		return err
 	}
 	if err := writePayload(w, markerAnnotate, []byte(request)); err != nil {
 		return fmt.Errorf("%w: hubsync: write annotate request: %w", ErrTransport, err)

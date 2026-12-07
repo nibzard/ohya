@@ -689,7 +689,9 @@ deadline as a refusal, and the command reports `query_failed` or
 than one statement, with a NUL byte, or above 64 KiB is refused on the
 device, also with `--remote`, and reports `empty_query`,
 `multiple_statements`, `query_denied`, or `query_too_large` with the hint
-of the local path. An empty annotate request reports `annotate_rejected`.
+of the local path. The device refuses it before it connects to the hub,
+so the report is the same when the hub is unreachable. An empty annotate
+request reports `annotate_rejected`.
 
 ### Owned background service control
 

@@ -465,12 +465,14 @@ unread bytes of that reply would desync the next exchange.
   connection: it drops the connection, connects again, and repeats the
   exchange. When the retry fails too, the returned error names the first
   attempt and how long it ran. A failed first dial or hello returns at
-  once. A query that the engine refuses before it runs, and an empty
-  annotate request, are not sent, are not retried, and leave the
-  connection open. The device runs the statement check of the engine and
-  returns its error (`memory.ErrEmptyQuery`, `ErrMultipleStatements`, or
-  `ErrDenied`). A request above its bound returns at once as `ErrTooLarge`
-  and drops the connection. None is a transport failure.
+  once. A query without a statement, with more than one statement, or
+  with a NUL byte, a query above 64 KiB, and an empty or an oversized
+  annotate request are refused on the device before it connects. They
+  are not sent and are not retried, and an open connection stays open.
+  On a query the device runs the two checks of the engine, the byte
+  bound first and then the statement check, and returns their errors
+  (`ErrTooLarge` with `memory.ErrQueryTooLarge`, `memory.ErrEmptyQuery`,
+  `ErrMultipleStatements`, or `ErrDenied`). None is a transport failure.
 - A call whose caller context ended returns the caller's context error,
   also when the connection fails at the caller's own deadline or during
   the retry. It is not a transport failure.

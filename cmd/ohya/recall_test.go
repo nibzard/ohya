@@ -785,40 +785,50 @@ func TestSQLReportsTheSameCodeForAQueryRefusedOnTheDevice(t *testing.T) {
 		{"a query with a NUL byte", "SELECT 1\x00", "query_denied", ""},
 		{"a query above its bound", strings.Repeat("a", memory.DefaultMaxQueryBytes+1), "query_too_large", "shorten the query to at most 64 KiB"},
 	}
-	t.Run("local", func(t *testing.T) {
-		db := seedRecallDatabase(t)
-		for _, row := range rows {
-			t.Run(row.name, func(t *testing.T) {
-				var stdout, stderr bytes.Buffer
-				if err := runSQLCommand([]string{"--db", db, "--json", row.query}, strings.NewReader(""), &stdout, &stderr); err == nil {
-					t.Fatalf("the query succeeded (stdout %q)", stdout.String())
-				}
-				env := decodeEnvelope(t, stdout.String())
-				if env.Error == nil || env.Error.Code != row.code || env.Error.Hint != row.hint {
-					t.Fatalf("error = %+v; want %s with hint %q", env.Error, row.code, row.hint)
-				}
-			})
+	const deviceID = "0123456789abcdef0123456789abcdef"
+	paths := []struct {
+		name, state string
+		opener      recallBackendOpener
+	}{
+		{"local", seedRecallDatabase(t), nil},
+		{"remote", pairedState(t, deviceID, "device-secret", hubThatDropsConnections(t)), tcpRecallBackendOpener},
+		{"remote to a hub that cannot be reached", pairedState(t, deviceID, "device-secret", "hub.example:443"), unreachableRecallBackendOpener},
+	}
+	for _, path := range paths {
+		t.Run(path.name, func(t *testing.T) {
+			for _, row := range rows {
+				t.Run(row.name, func(t *testing.T) {
+					var stdout, stderr bytes.Buffer
+					args := []string{"--json", row.query}
+					var err error
+					if path.opener == nil {
+						err = runSQLCommand(append([]string{"--db", path.state}, args...), strings.NewReader(""), &stdout, &stderr)
+					} else {
+						err = runSQLWithOpener(append([]string{"--remote", "--state", path.state}, args...), strings.NewReader(""), &stdout, &stderr, path.opener)
+					}
+					if err == nil {
+						t.Fatalf("the query %s succeeded (stdout %q)", path.name, stdout.String())
+					}
+					env := decodeEnvelope(t, stdout.String())
+					if env.Error == nil || env.Error.Code != row.code || env.Error.Hint != row.hint {
+						t.Fatalf("error = %+v; want %s with hint %q, the code and the hint of the local path", env.Error, row.code, row.hint)
+					}
+					if path.opener != nil && strings.Contains(env.Error.Message, "the first attempt failed") {
+						t.Fatalf("message = %q; want no retry of a query that the device refused to send", env.Error.Message)
+					}
+				})
+			}
+		})
+	}
+}
+
+func unreachableRecallBackendOpener(target recallTarget) (recallBackend, func(), error) {
+	dial := func(string) func(context.Context) (net.Conn, error) {
+		return func(context.Context) (net.Conn, error) {
+			return nil, errors.New("no route to the hub")
 		}
-	})
-	t.Run("remote", func(t *testing.T) {
-		state := pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t))
-		for _, row := range rows {
-			t.Run(row.name, func(t *testing.T) {
-				var stdout, stderr bytes.Buffer
-				args := []string{"--remote", "--state", state, "--json", row.query}
-				if err := runSQLWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpRecallBackendOpener); err == nil {
-					t.Fatalf("the query through a failing hub succeeded (stdout %q)", stdout.String())
-				}
-				env := decodeEnvelope(t, stdout.String())
-				if env.Error == nil || env.Error.Code != row.code || env.Error.Hint != row.hint {
-					t.Fatalf("error = %+v; want %s with hint %q, the code and the hint of the local path", env.Error, row.code, row.hint)
-				}
-				if strings.Contains(env.Error.Message, "the first attempt failed") {
-					t.Fatalf("message = %q; want no retry of a query that the device refused to send", env.Error.Message)
-				}
-			})
-		}
-	})
+	}
+	return openRemoteRecallBackend(target.stateDir, dial)
 }
 
 func tcpDialOverride(addr string) func(context.Context) (net.Conn, error) {

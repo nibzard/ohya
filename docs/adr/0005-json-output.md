@@ -215,8 +215,11 @@ commands report it as before.
 The session repeats a failed exchange once on a new connection. When
 that retry fails too, the error names the first attempt. A failed first
 dial or hello returns at once. `annotate_unreachable` carries a hint,
-because the request can reach the hub and lose its answer. A query that
-the engine refuses before it runs and an empty annotate request are not a
-failed transport: the device refuses to send them without a retry, and the
-commands report `empty_query`, `multiple_statements`, or `query_denied` for
-the query and `annotate_rejected` for the request, also with `--remote`.
+because the request can reach the hub and lose its answer. A query
+without a statement, with more than one statement, with a NUL byte, or
+above 64 KiB, and an empty annotate request are not a failed transport:
+the device refuses them before it connects to the hub, so it does not
+send them and does not retry them. The commands report `empty_query`,
+`multiple_statements`, `query_denied`, or `query_too_large` for the query
+and `annotate_rejected` for the request, also with `--remote` and also
+when the hub is unreachable.

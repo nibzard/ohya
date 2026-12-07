@@ -140,6 +140,23 @@ func soleRecord(t *testing.T, sink *remoteUsageSink, tool, outcome string) obser
 	if err := record.Validate(); err != nil {
 		t.Fatalf("record invalid: %v", err)
 	}
+	return checkedRecord(t, record, tool, outcome)
+}
+
+func lastRecord(t *testing.T, sink *remoteUsageSink, tool, outcome string) observe.UsageRecord {
+	t.Helper()
+	records := sink.all()
+	if len(records) == 0 {
+		t.Fatalf("device-side records = 0, want at least 1")
+	}
+	return checkedRecord(t, records[len(records)-1], tool, outcome)
+}
+
+func checkedRecord(t *testing.T, record observe.UsageRecord, tool, outcome string) observe.UsageRecord {
+	t.Helper()
+	if err := record.Validate(); err != nil {
+		t.Fatalf("record invalid: %v", err)
+	}
 	if record.Tool != tool || record.Outcome != outcome {
 		t.Fatalf("tool and outcome = %s/%s, want %s/%s", record.Tool, record.Outcome, tool, outcome)
 	}
@@ -564,82 +581,90 @@ func countedSession(t *testing.T, s *server) (*remoteUsageSink, *RemoteSession, 
 	return sink, session, dials
 }
 
-func TestRemoteSessionDoesNotRetryARequestItRefuses(t *testing.T) {
-	for _, row := range []struct {
-		name string
-		sql  string
-		want error
-	}{
-		{"an empty query", "", memory.ErrEmptyQuery},
-		{"a query of spaces", "   ", memory.ErrEmptyQuery},
-		{"a query with a comment only", "-- nothing to run", memory.ErrEmptyQuery},
-		{"a query with two statements", "SELECT 1; SELECT 2", memory.ErrMultipleStatements},
-		{"a query with a NUL byte", "SELECT 1\x00", memory.ErrDenied},
-	} {
-		t.Run(row.name, func(t *testing.T) {
-			s := startUsageSessionHub(t, memory.Options{})
-			sink, session, dials := countedSession(t, s)
+type refusedRequest struct {
+	name   string
+	tool   string
+	want   []error
+	refuse func(*RemoteSession) error
+}
 
-			_, err := session.Query(clientContext(), row.sql)
-			if !errors.Is(err, row.want) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
-				t.Fatalf("%s = %v; want %v alone: no byte reached the hub", row.name, err, row.want)
+func refusedRequests() []refusedRequest {
+	query := func(sql string) func(*RemoteSession) error {
+		return func(s *RemoteSession) error {
+			_, err := s.Query(clientContext(), sql)
+			return err
+		}
+	}
+	annotate := func(request string) func(*RemoteSession) error {
+		return func(s *RemoteSession) error {
+			_, err := s.AnnotateAs(clientContext(), deviceB, []byte(request))
+			return err
+		}
+	}
+	return []refusedRequest{
+		{"an empty query", observe.UsageToolSQL, []error{memory.ErrEmptyQuery}, query("")},
+		{"a query of spaces", observe.UsageToolSQL, []error{memory.ErrEmptyQuery}, query("   ")},
+		{"a query with a comment only", observe.UsageToolSQL, []error{memory.ErrEmptyQuery}, query("-- nothing to run")},
+		{"a query with two statements", observe.UsageToolSQL, []error{memory.ErrMultipleStatements}, query("SELECT 1; SELECT 2")},
+		{"a query with a NUL byte", observe.UsageToolSQL, []error{memory.ErrDenied}, query("SELECT 1\x00")},
+		{"a query above its bound", observe.UsageToolSQL, []error{ErrTooLarge, memory.ErrQueryTooLarge}, query(strings.Repeat("a", MaxQueryBytes+1))},
+		{"an empty annotate request", observe.UsageToolAnnotate, []error{memory.ErrAnnotateRejected}, annotate("")},
+		{"an annotate request above its bound", observe.UsageToolAnnotate, []error{ErrTooLarge}, annotate(strings.Repeat("a", MaxAnnotateRequestBytes+1))},
+	}
+}
+
+func refusedAlone(err error, want []error) bool {
+	if errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
+		return false
+	}
+	for _, sentinel := range want {
+		if !errors.Is(err, sentinel) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestRemoteSessionRefusesARequestBeforeItConnects(t *testing.T) {
+	for _, row := range refusedRequests() {
+		t.Run(row.name, func(t *testing.T) {
+			dials := 0
+			sink, _, session := faultSession(t, func(context.Context) (net.Conn, error) {
+				dials++
+				return nil, errors.New("no route to the hub")
+			})
+
+			if err := row.refuse(session); !refusedAlone(err, row.want) {
+				t.Fatalf("%s against a hub that cannot be reached = %v; want the refusal alone", row.name, err)
 			}
-			soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeRejected)
-			result, err := session.Query(clientContext(), `SELECT count(*) FROM events`)
-			if err != nil || result.RowCount != 1 || result.Rows[0][0] != float64(5) {
-				t.Fatalf("query after a refused request = %+v, %v; want the five events of the hub on the same connection", result, err)
-			}
-			if *dials != 1 {
-				t.Fatalf("dials = %d, want 1", *dials)
+			soleRecord(t, sink, row.tool, observe.UsageOutcomeRejected)
+			if dials != 0 {
+				t.Fatalf("dials = %d, want 0: the device refuses the request before it connects", dials)
 			}
 		})
 	}
+}
 
-	t.Run("an empty annotate request", func(t *testing.T) {
-		s := startUsageSessionHub(t, memory.Options{})
-		sink, session, dials := countedSession(t, s)
-
-		_, err := session.AnnotateAs(clientContext(), deviceB, nil)
-		if !errors.Is(err, memory.ErrAnnotateRejected) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
-			t.Fatalf("an empty annotate request = %v; want ErrAnnotateRejected alone: no byte reached the hub", err)
-		}
-		soleRecord(t, sink, observe.UsageToolAnnotate, observe.UsageOutcomeRejected)
-		if result, err := session.Query(clientContext(), `SELECT count(*) FROM events`); err != nil || result.RowCount != 1 || result.Rows[0][0] != float64(5) {
-			t.Fatalf("query after a refused annotate request = %+v, %v; want the five events of the hub on the same connection", result, err)
-		}
-		if *dials != 1 {
-			t.Fatalf("dials = %d, want 1", *dials)
-		}
-	})
-
-	for _, row := range []struct {
-		name   string
-		tool   string
-		refuse func(*RemoteSession) error
-	}{
-		{"a query above its bound", observe.UsageToolSQL, func(s *RemoteSession) error {
-			_, err := s.Query(clientContext(), strings.Repeat("a", MaxQueryBytes+1))
-			return err
-		}},
-		{"an annotate request above its bound", observe.UsageToolAnnotate, func(s *RemoteSession) error {
-			_, err := s.AnnotateAs(clientContext(), deviceB, []byte(strings.Repeat("a", MaxAnnotateRequestBytes+1)))
-			return err
-		}},
-	} {
+func TestRemoteSessionRefusesARequestAndKeepsItsConnection(t *testing.T) {
+	for _, row := range refusedRequests() {
 		t.Run(row.name, func(t *testing.T) {
 			s := startUsageSessionHub(t, memory.Options{})
 			sink, session, dials := countedSession(t, s)
 
-			err := row.refuse(session)
-			if !errors.Is(err, ErrTooLarge) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
-				t.Fatalf("%s = %v; want ErrTooLarge alone: no byte reached the hub", row.name, err)
+			valid := func() {
+				t.Helper()
+				if result, err := session.Query(clientContext(), `SELECT count(*) FROM events`); err != nil || result.RowCount != 1 || result.Rows[0][0] != float64(5) {
+					t.Fatalf("a valid query around %s = %+v, %v; want the five events of the hub", row.name, result, err)
+				}
 			}
-			soleRecord(t, sink, row.tool, observe.UsageOutcomeRejected)
-			if result, err := session.Query(clientContext(), `SELECT count(*) FROM events`); err != nil || result.RowCount != 1 || result.Rows[0][0] != float64(5) {
-				t.Fatalf("query after a request above its bound = %+v, %v; want the five events of the hub on a new connection", result, err)
+			valid()
+			if err := row.refuse(session); !refusedAlone(err, row.want) {
+				t.Fatalf("%s on an open connection = %v; want the refusal alone: no transport failure and no retry", row.name, err)
 			}
-			if *dials != 2 {
-				t.Fatalf("dials = %d, want 2: a request above its bound drops the connection", *dials)
+			lastRecord(t, sink, row.tool, observe.UsageOutcomeRejected)
+			valid()
+			if *dials != 1 {
+				t.Fatalf("dials = %d, want 1: a refused request leaves the open connection in use", *dials)
 			}
 		})
 	}

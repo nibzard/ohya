@@ -72,11 +72,14 @@ func NewRemoteSession(dial func(ctx context.Context) (net.Conn, error), credenti
 func (s *RemoteSession) Query(ctx context.Context, query string) (memory.Result, error) {
 	start := time.Now()
 	var result memory.Result
-	err := s.call(ctx, func(c *RemoteClient) error {
-		var cerr error
-		result, cerr = c.Query(ctx, query)
-		return cerr
-	})
+	err := checkQuery(query)
+	if err == nil {
+		err = s.call(ctx, func(c *RemoteClient) error {
+			var cerr error
+			result, cerr = c.Query(ctx, query)
+			return cerr
+		})
+	}
 	if s.record {
 		s.reportUsage(ctx, observe.UsageToolSQL, start, result, err)
 	}
@@ -86,11 +89,14 @@ func (s *RemoteSession) Query(ctx context.Context, query string) (memory.Result,
 func (s *RemoteSession) AnnotateAs(ctx context.Context, _ string, raw json.RawMessage) (store.AnnotateResult, error) {
 	start := time.Now()
 	var result store.AnnotateResult
-	err := s.call(ctx, func(c *RemoteClient) error {
-		var cerr error
-		result, cerr = c.Annotate(ctx, raw)
-		return cerr
-	})
+	err := checkAnnotate(raw)
+	if err == nil {
+		err = s.call(ctx, func(c *RemoteClient) error {
+			var cerr error
+			result, cerr = c.Annotate(ctx, raw)
+			return cerr
+		})
+	}
 	if s.record {
 		s.reportUsage(ctx, observe.UsageToolAnnotate, start, memory.Result{}, err)
 	}
