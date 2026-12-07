@@ -660,6 +660,9 @@ another process took the space during the chunk.
 After each commit, the pass pauses for 250 ms and truncates the write-ahead log
 with `PRAGMA wal_checkpoint(TRUNCATE)` on a pinned writer connection that has a
 250 ms busy timeout. Hub writers get the write lock between chunks. A chunk
+is durable when its commit record is in the write-ahead log, so a process
+that dies before the checkpoint or inside it keeps the chunk. The next open
+ignores the frames of a chunk that was open when the process died. A chunk
 that starts while another process holds the write lock waits until the lock
 is free, and it logs the wait at most once per busy timeout. A
 checkpoint reports `busy` when a reader is on an old snapshot or when another

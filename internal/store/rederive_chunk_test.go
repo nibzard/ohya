@@ -1,20 +1,26 @@
 package store
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
+	sqlite3 "github.com/mattn/go-sqlite3"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
 )
@@ -95,6 +101,17 @@ func matchIDs(t *testing.T, hub *DB, term string) []int64 {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+func assertDatabaseIntact(t *testing.T, hub *DB) {
+	t.Helper()
+	var check string
+	if err := hub.Writer().QueryRow(`PRAGMA quick_check`).Scan(&check); err != nil || check != "ok" {
+		t.Fatalf("quick_check = %q, %v; want ok", check, err)
+	}
+	if broken := tableLines(t, hub, `PRAGMA foreign_key_check`); len(broken) > 0 {
+		t.Fatalf("foreign_key_check returned %d rows, for example %v", len(broken), broken[:min(3, len(broken))])
+	}
 }
 
 func assertSessionAggregatesMatch(t *testing.T, hub *DB) {
@@ -936,7 +953,16 @@ func ingestMixSource(t *testing.T, hub *DB, id string, version int, records ...s
 
 func mixedHub(t *testing.T) *DB {
 	t.Helper()
-	hub := ingestHub(t)
+	return mixedHubAt(t, filepath.Join(t.TempDir(), "hub.db"))
+}
+
+func mixedHubAt(t *testing.T, path string) *DB {
+	t.Helper()
+	hub, err := Open(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close() })
 	threadA := []string{
 		mixRaw("s-a", "alpha prompt", `,"prompt":true,"ms":1000,"cwd":"/w/a","model":"mx","branch":"main"`),
 		mixRaw("s-a", "beta usage", `,"ms":2000,"in":10,"out":2,"msg":"a-resp"`),
@@ -1109,6 +1135,7 @@ func TestReDeriveResumesAfterAnInterruptedPass(t *testing.T) {
 			if c.chunks == 0 && errors.Is(err, ErrReDeriveStopped) {
 				t.Fatalf("an interrupt before the first commit = %v; want the bare cancel, because nothing is committed to keep", err)
 			}
+			assertDatabaseIntact(t, hub)
 			assertSessionAggregatesMatch(t, hub)
 
 			again, err := hub.ReDerive(ctx, mixPass())
@@ -1125,6 +1152,251 @@ func TestReDeriveResumesAfterAnInterruptedPass(t *testing.T) {
 	}
 }
 
+func TestReDeriveSurvivesAProcessKill(t *testing.T) {
+	ctx := context.Background()
+	reference := mixedHub(t)
+	chunkPerSource(reference)
+	if _, err := reference.ReDerive(ctx, mixPass()); err != nil {
+		t.Fatal(err)
+	}
+	stopped := []*DB{mixedHub(t), passStoppedAtWalk(t, secondChunkBeginsAtWalk)}
+
+	cases := []struct {
+		name       string
+		at         string
+		committed  int
+		visible    bool
+		chunksLeft int
+		expansions int
+	}{
+		{name: "inside the first chunk", at: "chunk 1 record 3", chunksLeft: 3, expansions: 3},
+		{name: "inside the second chunk", at: "chunk 2 record 3", committed: 1, chunksLeft: 2, expansions: 2},
+		{name: "in the commit of the second chunk", at: "commit 2", committed: 1, chunksLeft: 2, expansions: 2},
+		{name: "after a commit and before its checkpoint", at: "pause", committed: 1, visible: true, chunksLeft: 2, expansions: 2},
+		{name: "in the checkpoint that a reader blocks", at: "reader", committed: 1, visible: true, chunksLeft: 2, expansions: 2},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hub.db")
+			seeded := mixedHubAt(t, path)
+			if err := seeded.Close(); err != nil {
+				t.Fatal(err)
+			}
+			left := countEvents(t, stopped[c.committed], `SELECT count(*) FROM events WHERE parser_version < ?`, mixCurrent)
+
+			cmd := exec.Command(os.Args[0], "-test.run=^TestReDeriveCrashHelper$", "-test.timeout=2m")
+			cmd.Env = append(os.Environ(), "OHYA_REDERIVE_CRASH_DB="+path, "OHYA_REDERIVE_CRASH_AT="+c.at)
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			waited := false
+			t.Cleanup(func() {
+				if !waited {
+					cmd.Process.Kill()
+					cmd.Wait()
+				}
+			})
+			scanner := bufio.NewScanner(out)
+			if c.visible {
+				waitForStaleRows(t, path, left)
+			} else {
+				for scanner.Err() == nil && scanner.Scan() && scanner.Text() != "ready for the kill" {
+				}
+			}
+			if err := cmd.Process.Kill(); err != nil {
+				t.Fatal(err)
+			}
+			waited = true
+			rest, _ := io.ReadAll(out)
+			var exit *exec.ExitError
+			if err := cmd.Wait(); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
+				t.Fatalf("the helper ended with %v, want the SIGKILL after it stopped at %q. Its output:\n%s%s",
+					err, c.at, rest, tailLines(stderr.String(), 5))
+			}
+			if got := walSize(path); got == 0 {
+				t.Fatalf("the log of the killed helper is empty; want the frames that the reopened database recovers from")
+			}
+
+			hub, err := Open(ctx, path)
+			if err != nil {
+				t.Fatalf("open the database after the kill: %v", err)
+			}
+			t.Cleanup(func() { hub.Close() })
+			assertDatabaseIntact(t, hub)
+			assertSessionAggregatesMatch(t, hub)
+			if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version < ?`, mixCurrent); n != left {
+				t.Fatalf("rows left stale after the kill at %q = %d, want %d: the kill must keep every chunk committed before it and no part of the open chunk",
+					c.at, n, left)
+			}
+			assertSameDerivedState(t, hub, stopped[c.committed], fmt.Sprintf("a pass that stopped with %d committed chunks", c.committed))
+
+			chunkPerSource(hub)
+			again, err := hub.ReDerive(ctx, mixPass())
+			if err != nil {
+				t.Fatalf("resume after the kill: %v", err)
+			}
+			if again.Events != left || again.Chunks != c.chunksLeft || again.Expansions != c.expansions || again.StaleSources != 0 {
+				t.Fatalf("rerun after the kill at %q = %+v; want the remaining %d events in %d chunks with %d expansions and nothing left stale",
+					c.at, again, left, c.chunksLeft, c.expansions)
+			}
+			assertSameDerivedState(t, hub, reference, "one uninterrupted pass")
+			assertDatabaseIntact(t, hub)
+			assertSessionAggregatesMatch(t, hub)
+		})
+	}
+}
+
+func passStoppedAtWalk(t *testing.T, cancelAt int) *DB {
+	t.Helper()
+	hub := mixedHub(t)
+	chunkPerSource(hub)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	calls := 0
+	if _, err := hub.ReDeriveWithProgress(ctx, mixPass(), func(stage string, _, _ int) {
+		if stage != walkingStage {
+			return
+		}
+		calls++
+		if calls == cancelAt {
+			cancel()
+		}
+	}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("pass stopped at walk %d = %v; want context.Canceled", cancelAt, err)
+	}
+	return hub
+}
+
+func waitForStaleRows(t *testing.T, path string, want int) {
+	t.Helper()
+	watcher, err := sql.Open("sqlite3", path+"?_busy_timeout=5000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer watcher.Close()
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		var n int
+		if err := watcher.QueryRow(`SELECT count(*) FROM events WHERE parser_version < ?`, mixCurrent).Scan(&n); err != nil {
+			t.Fatalf("count the stale rows from another process: %v", err)
+		}
+		if n == want {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d rows are still stale after 30 seconds, want %d: the helper did not commit its chunk", n, want)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func assertSameDerivedState(t *testing.T, got, want *DB, wantIs string) {
+	t.Helper()
+	if g, w := dumpHub(t, got), dumpHub(t, want); g != w {
+		t.Fatalf("the database differs from %s in the events and the sessions:\n%s", wantIs, diffSnip(w, g))
+	}
+	for _, part := range []struct{ name, query string }{
+		{"token usage", `SELECT session_id, message_id, input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens
+			 FROM session_token_usage ORDER BY session_id, message_id`},
+		{"the full-text index", `SELECT rowid FROM events_fts ORDER BY rowid`},
+		{"the CJK index", `SELECT event_id, bigrams FROM event_cjk ORDER BY event_id`},
+		{"the CJK full-text index", `SELECT rowid FROM events_cjk_fts ORDER BY rowid`},
+	} {
+		g, w := tableLines(t, got, part.query), tableLines(t, want, part.query)
+		if !slices.Equal(g, w) {
+			t.Fatalf("the database differs from %s in %s:\ngot  %v\nwant %v", wantIs, part.name, g, w)
+		}
+	}
+}
+
+func tailLines(text string, n int) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.Join(lines, "\n")
+}
+
+func TestReDeriveCrashHelper(t *testing.T) {
+	at := os.Getenv("OHYA_REDERIVE_CRASH_AT")
+	if at == "" {
+		t.Skip("helper of TestReDeriveSurvivesAProcessKill")
+	}
+	ctx := context.Background()
+	hub, err := Open(ctx, os.Getenv("OHYA_REDERIVE_CRASH_DB"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunkPerSource(hub)
+	if _, err := hub.Writer().Exec(`PRAGMA cache_size = 8`); err != nil {
+		t.Fatal(err)
+	}
+	stay := func() {
+		fmt.Println("ready for the kill")
+		for {
+			time.Sleep(time.Hour)
+		}
+	}
+	var chunk, record, commit int
+	_, scanErr := fmt.Sscanf(at, "chunk %d record %d", &chunk, &record)
+	_, commitErr := fmt.Sscanf(at, "commit %d", &commit)
+	keepsLog := at == "reader"
+	if keepsLog {
+		conn, err := hub.readerPool().Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(ctx, `BEGIN`); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := conn.ExecContext(ctx, `SELECT count(*) FROM events`); err != nil {
+			t.Fatal(err)
+		}
+	}
+	commits, records := 0, 0
+	conn, err := hub.Writer().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Raw(func(raw any) error {
+		raw.(*sqlite3.SQLiteConn).RegisterCommitHook(func() int {
+			commits++
+			records = 0
+			switch {
+			case commitErr == nil && commits == commit:
+				stay()
+			case at == "pause":
+				hub.chunking.pause = time.Hour
+			}
+			return 0
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	inner := mixPass()[0]
+	res, err := hub.ReDerive(ctx, []ParserDeriver{{
+		Agent:         inner.Agent,
+		OutputVersion: inner.OutputVersion,
+		Derive: func(in DeriveInput) (Event, error) {
+			records++
+			if (scanErr == nil && commits == chunk-1 && records == record) || (keepsLog && commits == 1) {
+				stay()
+			}
+			return inner.Derive(in)
+		},
+	}})
+	fmt.Printf("the pass ended with %+v, %v before it stopped at %q\n", res, err, at)
+}
+
 func movedRowHub(t *testing.T) *DB {
 	t.Helper()
 	hub := ingestHub(t)
@@ -1138,6 +1410,8 @@ func movedRowHub(t *testing.T) *DB {
 }
 
 const walkingStage = "re-deriving claude-code events"
+
+const secondChunkBeginsAtWalk = 6
 
 func TestReDeriveCountsEachStaleRowOnce(t *testing.T) {
 	ctx := context.Background()
