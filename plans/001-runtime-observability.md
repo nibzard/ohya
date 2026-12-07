@@ -23,7 +23,7 @@ ohya logs --since 10m --limit 100 --json
 ohya diagnose --output ./ohya-diagnostics.json
 ```
 
-The local commands exist since milestones 3 and 4, with their help, documentation, and tests. Remote status (`ohya status --remote`) is milestone 5, delivered 2026-11-21. `ohya diagnose --remote` is still a gap: the artifact records it as a finding and exits 3. Older installations must report unsupported capabilities honestly.
+The local commands exist since milestones 3 and 4, with their help, documentation, and tests. Remote status (`ohya status --remote`) is milestone 5, delivered 2026-11-21. `ohya diagnose --remote` is still a gap: the artifact records it as a finding and exits 3. `ohya metrics` has no `--remote` flag. Older installations must report unsupported capabilities honestly.
 
 ## Constraints and current evidence
 
