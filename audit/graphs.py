@@ -583,7 +583,7 @@ def dumbbell(ax, rows, unit):
         dot(ax, after, i, AFTER, zorder=5)
         if before != after:
             ax.plot([before, after], [i, i], color=LINK, linewidth=2 * PT, solid_capstyle='round', zorder=3)
-        label = thousands(after) if before == after else '%s → %s' % (thousands(before), thousands(after))
+        label = '%s → %s' % (thousands(before), thousands(after))
         ax.text(max(before, after) + pad, i, label, va='center', ha='left', fontsize=10, color=INK2)
     ax.set_xlabel(unit, fontsize=10)
 
