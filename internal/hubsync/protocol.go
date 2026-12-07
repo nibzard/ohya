@@ -7,6 +7,7 @@ import (
 	"io"
 
 	"github.com/nibzard/ohya/internal/claudecode"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/workspace"
 )
 
@@ -26,11 +27,11 @@ const (
 
 	MaxRecords = 65536
 
-	MaxQueryBytes = 64 << 10
+	MaxQueryBytes = memory.DefaultMaxQueryBytes
 
 	MaxQueryResultBytes = 4 << 20
 
-	MaxAnnotateRequestBytes = 1 << 20
+	MaxAnnotateRequestBytes = memory.DefaultMaxAnnotateRequestBytes
 
 	MaxWorkspaces = 256
 
