@@ -1128,6 +1128,25 @@ func TestRecallDeadlineCarriesTheEngineHint(t *testing.T) {
 	}
 }
 
+func TestRecallQueryNamesABusyEngineOnEachPath(t *testing.T) {
+	for _, tc := range []struct {
+		name, wantHint string
+		err            error
+	}{
+		{"the local engine", "retry once an active query finishes", memory.ErrBusy},
+		{"the hub over --remote", "retry once an active query finishes or a connection to the hub closes", &hubsync.Error{Code: hubsync.CodeBusy, Message: "busy"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backend := recallBackendFunc(func(context.Context, string) (memory.Result, error) { return memory.Result{}, tc.err })
+			_, err := recallQuery(context.Background(), backend, "SELECT 1")
+			var classified *classifiedError
+			if !errors.As(err, &classified) || classified.code != "server_busy" || classified.hint != tc.wantHint {
+				t.Fatalf("error = %v; want server_busy with hint %q", err, tc.wantHint)
+			}
+		})
+	}
+}
+
 func TestSQLQueryTextJSONRedactionAndSafeguards(t *testing.T) {
 	db := seedRecallDatabase(t)
 	hub, err := store.Open(t.Context(), db)
