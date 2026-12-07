@@ -475,7 +475,10 @@ unread bytes of that reply would desync the next exchange.
   `ErrMultipleStatements`, or `ErrDenied`). None is a transport failure.
 - A call whose caller context ended returns the caller's context error,
   also when the connection fails at the caller's own deadline or during
-  the retry. It is not a transport failure.
+  the retry. It is not a transport failure. A request that the device
+  refuses is the exception: the device refuses it before it reads the
+  context, as the engine does for a local call, and the device-side
+  record counts it as `rejected`.
 - An error frame with `CodeDeadline` is returned as `memory.ErrDeadline`
   as well as `*Error`, so callers classify it with `errors.Is` and do not
   read the message. The execution deadline of a hub below this code

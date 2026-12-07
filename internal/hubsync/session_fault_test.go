@@ -586,19 +586,19 @@ type refusedRequest struct {
 	name   string
 	tool   string
 	want   []error
-	refuse func(*RemoteSession) error
+	refuse func(context.Context, *RemoteSession) error
 }
 
 func refusedRequests() []refusedRequest {
-	query := func(sql string) func(*RemoteSession) error {
-		return func(s *RemoteSession) error {
-			_, err := s.Query(clientContext(), sql)
+	query := func(sql string) func(context.Context, *RemoteSession) error {
+		return func(ctx context.Context, s *RemoteSession) error {
+			_, err := s.Query(ctx, sql)
 			return err
 		}
 	}
-	annotate := func(request string) func(*RemoteSession) error {
-		return func(s *RemoteSession) error {
-			_, err := s.AnnotateAs(clientContext(), deviceB, []byte(request))
+	annotate := func(request string) func(context.Context, *RemoteSession) error {
+		return func(ctx context.Context, s *RemoteSession) error {
+			_, err := s.AnnotateAs(ctx, deviceB, []byte(request))
 			return err
 		}
 	}
@@ -635,7 +635,7 @@ func TestRemoteSessionRefusesARequestBeforeItConnects(t *testing.T) {
 				return nil, errors.New("no route to the hub")
 			})
 
-			if err := row.refuse(session); !refusedAlone(err, row.want) {
+			if err := row.refuse(clientContext(), session); !refusedAlone(err, row.want) {
 				t.Fatalf("%s against a hub that cannot be reached = %v; want the refusal alone", row.name, err)
 			}
 			soleRecord(t, sink, row.tool, observe.UsageOutcomeRejected)
@@ -659,7 +659,7 @@ func TestRemoteSessionRefusesARequestAndKeepsItsConnection(t *testing.T) {
 				}
 			}
 			valid()
-			if err := row.refuse(session); !refusedAlone(err, row.want) {
+			if err := row.refuse(clientContext(), session); !refusedAlone(err, row.want) {
 				t.Fatalf("%s on an open connection = %v; want the refusal alone: no transport failure and no retry", row.name, err)
 			}
 			lastRecord(t, sink, row.tool, observe.UsageOutcomeRejected)
@@ -667,6 +667,30 @@ func TestRemoteSessionRefusesARequestAndKeepsItsConnection(t *testing.T) {
 			if *dials != 1 {
 				t.Fatalf("dials = %d, want 1: a refused request leaves the open connection in use", *dials)
 			}
+		})
+	}
+}
+
+func TestRemoteSessionRefusesARequestWithACanceledCaller(t *testing.T) {
+	for _, row := range refusedRequests() {
+		t.Run(row.name, func(t *testing.T) {
+			s := startUsageSessionHub(t, memory.Options{})
+			sink, session, dials := countedSession(t, s)
+			ctx, cancel := context.WithCancel(clientContext())
+			cancel()
+
+			err := row.refuse(ctx, session)
+			if !refusedAlone(err, row.want) || errors.Is(err, context.Canceled) {
+				t.Fatalf("%s with a canceled caller = %v; want the refusal alone: the device refuses before it reads the context", row.name, err)
+			}
+			lastRecord(t, sink, row.tool, observe.UsageOutcomeRejected)
+			if *dials != 0 {
+				t.Fatalf("dials = %d, want 0: the device refuses the request before it connects", *dials)
+			}
+			if _, err := session.Query(ctx, `SELECT count(*) FROM events`); !errors.Is(err, context.Canceled) {
+				t.Fatalf("a valid query with a canceled caller = %v; want the context error", err)
+			}
+			lastRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeCancelled)
 		})
 	}
 }

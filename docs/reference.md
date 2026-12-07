@@ -719,10 +719,11 @@ the returned row count, and the outcome as the client saw it. On the device
 side, a deadline that ends the call is `timeout`: the execution deadline
 of the hub, or the deadline of the caller. A hub refusal is `busy` or
 `rejected`, a failed or stalled transport is `transport_error`, and a call
-that the caller cancels is `cancelled`. Before `transport_error` existed,
-the device could not tell a stall from a deadline, so an older
-device-side record can show a stalled call as `timeout` and the hub's
-deadline as `rejected`
+that the caller cancels is `cancelled`. A request that the device refuses
+is `rejected`, also when the caller canceled the call. Before
+`transport_error` existed, the device could not tell a stall from a
+deadline, so an older device-side record can show a stalled call as
+`timeout` and the hub's deadline as `rejected`
 ([ADR 0010](adr/0010-usage-export-boundary.md), amendment of 2026-12-07).
 Hub-only
 facts — phase breakdown, result bytes, `sqlite_code`, column reads,
