@@ -865,6 +865,25 @@ func TestReDeriveTouchesTheCJKIndexOnlyForChangedText(t *testing.T) {
 	mustIngest(t, hub, Batch{SourceID: "cjk", Events: []Event{kept, changed, plain}})
 	definitions := cjkIndexTriggerDefinitions(t, hub)
 
+	var indexWrites []string
+	conn, err := hub.Writer().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Raw(func(raw any) error {
+		raw.(*sqlite3.SQLiteConn).RegisterUpdateHook(func(action int, _, table string, _ int64) {
+			if table == "event_cjk" {
+				indexWrites = append(indexWrites, fmt.Sprint(action))
+			}
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+
 	events := authorizerEvents(t, hub, func() {
 		if _, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, func(ev *Event) {
 			if ev.Text == "古い処理" {
@@ -890,16 +909,19 @@ func TestReDeriveTouchesTheCJKIndexOnlyForChangedText(t *testing.T) {
 			writes[e]++
 		}
 	}
-	ran := func(e authorizerEvent, times int) {
+	prepared := func(e authorizerEvent, times int) {
 		t.Helper()
 		if writes[e] != times {
-			t.Fatalf("the pass ran %s %d times, want %d: only the row whose text changed may be re-indexed. It saw:\n%s", e, writes[e], times, trace)
+			t.Fatalf("the pass prepared a write on %s %d times, want %d. It saw:\n%s", e, writes[e], times, trace)
 		}
 	}
-	ran(authorizerEvent{sqlite3.SQLITE_DELETE, "event_cjk"}, 1)
-	ran(authorizerEvent{sqlite3.SQLITE_INSERT, "event_cjk"}, 1)
-	ran(authorizerEvent{sqlite3.SQLITE_INSERT, "events_cjk_fts"}, 2)
-	ran(authorizerEvent{sqlite3.SQLITE_INSERT, "events_fts"}, 2)
+	prepared(authorizerEvent{sqlite3.SQLITE_DELETE, "event_cjk"}, 1)
+	prepared(authorizerEvent{sqlite3.SQLITE_INSERT, "event_cjk"}, 1)
+	prepared(authorizerEvent{sqlite3.SQLITE_INSERT, "events_cjk_fts"}, 2)
+	prepared(authorizerEvent{sqlite3.SQLITE_INSERT, "events_fts"}, 2)
+	if want := []string{fmt.Sprint(sqlite3.SQLITE_DELETE), fmt.Sprint(sqlite3.SQLITE_INSERT)}; !slices.Equal(indexWrites, want) {
+		t.Fatalf("writes to event_cjk = %v, want %v: one delete and one insert for the record whose text changed. The authorizer counts the statements that the pass prepares, so it cannot tell that the pass indexed the unchanged record again", indexWrites, want)
+	}
 
 	keptID, changedID := eventIDAt(t, hub, "cjk", 0), eventIDAt(t, hub, "cjk", kept.End)
 	if got := cjkMatch(t, hub, "古い"); len(got) != 0 {
