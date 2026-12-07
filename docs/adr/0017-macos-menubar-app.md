@@ -230,6 +230,8 @@ reports the correct state: `ohya service status --json` returns
 ## Amendment (2026-12-06): no macOS CI job exists
 
 "Consequences" above says that macOS CI builds and tests the Swift package.
-That job was not added. `.github/workflows/ci.yml` is one optional Linux job
+No such job exists now. A macOS job ran `xcrun swift test` from commit
+`4092e06` (2026-11-23) until commit `7c27a6d` removed it on 2026-12-02.
+`.github/workflows/ci.yml` is one optional Linux job
 that runs `make check`. On a Mac, `make check-macos` runs `xcrun swift test`
 and `xcrun swift build` for the package.
