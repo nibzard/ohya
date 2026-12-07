@@ -204,10 +204,10 @@ on a shared virtual disk.
 - A second `ohya rederive` found no stale source. The pass took 2.2
   seconds.
 
-The rehearsal ran before five commits that change how the pass classifies
+The rehearsal ran before six commits that change how the pass classifies
 and words an error (`6525a79`, `938bd6c`, `5ded527`, `e5fa613`,
-`b52917e`). One of them lets the final scan finish after an interrupt.
-The parser output is the same in both builds.
+`b52917e`, `a187cd8`). One of them lets the final scan finish after an
+interrupt. The parser output is the same in both builds.
 
 An earlier build of the chunked re-derive (`9b8cdc6`) rewrote every key
 column of each row and needed 1,088 MiB at peak and 28.4 minutes for the

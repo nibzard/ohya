@@ -293,13 +293,17 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 - Query and annotate outcomes are always answered in band, and the connection
   stays open. Policy and input rejections map to `CodeRejected`, contention
   to `CodeBusy`, an expired execution deadline to `CodeDeadline`, and other
-  failures to `CodeInternal`. `CodeDeadline` is the only code that reports
-  the hub's execution deadline. A hub below this code reports the deadline
-  as `CodeRejected`. A device below this code keeps the connection open,
-  prints the frame by its number (`hubsync: code(12): …`), reports a
-  query as `query_failed`, and records the call as `sql_error`. The
-  device-side record of a hub deadline is exact only
-  after the device has this code too.
+  failures to `CodeInternal`. One input rejection maps to `CodeInternal`:
+  a query above the input bound of the hub's engine, which only a hub
+  built with a bound below the wire bound answers. An annotate request
+  above that bound maps to `CodeRejected`
+  ([ADR 0003](adr/0003-remote-query-annotate.md), amendment of 2026-12-07).
+  `CodeDeadline` is the only code that reports the hub's execution
+  deadline. A hub below this code reports the deadline as `CodeRejected`.
+  A device below this code keeps the connection open, prints the frame by
+  its number (`hubsync: code(12): …`), reports a query as `query_failed`,
+  and records the call as `sql_error`. The device-side record of a hub
+  deadline is exact only after the device has this code too.
 - Cancelling `Serve` closes every connection and waits for the handlers and
   for the pending overload replies. A batch in flight either commits or
   leaves the cursor unchanged.
