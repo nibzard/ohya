@@ -110,6 +110,16 @@ type passedDeadline struct{ context.Context }
 
 func (passedDeadline) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
 
+type closingConn struct {
+	net.Conn
+	closes int
+}
+
+func (c *closingConn) Close() error {
+	c.closes++
+	return c.Conn.Close()
+}
+
 func faultSession(t *testing.T, dial func(context.Context) (net.Conn, error)) (*remoteUsageSink, *observertest.Recorder, *RemoteSession) {
 	t.Helper()
 	sink := &remoteUsageSink{}
@@ -189,10 +199,15 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 	t.Run("a hello that cannot be written", func(t *testing.T) {
 		hub := startFakeHub(t)
 		dials := 0
+		tracked := &closingConn{}
 		sink, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
 			dials++
 			conn, err := tcpDialer(hub.addr)(ctx)
-			return unwritableConn{conn}, err
+			if err != nil {
+				return nil, err
+			}
+			tracked.Conn = conn
+			return unwritableConn{tracked}, nil
 		})
 
 		_, err := session.Query(clientContext(), `SELECT 1`)
@@ -202,6 +217,9 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
 		if dials != 1 {
 			t.Fatalf("dials = %d, want 1: a failed first hello returns at once, without the retry of an open connection", dials)
+		}
+		if tracked.closes != 1 {
+			t.Fatalf("closes of the connection = %d, want 1: the session closes a connection whose hello failed", tracked.closes)
 		}
 	})
 
@@ -567,4 +585,120 @@ func TestRemoteSessionDoesNotRetryARequestItRefuses(t *testing.T) {
 			t.Fatalf("dials = %d, want 1", *dials)
 		}
 	})
+}
+
+func TestRemoteSessionDropsTheConnectionAfterAFatalFrame(t *testing.T) {
+	for _, code := range []ErrorCode{CodeVersion, CodeMalformed, CodeTooLarge, CodeBusy} {
+		t.Run(code.String(), func(t *testing.T) {
+			hub := startFakeHub(t)
+			hub.replies <- hub.refusal(code, "fatal")
+			hub.replies <- hub.refusal(code, "fatal")
+			dials := 0
+			_, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
+				dials++
+				return tcpDialer(hub.addr)(ctx)
+			})
+
+			_, err := session.Query(clientContext(), `SELECT 1`)
+			var perr *Error
+			if !errors.As(err, &perr) || perr.Code != code {
+				t.Fatalf("first query = %v; want the frame %v", err, code)
+			}
+			_, err = session.Query(clientContext(), `SELECT 1`)
+			if !errors.As(err, &perr) || perr.Code != code || strings.Contains(err.Error(), "the first attempt failed") {
+				t.Fatalf("second query = %v; want the frame %v again without a retry: the first frame drops the connection", err, code)
+			}
+			if dials != 2 {
+				t.Fatalf("dials = %d, want 2: the session does not reuse a connection after a fatal frame", dials)
+			}
+		})
+	}
+}
+
+func TestRemoteSessionDoesNotRetryAHubWithoutRemoteStatus(t *testing.T) {
+	hub := startFakeHub(t)
+	hub.replies <- func(conn net.Conn) {
+		_ = WriteWelcome(conn, CapZstdBatches)
+		<-hub.done
+		_ = conn.Close()
+	}
+	dials := 0
+	_, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
+		dials++
+		return tcpDialer(hub.addr)(ctx)
+	})
+
+	_, err := session.Diagnostics(clientContext())
+	if !errors.Is(err, ErrRemoteStatusUnsupported) || strings.Contains(err.Error(), "the first attempt failed") {
+		t.Fatalf("diagnostics = %v; want ErrRemoteStatusUnsupported alone: an unsupported hub is not a failed connection", err)
+	}
+	if dials != 1 {
+		t.Fatalf("dials = %d, want 1", dials)
+	}
+}
+
+func TestRemoteSessionStopsTheKeepaliveOfAHubThatRefusesIt(t *testing.T) {
+	for _, code := range []ErrorCode{CodeMalformed, CodeVersion} {
+		t.Run(code.String(), func(t *testing.T) {
+			ln, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			keepalives := make(chan struct{}, 4)
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil {
+						return
+					}
+					go func(conn net.Conn) {
+						defer conn.Close()
+						if _, _, err := ReadAuthFrame(conn); err != nil {
+							return
+						}
+						for {
+							frame, err := ReadFrame(conn)
+							if err != nil {
+								return
+							}
+							switch {
+							case frame.Capabilities != nil:
+								keepalives <- struct{}{}
+								_ = WriteError(conn, code, "this hub has no keepalive")
+							case frame.Query != nil:
+								_ = WriteQueryResult(conn, memory.Result{})
+							}
+						}
+					}(conn)
+				}
+			}()
+			t.Cleanup(func() { _ = ln.Close() })
+
+			dials := 0
+			session := NewRemoteSession(func(ctx context.Context) (net.Conn, error) {
+				dials++
+				return tcpDialer(ln.Addr().String())(ctx)
+			}, "cred-1", RemoteSessionOptions{DeviceID: deviceB, KeepaliveInterval: time.Minute})
+			session.timeout = faultTimeout
+			t.Cleanup(func() { session.Close() })
+
+			if _, err := session.Query(clientContext(), `SELECT 1`); err != nil {
+				t.Fatalf("query before the keepalive: %v", err)
+			}
+			session.lastUsed = time.Now().Add(-2 * time.Minute)
+			session.stepKeepalive()
+			if !session.keepaliveOff || session.client != nil {
+				t.Fatalf("after a refused keepalive: keepalive off = %t, connection open = %t; want the keepalive off and the connection dropped", session.keepaliveOff, session.client != nil)
+			}
+
+			if _, err := session.Query(clientContext(), `SELECT 1`); err != nil {
+				t.Fatalf("query after a refused keepalive: %v; want a new connection", err)
+			}
+			session.lastUsed = time.Now().Add(-2 * time.Minute)
+			session.stepKeepalive()
+			if session.client == nil || dials != 2 || len(keepalives) != 1 {
+				t.Fatalf("after the next idle period: connection open = %t, dials = %d, keepalives sent = %d; want the connection open, 2 dials, and 1 keepalive", session.client != nil, dials, len(keepalives))
+			}
+		})
+	}
 }
