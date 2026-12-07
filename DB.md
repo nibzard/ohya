@@ -982,7 +982,7 @@ search text of their own.
 ```sql
 SELECT e.id, e.time_ms, e.kind, e.role, e.tool_name, substr(e.text, 1, 400) AS excerpt
 FROM events e WHERE e.id IN (
-  SELECT ev.id FROM events ev WHERE ev.session_id = 'claude:dev1:s1'
+  SELECT ev.id FROM events ev WHERE ev.session_id = 'claude-code:dev1:s1'
     AND ev.duplicate_of IS NULL
   ORDER BY ev.time_ms DESC, ev.id DESC LIMIT 50)
 ORDER BY e.time_ms, e.id;
@@ -1168,7 +1168,7 @@ exceed the `sql` deadline on a large hub:
 
 ```sql
 SELECT count(*) AS replay_copies FROM events e
-WHERE e.session_id = 'claude:dev1:s2' AND e.duplicate_of IS NOT NULL;
+WHERE e.session_id = 'claude-code:dev1:s2' AND e.duplicate_of IS NOT NULL;
 ```
 
 **Model distribution.** A stale model shows as its own row with old
@@ -1239,10 +1239,13 @@ namespace `tags` with key `garbage` is reserved for the owner's purge audit
 (see "Garbage audit"): those marks feed `ohya purge --marked tags.garbage`,
 which only the owner runs.
 
-Select the next page needing review (bind the current writer and last seen ID):
+Select the next page of events that need your review (bind the current
+writer and the last seen ID). The page holds ids only: one record can hold
+more bytes than the `sql` tool returns in a row. Read each record with
+`SELECT id, raw_json FROM events WHERE id = <id>`.
 
 ```sql
-SELECT e.id, e.raw_json
+SELECT e.id
 FROM events e
 WHERE e.id > :after_id
   AND NOT EXISTS (

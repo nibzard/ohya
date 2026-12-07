@@ -203,20 +203,31 @@ func TestSkillFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
 
 const skillSQLBlockCount = 8
 
-func skillSQLBlocks(t *testing.T) []string {
-	t.Helper()
-	var blocks, current []string
+func fencedSQLBlocks(text string) (blocks []string, stray []string) {
+	var current []string
 	open := false
-	for _, line := range strings.Split(string(SkillContent()), "\n") {
+	for _, line := range strings.Split(text, "\n") {
 		switch {
 		case strings.HasPrefix(line, "```sql"):
 			open, current = true, nil
-		case open && strings.HasPrefix(line, "```"):
+		case open && line == "```":
 			blocks = append(blocks, strings.TrimSpace(strings.Join(current, "\n"))+"\n")
+			open = false
+		case strings.HasPrefix(line, "```"):
+			stray = append(stray, line)
 			open = false
 		case open:
 			current = append(current, line)
 		}
+	}
+	return blocks, stray
+}
+
+func skillSQLBlocks(t *testing.T) []string {
+	t.Helper()
+	blocks, stray := fencedSQLBlocks(string(SkillContent()))
+	for _, fence := range stray {
+		t.Fatalf("the skill holds a fence %q that closes no SQL block; mark each SQL block with sql so that this test runs it", fence)
 	}
 	if len(blocks) != skillSQLBlockCount {
 		t.Fatalf("the skill holds %d SQL blocks, want %d; update the count pin after a deliberate example change", len(blocks), skillSQLBlockCount)
@@ -258,6 +269,22 @@ func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
 	t.Cleanup(func() { readers.Close() })
 	e := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
 
+	run := func(i int, block string) memory.Result {
+		t.Helper()
+		res, err := e.Query(context.Background(), block)
+		if err != nil {
+			t.Fatalf("skill block %d failed: %v\n%s", i+1, err, block)
+		}
+		if res.Truncated || res.RowCount == 0 {
+			t.Fatalf("skill block %d returned %d rows (truncated %t) over the seeded hub:\n%s", i+1, res.RowCount, res.Truncated, block)
+		}
+		return res
+	}
+	blocks := skillSQLBlocks(t)
+	ran := make([]memory.Result, len(blocks))
+	for i, block := range blocks {
+		ran[i] = run(i, block)
+	}
 	column := func(res memory.Result, i int) []string {
 		values := make([]string, 0, len(res.Rows))
 		for _, row := range res.Rows {
@@ -268,18 +295,10 @@ func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
 	one := func(marker string) memory.Result {
 		t.Helper()
 		var found []memory.Result
-		for _, block := range skillSQLBlocks(t) {
-			if !strings.Contains(block, marker) {
-				continue
+		for i, block := range blocks {
+			if strings.Contains(block, marker) {
+				found = append(found, ran[i])
 			}
-			res, err := e.Query(context.Background(), block)
-			if err != nil {
-				t.Fatalf("skill block failed: %v\n%s", err, block)
-			}
-			if res.Truncated || res.RowCount == 0 {
-				t.Fatalf("skill block returned %d rows (truncated %t) over the seeded hub:\n%s", res.RowCount, res.Truncated, block)
-			}
-			found = append(found, res)
 		}
 		if len(found) != 1 {
 			t.Fatalf("marker %q matched %d skill blocks, want exactly 1", marker, len(found))

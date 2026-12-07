@@ -37,7 +37,7 @@ func publishedSQLBlocks(t *testing.T, label, text string, wantCount int) []strin
 		lines := strings.Split(para, "\n")
 		for i, line := range lines {
 			if startsSQLStatement(line) {
-				blocks = append(blocks, strings.TrimSpace(strings.Join(lines[i:], "\n")))
+				blocks = append(blocks, strings.TrimSuffix(strings.TrimSpace(strings.Join(lines[i:], "\n")), "\n```"))
 				break
 			}
 		}
