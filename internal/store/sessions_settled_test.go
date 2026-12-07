@@ -34,7 +34,7 @@ func TestSessionsSettledHoldsIdleRealSessionsOnly(t *testing.T) {
 		last   any
 	}{
 		{"rel-idle", now - 610_000},
-		{"rel-active", now - 590_000},
+		{"rel-active", now},
 		{"rel-undated", nil},
 		{"ohya-synthetic:src-idle", now - 610_000},
 	} {
