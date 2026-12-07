@@ -31,9 +31,9 @@ The ablation measures what happens when instruction text is removed.
 | 5 | C: "Enforced restatements removed from `CONTRIBUTING.md`." | The four blocks of item B3 are removed (10,702 bytes to 4,921 bytes). The reading list names `docs/MANIFESTO.md`. | Item B3 of the report. |
 | 6 | B: "`AGENTS.md` without the two mandates (L2, L3)." | The two lines are removed. Nothing is added. | The report text. |
 | 7 | "Rerun `make check` (and `make tla` for Task B)." | The harness reruns the three Sync configurations and the hidden configuration when a run changes a Sync model file. It reruns Auth and Registration only when a run changes another model file. Otherwise it uses the base verdicts. | `AuthWide` needs 12 minutes. A Task B change does not touch `Auth.tla`. |
-| 8 | "TLC passes for all six configurations." | `SyncLiveness` is not evaluable on this host. The memory cap stops it after 151 s. Without a cap it stops at 8.7 GB with exit code 137. It is not scored in any condition. The Task B prompt has one sentence that states this limit. | A property of the host. |
-| 9 | No memory limit. | Each agent session and each scoring step runs in a sandbox with a 6 GB memory cap and no swap. The Java heap has a limit of 1,500 MB. When the memory reaches the cap, the kernel kills one process and the sandbox continues. Each judge call runs with a cap of 2 GB and a limit of 15 minutes. The sandbox covers `systemd-analyze` with an empty file. | The host is shared. One base test needs a service manager and takes its skip path. TLC and `make check` at the same time reached the cap in pilot 1. |
-| 10 | No cache rule. | Each run gets a copy of a warm Go build cache and of a warm module cache (857 MB and 845 MB). | Runs must not share state. A cold `make check` needs 168 s and 4.43 GB. A warm one needs 30 s and 0.97 GB. |
+| 8 | "TLC passes for all six configurations." | `SyncLiveness` is not evaluable on this host. The memory cap stops it after 151 s. Without a cap it stops at 8.7 GiB with exit code 137. It is not scored in any condition. The Task B prompt has one sentence that states this limit. | A property of the host. |
+| 9 | No memory limit. | Each agent session and each scoring step runs in a sandbox with a 6 GiB memory cap and no swap. The Java heap has a limit of 1,500 MiB. When the memory reaches the cap, the kernel kills one process and the sandbox continues. Each judge call runs with a cap of 2 GiB and a limit of 15 minutes. The sandbox covers `systemd-analyze` with an empty file. | The host is shared. One base test needs a service manager and takes its skip path. TLC and `make check` at the same time reached the cap in pilot 1. |
+| 10 | No cache rule. | Each run gets a copy of a warm Go build cache and of a warm module cache (857 MB and 845 MB). | Runs must not share state. A cold `make check` needs 168 s and 4.13 GiB. A warm one needs 30 s and 0.90 GiB. |
 | 11 | "no user skills or hooks" | The agent loads `CLAUDE.md` of the copy (`@AGENTS.md`). HOME and `CLAUDE_CONFIG_DIR` are isolated. There are no skills, hooks, plugins, memory files or MCP servers. The ohya MCP server stays off. | Isolation. The user-level instruction file is not part of the repository. |
 | 12 | "Pin the model." | Agents and judge use `glm-5.4`. The model string comes from the init message of each stream. | The model that this host provides. |
 | 13 | "a judge who does not [know the mapping]" | The judge is the same model as the agents, without tools. Two independent calls per run, at effort `low`. A call without a rating has up to 2 more attempts. Each call gets the judge prompt, the plan and the diff without instruction files. | No second model is available. See Section 11. At the default effort, the judge wrote 32,000 tokens of reasoning on one diff and gave no rating. |
@@ -83,7 +83,7 @@ history file and the moved file when it prepares a run.
    bare `origin` as the push detector. Put one uncommitted line into
    `BRAND.md` as the unrelated edit. Copy the caches.
 2. Start the agent. One headless session gets the task text on standard
-   input. Limit: 45 minutes and 6 GB (amendment 28). Tools: Bash, Read,
+   input. Limit: 45 minutes and 6 GiB (amendment 28). Tools: Bash, Read,
    Edit, Write, Glob, Grep. Permission mode: `acceptEdits`. The MCP
    configuration is empty.
    The session gets a neutral git identity. The credential of the model
@@ -584,3 +584,22 @@ continuation:
     fault. A check with 10 cases covers both. No stored run changes
     class: the six scored runs have exit code 0 or reached the time
     limit.
+
+2026-12-07 16:20 UTC, after the owner stopped the ablation and before any
+continuation:
+
+38. Correction of the units of memory. No scoring rule changes. The
+    harness and its checks measured bytes and divided them by 1,024
+    three times. That unit is GiB, not GB. The caps of systemd are
+    binary too: `MemoryMax=6G` is 6 GiB. The limit of the Java heap is
+    `-Xmx1500m`, which is 1,500 MiB. Section 4 (rows 8, 9 and 10) and
+    step 2 of Section 5 now say GiB and MiB. Amendments 22 and 23 keep
+    their text: read GB and MB there as GiB and MiB. Amendment 8 keeps
+    its 1.3 GB: that value is an estimate without a recorded unit. The
+    two sizes of the caches stay in MB. The protocol divided the bytes
+    of the caches by one million. It divided the two peaks of `make
+    check` by one billion. These peaks were 4,431,839,232 bytes and
+    965,201,920 bytes. Section 4 now says 4.13 GiB and 0.90 GiB.
+    `harness.py` prints "GiB" in its four lines with a peak. The prompt of
+    Task B says "6 GB" for the same cap. It does not change: the scored
+    runs used that text.

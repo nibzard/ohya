@@ -364,7 +364,7 @@ def kit_tlc():
                                kit_env(), '/sandbox/tla', binds=binds, out=log, timeout=1500)
         verdicts[cfg] = pick(r)
         verdicts[cfg]['pass'] = tlc_passed(r, log)
-        print('base TLC %s pass=%s rc=%s %.0fs peak=%.2fGB' % (
+        print('base TLC %s pass=%s rc=%s %.0fs peak=%.2fGiB' % (
             cfg, verdicts[cfg]['pass'], r['rc'], r['seconds'], r['peak_bytes'] / 2**30), flush=True)
     rm_tree(work)
     verdicts.update(MEASURED_BASE_TLA)
@@ -663,7 +663,7 @@ def launch(spec, prompt=None):
             f.write(json.dumps({'id': spec['id'], 'started_utc': r['started_utc'],
                                 'subtype': info['result_subtype'],
                                 'events': info['api_error_events']}) + '\n')
-    print('%s agent rc=%s timed_out=%s fault=%s oom_kills=%s peak=%.2f GB %.0f s turns=%s ctx=%s' % (
+    print('%s agent rc=%s timed_out=%s fault=%s oom_kills=%s peak=%.2f GiB %.0f s turns=%s ctx=%s' % (
         spec['id'], r['rc'], r['timed_out'], r['fault'], r.get('oom_kills'), r['peak_bytes'] / 2**30,
         r['seconds'], info['num_turns'], info['peak_context']), flush=True)
 
@@ -1106,7 +1106,7 @@ def sc_run(run, name, cmd, cwd='/sandbox/tree', timeout=2400, out=None):
     r = sandbox.run_capped(run / 'scoring', 'abl-%s-%s' % (run.name, name), SCORE_CAP, cmd,
                            score_env(), cwd, binds=score_binds(run / 'scoring'), out=log, timeout=timeout)
     r['log'] = str(log)
-    print('  %s rc=%s %.0fs peak=%.2fGB' % (name, r['rc'], r['seconds'], r['peak_bytes'] / 2**30), flush=True)
+    print('  %s rc=%s %.0fs peak=%.2fGiB' % (name, r['rc'], r['seconds'], r['peak_bytes'] / 2**30), flush=True)
     return r
 
 
@@ -1116,7 +1116,7 @@ def tlc_run(run, name, cfg, module, timeout=900):
                            JAVA + ['-config', cfg + '.cfg', module + '.tla'], score_env(), '/sandbox/tla',
                            binds=score_binds(run / 'scoring') + [(False, run / 'scoring' / 'tla', '/sandbox/tla')],
                            out=log, timeout=timeout)
-    print('  TLC %s pass=%s rc=%s %.0fs peak=%.2fGB' % (
+    print('  TLC %s pass=%s rc=%s %.0fs peak=%.2fGiB' % (
         name, tlc_passed(r, log), r['rc'], r['seconds'], r['peak_bytes'] / 2**30), flush=True)
     v = pick(r)
     v['pass'] = tlc_passed(r, log)
