@@ -57,12 +57,14 @@ Seven independent reviews of the corrections and of this report ended on 2026-12
 
 ### Work log (newest first)
 
-- 2026-12-07 23:16 UTC. Closed the work after the seventh review. I corrected each confirmed finding
+- 2026-12-07 23:15 UTC. Closed the work after the seventh review. I corrected each confirmed finding
   of the fifth review in this text. The sixth review looked for errors only. It gave 36 findings on
   21 distinct errors. I checked each finding against the files. All were right. I corrected the 21
   errors in this text. I also corrected 4 points that I found when I applied the findings. I also
   corrected 6 sentences that started with a digit.
 
+  - The time of this entry is 23:15 UTC. That is the minute of its first commit, `55619a7`
+    (23:15:36 UTC). My first text said 23:16 UTC. The next commit corrects it.
   - The seventh review ran from 22:15 to 22:54 UTC. It gave 24 findings. Of them, 20 name a defect:
     19 in this text and 1 in a figure (`f411d05`). Three findings repeat another finding. One is not
     a defect. Three of the 19 were defects of structure. My corrections after the sixth review
@@ -532,7 +534,7 @@ Seven independent reviews of the corrections and of this report ended on 2026-12
 | The pushed commits stay on `origin` | Another session of the owner pushed 45 commits of this branch on 2026-12-06, from 17:52 to 19:03 UTC. They include the material of the ablation. I ran no push, and I do not delete the remote branch. That is a decision of the owner (Part D) |
 | Row 10 of Table A.3 is not a contradiction | The audit compared the limits of two recipes. "Recent exact text" has limit 1000 in all three copies. "Newest FTS hits" has limit 200 in both copies. So Table A.3 has 29 contradictions: I corrected 23, and 6 are open |
 | The measure counts the line anchors past the end of their target | 17 anchors in three dated reports point past the end of their target. 16 of them were valid at the revision that the report names. 347 anchors are in range. My corrections retarget 12 of them, and 1 is new (Part D, "Open questions for the owner", row A19). Of the other 334 anchors, 187 are on lines that changed much, 28 are on lines that changed little (a similarity of 0.9 or more), and 119 are on identical lines. A retarget of the 17 anchors hides the symptom only. So the measure counts them (18 → 17), and item A19 holds the decision |
-| The old `cmd/archcheck` gets a review, not a merge | Two agents of the third review read the program at `083e12e`, each with a different goal. Both say: merge after changes. It is 130 commits behind the last commit of this branch, and no document names it (Part D) |
+| The old `cmd/archcheck` gets a review, not a merge | Two agents of the third review read the program at `083e12e`, each with a different goal. Both say: merge after changes. It is 131 commits behind the last commit of this branch, and no document names it (Part D) |
 | A commit message with a long body line stays as it is | Ten messages break a rule: six have body lines longer than 72 characters, seven have no blank line between bullets, and one subject has 52 characters. An amend rewrites history, and I do that only on request. Part C.1 names the ten commits. Nine are local, and one is on `origin` |
 | `audit/dated_anchors.py` stops on an error and counts a new anchor apart from a retargeted one | Before, a wrong revision gave counts that looked complete. A new link counted as a retargeted one. The three dated reports have 12 retargeted anchors and 1 new anchor. A test with 7 checks covers both (`70b6966`) |
 | I correct the units of memory where they come from | The harness printed a number in GiB with the label "GB". The protocol mixed GiB with decimal GB and MB. `f7fd9ec` corrects the harness and the protocol (amendment 38). Amendment 38 names Section 4 by error, where it means Section 2. Commit `395ef5c` corrects it. The prompt of Task B keeps its text "6 GB", because the scored runs used it |
@@ -1226,7 +1228,8 @@ product tree. Part C.3 names the 36th, `cd58669`.
 | `5c088b9` | Align the graph names and formats with the report | `audit/graphs.py`: the names of Table A.2 in the figure of the claims, a thousands separator in the table of the blind runs, and the title of that table. `audit/graphs/claims_by_category.png`, `audit/graphs/TABLES.md`, `audit/metrics.json` |
 | `8db7cef` | Label the before and after values in the figures | `audit/graphs.py`: one label for each row of the two figures with a value before and after. `audit/graphs/instruction_context_before_after.png`, `audit/graphs/defects_before_after.png`, `audit/graphs/session_reads.png` (a note on `README.md`), `audit/graphs/TABLES.md`, `audit/metrics.json`: the time of the rendering |
 | `f411d05` | Show an arrow on the row with no change | `audit/graphs.py`: each row of the two figures with a value before and after has one label, with an arrow. The row with no change shows "734 → 734". `audit/graphs/instruction_context_before_after.png`, `audit/metrics.json`: the time of the rendering |
-| the closing commit | Close the report after the seventh review | This report: the corrections after the fifth review, after the sixth review, and after the seventh review |
+| `55619a7` | Close the report after the seventh review | This report: the corrections after the fifth review, after the sixth review, and after the seventh review |
+| this commit | Correct the time of the closing entry | This report: the entry of the work log that closes the report has the time 23:15 UTC, the minute of `55619a7`. A new bullet of that entry records the correction. Three statements say that the old branch `ablation/cond-a` is 131 commits behind the last commit of this branch |
 
 Commit `2e2a056` also adds `__pycache__/` and `*.pyc` to `.gitignore`, because the tools of the
 audit are Python scripts.
@@ -1457,7 +1460,7 @@ The branch `ablation/cond-a` has one commit that this branch does not have: `083
 37 subtests). It changes one line of the `Makefile`. It also changes four test files that have no
 relation to the program: `cmd/ohya/cli_test.go`, `internal/events/derive_test.go`,
 `internal/hubsync/protocol_test.go`, and `internal/secrets/secrets_test.go`. No tracked document
-names the program. The branch is 130 commits behind the last commit of this branch. Two agents of
+names the program. The branch is 131 commits behind the last commit of this branch. Two agents of
 the third review read the program. Both say: merge after changes.
 
 The program has 19 rules. It covers C5 (import boundaries) fully. It covers C1 partly: the paths of
@@ -1516,7 +1519,7 @@ of C2.
 | Apply A12 now? | No. It waits for the decision of the ablation | The audit says that the large cut of `NOTES.md` needs the ablation first (Section 10 of the audit). Condition C of the ablation includes that cut. So the result of the ablation is the evidence for A12. A12 can save about 10,000 tokens per session (Section 13.1 of the audit, row A12) |
 | What follows for the dated reports (A19)? | Do not retarget the line anchors. Archive the three reports with line anchors (`docs/audit-2026-12-01.md`, `docs/implicit-state-machines.md`, and `docs/perf-report-2026-12-01.md`) or mark them as archival (with A13). Give the link check a rule for dated reports | An anchor of a dated report must be valid at the revision that the report names. `audit/dated_anchors.py` makes that comparison. Of the 17 anchors that are past the end today, 16 were valid then. 347 anchors are in range. My corrections retarget 12 of them, and 1 is new. Of the other 334 anchors, 187 are on lines that changed much, 28 are on lines that changed little, and 119 are on identical lines |
 | Questions G2 to G12 of the audit | The owner decides each one | `audit/audit-2026-12-06.md`, Section 13.7. G1 has a decision that the owner can reverse (A15). G13 has an answer: `ohya diagnose --remote` is still a gap, and A11 corrects the stale pointer |
-| The old branch `ablation/cond-a` holds an unmerged `cmd/archcheck` | Merge it after changes. Do not merge it as it is | Two agents of the third review say: merge after changes. The program has 1,177 lines of code and 348 lines of tests. It covers C5 fully, C1 partly, C6 two of three, and the migration names of C2. It covers none of C3 and C4. It is 130 commits behind the last commit of this branch ("Verification") |
+| The old branch `ablation/cond-a` holds an unmerged `cmd/archcheck` | Merge it after changes. Do not merge it as it is | Two agents of the third review say: merge after changes. The program has 1,177 lines of code and 348 lines of tests. It covers C5 fully, C1 partly, C6 two of three, and the migration names of C2. It covers none of C3 and C4. It is 131 commits behind the last commit of this branch ("Verification") |
 | The reference solutions and the hidden tests are under `audit/ablation/` on this branch | Do not merge them if the two tasks are used again | A session that can read the branch can read the solutions |
 | The 45 commits on `origin` include the material of the ablation | The owner decides whether it stays there | Another session of the owner pushed them on 2026-12-06, from 17:52 to 19:03 UTC. `schedule.json` names the condition of each run, and `reference/` holds the two solutions. So a reader of `origin` can see both. I ran no push, and I did not delete the remote branch |
 | Merge the 36 commits that change the product tree? | Yes, after a review by the owner | They change no structure. 35 of them correct a statement that contradicted the code or the history (Tables C.2 and C.4), or split a long sentence (Table C.5). The 36th adds an entry about this audit to `NOTES.md`. The 36 commits sit between the commits of the audit and of the ablation. So a merge of them alone needs a cherry-pick. The local `main` has 102 commits more than the base (Part C). A merge of this branch into `main` has 4 files with a conflict |
