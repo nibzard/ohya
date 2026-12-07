@@ -935,19 +935,26 @@ func TestRecallCommandsNameAHubThatCannotBeOpened(t *testing.T) {
 		{"show", "any"},
 		{"sessions"},
 	}
-	for _, command := range commands {
-		t.Run(command[0], func(t *testing.T) {
-			args := append([]string{command[0], "--db", broken, "--json"}, command[1:]...)
-			code, out, _ := runRecallCLI(t, args...)
-			if code != 1 {
-				t.Fatalf("exit = %d (stdout %q); want 1", code, out)
-			}
-			env := decodeEnvelope(t, out)
-			if env.Error == nil || env.Error.Code != "database_open_failed" ||
-				env.Error.Hint != "check the --db path and its permissions; another ohya process may hold the database" {
-				t.Fatalf("error = %+v; want database_open_failed with the hint of the open failure", env.Error)
-			}
-		})
+	hubs := []struct {
+		name, path, hint string
+	}{
+		{"a file that is not a database", broken, "check the --db path and its permissions; another ohya process may hold the database"},
+		{"a missing file", filepath.Join(dir, "missing.db"), "run ohya setup to start capturing sessions, or pass --remote to query a joined hub"},
+	}
+	for _, hub := range hubs {
+		for _, command := range commands {
+			t.Run(hub.name+"/"+command[0], func(t *testing.T) {
+				args := append([]string{command[0], "--db", hub.path, "--json"}, command[1:]...)
+				code, out, _ := runRecallCLI(t, args...)
+				if code != 1 {
+					t.Fatalf("exit = %d (stdout %q); want 1", code, out)
+				}
+				env := decodeEnvelope(t, out)
+				if env.Error == nil || env.Error.Code != "database_open_failed" || env.Error.Hint != hub.hint {
+					t.Fatalf("error = %+v; want database_open_failed with the hint of %s", env.Error, hub.name)
+				}
+			})
+		}
 	}
 }
 
