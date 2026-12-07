@@ -348,3 +348,22 @@ func FuzzFTSTermHint(f *testing.F) {
 		}
 	})
 }
+
+func TestColumnOwnersHintNamesAtMostFiveOwners(t *testing.T) {
+	cases := []struct {
+		name   string
+		owners []string
+		want   string
+	}{
+		{"three owners", []string{"a", "b", "c"}, "x is a column of a, b, c"},
+		{"five owners", []string{"a", "b", "c", "d", "e"}, "x is a column of a, b, c, d, e"},
+		{"seven owners", []string{"a", "b", "c", "d", "e", "f", "g"}, "x is a column of a, b, c, d, e"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := formatColumnOwnersHint("x", c.owners, map[string]bool{}); got != c.want {
+				t.Fatalf("hint = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
