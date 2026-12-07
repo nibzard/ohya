@@ -11,6 +11,8 @@ import (
 
 const hintSnippetColumnIndex = "events_fts has one column; use index 0"
 
+const maxOwnersInHint = 5
+
 type queryableSchema struct {
 	tables    map[string]map[string]bool
 	tableList []string
@@ -161,8 +163,8 @@ func allTablesHaveColumn(mentioned map[string]bool, schema queryableSchema, col 
 
 func formatColumnOwnersHint(col string, owners []string, mentioned map[string]bool) string {
 	display := owners
-	if len(display) > 4 {
-		display = display[:4]
+	if len(display) > maxOwnersInHint {
+		display = display[:maxOwnersInHint]
 	}
 	base := fmt.Sprintf("%s is a column of %s", col, strings.Join(display, ", "))
 	if slices.Contains(owners, "sessions") && (mentioned["events"] || mentioned["events_settled"]) &&

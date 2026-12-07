@@ -176,6 +176,12 @@ func TestColumnErrorHintsTreatTheSettledViewsAsTheirBaseTables(t *testing.T) {
 		{"the first event time on the settled sessions view",
 			`SELECT first_event_at_ms FROM sessions_settled`,
 			"first_event_at_ms: did you mean sessions.started_at_ms?"},
+		{"the id column beside a table that has none",
+			`SELECT id FROM session_token_usage`,
+			"id is a column of sessions, sessions_settled, events, events_settled, sources"},
+		{"the device column beside a table that has none",
+			`SELECT device_id FROM session_token_usage`,
+			"device_id is a column of sessions, sessions_settled, sources, workspaces, local_ingest_devices"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
