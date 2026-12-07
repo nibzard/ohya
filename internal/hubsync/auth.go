@@ -74,7 +74,7 @@ func WriteHello(w io.Writer, credential string) error {
 	head = appendLen16(head, credential)
 	head = append(head, credential...)
 	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write hello: %w", err)
+		return fmt.Errorf("%w: hubsync: write hello: %w", ErrTransport, err)
 	}
 	return nil
 }

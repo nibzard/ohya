@@ -252,7 +252,8 @@ func (s *RemoteSession) connectLocked(ctx context.Context) error {
 	defer cancel()
 	conn, err := s.dial(dctx)
 	if err != nil {
-		return fmt.Errorf("hubsync: remote session dial: %w", transportFailure(ctx, err))
+		return fmt.Errorf("hubsync: remote session dial: %w",
+			unlessEnded(ctx, fmt.Errorf("%w: %w", ErrTransport, err)))
 	}
 	deadline := time.Now().Add(s.timeout)
 	if d, ok := dctx.Deadline(); ok && d.Before(deadline) {
@@ -261,20 +262,13 @@ func (s *RemoteSession) connectLocked(ctx context.Context) error {
 	_ = conn.SetWriteDeadline(deadline)
 	if err := WriteHello(conn, s.credential); err != nil {
 		conn.Close()
-		return fmt.Errorf("hubsync: remote session hello: %w", transportFailure(ctx, err))
+		return fmt.Errorf("hubsync: remote session hello: %w", unlessEnded(ctx, err))
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
 	s.client = NewRemoteClient(conn)
 	s.client.Timeout = s.timeout
 	s.lastUsed = time.Now()
 	return nil
-}
-
-func transportFailure(ctx context.Context, err error) error {
-	if cerr := ended(ctx); cerr != nil {
-		return cerr
-	}
-	return fmt.Errorf("%w: %w", ErrTransport, err)
 }
 
 func (s *RemoteSession) dropLocked() error {

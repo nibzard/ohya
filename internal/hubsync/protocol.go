@@ -145,13 +145,15 @@ type Frame struct {
 	Probes          *Probes
 }
 
+var errReadFrame = errors.New("hubsync: read frame")
+
 type frameReader struct {
 	r io.Reader
 }
 
 func (fr *frameReader) read(buf []byte) error {
 	if _, err := io.ReadFull(fr.r, buf); err != nil {
-		return fmt.Errorf("hubsync: read frame: %w", err)
+		return fmt.Errorf("%w: %w", errReadFrame, err)
 	}
 	return nil
 }

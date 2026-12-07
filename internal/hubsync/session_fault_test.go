@@ -2,6 +2,7 @@ package hubsync
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"net"
 	"os"
@@ -65,6 +66,14 @@ func (h *fakeHub) stall(conn net.Conn) {
 func (h *fakeHub) refusal(code ErrorCode, message string) func(net.Conn) {
 	return func(conn net.Conn) {
 		_ = WriteError(conn, code, message)
+		<-h.done
+		_ = conn.Close()
+	}
+}
+
+func (h *fakeHub) raw(reply []byte) func(net.Conn) {
+	return func(conn net.Conn) {
+		_, _ = conn.Write(reply)
 		<-h.done
 		_ = conn.Close()
 	}
@@ -250,6 +259,50 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 			t.Fatalf("a hub deadline on the device = %v; want memory.ErrDeadline and not ErrTransport", err)
 		}
 		soleRecord(t, sink, observe.UsageToolAnnotate, observe.UsageOutcomeTimeout)
+	})
+}
+
+func TestRemoteSessionKeepsABrokenReplyOutOfTheTransportClass(t *testing.T) {
+	overBound := []byte{markerQueryResult, ProtocolVersion, 0, 0, 0, 0}
+	binary.BigEndian.PutUint32(overBound[2:], uint32(MaxQueryResultBytes)+1)
+
+	t.Run("a reply above its bound", func(t *testing.T) {
+		hub := startFakeHub(t)
+		hub.replies <- hub.raw(overBound)
+		sink, _, session := faultSession(t, tcpDialer(hub.addr))
+
+		_, err := session.Query(clientContext(), `SELECT 1`)
+		if !errors.Is(err, ErrTooLarge) || errors.Is(err, ErrTransport) {
+			t.Fatalf("a reply above its bound = %v; want ErrTooLarge and not a transport failure", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeRejected)
+	})
+
+	t.Run("a reply that is not a query result", func(t *testing.T) {
+		hub := startFakeHub(t)
+		notAQueryReply := hub.raw([]byte{markerAnnotateRes, ProtocolVersion})
+		hub.replies <- notAQueryReply
+		hub.replies <- notAQueryReply
+		sink, _, session := faultSession(t, tcpDialer(hub.addr))
+
+		_, err := session.Query(clientContext(), `SELECT 1`)
+		if errors.Is(err, ErrTransport) || !strings.Contains(err.Error(), "bad query reply marker") {
+			t.Fatalf("a reply of another kind = %v; want the protocol error and not a transport failure", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeSQLError)
+	})
+
+	t.Run("a credential the device refuses", func(t *testing.T) {
+		hub := startFakeHub(t)
+		sink := &remoteUsageSink{}
+		session := NewRemoteSession(tcpDialer(hub.addr), "", RemoteSessionOptions{DeviceID: deviceB, Usage: sink})
+		t.Cleanup(func() { session.Close() })
+
+		_, err := session.Query(clientContext(), `SELECT 1`)
+		if errors.Is(err, ErrTransport) || !strings.Contains(err.Error(), "hubsync: hello has an empty credential") {
+			t.Fatalf("a refused credential = %v; want the refusal of the device and not a transport failure", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeSQLError)
 	})
 }
 
