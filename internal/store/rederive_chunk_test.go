@@ -413,6 +413,73 @@ func whenTheNextChunkStarts(act func() error) (ReDeriveProgress, func() error) {
 	return report, func() error { return failure }
 }
 
+type rederiveOutcome struct {
+	res ReDeriveResult
+	err error
+}
+
+type heldFinalScan struct {
+	outcome chan rederiveOutcome
+	pinned  []*sql.Conn
+}
+
+func (h *heldFinalScan) release(t *testing.T) {
+	t.Helper()
+	for _, conn := range h.pinned {
+		if err := conn.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func (h *heldFinalScan) result(t *testing.T) (ReDeriveResult, error) {
+	t.Helper()
+	select {
+	case out := <-h.outcome:
+		return out.res, out.err
+	case <-time.After(20 * time.Second):
+		t.Fatal("the pass did not return after its final scan was released")
+		return ReDeriveResult{}, nil
+	}
+}
+
+func reDeriveHeldAtTheFinalScan(ctx context.Context, t *testing.T, hub *DB, parsers []ParserDeriver) *heldFinalScan {
+	t.Helper()
+	pinnedReaders := make(chan []*sql.Conn, 1)
+	armed := true
+	pinReaders := func(name string, _, _ int) {
+		if !armed || name != "re-deriving claude-code events" {
+			return
+		}
+		armed = false
+		var pinned []*sql.Conn
+		for len(pinned) < readerMaxOpenConns {
+			conn, err := hub.readerPool().Conn(ctx)
+			if err != nil {
+				break
+			}
+			pinned = append(pinned, conn)
+		}
+		pinnedReaders <- pinned
+	}
+	held := &heldFinalScan{outcome: make(chan rederiveOutcome, 1)}
+	waitsBefore := hub.readerPool().Stats().WaitCount
+	go func() {
+		res, err := hub.ReDeriveWithProgress(ctx, parsers, pinReaders)
+		held.outcome <- rederiveOutcome{res, err}
+	}()
+
+	deadline := time.Now().Add(20 * time.Second)
+	for hub.readerPool().Stats().WaitCount == waitsBefore {
+		if time.Now().After(deadline) {
+			t.Fatal("the pass never waited for a reader connection; every chunk is committed, so it did not reach its final scan")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	held.pinned = <-pinnedReaders
+	return held
+}
+
 func TestReDeriveReportsSourcesThatTurnStaleDuringThePass(t *testing.T) {
 	ctx := context.Background()
 	hub := twoSourceHub(t)
@@ -482,59 +549,15 @@ func TestReDeriveCountsStaleSourcesAfterAnInterruptDuringTheFinalScan(t *testing
 	first := userEvent("sess-s2", 0, "first note from s2", cur)
 	arrives := userEvent("sess-s2", first.End, "a late row from a device on the old build", cur)
 
-	pinnedReaders := make(chan []*sql.Conn, 1)
-	armed := true
-	pinReaders := func(name string, _, _ int) {
-		if !armed || name != "re-deriving claude-code events" {
-			return
-		}
-		armed = false
-		var pinned []*sql.Conn
-		for len(pinned) < readerMaxOpenConns {
-			conn, err := hub.readerPool().Conn(ctx)
-			if err != nil {
-				break
-			}
-			pinned = append(pinned, conn)
-		}
-		pinnedReaders <- pinned
-	}
-	type outcome struct {
-		res ReDeriveResult
-		err error
-	}
-	finished := make(chan outcome, 1)
-	waitsBefore := hub.readerPool().Stats().WaitCount
-	go func() {
-		res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil)}, pinReaders)
-		finished <- outcome{res, err}
-	}()
-
-	deadline := time.Now().Add(20 * time.Second)
-	for hub.readerPool().Stats().WaitCount == waitsBefore {
-		if time.Now().After(deadline) {
-			t.Fatal("the pass never waited for a reader connection; every chunk is committed, so it did not reach its final scan")
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	pinned := <-pinnedReaders
+	held := reDeriveHeldAtTheFinalScan(ctx, t, hub, []ParserDeriver{claudeDeriver(next, nil)})
 	if _, err := hub.Ingest(context.Background(), Batch{SourceID: "s2", DeviceID: deviceHex, Events: []Event{arrives}}); err != nil {
 		t.Fatalf("the batch that arrives during the final scan: %v", err)
 	}
 	cancel()
-	for _, conn := range pinned {
-		if err := conn.Close(); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var out outcome
-	select {
-	case out = <-finished:
-	case <-time.After(20 * time.Second):
-		t.Fatal("the pass did not return after the interrupt")
-	}
-	if out.err != nil || out.res.Events != 2 || out.res.Chunks != 2 || out.res.StaleSources != 1 {
-		t.Fatalf("re-derive = %+v, %v; want the two committed chunks and the count of the source that turned stale, with no error: every chunk was committed when the interrupt arrived", out.res, out.err)
+	held.release(t)
+	res, err := held.result(t)
+	if err != nil || res.Events != 2 || res.Chunks != 2 || res.StaleSources != 1 {
+		t.Fatalf("re-derive = %+v, %v; want the two committed chunks and the count of the source that turned stale, with no error: every chunk was committed when the interrupt arrived", res, err)
 	}
 	again, err := hub.ReDerive(context.Background(), []ParserDeriver{claudeDeriver(next, nil)})
 	if err != nil {
@@ -542,6 +565,80 @@ func TestReDeriveCountsStaleSourcesAfterAnInterruptDuringTheFinalScan(t *testing
 	}
 	if again.Events != 2 || again.Chunks != 1 || again.StaleSources != 0 {
 		t.Fatalf("rerun = %+v; want both rows of the late source rewritten and nothing left stale", again)
+	}
+	assertSessionAggregatesMatch(t, hub)
+}
+
+func TestReDeriveStopsWhenRowsAboveItsVersionArriveBeforeTheFinalScan(t *testing.T) {
+	ctx := context.Background()
+	hub := twoSourceHub(t)
+	cur, next := claudecode.OutputVersion, claudecode.OutputVersion+1
+	first := userEvent("sess-s1", 0, "first note from s1", cur)
+	newer := userEvent("sess-s1", first.End, "a row from a device on a newer build", next+1)
+
+	held := reDeriveHeldAtTheFinalScan(ctx, t, hub, []ParserDeriver{claudeDeriver(next, nil)})
+	if _, err := hub.Ingest(ctx, Batch{SourceID: "s1", DeviceID: deviceHex, Events: []Event{newer}}); err != nil {
+		t.Fatalf("the batch that arrives before the final scan: %v", err)
+	}
+	held.release(t)
+	res, err := held.result(t)
+	if !errors.Is(err, ErrReDeriveStopped) || !strings.Contains(err.Error(), "upgrade") || res.Chunks != 2 {
+		t.Fatalf("re-derive = %+v, %v; want the refusal of the final scan wrapped in ErrReDeriveStopped, because both chunks stay committed", res, err)
+	}
+	if again, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)}); err == nil || !strings.Contains(err.Error(), "upgrade") {
+		t.Fatalf("rerun = %+v, %v; want the refusal until the hub is upgraded", again, err)
+	}
+	assertSessionAggregatesMatch(t, hub)
+}
+
+func TestReDeriveScansThePlanAgainOnlyAfterACommittedChunk(t *testing.T) {
+	ctx := context.Background()
+	hub := twoSourceHub(t)
+	mustRegister(t, hub, "s3", "/s3.jsonl")
+	cur, next := claudecode.OutputVersion, claudecode.OutputVersion+1
+	mustIngest(t, hub, Batch{SourceID: "s3", Events: []Event{
+		userEvent("sess-s3", 0, "first note from s3", next),
+	}})
+	current, stale := fmt.Sprintf(`UPDATE events SET parser_version = %d WHERE source_id IN ('s1', 's2')`, next),
+		fmt.Sprintf(`UPDATE events SET parser_version = %d WHERE source_id = 's3'`, cur)
+	armed := true
+	report := func(name string, done, _ int) {
+		if !armed || name != "re-deriving claude-code events" || done != 0 {
+			return
+		}
+		armed = false
+		tx, err := hub.Writer().BeginTx(ctx, nil)
+		if err != nil {
+			t.Errorf("begin: %v", err)
+			return
+		}
+		defer tx.Rollback()
+		if _, err := tx.ExecContext(ctx, current); err != nil {
+			t.Errorf("make s1 and s2 current: %v", err)
+			return
+		}
+		if _, err := tx.ExecContext(ctx, stale); err != nil {
+			t.Errorf("make s3 stale: %v", err)
+			return
+		}
+		if err := tx.Commit(); err != nil {
+			t.Errorf("commit: %v", err)
+		}
+	}
+
+	res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil)}, report)
+	if armed {
+		t.Fatal("the pass made no progress report, so the test could not change the rows before the first chunk")
+	}
+	if err != nil || res.Chunks != 0 || res.Events != 0 || res.StaleSources != 0 {
+		t.Fatalf("re-derive = %+v, %v; want no committed chunk and no second scan of the plan, so no count of the source that turned stale", res, err)
+	}
+	again, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Events != 1 || again.Chunks != 1 || again.StaleSources != 0 {
+		t.Fatalf("rerun = %+v; want the source that turned stale rewritten and nothing left stale", again)
 	}
 	assertSessionAggregatesMatch(t, hub)
 }
@@ -1161,19 +1258,24 @@ func TestReDeriveSurvivesAProcessKill(t *testing.T) {
 	}
 	stopped := []*DB{mixedHub(t), passStoppedAtWalk(t, secondChunkBeginsAtWalk)}
 
+	const (
+		parked     = "ready for the kill"
+		checkpoint = "the checkpoint begins"
+		passed     = "the pass passed the checkpoint"
+	)
 	cases := []struct {
 		name       string
 		at         string
+		sign       string
 		committed  int
-		visible    bool
 		chunksLeft int
 		expansions int
 	}{
-		{name: "inside the first chunk", at: "chunk 1 record 3", chunksLeft: 3, expansions: 3},
-		{name: "inside the second chunk", at: "chunk 2 record 3", committed: 1, chunksLeft: 2, expansions: 2},
-		{name: "in the commit of the second chunk", at: "commit 2", committed: 1, chunksLeft: 2, expansions: 2},
-		{name: "after a commit and before its checkpoint", at: "pause", committed: 1, visible: true, chunksLeft: 2, expansions: 2},
-		{name: "in the checkpoint that a reader blocks", at: "reader", committed: 1, visible: true, chunksLeft: 2, expansions: 2},
+		{name: "inside the first chunk", at: "chunk 1 record 3", sign: parked, chunksLeft: 3, expansions: 3},
+		{name: "inside the second chunk", at: "chunk 2 record 3", sign: parked, committed: 1, chunksLeft: 2, expansions: 2},
+		{name: "in the commit of the second chunk", at: "commit 2", sign: parked, committed: 1, chunksLeft: 2, expansions: 2},
+		{name: "after a commit and before its checkpoint", at: "pause", committed: 1, chunksLeft: 2, expansions: 2},
+		{name: "in the checkpoint that a reader blocks", at: "reader", sign: checkpoint, committed: 1, chunksLeft: 2, expansions: 2},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1203,10 +1305,15 @@ func TestReDeriveSurvivesAProcessKill(t *testing.T) {
 				}
 			})
 			scanner := bufio.NewScanner(out)
-			if c.visible {
+			var lines []string
+			if c.sign == "" {
 				waitForStaleRows(t, path, left)
 			} else {
-				for scanner.Err() == nil && scanner.Scan() && scanner.Text() != "ready for the kill" {
+				for scanner.Err() == nil && scanner.Scan() {
+					lines = append(lines, scanner.Text())
+					if scanner.Text() == c.sign {
+						break
+					}
 				}
 			}
 			if err := cmd.Process.Kill(); err != nil {
@@ -1214,6 +1321,9 @@ func TestReDeriveSurvivesAProcessKill(t *testing.T) {
 			}
 			waited = true
 			rest, _ := io.ReadAll(out)
+			if c.at == "reader" && strings.Contains(strings.Join(lines, "\n")+string(rest), passed) {
+				t.Fatalf("the kill came after the checkpoint that the reader blocks; the parent was too slow to kill inside that checkpoint")
+			}
 			var exit *exec.ExitError
 			if err := cmd.Wait(); !errors.As(err, &exit) || exit.Sys().(syscall.WaitStatus).Signal() != syscall.SIGKILL {
 				t.Fatalf("the helper ended with %v, want the SIGKILL after it stopped at %q. Its output:\n%s%s",
@@ -1376,6 +1486,14 @@ func TestReDeriveCrashHelper(t *testing.T) {
 			}
 			return 0
 		})
+		if keepsLog {
+			raw.(*sqlite3.SQLiteConn).RegisterAuthorizer(func(action int, arg1, _, _ string) int {
+				if action == sqlite3.SQLITE_PRAGMA && arg1 == "wal_checkpoint" && commits == 1 {
+					fmt.Println("the checkpoint begins")
+				}
+				return sqlite3.SQLITE_OK
+			})
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -1389,6 +1507,9 @@ func TestReDeriveCrashHelper(t *testing.T) {
 		Derive: func(in DeriveInput) (Event, error) {
 			records++
 			if (scanErr == nil && commits == chunk-1 && records == record) || (keepsLog && commits == 1) {
+				if keepsLog {
+					fmt.Println("the pass passed the checkpoint")
+				}
 				stay()
 			}
 			return inner.Derive(in)
