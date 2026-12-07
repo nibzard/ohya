@@ -671,32 +671,33 @@ the saved pairing credential and the tailcat transport, following
 `ohya mcp --remote`. A setup state whose saved connection selects remote
 memory switches the default to `--remote` on its own unless `--db` names a
 database explicitly. The query itself always runs through the `sql` tool's
-engine, so its read-only enforcement, its 500-row and 256 KiB output
-bounds, its 5 second deadline, and ADR 0015 egress secret redaction apply
-unchanged; excerpts are clipped to 200 characters and control bytes are
-neutralized before printing. Flags: `--db` for the database (ignored with
-`--remote`), `--state` for the join state with `--remote` or the setup state
-root otherwise (and local device identity directory for `ohya annotate`),
-`--remote`, and `--json`. Exit codes follow the CLI contract:
-0 for a printed report, 1 for a failed query, rejected annotation, or unknown
-session, 2 for a usage error. With `--json`, a failed transport on the
-remote path reports `hub_unreachable` (`annotate_unreachable` for `ohya
-annotate`), a hub with no free query slot or no free connection reports
-`server_busy`, and the hub's execution deadline reports `query_deadline`
-(`annotate_deadline`). `server_busy` needs only the busy wire code, which
-older hubs send too. The codes `query_deadline` and `annotate_deadline`
-need a hub that sends its deadline with its own wire code. A hub below
-that change sends the deadline as a refusal, and the command reports
-`query_failed` or `annotate_rejected`, as before. A query
-without a statement, with more than one statement, with a NUL byte, or
-above 64 KiB is refused on the device, also with `--remote`, and reports
-`empty_query`, `multiple_statements`, `query_denied`, or `query_too_large`
-with the hint of the local path. The device refuses it before it connects
-to the hub, so the report is the same when the hub is unreachable. A
-denial by the policy of the hub reports `query_failed` over `--remote`,
-because the hub sends every rejection with one wire code; the local path
-reports the same denial as `query_denied`. An empty annotate request
-reports `annotate_rejected`.
+engine, so its read-only enforcement, its 500-row and 256 KiB output bounds,
+its 5 second deadline, and ADR 0015 egress secret redaction apply unchanged;
+excerpts are clipped to 200 characters and control bytes are neutralized before
+printing. Flags: `--db` for the database (ignored with `--remote`), `--state`
+for the join state with `--remote` or the setup state root otherwise (and local
+device identity directory for `ohya annotate`), `--remote`, and `--json`. Exit
+codes follow the CLI contract: 0 for a printed report, 1 for a failed query,
+rejected annotation, or unknown session, 2 for a usage error. With `--json`, a
+failed transport on the remote path reports `hub_unreachable`
+(`annotate_unreachable` for `ohya annotate`), a hub with no free query slot or
+no free connection reports `server_busy`, and the hub's execution deadline
+reports `query_deadline` (`annotate_deadline`). The `server_busy` of a query
+needs only the busy wire code, which older hubs send too. A hub at its bound of
+authenticating connections answers with the busy code and closes at once. The
+device can lose that answer, and the command then reports `hub_unreachable`
+(`annotate_unreachable`). The codes `query_deadline` and `annotate_deadline`
+need a hub that sends its deadline with its own wire code. A hub below that
+change sends the deadline as a refusal, and the command reports `query_failed`
+or `annotate_rejected`, as before. A query without a statement, with more than
+one statement, with a NUL byte, or above 64 KiB is refused on the device, also
+with `--remote`, and reports `empty_query`, `multiple_statements`,
+`query_denied`, or `query_too_large` with the hint of the local path. The
+device refuses it before it connects to the hub, so the report is the same when
+the hub is unreachable. A denial by the policy of the hub reports
+`query_failed` over `--remote`, because the hub sends every rejection with one
+wire code; the local path reports the same denial as `query_denied`. An empty
+annotate request reports `annotate_rejected`.
 
 ### Owned background service control
 

@@ -156,7 +156,7 @@ Every failure maps to exactly one code.
 | `annotate_failed` | `annotate` failed with no class above | — |
 | `source_not_purged` | `sources reallow` named a source that is not purged | run `ohya purge` with the selectors of the purge; its report prints the purged source IDs |
 | `reallow_failed` | `sources reallow` failed | check the hub database state and retry |
-| `hub_unreachable` / `annotate_unreachable` | a `--remote` recall command got no answer from the hub: the dial, the hello, the request, or the reply failed on the connection. A hub that already authenticates its bound of connections sends its busy answer and closes at once, so the device can lose that answer; then the command reports this code, where it reports `server_busy` when the answer arrives | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
+| `hub_unreachable` / `annotate_unreachable` | a `--remote` recall command got no answer from the hub: the dial, the hello, the request, or the reply failed on the connection. A hub at its bound of authenticating connections sends its busy answer and closes at once. The device can lose that answer, and the command then reports this code instead of `server_busy` | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
 
 Classification is by sentinel (`errors.Is`), never by matching message text:
 `watch.ErrStateLost` and `device.ErrUnusable` map to `state_recovery_failed`,
