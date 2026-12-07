@@ -673,7 +673,7 @@ def session_fault(r, info):
         return 'api_error'
     if r.get('relay_bad'):
         return 'relay_error'
-    if r['rc'] is None and not r['timed_out']:
+    if (r['rc'] is None or r['rc'] < 0) and not r['timed_out']:
         return 'killed'
     return None
 

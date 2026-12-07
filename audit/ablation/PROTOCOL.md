@@ -566,3 +566,21 @@ before the first scored run:
     Pilot 4 is the only pilot with such a sentence. Its score file keeps
     the claim. The scan of the four transcripts with the final rule gives
     the same verdicts for the three other pilots.
+
+2026-12-07 01:48 UTC, after the owner stopped the ablation and before any
+continuation:
+
+36. Correction of a recorded fact. The file `NOTES.md` of condition C has
+    149 lines, not 148. Section 2 (row 4) and Section 4 say 148. The audit
+    asks for at most 150 open lines, so the condition meets the rule. No
+    file of a condition changes.
+
+37. One repair of the harness. No scoring rule changes. A signal that
+    kills the agent process leaves a negative exit code. Before, the
+    harness recorded a fault only when the agent had no exit code. So a
+    session that a kill ended without a result counted as a result of its
+    condition, against amendment 24. `session_fault` in `harness.py` and
+    the blind view now count a negative exit code without a timeout as a
+    fault. A check with 10 cases covers both. No stored run changes
+    class: the six scored runs have exit code 0 or reached the time
+    limit.

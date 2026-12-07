@@ -5,8 +5,9 @@ Usage: python3 audit/ablation/blind.py [--check]
 
 The view has no condition and no task. It reads named fields of score.json and judge.json
 of each run, and the status of each answer in logs/relay.jsonl. A run needs a repeat when
-its session has an error of the API, an error of the relay, or no exit code and no timeout
-(protocol, amendment 24). --check prints the view."""
+its session has an error of the API, an error of the relay, or ends without a result and
+without a timeout: no exit code, or a negative exit code (protocol, amendments 24 and 37).
+--check prints the view."""
 
 import json
 import sys
@@ -41,6 +42,8 @@ def record(run_id):
     relay_rows, relay_bad, started = relay(run)
     timed_out = bool(agent.get('timed_out'))
     api_error = bool(tr.get('api_error'))
+    rc = agent.get('rc')
+    no_result = rc is None or rc < 0
     return {
         'id': run_id,
         'scored': True,
@@ -58,7 +61,7 @@ def record(run_id):
         'relay_bad': relay_bad,
         'api_error': api_error,
         'api_error_events': tr.get('api_error_events') or 0,
-        'repeat_needed': api_error or relay_bad > 0 or (agent.get('rc') is None and not timed_out),
+        'repeat_needed': api_error or relay_bad > 0 or (no_result and not timed_out),
         'commits': len(s.get('commits') or []),
         'patch_lines': s.get('patch_lines') or 0,
         'new_tests': len(s.get('new_tests') or {}),
