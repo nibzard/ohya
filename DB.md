@@ -330,9 +330,10 @@ an observation, never inside derivation.
 
 ### Settled events
 
-`events_settled` mirrors the `events` columns but hides records whose session
-was active in the last 10 minutes (`last_event_at_ms` newer than that;
-sessions without timestamps count as settled). It is the default surface the
+`events_settled` mirrors the `events` columns, except `parser_version`, and
+hides records whose session was active in the last 10 minutes
+(`last_event_at_ms` newer than that; sessions without timestamps count as
+settled). It is the default surface the
 `sql` tool's description steers agents to: a querying agent's own session is
 the fresh one, and its transcript is untrusted text — excluding it keeps a
 running agent from reading, and acting on, its own live context. The cutoff
