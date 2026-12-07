@@ -128,7 +128,7 @@ Every failure maps to exactly one code.
 | Code | Meaning | Hint |
 |---|---|---|
 | `internal_error` | Any failure no rule below classifies | — |
-| `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, and the recall commands without `--remote`); for `annotate`, `usage`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of the writer commands: `ingest` creates the database and its directory, and `rederive`, `purge`, and `sources reallow` create the database when its directory exists and report this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, and the recall commands add `another ohya process may hold the database` (`rederive` and the polling `ingest` wait for the lock instead); for `annotate` and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
+| `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, and the recall commands without `--remote`); for `annotate`, `usage`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of the writer commands: `ingest` creates the database and its directory, and `rederive`, `purge`, and `sources reallow` create the database when its directory exists and report this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, and the recall commands add `another ohya process may hold the database` (`rederive` waits for the lock instead); for `annotate` and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
 | `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: before a chunk, or SQLite reported a full disk inside a chunk or at the checkpoint after one; `setup`: a recovery point) | free space where the hint names it, then rerun |
 | `rederive_stopped` | `rederive` stopped on an interrupt, or on an error after it committed at least one chunk; a full disk and a blocked log are the two neighboring codes; any other error before the first commit is `internal_error` | the hint says whether committed chunks stay; rerun `ohya rederive` |
 | `write_ahead_log_blocked` | `rederive` stopped because a reader kept the write-ahead log at 2 GiB or larger | wait until long readers finish, then rerun; the committed chunks stay |
@@ -257,8 +257,9 @@ names `ohya setup` only: the command reads no remote hub and has no
 `--remote`. The table also says which commands report the code for a
 missing file: the writer commands create the database there. The Hint
 cell names the commands whose hint adds `another ohya process may hold
-the database`; `rederive` and the polling `ingest` wait for the lock and
-print the hint without it.
+the database`. `rederive` waits for the lock, and its hint omits the
+clause. The polling `ingest` waits too; it prints no JSON, so it prints
+no hint, and a failed open prints its message on stderr.
 
 A denial by the hub is `query_failed` over `--remote`, where the local
 engine reports the same denial as `query_denied`: the wire has one code
