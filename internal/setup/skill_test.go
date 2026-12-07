@@ -246,16 +246,17 @@ func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
 	seed := []string{
 		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,first_prompt,last_event_at_ms,event_count) VALUES
 		 ('claude-code:dev1:s1','claude-code','dev1','s1','github.com/owner/name','/repo','settled session',%d,3),
-		 ('claude-code:dev1:s-live','claude-code','dev1','s-live','github.com/owner/name','/repo','live session',%d,1),
+		 ('claude-code:dev1:s2','claude-code','dev1','s2','github.com/owner/name','/repo','live session',%d,1),
 		 ('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1','github.com/owner/name','/repo','synthetic',%d,1)`, settled, now, settled),
-		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude-code','/repo/1.jsonl')`,
-		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
-		 (1,'claude-code:dev1:s1','src-1',10,%d,'message','user','first record','{}'),
-		 (2,'claude-code:dev1:s1','src-1',20,%d,'message','assistant','hello authentication world, refresh the token','{}'),
-		 (3,'claude-code:dev1:s1','src-1',30,%d,'message','assistant','third record','{}'),
-		 (4,'claude-code:dev1:s-live','src-1',40,%d,'message','assistant','live refresh the token authentication record','{}'),
-		 (5,'claude-code:dev1:ohya-synthetic:src-1','src-1',50,%d,'message','assistant','synthetic refresh the token authentication record','{}')`,
-			settled, settled+10, settled+20, now, settled),
+		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude-code','/repo/1.jsonl'),('src-2','dev1','claude-code','/repo/2.jsonl')`,
+		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json,duplicate_of) VALUES
+		 (1,'claude-code:dev1:s1','src-1',10,%d,'message','user','first record','{}',NULL),
+		 (2,'claude-code:dev1:s1','src-1',20,%d,'message','assistant','hello authentication world, refresh the token','{}',NULL),
+		 (3,'claude-code:dev1:s1','src-1',30,%d,'message','assistant','third record','{}',NULL),
+		 (4,'claude-code:dev1:s2','src-1',40,%d,'message','assistant','live refresh the token authentication record','{}',NULL),
+		 (5,'claude-code:dev1:ohya-synthetic:src-1','src-1',50,%d,'message','assistant','synthetic refresh the token authentication record','{}',NULL),
+		 (6,'claude-code:dev1:s1','src-2',10,%d,'message','user','first record','{}',1)`,
+			settled, settled+10, settled+20, now, settled, settled),
 	}
 	for i, q := range seed {
 		if _, err := hub.Writer().Exec(q); err != nil {
@@ -332,6 +333,14 @@ func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
 	for _, marker := range []string{"ORDER BY events_fts.rank LIMIT 10", "ORDER BY rowid DESC LIMIT 200", "ORDER BY rowid DESC LIMIT 1000"} {
 		if ids := eventIDs(marker); !slices.Equal(ids, []int64{2, 5}) {
 			t.Fatalf("full-text block of the skill (%s) = %v, want the records of the settled session and of the companion, and not the record of the live session", marker, ids)
+		}
+	}
+	for marker, want := range map[string][]int64{
+		"ev.session_id IN (":       {1, 2, 3},
+		"e.id BETWEEN 2-5 AND 2+5": {1, 2, 3},
+	} {
+		if ids := eventIDs(marker); !slices.Equal(ids, want) {
+			t.Fatalf("the block of the skill with %q = %v, want %v: the records of the settled session without its replay copy; the live session and the synthetic companion stay out", marker, ids, want)
 		}
 	}
 	counts := one("count(DISTINCT e.session_id)")
