@@ -1204,9 +1204,10 @@ How to use this file:
     ordinal stay separate originals in every order (T051).
   - `events_fts` has insert/delete triggers but no update trigger
     (ingestion never updates rows); a re-derive chunk maintains both
-    indexes row by row (`ftsDelete` then `ftsInsert`,
-    `internal/store/rederive.go`), because it updates only the rows whose
-    keys change. Verify with `integrity-check`, never `count(*)`.
+    indexes row by row (`ftsDelete` then `ftsInsert` for each row
+    whose text changes, `internal/store/rederive.go`), because it
+    rewrites rows in place. Verify with `integrity-check`, never
+    `count(*)`.
 
 - Performance measurement choices (2026-11-14, internal/fixgen +
   internal/events + internal/mcpserver + docs/performance.md, T039):
