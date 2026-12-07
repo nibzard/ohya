@@ -332,7 +332,7 @@ func TestReDeriveLearnsTheCostOfAChunkFromItsChunks(t *testing.T) {
 			Agent:         inner.Agent,
 			OutputVersion: version,
 			Derive: func(in DeriveInput) (Event, error) {
-				time.Sleep(10 * time.Millisecond)
+				time.Sleep(15 * time.Millisecond)
 				return inner.Derive(in)
 			},
 		}
@@ -341,13 +341,13 @@ func TestReDeriveLearnsTheCostOfAChunkFromItsChunks(t *testing.T) {
 	t.Run("a cost above the guess keeps a source out", func(t *testing.T) {
 		hub := build(0, 10)
 		hub.chunking.sources = 2
-		hub.chunking.hold = 150 * time.Millisecond
+		hub.chunking.hold = 240 * time.Millisecond
 		res, err := hub.ReDerive(ctx, []ParserDeriver{slow(next)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if res.Chunks != 3 || res.Events != 40 {
-			t.Fatalf("re-derive = %+v; want 3 chunks: the first takes 2 sources, whose 10 records of 10 ms each teach the pacer to keep the fourth source out of the 150 ms hold", res)
+			t.Fatalf("re-derive = %+v; want 3 chunks: the first takes 2 sources, whose 10 records of 15 ms each teach the pacer to keep the fourth source out of the 240 ms hold", res)
 		}
 	})
 
@@ -580,10 +580,14 @@ func TestReDeriveWalksEveryStaleAgent(t *testing.T) {
 	mustIngest(t, hub, Batch{SourceID: source, Events: stored})
 	chunkPerSource(hub)
 
-	var stages []string
+	var stages, counts []string
 	res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil), codexDeriver(codex.OutputVersion)},
-		func(stage string, _, total int) {
-			if strings.HasPrefix(stage, "re-deriving") && (len(stages) == 0 || stages[len(stages)-1] != fmt.Sprintf("%s of %d", stage, total)) {
+		func(stage string, done, total int) {
+			if !strings.HasPrefix(stage, "re-deriving") {
+				return
+			}
+			counts = append(counts, fmt.Sprintf("%s %d/%d", stage, done, total))
+			if len(stages) == 0 || stages[len(stages)-1] != fmt.Sprintf("%s of %d", stage, total) {
 				stages = append(stages, fmt.Sprintf("%s of %d", stage, total))
 			}
 		})
@@ -591,6 +595,14 @@ func TestReDeriveWalksEveryStaleAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	stale := 1 + len(stored)
+	if want := []string{
+		fmt.Sprintf("re-deriving claude-code events 0/%d", stale),
+		fmt.Sprintf("re-deriving claude-code events 1/%d", stale),
+		fmt.Sprintf("re-deriving codex events 1/%d", stale),
+		fmt.Sprintf("re-deriving codex events %d/%d", stale, stale),
+	}; !slices.Equal(counts, want) {
+		t.Fatalf("progress = %q; want the count of the second agent to start at the rows of the first", counts)
+	}
 	if want := []string{
 		fmt.Sprintf("re-deriving claude-code events of %d", stale),
 		fmt.Sprintf("re-deriving codex events of %d", stale),
