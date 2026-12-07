@@ -92,6 +92,19 @@ type unwritableConn struct{ net.Conn }
 
 func (unwritableConn) Write([]byte) (int, error) { return 0, errors.New("send queue full") }
 
+type writableOnceConn struct {
+	net.Conn
+	writes int
+}
+
+func (c *writableOnceConn) Write(p []byte) (int, error) {
+	c.writes++
+	if c.writes > 1 {
+		return 0, errors.New("send queue full")
+	}
+	return c.Conn.Write(p)
+}
+
 func faultSession(t *testing.T, dial func(context.Context) (net.Conn, error)) (*remoteUsageSink, *observertest.Recorder, *RemoteSession) {
 	t.Helper()
 	sink := &remoteUsageSink{}
@@ -184,6 +197,25 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
 		if dials != 1 {
 			t.Fatalf("dials = %d, want 1: a failed first hello returns at once, without the retry of an open connection", dials)
+		}
+	})
+
+	t.Run("a request that cannot be flushed", func(t *testing.T) {
+		hub := startFakeHub(t)
+		dials := 0
+		sink, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
+			dials++
+			conn, err := tcpDialer(hub.addr)(ctx)
+			return &writableOnceConn{Conn: conn}, err
+		})
+
+		_, err := session.Query(clientContext(), `SELECT 1`)
+		if !errors.Is(err, ErrTransport) || !strings.Contains(err.Error(), "the first attempt failed") {
+			t.Fatalf("a request that cannot be flushed = %v; want ErrTransport after the retry on a new connection", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
+		if dials != 2 {
+			t.Fatalf("dials = %d, want 2: the connection of the failed flush and one reconnect", dials)
 		}
 	})
 
