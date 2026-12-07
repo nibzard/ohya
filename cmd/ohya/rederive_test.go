@@ -430,19 +430,18 @@ func TestRederiveCommandResumesAfterAKill(t *testing.T) {
 	if got, want := derivedState(t, killed), derivedState(t, whole); got != want {
 		t.Fatalf("the resumed pass differs from one uninterrupted pass:\ngot:\n%s\nwant:\n%s", got, want)
 	}
-	hub, err := store.Open(context.Background(), killed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer hub.Close()
-	if err := hub.FTSIndexConsistent(context.Background()); err != nil {
-		t.Fatalf("FTSIndexConsistent after the resumed pass: %v", err)
-	}
 	stdout.Reset()
 	if err := runRederiveCommand([]string{"--db", killed}, &stdout, &stderr); err != nil {
 		t.Fatalf("rederive after the resumed pass: %v", err)
 	}
 	if out := stdout.String(); !strings.Contains(out, "nothing re-derived") {
 		t.Fatalf("output = %q, want the no-op report", out)
+	}
+	findings, _, err := runDoctor(context.Background(), doctorOptions{dbPath: killed, stateDir: dir, deep: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := soleFinding(t, findings, "fts_index"); f.Severity != sevOK || !strings.Contains(f.Detail, "passes the FTS5 integrity-check") {
+		t.Fatalf("doctor --deep after the resumed pass: fts_index = %+v; want the passed integrity-check", f)
 	}
 }
