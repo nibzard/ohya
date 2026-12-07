@@ -234,9 +234,11 @@ The rehearsal on the full copy ran steps 3 to 5 in that order.
    a schema 15 hub with a writer: `ohya mcp`, `serve`, `ingest`,
    `rederive`, `purge`, `annotate`, `sources reallow`, and `setup`.
    Writers of a release without migration 016, such as v0.8.6, then fail
-   with `migration 016 is applied but missing from the binary`. Run the
-   pass with build `4acd23e`, the build of the rehearsal. Or wait for
-   the next release, and run the pass after its `ohya setup` saved a
+   to open the hub with `migration 016 is applied but missing from the
+   binary`. A writer of v0.8.6 that is already open, such as the `serve`
+   and `ingest` services, keeps writing until it restarts. Run the pass
+   with build `4acd23e`, the build of the rehearsal. Or wait for the
+   next release, and run the pass after its `ohya setup` saved a
    recovery point and migrated the hub.
 2. Run `ohya doctor` without `--deep`. Correct what it reports.
 3. Run `ohya rederive` in a quiet window. When it stops, do what the

@@ -3748,8 +3748,10 @@ How to use this file:
     applying migration 016 to a schema 15 hub: `ohya mcp` does it at
     process start, and `serve`, `ingest`, `rederive`, `purge`,
     `annotate`, `sources reallow`, and `setup` do it too. Writers of
-    v0.8.6 then fail with `migration 016 is applied but missing from
-    the binary`. `ohya doctor` on `main` recommends `ohya ingest
+    v0.8.6 then fail to open the hub with `migration 016 is applied
+    but missing from the binary`. A writer of v0.8.6 that is already
+    open, such as the `serve` and `ingest` services, keeps writing
+    until it restarts. `ohya doctor` on `main` recommends `ohya ingest
     --once`. Decision: make the migration an explicit step that only
     `ohya setup` starts.
   - W2, older hub. A device with a newer CLI or skill on a hub below
