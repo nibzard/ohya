@@ -4,6 +4,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/claudecode"
 )
 
 func settledSessionIDs(t *testing.T, hub *DB) []string {
@@ -80,5 +82,30 @@ func TestSessionsSettledMirrorsTheSessionsColumns(t *testing.T) {
 	}
 	if got, want := columns("sessions_settled"), columns("sessions"); !slices.Equal(got, want) {
 		t.Fatalf("sessions_settled columns = %v, want the sessions columns %v", got, want)
+	}
+}
+
+func TestSettledViewsKeepASessionThatWentIdleFiveMinutesAgo(t *testing.T) {
+	hub := ingestHub(t)
+	now := time.Now().UnixMilli()
+	const fiveMinutes = 300_000
+	mustRegister(t, hub, "s-window", "/s-window.jsonl")
+	event := userEvent("rel-window", 0, "a note from five minutes ago", claudecode.OutputVersion)
+	event.TimeMS, event.HasTime = now-fiveMinutes, true
+	mustIngest(t, hub, Batch{SourceID: "s-window", Events: []Event{event}})
+	window := SessionID(deviceHex, "claude-code", "rel-window")
+
+	var last int64
+	if err := hub.Writer().QueryRow(`SELECT last_event_at_ms FROM sessions WHERE id = ?`, window).Scan(&last); err != nil || last != event.TimeMS {
+		t.Fatalf("last_event_at_ms of %s = %d, %v; want the time of its event", window, last, err)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE session_id = ?`, window); n != 1 {
+		t.Fatalf("events of %s = %d, want 1", window, n)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM sessions_settled WHERE id = ?`, window); n != 0 {
+		t.Fatalf("sessions_settled holds %d rows of a session that went idle five minutes ago; want none: the cutoff is 10 minutes", n)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events_settled WHERE session_id = ?`, window); n != 0 {
+		t.Fatalf("events_settled holds %d rows of a session that went idle five minutes ago; want none: the cutoff is 10 minutes", n)
 	}
 }

@@ -52,6 +52,7 @@ func TestSkillInstallIdempotencePreserveAndRemove(t *testing.T) {
 				"ohya annotate --json",
 				"ohya purge --marked tags.garbage",
 				"session_token_usage",
+				"idle at least 10 minutes",
 			} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("skill misses %q", want)
