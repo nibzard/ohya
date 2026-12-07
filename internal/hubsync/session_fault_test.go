@@ -105,6 +105,10 @@ func (c *writableOnceConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
+type passedDeadline struct{ context.Context }
+
+func (passedDeadline) Deadline() (time.Time, bool) { return time.Now().Add(-time.Second), true }
+
 func faultSession(t *testing.T, dial func(context.Context) (net.Conn, error)) (*remoteUsageSink, *observertest.Recorder, *RemoteSession) {
 	t.Helper()
 	sink := &remoteUsageSink{}
@@ -221,7 +225,11 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 
 	t.Run("a caller that stops waiting", func(t *testing.T) {
 		hub := startFakeHub(t)
-		sink, _, session := faultSession(t, tcpDialer(hub.addr))
+		dials := 0
+		sink, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
+			dials++
+			return tcpDialer(hub.addr)(ctx)
+		})
 		ctx, cancel := context.WithTimeout(clientContext(), 50*time.Millisecond)
 		defer cancel()
 
@@ -230,6 +238,72 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 			t.Fatalf("a caller deadline = %v; want the caller's context error alone", err)
 		}
 		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTimeout)
+		if dials != 1 {
+			t.Fatalf("dials = %d, want 1: the session does not reconnect after the caller's deadline", dials)
+		}
+	})
+
+	t.Run("a deadline the context has not reported", func(t *testing.T) {
+		hub := startUsageSessionHub(t, memory.Options{})
+		dials := 0
+		sink, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
+			dials++
+			return tcpDialer(hub.addr)(ctx)
+		})
+		if result, err := session.Query(clientContext(), `SELECT count(*) FROM events`); err != nil || result.RowCount != 1 {
+			t.Fatalf("query before the deadline = %+v, %v; want the five events of the hub", result, err)
+		}
+
+		_, err := session.Query(passedDeadline{Context: clientContext()}, `SELECT count(*) FROM events`)
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
+			t.Fatalf("a deadline the context has not reported = %v; want the caller's deadline alone", err)
+		}
+		records := sink.all()
+		if len(records) != 2 || records[0].Outcome != observe.UsageOutcomeOK || records[1].Outcome != observe.UsageOutcomeTimeout {
+			var outcomes []string
+			for _, record := range records {
+				outcomes = append(outcomes, record.Outcome)
+			}
+			t.Fatalf("device-side outcomes = %s; want ok, then timeout", strings.Join(outcomes, ", "))
+		}
+		if dials != 1 {
+			t.Fatalf("dials = %d, want 1: the session does not reconnect after the caller's deadline", dials)
+		}
+	})
+
+	t.Run("a caller that already gave up", func(t *testing.T) {
+		hub := startFakeHub(t)
+		for _, tc := range []struct {
+			name string
+			dial func(context.Context) (net.Conn, error)
+		}{
+			{"a dial that fails", func(context.Context) (net.Conn, error) {
+				return nil, errors.New("no route to the hub")
+			}},
+			{"a hello that cannot be written", func(ctx context.Context) (net.Conn, error) {
+				conn, err := tcpDialer(hub.addr)(ctx)
+				return unwritableConn{conn}, err
+			}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dials := 0
+				sink, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
+					dials++
+					return tc.dial(ctx)
+				})
+				ctx, cancel := context.WithCancel(clientContext())
+				cancel()
+
+				_, err := session.Query(ctx, `SELECT 1`)
+				if !errors.Is(err, context.Canceled) || errors.Is(err, ErrTransport) {
+					t.Fatalf("%s after the caller gave up = %v; want the caller's context error alone", tc.name, err)
+				}
+				soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeCancelled)
+				if dials != 1 {
+					t.Fatalf("dials = %d, want 1", dials)
+				}
+			})
+		}
 	})
 
 	t.Run("a caller that stops waiting while the session reconnects", func(t *testing.T) {

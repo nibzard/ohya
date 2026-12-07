@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -91,4 +92,49 @@ func TestRemoteClientRoundTripClearsDeadline(t *testing.T) {
 			t.Fatalf("last SetDeadline = %v; want zero time", deadlines[len(deadlines)-1])
 		}
 	})
+}
+
+type announcingConn struct {
+	net.Conn
+	writing chan struct{}
+	once    sync.Once
+}
+
+func (c *announcingConn) Write(p []byte) (int, error) {
+	c.once.Do(func() { close(c.writing) })
+	return c.Conn.Write(p)
+}
+
+func TestRemoteClientReturnsTheEndOfACallerThatStopsARequest(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		query string
+	}{
+		{"a request above the buffer", strings.Repeat("x", MaxQueryBytes)},
+		{"a request inside the buffer", "SELECT 1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rawClient, serverConn := net.Pipe()
+			defer rawClient.Close()
+			defer serverConn.Close()
+
+			blocked := &announcingConn{Conn: rawClient, writing: make(chan struct{})}
+			client := NewRemoteClient(blocked)
+			client.Timeout = 5 * time.Second
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			done := make(chan error, 1)
+			go func() {
+				_, err := client.Query(ctx, tc.query)
+				done <- err
+			}()
+			<-blocked.writing
+			cancel()
+
+			if err := awaitPairEnd(t, done); !errors.Is(err, context.Canceled) {
+				t.Fatalf("Query err = %v; want context.Canceled: the request stopped because the caller did", err)
+			}
+		})
+	}
 }
