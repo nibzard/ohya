@@ -461,7 +461,7 @@ func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
 	if target.remote {
 		return openRemoteRecallBackend(target.stateDir, nil)
 	}
-	hub, reader, err := openReadOnlyHub(target.dbPath)
+	hub, reader, err := openReadOnlyHub(target.dbPath, missingHubDatabase)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -472,10 +472,10 @@ func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
 	return memory.New(reader, nil, memory.Options{}), closeBackend, nil
 }
 
-func openReadOnlyHub(path string) (*store.DB, *sql.DB, error) {
+func openReadOnlyHub(path string, missing func(string) error) (*store.DB, *sql.DB, error) {
 	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, missingHubDatabase(path)
+			return nil, nil, missing(path)
 		}
 		return nil, nil, classify(
 			fmt.Errorf("stat %s: %w", path, err),

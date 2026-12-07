@@ -301,8 +301,16 @@ func usageDetail(calls []usageCall) []usageCallDetail {
 	return details
 }
 
+func missingHubDatabaseForUsage(path string) error {
+	return classify(
+		fmt.Errorf("hub database %s does not exist; run ohya setup to start capturing sessions on this machine", path),
+		"database_open_failed",
+		"run ohya setup to start capturing sessions on this machine",
+	)
+}
+
 func collectUsageReport(ctx context.Context, dbPath, stateDir string, window usageWindow, limits usageLimits) (*usageReport, []usageCall, error) {
-	hub, reader, err := openReadOnlyHub(dbPath)
+	hub, reader, err := openReadOnlyHub(dbPath, missingHubDatabaseForUsage)
 	if err != nil {
 		return nil, nil, err
 	}

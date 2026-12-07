@@ -564,7 +564,19 @@ func TestUsageNamesAHubThatCannotBeOpened(t *testing.T) {
 	env := decodeEnvelope(t, stdout.String())
 	if env.Error == nil || env.Error.Code != "database_open_failed" ||
 		env.Error.Hint != "check the --db path and its permissions; another ohya process may hold the database" {
-		t.Fatalf("error = %+v; want database_open_failed with the hint of the recall commands", env.Error)
+		t.Fatalf("error = %+v; want database_open_failed with the hint of the open failure", env.Error)
+	}
+
+	stdout.Reset()
+	code = cliMain([]string{"usage", "--db", filepath.Join(dir, "missing.db"), "--state", dir, "--until", usageUntil, "--json"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr.String())
+	}
+	env = decodeEnvelope(t, stdout.String())
+	if env.Error == nil || env.Error.Code != "database_open_failed" ||
+		env.Error.Hint != "run ohya setup to start capturing sessions on this machine" ||
+		strings.Contains(env.Error.Message, "--remote") {
+		t.Fatalf("error = %+v; want database_open_failed with a remedy that names no --remote", env.Error)
 	}
 }
 
