@@ -6,9 +6,9 @@ Status: in delivery (2026-12-07).
 
 | Workstream | State on 2026-12-07 |
 | --- | --- |
-| W1 | On `main`. The rehearsal on a full copy passed the gate: 456.9 MiB of extra disk at peak and a clean `ohya doctor --deep`. The live hub pass waits for a quiet window and for a binary that does not apply migration 016. |
-| W2 | On `main`: migration 016 and the guidance of [ADR 0009](../docs/adr/0009-workspace-repository-observations.md). |
-| W3 | Step 1 is not run. It spends API budget and waits for approval. Step 2 waits for Step 1. |
+| W1 | On `main`. The rehearsal on a full copy passed the gate: 456.9 MiB of extra disk at peak and a clean `ohya doctor --deep`. The live hub pass waits for the approval of the owner and for a quiet window. Run it with the build of the rehearsal, `4acd23e`, or with the next release after its `ohya setup` migrated the hub. Follow the steps in [Live pass of the re-derive](../docs/release-operations.md#live-pass-of-the-re-derive). |
+| W2 | On `main`: migration 016 and the guidance of [ADR 0009](../docs/adr/0009-workspace-repository-observations.md). A build from `main` applies migration 016 when it opens a schema 15 hub with a writer. Writers of v0.8.6 then cannot open that hub. |
+| W3 | Step 1 is not run. It spends API budget and waits for approval. Step 2 waits for Step 1. The baseline build is `2ec951d`: the tool text of `0d362ae` plus W1. That build can record the hub parser counts in `manifest.json`; `0d362ae` cannot. |
 | W4 | On `main`. |
 
 Provenance: synthesis of Arjun Kumar's *The bitter lesson for agent memory*
@@ -116,16 +116,16 @@ Keep L2 lossless and SQLite-owned while:
    (`first_prompt`, parser v3/v5 rows) is complete.
 2. Removing synthetic-session noise and duplicated settle-window logic from
    default recall.
-3. Gating any MCP tool-surface expansion on a `0d362ae` + frontier-model
-   `recall-bench` run.
+3. Gating any MCP tool-surface expansion on a baseline-build +
+   frontier-model `recall-bench` run.
 4. Separating remote transport stalls from hub SQL execution deadlines.
 
 ## Non-goals
 
 - No `events_fts` `time_ms UNINDEXED` migration (disproved by measurement).
 - No `events(id, time_ms)` secondary index (disproved on natural queries).
-- No further reactive SQL error hints until `0d362ae` and a frontier model are
-  measured.
+- No further reactive SQL error hints until the baseline build and a frontier
+  model are measured.
 - No dreaming or background LLM summarization daemon, no embeddings, no L0
   prompt auto-injection, and no DuckDB/ClickHouse replacement for the hub
   store (`brainstorm.md` O10).
@@ -176,13 +176,17 @@ Tests & acceptance:
   single-transaction rebuild and `doctor --deep`.
 - Rehearsal on a recovery copy confirming peak extra disk <512 MiB (down from
   75.8 GB) and clean `ohya doctor --deep`.
-- Live hub execution: run `ohya rederive` on `~/.ohya/hub.db` to populate the
-  ~3,251 empty Codex `first_prompt` rows and advance all stale Claude Code and
-  Codex sources. The installed v0.8.6 has the single-transaction pass, and a
-  binary from `main` applies migration 016 to the live hub. Use the rehearsed
-  binary of `4acd23e` or the next release, then run `ohya doctor --deep`. On
-  the full copy, the pass left 1,241 Codex sessions with an empty
-  `first_prompt`.
+- Live hub execution: run `ohya rederive` on `~/.ohya/hub.db` to advance all
+  stale Claude Code and Codex sources and to fill the empty Codex
+  `first_prompt` rows. The pass waits for the approval of the owner and for a
+  quiet window. The installed v0.8.6 has the single-transaction pass, and a
+  build from `main` applies migration 016 when it opens the live hub with a
+  writer. Use the build of the rehearsal, `4acd23e`. Or use the next release
+  after its `ohya setup` saved a recovery point and migrated the hub. Follow
+  the steps in
+  [Live pass of the re-derive](../docs/release-operations.md#live-pass-of-the-re-derive).
+  On the full copy, the pass filled 2,411 of 3,652 Codex sessions that had an
+  empty `first_prompt`. 1,241 stayed empty.
 
 ### W2 — Clean L1 session surface (`sessions_settled` view + ADR 0009 guidance) (P1)
 
@@ -213,15 +217,15 @@ Tests & acceptance:
 - `TestPublishedRecipesRunVerbatim` passes.
 - `cmd/ohya/recall_test.go` covers `--remote` compatibility against schema 15.
 
-### W3 — Gate experiment (`0d362ae` + frontier model + `--slim-schema`) and `search` tool decision (P1)
+### W3 — Gate experiment (baseline build + frontier model + `--slim-schema`) and `search` tool decision (P1)
 
 #### Step 1: Benchmark gate (run before any tool-surface code changes)
 
 1. Re-run `cmd/recall-bench` on the 7 live questions
    (`recall-runs/20261205T094839Z-plan007-acceptance/questions-used.json`) with
-   `glm-5.4` on `HEAD` (`0d362ae`) to measure whether the bounded `FTS → LIKE`
-   recipe eliminates the 18 `LIKE + ORDER BY` deadlines. Record hub parser state
-   (before/after W1 `rederive`) in `manifest.json`.
+   `glm-5.4` on the baseline build (`2ec951d`) to measure whether the bounded
+   `FTS → LIKE` recipe eliminates the 18 `LIKE + ORDER BY` deadlines. Record
+   hub parser state (before/after W1 `rederive`) in `manifest.json`.
 2. Run the same 7 questions (3–6 repeats) on a frontier model across both `ohya`
    (full schema) and `ohya-slim` (`--slim-schema`), capturing server phase
    timings and SQL error breakdowns.
@@ -261,7 +265,7 @@ Files: `internal/hubsync/remote.go`, `internal/hubsync/session.go`,
 | Order | Workstream | Priority | Gate |
 | --- | --- | --- | --- |
 | 1 | W1 (chunked `ohya rederive` + live hub pass) | P0 | Rehearsal passes `doctor --deep` with <512 MiB peak extra disk |
-| 2 | W3 Step 1 (`0d362ae` + frontier + `--slim-schema` bench) | P1 | Clean manifest recording hub event/session/parser counts |
+| 2 | W3 Step 1 (baseline build + frontier + `--slim-schema` bench) | P1 | Clean manifest recording hub event/session/parser counts |
 | 3 | W2 (`sessions_settled` migration 016 + ADR 0009 guidance) | P1 | `migrate_released_test.go` + `TestPublishedRecipesRunVerbatim` |
 | 4 | W3 Step 2 (Branch A or Branch B) | P1 | Triggered strictly by W3 Step 1 thresholds |
 | 5 | W4 (remote transport timeout classification) | P2 | `hubsync` fault-injection tests |
@@ -276,8 +280,9 @@ copies, and `cmd/recall-bench` reports stored under `recall-runs/`.
   mitigated by connected-component expansion and an equivalence test comparing
   chunked rebuild against single-transaction rebuild.
 - **WAL checkpoint blocked by concurrent readers during `ohya rederive`:**
-  mitigated by running live hub re-derivation during a quiet maintenance window
-  and reporting `busy != 0` cleanly.
+  mitigated by running the live pass in a quiet window. The pass stops with
+  `write_ahead_log_blocked` when a reader keeps the log at 2 GiB.
 - **Benchmark drift across W1 and W3:** mitigated by pinning parser/session
-  counts in each run's `manifest.json` and running `0d362ae` comparisons on the
+  counts in each run's `manifest.json` and running the baseline-build
+  comparisons on the
   same hub state.
