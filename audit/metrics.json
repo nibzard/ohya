@@ -1979,7 +1979,7 @@
    "instruction_context_before_after.png",
    "defects_before_after.png"
   ],
-  "rendered_utc": "2026-12-06T22:35:56Z",
+  "rendered_utc": "2026-12-07T01:59:52Z",
   "script": "audit/graphs.py",
   "tables": "audit/graphs/TABLES.md"
  },

@@ -67,7 +67,7 @@ Each table has the numbers of one graph or of one measure without a graph. The s
 |---|---|---|
 | Broken relative links | 8 | 0 |
 | Table rows that contradict the code | 30 | 7 |
-| Unknown test names in documents | 4 | 3 |
+| Unknown test names in documents | 3 | 2 |
 
 ## Checks that enforce the instructions
 
