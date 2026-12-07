@@ -588,11 +588,25 @@ func TestRemoteSessionDoesNotRetryARequestItRefuses(t *testing.T) {
 }
 
 func TestRemoteSessionDropsTheConnectionAfterAFatalFrame(t *testing.T) {
-	for _, code := range []ErrorCode{CodeVersion, CodeMalformed, CodeTooLarge, CodeBusy} {
-		t.Run(code.String(), func(t *testing.T) {
+	asFrame := func(err error, code ErrorCode) bool {
+		var perr *Error
+		return errors.As(err, &perr) && perr.Code == code
+	}
+	rows := []struct {
+		code ErrorCode
+		want func(error, ErrorCode) bool
+	}{
+		{CodeVersion, asFrame},
+		{CodeMalformed, asFrame},
+		{CodeTooLarge, asFrame},
+		{CodeBusy, asFrame},
+		{CodeAuth, func(err error, _ ErrorCode) bool { return errors.Is(err, ErrRemoteUnauthorized) }},
+	}
+	for _, row := range rows {
+		t.Run(row.code.String(), func(t *testing.T) {
 			hub := startFakeHub(t)
-			hub.replies <- hub.refusal(code, "fatal")
-			hub.replies <- hub.refusal(code, "fatal")
+			hub.replies <- hub.refusal(row.code, "fatal")
+			hub.replies <- hub.refusal(row.code, "fatal")
 			dials := 0
 			_, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
 				dials++
@@ -600,13 +614,12 @@ func TestRemoteSessionDropsTheConnectionAfterAFatalFrame(t *testing.T) {
 			})
 
 			_, err := session.Query(clientContext(), `SELECT 1`)
-			var perr *Error
-			if !errors.As(err, &perr) || perr.Code != code {
-				t.Fatalf("first query = %v; want the frame %v", err, code)
+			if !row.want(err, row.code) {
+				t.Fatalf("first query = %v; want the answer to the frame %v", err, row.code)
 			}
 			_, err = session.Query(clientContext(), `SELECT 1`)
-			if !errors.As(err, &perr) || perr.Code != code || strings.Contains(err.Error(), "the first attempt failed") {
-				t.Fatalf("second query = %v; want the frame %v again without a retry: the first frame drops the connection", err, code)
+			if !row.want(err, row.code) || strings.Contains(err.Error(), "the first attempt failed") {
+				t.Fatalf("second query = %v; want the answer to the frame %v again without a retry: the first frame drops the connection", err, row.code)
 			}
 			if dials != 2 {
 				t.Fatalf("dials = %d, want 2: the session does not reuse a connection after a fatal frame", dials)
