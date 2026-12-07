@@ -128,7 +128,7 @@ Every failure maps to exactly one code.
 | Code | Meaning | Hint |
 |---|---|---|
 | `internal_error` | Any failure no rule below classifies | — |
-| `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`) | check the `--db` path and its permissions |
+| `database_open_failed` | The hub database could not be opened, or its file does not exist (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, and the recall commands without `--remote`) | check the `--db` path and its permissions; when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub |
 | `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: before a chunk, or SQLite reported a full disk inside a chunk or at the checkpoint after one; `setup`: a recovery point) | free space where the hint names it, then rerun |
 | `rederive_stopped` | `rederive` stopped on an interrupt, or on an error after it committed at least one chunk; a full disk and a blocked log are the two neighboring codes; any other error before the first commit is `internal_error` | the hint says whether committed chunks stay; rerun `ohya rederive` |
 | `write_ahead_log_blocked` | `rederive` stopped because a reader kept the write-ahead log at 2 GiB or larger | wait until long readers finish, then rerun; the committed chunks stay |
@@ -145,7 +145,17 @@ Every failure maps to exactly one code.
 | `unauthorized` | the hub refused the device credential during remote recall | device was revoked or state belongs to a different hub |
 | `fts_syntax_error` | `search` failed to parse an FTS5 query (for example unquoted punctuation) | wrap punctuation-bearing terms in double quotes |
 | `session_not_found` | `show` named an unknown session ID | find session ids with `ohya search` or `ohya sessions` |
-| `query_denied` / `query_failed` | the read-only recall query was denied or failed | — |
+| `query_denied` / `query_failed` | the recall query of `sql`, `search`, `show`, or `sessions` was denied by the read-only policy or failed with no class below | — |
+| `empty_query` / `multiple_statements` / `query_too_large` | the recall commands refused the query before it ran: it holds no statement, more than one statement, or more than 64 KiB; with `--remote` the device refuses it before it connects, also when the hub is unreachable | `pass a SELECT or allow-listed read-only PRAGMA statement` / `pass exactly one SQL statement per call` / `shorten the query to at most 64 KiB` |
+| `query_read_failed` | `ohya sql -` could not read the query from stdin | — |
+| `query_deadline` / `annotate_deadline` | the execution deadline of the engine ended the call: of the local engine, or over `--remote` of a hub that sends its deadline with its own wire code | — |
+| `server_busy` | every query slot of the engine was taken; over `--remote`, the hub has no free query slot or no free connection | retry once an active query finishes; for `annotate`: retry once an active request finishes |
+| `annotate_rejected` | `annotate` refused the request: it is empty, it breaks a rule of the tool or of the store, or the hub rejected it; a hub below the deadline change sends its deadline as a rejection | for an empty request: `pass one JSON object matching {"operations":[...]}`; otherwise — |
+| `annotate_too_large` | the annotate request holds more than 1 MiB; the device refuses it before it connects, and the hub refuses it too | keep the annotate request to at most 1 MiB |
+| `annotate_read_failed` | `ohya annotate -` could not read the request from stdin | — |
+| `annotate_failed` | `annotate` failed with no class above | — |
+| `source_not_purged` | `sources reallow` named a source that is not purged | run `ohya purge` with the selectors of the purge; its report prints the purged source IDs |
+| `reallow_failed` | `sources reallow` failed | check the hub database state and retry |
 | `hub_unreachable` / `annotate_unreachable` | a `--remote` recall command got no answer from the hub: the dial, the hello, the request, or the reply failed on the connection | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
 
 Classification is by sentinel (`errors.Is`), never by matching message text:
@@ -223,3 +233,14 @@ send them and does not retry them. The commands report `empty_query`,
 `multiple_statements`, `query_denied`, or `query_too_large` for the query
 and `annotate_rejected` for the request, also with `--remote` and also
 when the hub is unreachable.
+
+The table now lists `empty_query`, `multiple_statements`,
+`query_too_large`, and `annotate_rejected`, and the other codes that
+`ohya sql` and `ohya annotate` report: `query_deadline`,
+`annotate_deadline`, `server_busy`, `annotate_too_large`,
+`annotate_failed`, `query_read_failed`, and `annotate_read_failed`.
+They were missing from the table since the commands got them. The two
+codes of `sources reallow`, `source_not_purged` and `reallow_failed`,
+are in the table for the same reason. The recall commands report a busy
+hub as `server_busy` since the same day; before, they reported
+`query_failed`, where `ohya annotate` reported `server_busy`.
