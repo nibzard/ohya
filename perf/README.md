@@ -148,7 +148,7 @@ corpus at scale 2.8 (seed 7) matches the live hub's event count
 2026-11-17). Build writes the fixture database through the production
 parse and ingest path (about 30 minutes on the reference VM; keep it
 outside the repository). Measure runs the failing join, the settled
-variant, and the covering-subquery recipe through the mcpserver engine
+variant, and the covering-subquery recipe through the memory engine
 with a usage sink attached, one cold run (the database is evicted from
 the page cache with `posix_fadvise`) plus N warm runs per shape, and
 reports cold, p50, p95, timeouts, and result bytes per shape from the
