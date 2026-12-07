@@ -327,6 +327,52 @@ func TestAnnotateValidationRejectionsAndAtomicity(t *testing.T) {
 	}
 }
 
+func TestAnnotateRefusesAnEmptyRequestBeforeItWritesTheDevice(t *testing.T) {
+	const hint = `pass one JSON object matching {"operations":[...]}`
+	deviceFile := func(t *testing.T, db string) {
+		t.Helper()
+		if _, err := os.Stat(filepath.Join(filepath.Dir(db), device.FileName)); !os.IsNotExist(err) {
+			t.Fatalf("an empty request wrote the device identity next to the database (%v)", err)
+		}
+	}
+
+	t.Run("json", func(t *testing.T) {
+		db := seedRecallDatabase(t)
+		code, out, _ := runRecallCLI(t, "annotate", "--db", db, "--json", "")
+		if code != 1 {
+			t.Fatalf("exit = %d; want 1 (stdout %q)", code, out)
+		}
+		env := decodeEnvelope(t, out)
+		if env.Error == nil || env.Error.Code != "annotate_rejected" || env.Error.Hint != hint {
+			t.Fatalf("error = %+v; want annotate_rejected with the hint", env.Error)
+		}
+		deviceFile(t, db)
+	})
+
+	t.Run("text", func(t *testing.T) {
+		db := seedRecallDatabase(t)
+		code, out, errOut := runRecallCLI(t, "annotate", "--db", db, "")
+		if code != 1 || out != "" || !strings.Contains(errOut, "missing arguments") {
+			t.Fatalf("exit = %d, stdout %q, stderr %q; want exit 1 and the cause on stderr", code, out, errOut)
+		}
+		deviceFile(t, db)
+	})
+
+	t.Run("an empty stdin", func(t *testing.T) {
+		db := seedRecallDatabase(t)
+		var stdout, stderr bytes.Buffer
+		err := runAnnotateWithOpener([]string{"--db", db, "--json", "-"}, strings.NewReader(""), &stdout, &stderr, nil)
+		if err == nil {
+			t.Fatalf("the empty annotate over stdin succeeded (stdout %q)", stdout.String())
+		}
+		env := decodeEnvelope(t, stdout.String())
+		if env.Error == nil || env.Error.Code != "annotate_rejected" || env.Error.Hint != hint {
+			t.Fatalf("error = %+v; want annotate_rejected with the hint", env.Error)
+		}
+		deviceFile(t, db)
+	})
+}
+
 func TestAnnotateMissingDatabaseCreatesNothing(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "hub.db")
