@@ -31,6 +31,7 @@ MCP_TEXT_FILES = [
 ]
 LIMIT_PATTERNS = ["256 KiB", "500 rows", "500-row", "5 s deadline", "10 minutes"]
 NOT_SCANNED = "audit/"
+TEST_NAME = r"\bTest[A-Z][A-Za-z0-9_]*\b(?!\*)"
 
 
 def git(repo, *args):
@@ -143,7 +144,7 @@ def main():
         for n, line in enumerate(text.split("\n"), 1):
             if line.lstrip().startswith("```"):
                 if in_fence:
-                    for name in sorted(set(re.findall(r"\bTest[A-Z][A-Za-z0-9_]*\b", "\n".join(fence_lines)))):
+                    for name in sorted(set(re.findall(TEST_NAME, "\n".join(fence_lines)))):
                         if name not in test_names:
                             unknown.append({"file": p, "line": fence_start, "name": name})
                     fence_lines = []
@@ -155,7 +156,7 @@ def main():
                 fence_lines.append(line)
                 continue
             for code in re.findall(r"`([^`]+)`", line):
-                for name in set(re.findall(r"\bTest[A-Z][A-Za-z0-9_]*\b", code)):
+                for name in set(re.findall(TEST_NAME, code)):
                     if name not in test_names:
                         unknown.append({"file": p, "line": n, "name": name})
             for target in re.findall(r"\]\(([^)\s]+)\)", line):
@@ -239,7 +240,8 @@ def main():
     out["method"] = {
         "tokens": "bytes / 4; no tokenizer",
         "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
-        "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown",
+        "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown; "
+                      "a name followed by * is a pattern and is not counted",
         "links": "relative Markdown link targets that do not resolve to a tracked path",
         "scope": "tracked Markdown and Go files outside " + NOT_SCANNED,
     }

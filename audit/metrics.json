@@ -903,7 +903,7 @@
    "unchanged": true
   },
   "inventory": {
-   "commit": "e61527369ee0415d509b65261bea695789103a6f",
+   "commit": "e3591327a79c4d714f6c88119a24fabce5e38e3e",
    "context": {
     "always_injected_bytes": 2938,
     "always_injected_tokens_est": 734,
@@ -973,8 +973,8 @@
    },
    "links": {
     "broken": 0,
-    "line_anchors": 363,
-    "relative_links": 636
+    "line_anchors": 364,
+    "relative_links": 637
    },
    "make_check": {
     "checkers": [
@@ -994,13 +994,13 @@
     "tracked_hook_files": []
    },
    "markdown": {
-    "bytes": 1307064,
+    "bytes": 1308978,
     "files": 67,
     "groups": {
      "(root)": {
-      "bytes": 466650,
+      "bytes": 466666,
       "files": 13,
-      "lines": 7553
+      "lines": 7554
      },
      ".agents": {
       "bytes": 3342,
@@ -1013,9 +1013,9 @@
       "lines": 85
      },
      "docs": {
-      "bytes": 625323,
+      "bytes": 626239,
       "files": 34,
-      "lines": 9191
+      "lines": 9204
      },
      "macos": {
       "bytes": 3548,
@@ -1028,14 +1028,14 @@
       "lines": 159
      },
      "plans": {
-      "bytes": 102413,
+      "bytes": 102452,
       "files": 8,
       "lines": 1619
      },
      "testdata": {
-      "bytes": 61279,
+      "bytes": 62222,
       "files": 6,
-      "lines": 1107
+      "lines": 1127
      },
      "tla": {
       "bytes": 33436,
@@ -1043,8 +1043,8 @@
       "lines": 572
      }
     },
-    "lines": 20450,
-    "tokens_est": 326766
+    "lines": 20484,
+    "tokens_est": 327244
    },
    "mcp_text_templates": {
     "internal/mcpserver/annotate.go": {
@@ -1065,15 +1065,15 @@
     "internal/mcpserver/slim.go": {
      "backtick_strings": 2,
      "largest_bytes": 4064,
-     "total_bytes": 5392
+     "total_bytes": 5408
     }
    },
-   "measured_utc": "2026-12-06T21:40:53Z",
+   "measured_utc": "2026-12-07T01:46:20Z",
    "method": {
     "links": "relative Markdown link targets that do not resolve to a tracked path",
     "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
     "scope": "tracked Markdown and Go files outside audit/",
-    "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown",
+    "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown; a name followed by * is a pattern and is not counted",
     "tokens": "bytes / 4; no tokenizer"
    },
    "notes": {
@@ -1082,13 +1082,8 @@
     "top_level_bullets_with_date": 147
    },
    "test_names_without_test": {
-    "count": 3,
+    "count": 2,
     "items": [
-     {
-      "file": "NOTES.md",
-      "line": 617,
-      "name": "TestOpening"
-     },
      {
       "file": "docs/adr/0002-tailcat-transport.md",
       "line": 72,
@@ -1101,12 +1096,17 @@
      }
     ],
     "per_file": {
-     "NOTES.md": 1,
      "docs/adr/0002-tailcat-transport.md": 2
     }
    }
   },
   "stale": {
+   "review_rows": {
+    "fixed": 14,
+    "note": "Stale text that the reviews of the corrections found. Table C.4 of audit/REPORT.md.",
+    "open": 0,
+    "verified": 14
+   },
    "rows_fixed": 23,
    "rows_open": 7,
    "rows_verified": 30
@@ -1867,12 +1867,12 @@
      "total_bytes": 5397
     }
    },
-   "measured_utc": "2026-12-06T21:39:30Z",
+   "measured_utc": "2026-12-07T01:46:19Z",
    "method": {
     "links": "relative Markdown link targets that do not resolve to a tracked path",
     "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
     "scope": "tracked Markdown and Go files outside audit/",
-    "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown",
+    "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown; a name followed by * is a pattern and is not counted",
     "tokens": "bytes / 4; no tokenizer"
    },
    "notes": {
@@ -1881,17 +1881,12 @@
     "top_level_bullets_with_date": 147
    },
    "test_names_without_test": {
-    "count": 4,
+    "count": 3,
     "items": [
      {
       "file": "CONTRIBUTING.md",
       "line": 37,
       "name": "TestJoinRebind"
-     },
-     {
-      "file": "NOTES.md",
-      "line": 617,
-      "name": "TestOpening"
      },
      {
       "file": "docs/adr/0002-tailcat-transport.md",
@@ -1906,7 +1901,6 @@
     ],
     "per_file": {
      "CONTRIBUTING.md": 1,
-     "NOTES.md": 1,
      "docs/adr/0002-tailcat-transport.md": 2
     }
    }
@@ -1995,11 +1989,11 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-06T21:40:54Z",
+ "updated_utc": "2026-12-07T01:46:49Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",
-  "head_commit": "e61527369ee0415d509b65261bea695789103a6f",
+  "head_commit": "e3591327a79c4d714f6c88119a24fabce5e38e3e",
   "raw_runs_dir": "/home/agent/ohya-ablation-runs",
   "worktree": "/home/agent/ohya-wt/instruction-audit"
  }
