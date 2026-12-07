@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	sqlite3 "github.com/mattn/go-sqlite3"
 
 	"github.com/nibzard/ohya/internal/claudecode"
 )
@@ -135,6 +138,41 @@ func TestReDeriveRefusesAnExpandedChunkWithoutFreeSpace(t *testing.T) {
 		t.Fatalf("the refused pass changed the rows:\nbefore %v\nafter  %v", before, got)
 	}
 	assertSessionAggregatesMatch(t, hub)
+}
+
+func TestDiskFullMapsOnlyAFullDiskToInsufficientSpace(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		full bool
+	}{
+		{"a full database below two wrapped errors", fmt.Errorf("store: re-derive: commit chunk: %w",
+			fmt.Errorf("begin: %w", sqlite3.Error{Code: sqlite3.ErrFull})), true},
+		{"a write that ran out of space", fmt.Errorf("commit chunk: %w",
+			sqlite3.Error{Code: sqlite3.ErrIoErr, ExtendedCode: sqlite3.ErrIoErrWrite, SystemErrno: syscall.ENOSPC}), true},
+		{"a sync that ran out of space",
+			sqlite3.Error{Code: sqlite3.ErrIoErr, ExtendedCode: sqlite3.ErrIoErrFsync, SystemErrno: syscall.ENOSPC}, true},
+		{"a busy database", sqlite3.Error{Code: sqlite3.ErrBusy}, false},
+		{"an I/O error with another cause", sqlite3.Error{Code: sqlite3.ErrIoErr, ExtendedCode: sqlite3.ErrIoErrFsync, SystemErrno: syscall.EIO}, false},
+		{"an error without a SQLite code", errors.New("plain"), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := diskFull(c.err, "inside a chunk")
+			if errors.Is(got, ErrReDeriveSpace) != c.full {
+				t.Fatalf("error = %v; want ErrReDeriveSpace = %v", got, c.full)
+			}
+			if !c.full {
+				if got != c.err {
+					t.Fatalf("error = %v, want the error unchanged: %v", got, c.err)
+				}
+				return
+			}
+			if !errors.Is(got, c.err) || !strings.Contains(got.Error(), "SQLite stopped a write inside a chunk: ") {
+				t.Fatalf("error = %v; want the SQLite error kept below the cause and the place", got)
+			}
+		})
+	}
 }
 
 func TestReDeriveReportsAFullDiskInsideAChunkAsInsufficientSpace(t *testing.T) {

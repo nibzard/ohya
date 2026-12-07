@@ -481,7 +481,9 @@ chunk it needs free space for about four times the source bytes of the
 chunk plus 64 MiB next to the database. When that space is short, the
 command stops with `insufficient_disk_space`. A disk that fills inside a
 chunk stops the command with the same code: the chunk rolls back, and
-the committed chunks stay. A long reader (for example
+the committed chunks stay. A disk that fills at the checkpoint after a
+commit stops it with the same code, and that chunk stays committed. A
+long reader (for example
 `ohya doctor --deep`) can keep the log from truncating. When the log then
 reaches 2 GiB, the command stops with `write_ahead_log_blocked`. Rerun it
 when that reader is gone; the committed chunks stay in both cases.

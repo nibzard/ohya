@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"slices"
+	"syscall"
 	"time"
 
 	"github.com/mattn/go-sqlite3"
@@ -134,12 +135,16 @@ func (r ReDeriveResult) stopped(err error) error {
 		ErrReDeriveStopped, r.Chunks, r.Events, r.Sessions, err)
 }
 
-func diskFullInsideChunk(err error) error {
+func diskFull(err error, where string) error {
 	var sqliteErr sqlite3.Error
-	if errors.As(err, &sqliteErr) && sqliteErr.Code&0xff == sqlite3.ErrFull {
-		return fmt.Errorf("%w: SQLite stopped a write inside a chunk: %w", ErrReDeriveSpace, err)
+	if !errors.As(err, &sqliteErr) {
+		return err
 	}
-	return err
+	full := sqliteErr.Code&0xff == sqlite3.ErrFull || sqliteErr.SystemErrno == syscall.ENOSPC
+	if !full {
+		return err
+	}
+	return fmt.Errorf("%w: SQLite stopped a write %s: %w", ErrReDeriveSpace, where, err)
 }
 
 func rederiveBindings(parsers []ParserDeriver) (map[string]ParserDeriver, error) {
@@ -212,7 +217,7 @@ func (d *DB) rederiveAgent(ctx context.Context, p ParserDeriver, queue []staleSo
 		}
 		busy, err := d.truncateWAL(ctx)
 		if err != nil {
-			return fmt.Errorf("store: re-derive: the chunk is committed, but the WAL checkpoint failed: %w", err)
+			return diskFull(fmt.Errorf("store: re-derive: the chunk is committed, but the WAL checkpoint failed: %w", err), "at the checkpoint after a chunk")
 		}
 		if busy {
 			size := walSize(d.path)
@@ -329,7 +334,7 @@ func (d *DB) rederiveChunk(ctx context.Context, p ParserDeriver, queue []staleSo
 	})
 	chunk.held = held
 	if err != nil {
-		return chunkResult{}, nil, diskFullInsideChunk(err)
+		return chunkResult{}, nil, diskFull(err, "inside a chunk")
 	}
 	if chunk.committed || len(outside) == 0 {
 		return chunk, nil, nil

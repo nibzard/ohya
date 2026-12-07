@@ -82,7 +82,7 @@ func runRederive(ctx context.Context, args []string, stdout, stderr io.Writer) e
 func rederiveFailure(err error) error {
 	switch {
 	case errors.Is(err, store.ErrReDeriveSpace):
-		return classify(err, "insufficient_disk_space", "free space next to the database, then rerun; the committed chunks stay")
+		return classify(err, "insufficient_disk_space", "free space next to the database, then rerun; the pass keeps its committed chunks")
 	case errors.Is(err, store.ErrReDeriveWALBlocked):
 		return classify(err, "write_ahead_log_blocked",
 			"wait until long readers such as doctor --deep, a recovery copy, or a long sql query finish, then rerun; the committed chunks stay")

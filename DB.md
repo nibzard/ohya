@@ -655,7 +655,10 @@ committed chunks. An interrupt or an error before the first commit returns the
 error itself, because nothing stays committed. Rerun the command to continue.
 When SQLite reports a full disk inside a chunk, the chunk rolls back and the
 error also wraps `ErrReDeriveSpace`: the estimate of step 1 was too low, or
-another process took the space during the chunk.
+another process took the space during the chunk. SQLite reports a full disk
+as `SQLITE_FULL` when a write fails with `ENOSPC`, and as `SQLITE_IOERR` with
+the system error `ENOSPC` when a sync fails with it. A filesystem with delayed
+allocation, such as ext4, can report the missing space only at that sync.
 
 After each commit, the pass pauses for 250 ms and truncates the write-ahead log
 with `PRAGMA wal_checkpoint(TRUNCATE)` on a pinned writer connection that has a
@@ -672,8 +675,11 @@ continues. Only a long reader lets the log grow. When the log is then 2 GiB
 or larger, the pass stops with `ErrReDeriveWALBlocked`, because that reader
 also prevents the later truncations. Rerun the command when that reader is
 gone.
-Any other checkpoint failure returns an error whose text says that the chunk
-is committed.
+The checkpoint writes the database file, so the space can also end there,
+after the commit of the chunk. A full disk at the checkpoint stops the pass
+with an error that wraps `ErrReDeriveSpace` and says that the chunk is
+committed: its commit record is in the write-ahead log, so the chunk stays.
+Any other checkpoint failure returns an error whose text says the same.
 
 After the last agent, the pass scans the plan again when it committed at least
 one chunk. The scan ignores an interrupt: every chunk is committed at that

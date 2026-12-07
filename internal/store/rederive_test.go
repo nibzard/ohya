@@ -1088,11 +1088,63 @@ func TestReDeriveReportsAFailedWALCheckpointAfterTheChunkCommits(t *testing.T) {
 	if !errors.Is(err, ErrReDeriveStopped) {
 		t.Fatalf("error = %v, want ErrReDeriveStopped: the chunk stays committed", err)
 	}
+	var sqliteErr sqlite3.Error
+	if !errors.As(err, &sqliteErr) || errors.Is(err, ErrReDeriveSpace) {
+		t.Fatalf("error = %v, %v; want the SQLite error of the refused checkpoint in the chain, and no full disk", err, sqliteErr)
+	}
 	if res.Events == 0 || res.Chunks != 1 {
 		t.Fatalf("result = %+v; want the counts of the committed chunk", res)
 	}
 	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != res.Events {
 		t.Fatalf("version-%d rows = %d, want %d", next, n, res.Events)
+	}
+}
+
+func TestReDeriveKeepsTheSQLiteErrorOfAFailedCommit(t *testing.T) {
+	ctx := context.Background()
+	hub, events := ingestFixtureHub(t)
+	chunkPerSource(hub)
+	refusals := 1
+	conn, err := hub.Writer().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Raw(func(raw any) error {
+		raw.(*sqlite3.SQLiteConn).RegisterCommitHook(func() int {
+			if refusals == 0 {
+				return 0
+			}
+			refusals--
+			return 1
+		})
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := claudecode.OutputVersion + 1
+
+	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+	var sqliteErr sqlite3.Error
+	if !errors.As(err, &sqliteErr) || sqliteErr.Code != sqlite3.ErrConstraint ||
+		!strings.Contains(err.Error(), "commit chunk: constraint failed") {
+		t.Fatalf("re-derive with a refused commit = %v, %v; want the SQLite error of the commit in the chain", err, sqliteErr)
+	}
+	if errors.Is(err, ErrReDeriveSpace) || errors.Is(err, ErrReDeriveStopped) || res.Chunks != 0 {
+		t.Fatalf("re-derive with a refused commit = %+v, %v; want no committed chunk, so neither ErrReDeriveSpace nor ErrReDeriveStopped", res, err)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version < ?`, next); n != len(events) {
+		t.Fatalf("stale rows after the refused commit = %d, want the %d of the fixture", n, len(events))
+	}
+
+	again, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
+	if err != nil || again.Events != len(events) || again.StaleSources != 0 {
+		t.Fatalf("rerun after the refused commit = %+v, %v; want the fixture re-derived and nothing left stale", again, err)
+	}
+	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version < ?`, next); n != 0 {
+		t.Fatalf("stale rows after the rerun = %d, want 0", n)
 	}
 }
 
