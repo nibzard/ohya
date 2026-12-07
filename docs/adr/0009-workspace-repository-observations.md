@@ -132,11 +132,17 @@ agents reported that no history existed.
   rule is provably pure from stored inputs.
 - The recipes that read `sessions_settled` need hub schema 16. A device
   that runs a newer CLI or skill against a hub below schema 16 gets `no
-  such table: sessions_settled` from them. `ohya sessions` sends the
-  query of the view first, so it gets the same error there, and then
-  evaluates the 10-minute cutoff itself, so it keeps working with an
-  older hub. Over `--remote`, the hub stores one usage record with the
-  outcome `sql_error` for the failed query. Upgrade the hub first.
+  such table: sessions_settled` from them. On 2026-12-07, 13 of 50
+  published SQL statements failed that way against a v0.8.6 hub: the 4
+  recipes that read the view, in the `sql` tool description and again in
+  the recipes guide; 2 of the 9 statements of the analytics review guide;
+  2 of the 8 fenced blocks of the skill; and the example of `ohya sql`
+  help. `ohya sessions` sends the query of the view first, so it gets
+  the same error there, and then evaluates the 10-minute cutoff itself,
+  so it keeps working with an older hub. Over `--remote`, the hub and
+  the device each store one usage record with the outcome `sql_error`
+  for the failed query. `ohya doctor` on the device does not check the
+  schema of the hub. Upgrade the hub first.
 
 ## Rejected alternatives
 
