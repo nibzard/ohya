@@ -7,6 +7,12 @@ number below was measured on 2026-11-14 on the reference machine in the next
 section; absolute values do not transfer to other hardware, but the ratios
 and the scaling behavior do.
 
+Note of 2026-12-07: commit `f0661b0` moved the query engine from
+`internal/mcpserver/` to `internal/memory/`. Sections that were measured
+before that move name the package `internal/mcpserver`. Two places name the
+package of today: the command under "Query latency at one million events"
+and the regression guards.
+
 ## Method
 
 All measurements run on synthetic corpora from `internal/fixgen`:
@@ -450,7 +456,7 @@ warmup, none timed out):
 
 ```sh
 OHYA_BENCH_FIXTURE=query go test -tags sqlite_fts5 -run TestQueryFixturePercentiles \
-    -bench BenchmarkQuery -benchtime 20x -benchmem -v ./internal/mcpserver
+    -bench BenchmarkQuery -benchtime 20x -benchmem -v ./internal/memory
 ```
 
 | Pattern | p50 | p95 | p99 | max | ns/op (bench mean, 20x) |
@@ -1276,7 +1282,7 @@ flake them:
   290 s) and any superlinear write path land far above it. If a loaded run
   ever exceeds the ceiling, raise it with that evidence, as with any other
   allowed variation.
-- `TestRetrievalPerformanceCeiling` (`internal/mcpserver`): wide FTS search,
+- `TestRetrievalPerformanceCeiling` (`internal/memory`): wide FTS search,
   token totals and annotation paging over a seeded hub must each answer
   inside 2 s (measured under 10 ms; the engine's 5 s deadline is the hard
   bound agents experience).
