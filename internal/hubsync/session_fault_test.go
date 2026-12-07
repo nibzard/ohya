@@ -187,7 +187,7 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTransport) || errors.Is(err, memory.ErrDeadline) {
 			t.Fatalf("a caller deadline = %v; want the caller's context error alone", err)
 		}
-		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeCancelled)
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTimeout)
 	})
 
 	t.Run("a caller that stops waiting while the session reconnects", func(t *testing.T) {
@@ -209,7 +209,7 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
 			t.Fatalf("a caller deadline during the reconnect = %v; want the caller's context error alone", err)
 		}
-		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeCancelled)
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTimeout)
 	})
 
 	t.Run("a caller that stops waiting while the retry waits", func(t *testing.T) {
@@ -223,6 +223,22 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 		_, err := session.Query(ctx, `SELECT 1`)
 		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
 			t.Fatalf("a caller deadline during the retry = %v; want the caller's context error alone", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTimeout)
+	})
+
+	t.Run("a caller that cancels while the retry waits", func(t *testing.T) {
+		hub := startFakeHub(t)
+		hub.replies <- hub.disconnect
+		hub.replies <- hub.stall
+		sink, _, session := faultSession(t, tcpDialer(hub.addr))
+		ctx, cancel := context.WithCancel(clientContext())
+		defer cancel()
+		time.AfterFunc(50*time.Millisecond, cancel)
+
+		_, err := session.Query(ctx, `SELECT 1`)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
+			t.Fatalf("a caller that cancels = %v; want the caller's context error alone", err)
 		}
 		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeCancelled)
 	})

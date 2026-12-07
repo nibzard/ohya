@@ -303,18 +303,21 @@ func TestRemoteUsageOutcomeClassification(t *testing.T) {
 	}{
 		{"nil", nil, observe.UsageOutcomeOK},
 		{"canceled", context.Canceled, observe.UsageOutcomeCancelled},
-		{"caller deadline", context.DeadlineExceeded, observe.UsageOutcomeCancelled},
+		{"caller deadline", context.DeadlineExceeded, observe.UsageOutcomeTimeout},
 		{"stalled read", fmt.Errorf("%w: hubsync: remote query: read tcp: %w", ErrTransport, os.ErrDeadlineExceeded), observe.UsageOutcomeTransport},
 		{"failed dial", fmt.Errorf("hubsync: remote session dial: %w: no route", ErrTransport), observe.UsageOutcomeTransport},
 		{"conn deadline without a tag", fmt.Errorf("read tcp: %w", os.ErrDeadlineExceeded), observe.UsageOutcomeTransport},
 		{"unauthorized", fmt.Errorf("%w: hubsync: auth: no", ErrRemoteUnauthorized), observe.UsageOutcomeRejected},
 		{"too large", fmt.Errorf("%w: query holds 99999 bytes", ErrTooLarge), observe.UsageOutcomeRejected},
+		{"empty query", fmt.Errorf("%w: hubsync: query has no SQL text", memory.ErrEmptyQuery), observe.UsageOutcomeRejected},
+		{"empty annotate", fmt.Errorf("%w: hubsync: annotate request has no JSON", memory.ErrAnnotateRejected), observe.UsageOutcomeRejected},
 		{"busy", &Error{Code: CodeBusy, Message: "busy"}, observe.UsageOutcomeBusy},
 		{"hub deadline", hubRefusal(&Error{Code: CodeDeadline, Message: "execution deadline exceeded"}), observe.UsageOutcomeTimeout},
 		{"older hub deadline", &Error{Code: CodeRejected, Message: "execution deadline exceeded"}, observe.UsageOutcomeRejected},
 		{"rejected", &Error{Code: CodeRejected, Message: "not authorized"}, observe.UsageOutcomeRejected},
 		{"wire too large", &Error{Code: CodeTooLarge, Message: "result"}, observe.UsageOutcomeRejected},
 		{"internal", &Error{Code: CodeInternal, Message: "query failed"}, observe.UsageOutcomeSQLError},
+		{"reply that breaks the protocol", errors.New(`hubsync: bad query reply marker "K"`), observe.UsageOutcomeSQLError},
 	}
 	for _, c := range cases {
 		if got := remoteUsageOutcome(c.err, memory.Result{}); got != c.want {

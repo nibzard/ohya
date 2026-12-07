@@ -81,3 +81,29 @@ snapshot payload 1 (also the `history.jsonl` sample payload), log entry 1,
 usage record 1. Readers must tolerate unknown fields (golden fixtures in
 `internal/observe/testdata/` pin this) so additive change needs no version
 bump; changing a field's meaning or class requires a version bump.
+
+## Amendment (2026-12-07): the device-side outcome of a remote call
+
+The device that asks a hub for a query or an annotate records the
+outcome as it saw it. It could not see the class of a failure: a stalled
+dial, connection, or reply was recorded as `timeout`, the outcome of the
+5 s execution deadline, and the deadline of the hub arrived as a refusal.
+[ADR 0003](0003-remote-query-annotate.md), amendment of the same date,
+separates the classes:
+
+- `transport_error` is a new value. The device records it when the dial,
+  the hello, the request, or the reply fails on the connection.
+- `timeout` keeps its meaning, a deadline that ended the call: the
+  execution deadline of the hub, which now arrives with its own wire
+  code, or the deadline of the caller. A stalled transport is no longer
+  `timeout`.
+- `rejected` no longer holds the execution deadline of the hub.
+  `cancelled` does not change.
+
+The record stays at version 1. The field `outcome` keeps its meaning and
+its class, and its set of values grows by one, which the rule above
+treats as an additive change. The device recorded the two failures under
+the wrong values because it had no way to tell them apart, and a reader
+of older device-side records needs the date of this amendment, not a new
+format. The hub-side record of the same call always held the class of the
+deadline.

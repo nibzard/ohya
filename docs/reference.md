@@ -696,11 +696,15 @@ its own client-side outcome under the join state directory's `observe/`
 tree, keeping the MCP client name and version bucket, `path` `remote`, the
 device identity, the client-observed total time in `phase_ms.total_ms`,
 the returned row count, and the outcome as the client saw it. On the device
-side, the hub's execution deadline is `timeout`, a hub refusal is `busy` or
+side, a deadline that ends the call is `timeout`: the execution deadline
+of the hub, or the deadline of the caller. A hub refusal is `busy` or
 `rejected`, a failed or stalled transport is `transport_error`, and a call
-that the client stopped waiting for is `cancelled`. Before
-`transport_error` existed, a transport stall was recorded as `timeout`, so
-an older device-side record can show a stalled call as a deadline. Hub-only
+that the caller cancels is `cancelled`. Before `transport_error` existed,
+the device could not tell a stall from a deadline, so an older
+device-side record can show a stalled call as `timeout` and the hub's
+deadline as `rejected`
+([ADR 0010](adr/0010-usage-export-boundary.md), amendment of 2026-12-07).
+Hub-only
 facts — phase breakdown, result bytes, `sqlite_code`, column reads,
 functions, the FTS flag, and annotate operation counts — stay zero in the
 device-side record; `ohya usage --state <join-state>` reads device-side

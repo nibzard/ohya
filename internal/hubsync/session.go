@@ -344,8 +344,10 @@ func remoteUsageOutcome(err error, result memory.Result) string {
 		}
 	case errors.Is(err, ErrTransport), errors.Is(err, os.ErrDeadlineExceeded):
 		return observe.UsageOutcomeTransport
-	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.Canceled):
 		return observe.UsageOutcomeCancelled
+	case errors.Is(err, context.DeadlineExceeded):
+		return observe.UsageOutcomeTimeout
 	case errors.Is(err, ErrRemoteUnauthorized), errors.Is(err, ErrTooLarge),
 		errors.Is(err, memory.ErrEmptyQuery), errors.Is(err, memory.ErrAnnotateRejected):
 		return observe.UsageOutcomeRejected
