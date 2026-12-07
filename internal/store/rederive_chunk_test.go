@@ -642,7 +642,7 @@ func TestReDeriveStopsWhenAReaderKeepsTheWriteAheadLogAboveItsCap(t *testing.T) 
 
 			var notes []string
 			res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{swell}, func(stage string, _, _ int) {
-				if strings.HasPrefix(stage, "a reader") {
+				if strings.HasPrefix(stage, "another connection still holds the database") {
 					notes = append(notes, stage)
 				}
 			})
@@ -651,7 +651,7 @@ func TestReDeriveStopsWhenAReaderKeepsTheWriteAheadLogAboveItsCap(t *testing.T) 
 				t.Fatalf("re-derive with a reader on the log = %+v, %v; want a stopped pass that names the blocked log", res, err)
 			}
 			if res.Chunks != c.chunks || res.Events != c.chunks || len(notes) != c.chunks {
-				t.Fatalf("re-derive = %+v with notes %v and a log of %s; want %d committed chunks, each followed by a note about the reader",
+				t.Fatalf("re-derive = %+v with notes %v and a log of %s; want %d committed chunks, each followed by a note about the blocked checkpoint",
 					res, notes, FormatBytes(walSize(hub.path)), c.chunks)
 			}
 			if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != c.chunks {
