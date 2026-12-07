@@ -3758,3 +3758,9 @@ How to use this file:
   Scoping to a known session returned the cited event in nine cases.
   The published guidance includes both steps.
   See [Plan 007](plans/007-sql-tool-error-reduction.md#follow-up-query-replay).
+
+- Instruction audit (2026-12-07). The report is `audit/REPORT.md`.
+  Its open items wait for the owner. Two lessons: a commit that moves
+  a package leaves the old name in prose, so search for the old name
+  after a move. A line anchor into this file drifts when the file
+  grows, so cite a heading and not a line.
