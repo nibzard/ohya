@@ -94,10 +94,12 @@ How to use this file:
 
 - Notes review (2026-12-02). The live hub still needs re-derivation, and
   the off-hub backup has no verified schedule. The performance report
-  tracks checkpoint write volume. Reducing the write-ahead log for
-  re-derivation needs a design that keeps each session, its events, and
-  the search index consistent. The proposed repository fallback for
-  historical sessions remains an open decision under ADR 0009.
+  tracks checkpoint write volume. Fixed 2026-12-07 (plan 008): the
+  chunked `ohya rederive` keeps each session, its events, and the search
+  index consistent in each committed chunk with a bounded write-ahead
+  log ([DB.md](DB.md#re-derivation)), and the amendment of ADR 0009
+  pairs a repository filter with its fallbacks and defers heuristic
+  inference.
   See /notes/2026-12-02-ohya-notes-audit.md for verification and other
   follow-ups.
 
@@ -1201,9 +1203,10 @@ How to use this file:
     row id in `duplicate_of` moves). Distinct records that share an
     ordinal stay separate originals in every order (T051).
   - `events_fts` has insert/delete triggers but no update trigger
-    (ingestion never updates rows); re-derivation relies on the
-    external-content `rebuild` command in the same transaction to restore
-    index consistency — verify with `integrity-check`, never `count(*)`.
+    (ingestion never updates rows); a re-derive chunk maintains both
+    indexes row by row (`ftsDelete` then `ftsInsert`,
+    `internal/store/rederive.go`), because it updates only the rows whose
+    keys change. Verify with `integrity-check`, never `count(*)`.
 
 - Performance measurement choices (2026-11-14, internal/fixgen +
   internal/events + internal/mcpserver + docs/performance.md, T039):
@@ -3646,8 +3649,9 @@ How to use this file:
   `hubsync.MaxRecordBytes` aliases `claudecode.DefaultMaxRecordBytes`
   (ADR 0004 says the wire bound follows the parser default; five parsers
   repeat the same 32 MiB literal, a candidate for one shared constant);
-  `registry` → `hubsync` (it implements the protocol authenticator);
-  `store.SQLiteTempDir` reads `SQLITE_TMPDIR`/`TMPDIR` to mirror SQLite.
+  `registry` → `hubsync` (it implements the protocol authenticator).
+  `store.SQLiteTempDir` went away with the chunked re-derive
+  (`d8d27ea`).
   Check with `go list -deps ./internal/uploader | grep go-sdk` (want none).
 
 - Cohesion audit (2026-12-05). Fixed: session file discovery left
@@ -3716,22 +3720,54 @@ How to use this file:
 
 - Plan 008 state (2026-12-07). W1, W2, and W4 are on `main` and are not
   released. Both re-derive rehearsals are in
-  [Release operations](docs/release-operations.md#re-derive-rehearsal).
-  Research note: /notes/2026-12-07-ohya-plan008-w1-w2-w4.md. Open:
-  - W1, live pass. The owner must approve it. The installed v0.8.6 has
-    the single-transaction pass, and a binary from `main` applies
-    migration 016, so use the rehearsed binary
-    `/var/tmp/ohya-plan008-w1-rehearsal/ohya-4acd23e` or the next
-    release. Run `ohya doctor --deep` after the pass (24.4 min on the
-    full copy). The first chunk held the writer for 20.6 s on the full
-    copy. One source in the first chunk would shorten that stretch, and
-    that change needs a new rehearsal.
+  [Release operations](docs/release-operations.md#re-derive-rehearsal),
+  with the steps of a live pass. Research note:
+  /notes/2026-12-07-ohya-plan008-w1-w2-w4.md. Open:
+  - W1, live pass. The owner must approve it and name a quiet window.
+    Use the rehearsed binary
+    `/var/tmp/ohya-plan008-w1-rehearsal/ohya-4acd23e`, or the next
+    release after its `ohya setup` migrated the hub. No writer from
+    `main` may open the live hub before that. No build after `4acd23e`
+    ran the pass on a full copy. The first chunk held the writer for
+    20.6 s on the full copy. Unverified: one source in the first chunk
+    may shorten that stretch. The change needs a new rehearsal.
+  - W1, disk (2026-12-07). The host has 37.3 GB free, and the hub is
+    26.7 GB. The recovery point of the next release needs about 36.1 GB
+    free, so `ohya setup` may refuse until space is freed.
+  - W1, full-disk test gap. When the mapping of a full disk at the
+    checkpoint is removed (`diskFull` at the checkpoint site in
+    `internal/store/rederive.go`), `make check` still passes. A real
+    full disk at that point needs a full filesystem or an `LD_PRELOAD`
+    shim; the procedure is in the research note. Decision: add a
+    Linux-only test with the shim, or keep the procedure manual.
   - W1, data. The full-copy pass left 1,241 Codex sessions with an empty
-    `first_prompt` (3,652 before). The cause is not known. Inspect a few
-    before the live pass.
-  - W2. The recipes that read `sessions_settled` fail with `no such
-    table` on a hub below schema 16, so upgrade the hub before the
-    devices.
+    `first_prompt` (3,652 before). The cause is not known. A scan of
+    2,560 local rollout files is in the research note. 92 hold a user
+    record but no prompt record.
+  - W2, migration guard. No guard stops a writer from `main` from
+    applying migration 016 to a schema 15 hub: `ohya mcp` does it at
+    process start, and `serve`, `ingest`, `rederive`, `purge`,
+    `annotate`, `sources reallow`, and `setup` do it too. Writers of
+    v0.8.6 then fail with `migration 016 is applied but missing from
+    the binary`. `ohya doctor` on `main` recommends `ohya ingest
+    --once`. Decision: make the migration an explicit step that only
+    `ohya setup` starts.
+  - W2, older hub. A device with a newer CLI or skill on a hub below
+    schema 16 gets `no such table: sessions_settled`. The statements
+    that read the view are 4 of the 12 recipes (in the `sql` tool
+    description and again in the recipes guide), 2 of the 9 statements
+    of the analytics guide, 2 of the 8 fenced blocks of the skill, one
+    example of `ohya sql` help, and 5 of the 30 statements of DB.md.
+    Each failed call over `--remote` stores
+    one `sql_error` usage record on the hub and one on the device.
+    `ohya doctor` on the device does not check the hub schema. Only
+    `ohya sessions --remote` falls back. Decision: a hub schema check
+    in `ohya doctor`, or a rule that says to upgrade the hub before
+    its devices.
+  - Tool text budgets (2026-12-07). The full upfront MCP prompt is
+    7,999 of 8,000 bytes (instructions 736, `sql` 6,270, `annotate`
+    993). The slim prompt is 3,284 of 3,300. One more word in the `sql`
+    tool description exceeds the budget.
   - W3 Step 1 is not run. It spends API budget, so the owner must
     approve it. The estimate for `glm-5.4` is about $34 and 2 h for each
     arm with 6 repeats. The baseline binaries are pinned at `2ec951d` in
@@ -3741,9 +3777,14 @@ How to use this file:
   - W4. A device at v0.8.6 records the execution deadline of a newer hub
     as `sql_error`. The device-side usage record stays at version 1. The
     rule to retry a remote call has no TLA+ model.
-  - A query above the transport bound that goes over `--remote` exits
-    `query_failed` with an empty hint. A query above the query bound
-    exits `query_too_large` with a hint (`cmd/ohya/recall.go`).
+  - Commit hygiene (2026-12-07). Commit `76adeaa` holds the change of
+    the crash-test kill point in addition to the tests of the final
+    scan that its subject names. The messages of `2ec951d`, `1daa147`,
+    `21afbdc`, `3ff2091`, `ae56980`, and `4059e55` state counts or a
+    test run that the diff does not show, and the subject of `3ff2091`
+    has 63 characters. Commit `5ded527` landed with a failing test that
+    `21afbdc` fixed. Rewording needs a rewrite of unpushed commits, so
+    it waits for the owner.
   - `go test -race ./cmd/ohya` reports 11 data races. All are in
     end-to-end tests that share one `bytes.Buffer` between child
     processes (`serve_e2e_test.go`, `setup_hub_e2e_test.go`,
