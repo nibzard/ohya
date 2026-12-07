@@ -95,8 +95,9 @@ codes are the contract of [ADR 0005](adr/0005-json-output.md);
 `ohya version` (alias: `ohya --version`) prints one line of space-separated
 key=value pairs: `version`, `revision`, and `dirty` from the build metadata
 `go build` embeds, the `go` version, `schema` — the newest embedded
-migration — and each parser's output version (`parser.claude`,
-`parser.codex`, `parser.pi`). A binary built outside a version-controlled
+migration — and the output version of the Claude Code, Codex, Pi, and
+Antigravity parsers (`parser.claude`, `parser.codex`, `parser.pi`,
+`parser.antigravity`). A binary built outside a version-controlled
 checkout reports `version=devel` and unknown revision and dirty state. The
 command opens no database and needs no state. Compare a hub's line with the
 local one before `ohya rederive`: a build refuses rows derived by a newer
