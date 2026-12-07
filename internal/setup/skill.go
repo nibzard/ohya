@@ -64,21 +64,21 @@ description: >-
 
 ## Core Recall Recipes
 
-Find this project's sessions across all devices:
+Find this project's sessions across all devices (settled sessions only: idle at least 10 minutes, without the internal ` + "`ohya-synthetic:`" + ` companions):
 
 ` + "```sql" + `
 SELECT device_id, agent, cwd, substr(first_prompt, 1, 160) AS first_prompt, datetime(last_event_at_ms/1000, 'unixepoch') AS last_utc
-FROM sessions WHERE repo = 'github.com/owner/name'
+FROM sessions_settled WHERE repo = 'github.com/owner/name'
 ORDER BY last_event_at_ms DESC LIMIT 10;
 ` + "```" + `
 
-A repo filter skips sessions whose working directory resolved to no repository (` + "`repo IS NULL`" + `), for example sessions outside a git tree. When the results look thin, also try a ` + "`cwd`" + ` filter or the agent and time window recipe below.
+A repo filter skips every session whose ` + "`repo`" + ` is NULL. That is normal for ephemeral worktrees, for sessions in the home directory or under ` + "`/tmp`" + `, and for local repositories without an ` + "`origin`" + ` remote. When the results look thin, also try a ` + "`cwd`" + ` filter or the agent and time window recipe below. Read ` + "`sessions`" + ` itself only for totals, for audits, or for one session that you name by id.
 
-Find sessions by agent and time window (` + "`claude-code`" + `, ` + "`codex`" + `, ` + "`pi`" + `, ` + "`antigravity`" + `):
+Find settled sessions by agent and time window (` + "`claude-code`" + `, ` + "`codex`" + `, ` + "`pi`" + `, ` + "`antigravity`" + `):
 
 ` + "```sql" + `
 SELECT s.id, s.device_id, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc
-FROM sessions s
+FROM sessions_settled s
 WHERE s.agent = 'claude-code'
   AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400) * 1000
 ORDER BY s.last_event_at_ms DESC LIMIT 20;

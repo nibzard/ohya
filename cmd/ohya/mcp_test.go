@@ -352,8 +352,8 @@ func TestMCPStdioSlimSchemaFlag(t *testing.T) {
 		t.Fatalf("slim sql description over stdio = %d bytes, want <= 2200", len(descriptions["sql"]))
 	}
 	upfront := len(mcpserver.MemoryInstructions) + len(descriptions["sql"]) + len(descriptions["annotate"])
-	if upfront > 3200 {
-		t.Fatalf("slim upfront prompt over stdio = %d bytes, want <= 3200", upfront)
+	if upfront > 3300 {
+		t.Fatalf("slim upfront prompt over stdio = %d bytes, want <= 3300", upfront)
 	}
 	if !strings.Contains(descriptions["sql"], mcpserver.GuideRecipesURI) {
 		t.Fatalf("slim sql description over stdio misses %s", mcpserver.GuideRecipesURI)

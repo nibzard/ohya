@@ -108,6 +108,10 @@ func openPublishedRecipesHub(t *testing.T) *memory.Engine {
 		`INSERT INTO session_token_usage VALUES('claude-code:dev1:s1','msg-1',110,20,30,40)`,
 		`INSERT INTO event_annotations VALUES(100,'security','review','{"status":"reviewed"}','dev1',1,1)`,
 		`INSERT INTO event_annotations VALUES(7,'tags','garbage','{"reason":"stale model session","evidence":7}','dev1',1,1)`,
+		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,last_event_at_ms,event_count) VALUES
+		 ('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1',%d,1)`, now-30*60_000),
+		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,raw_json) VALUES
+		 (70,'claude-code:dev1:ohya-synthetic:src-1','src-1',400,%d,'unknown','{}')`, now-30*60_000),
 	}
 	for i, q := range seed {
 		if _, err := hub.Writer().Exec(q); err != nil {
@@ -181,6 +185,17 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		}
 		return ids
 	}
+	sessionIDs := func(res memory.Result) []string {
+		ids := make([]string, 0, len(res.Rows))
+		for _, row := range res.Rows {
+			id, ok := row[0].(string)
+			if !ok {
+				t.Fatalf("first result column = %T (%v), want a session id", row[0], row[0])
+			}
+			ids = append(ids, id)
+		}
+		return ids
+	}
 
 	digest := find("SUM(kind = 'user') OVER")
 	if digest.RowCount != 2 {
@@ -200,13 +215,32 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 
 	dateBounded := eventIDs(find("AND ev.time_ms >="))
 	slices.Sort(dateBounded)
-	if !slices.Equal(dateBounded, []int64{1, 2, 3, 4, 5}) {
-		t.Fatalf("date-bounded recipe = %v, want the five events inside the window and none of the 30-day-old ones", dateBounded)
+	if !slices.Equal(dateBounded, []int64{1, 2, 3, 4, 5, 70}) {
+		t.Fatalf("date-bounded recipe = %v, want the five events inside the window, the synthetic companion's record among them because event recipes read sessions, and none of the 30-day-old ones", dateBounded)
 	}
 
-	resume1 := find("AND EXISTS (SELECT 1 FROM events_settled")
+	recent := find("event_count FROM sessions_settled ORDER BY last_event_at_ms DESC LIMIT 5")
+	recentIDs := sessionIDs(recent)
+	if recent.RowCount != 5 || !slices.Equal(recentIDs[:4], []string{"claude-code:dev1:s1", "claude-code:dev1:s2", "claude-code:laptop:s-lap", "claude-code:dev1:s-digest"}) {
+		t.Fatalf("recent-sessions recipe = %v, want s1, s2, s-lap, and s-digest first: settled sessions only, without the newer synthetic companion and the live session", recentIDs)
+	}
+
+	project := find("WHERE repo = 'github.com/owner/name' ORDER BY last_event_at_ms DESC LIMIT 10")
+	var projectPrompts []string
+	for _, row := range project.Rows {
+		prompt, ok := row[3].(string)
+		if !ok {
+			t.Fatalf("project-sessions first_prompt = %T (%v), want text", row[3], row[3])
+		}
+		projectPrompts = append(projectPrompts, prompt)
+	}
+	if !slices.Equal(projectPrompts, []string{"settled s1", "settled s2", "add the digest", "old session"}) {
+		t.Fatalf("project-sessions recipe = %v, want the four settled sessions of github.com/owner/name, newest first, and not the live one", project.Rows)
+	}
+
+	resume1 := find("FROM sessions_settled s WHERE s.repo = 'github.com/owner/name'")
 	if len(resume1.Rows) != 1 || resume1.Rows[0][0] != "claude-code:dev1:s1" {
-		t.Fatalf("resume step 1 = %v, want the settled session claude-code:dev1:s1 over the newer live one", resume1.Rows)
+		t.Fatalf("resume step 1 = %v, want the settled session claude-code:dev1:s1 over the newer live and synthetic ones", resume1.Rows)
 	}
 
 	resume2 := eventIDs(find("ORDER BY ev.time_ms DESC, ev.id DESC LIMIT 50"))
@@ -259,20 +293,13 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		t.Fatalf("count recipe = %v, want 1 session and 1 event", ftsCount.Rows)
 	}
 
-	byAgentWindow := find("s.agent = 'claude-code'")
-	var agentWindowIDs []string
-	for _, row := range byAgentWindow.Rows {
-		agentWindowIDs = append(agentWindowIDs, row[0].(string))
-	}
+	agentWindowIDs := sessionIDs(find("s.agent = 'claude-code'"))
 	slices.Sort(agentWindowIDs)
-	if !slices.Equal(agentWindowIDs, []string{"claude-code:dev1:s-live", "claude-code:dev1:s1", "claude-code:dev1:s2", "claude-code:laptop:s-lap"}) {
-		t.Fatalf("agent-window recipe = %v, want the four recent claude-code sessions", agentWindowIDs)
+	if !slices.Equal(agentWindowIDs, []string{"claude-code:dev1:s1", "claude-code:dev1:s2", "claude-code:laptop:s-lap"}) {
+		t.Fatalf("agent-window recipe = %v, want the three settled claude-code sessions and neither the live one nor the synthetic companion", agentWindowIDs)
 	}
 
-	var modelSessions []string
-	for _, row := range find("s.model = 'claude-sonnet-4-5'").Rows {
-		modelSessions = append(modelSessions, row[0].(string))
-	}
+	modelSessions := sessionIDs(find("s.model = 'claude-sonnet-4-5'"))
 	slices.Sort(modelSessions)
 	if !slices.Equal(modelSessions, []string{"claude-code:dev1:s1", "claude-code:laptop:s-lap"}) {
 		t.Fatalf("model recipe = %v, want exactly the two seeded claude-sonnet-4-5 sessions", modelSessions)

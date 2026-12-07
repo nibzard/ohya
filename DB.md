@@ -96,8 +96,9 @@ the other is NULL, and a NULL sorts last in a descending order.
 [016_sessions_settled_view.sql](internal/store/migrations/016_sessions_settled_view.sql)
 creates `sessions_settled`, the view over sessions idle at least 10 minutes
 without the synthetic companion sessions (see "Settled events"). Do not
-duplicate the DDL here. The migration runs one `CREATE VIEW` and reads
-no table, so its cost does not depend on the size of the hub.
+duplicate the DDL here. Every recipe that lists sessions reads it. The
+migration runs one `CREATE VIEW` and reads no table, so its cost does
+not depend on the size of the hub.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
 v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, v0.8.4 ships schema 11,
@@ -351,8 +352,10 @@ queries that deliberately want the live tail.
 `sessions_settled` applies the same cutoff to sessions and also hides the
 `ohya-synthetic:` companion sessions. A companion session holds the records
 of a source that belong to no real session. It has no prompt, working
-directory, or repository, and its records have no text. Read `sessions`
-itself for totals, for audits, and for one session that you name by id.
+directory, or repository, and its records have no text. Every recipe that
+lists sessions reads `sessions_settled`, so a listing shows neither the
+session that reads it nor companion sessions. Read `sessions` itself for
+totals, for audits, and for one session that you name by id.
 
 `events_settled` keeps the records of companion sessions. On the deployed
 hub on 2026-12-07 they were 19,005 of 3,461,702 records (0.55%), and none
@@ -360,9 +363,9 @@ had text, so no full-text search, digest, or count of matching records
 shows them. A filter in `events_settled` would cost every event query a
 join with `sessions` or a `LIKE` on `session_id`.
 
-A hub below schema 16 has no `sessions_settled`. A query that reads the
-view fails with `no such table: sessions_settled`. Upgrade the hub before
-you use it.
+A hub below schema 16 has no `sessions_settled`. The recipes that read
+the view fail with `no such table: sessions_settled`. Upgrade the hub
+before you use them.
 
 ## Invariants
 
@@ -859,18 +862,35 @@ filter reads one `events` row per match and can exceed the 5 s deadline on
 a large hub. The error of a query that exceeds the deadline names the
 cause.
 
-**Sessions by agent and time window.** Scope `sessions` by `agent` and
-`last_event_at_ms` first, then inspect the chosen `session_id` through
+**Sessions by agent and time window.** Scope `sessions_settled` by `agent`
+and `last_event_at_ms` first, then inspect the chosen `session_id` through
 `events`. Replace `'claude'` with `'codex'`, `'pi'`, or `'antigravity'`,
 or bound one UTC day with `CAST(strftime('%s','2026-11-20') AS INTEGER) * 1000`:
 
 ```sql
 SELECT s.id, s.device_id, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, s.last_event_at_ms
-FROM sessions s
+FROM sessions_settled s
 WHERE s.agent = 'claude'
   AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400) * 1000
 ORDER BY s.last_event_at_ms DESC LIMIT 20;
 ```
+
+**Sessions of a project.** `sessions_settled` lists the settled sessions
+that share a repository, on every device:
+
+```sql
+SELECT device_id, agent, cwd, substr(first_prompt, 1, 160) AS first_prompt, datetime(last_event_at_ms/1000, 'unixepoch') AS last_utc
+FROM sessions_settled
+WHERE repo = 'github.com/owner/name' ORDER BY last_event_at_ms DESC LIMIT 10;
+```
+
+`sessions.repo` is NULL for sessions that ran outside a repository, such as
+an ephemeral worktree, the home directory, or `/tmp`, and for local
+repositories without an `origin` remote
+([ADR 0009](docs/adr/0009-workspace-repository-observations.md)). On the
+deployed hub on 2026-12-06, 3,062 of 7,556 real sessions (40.5%) had no
+repository. When a repository filter returns few rows, filter `cwd =`
+instead, or use the agent and time window recipe.
 
 **Date-bounded recall.** `time_ms` holds Unix milliseconds. The cutoff uses
 `strftime` — the same expression the `events_settled` view itself uses — so
@@ -894,13 +914,13 @@ ORDER BY e.time_ms DESC;
 This is ohya's answer to "resume where the last agent stopped". Step 1
 picks the newest session of the repository that is settled — idle for at
 least 10 minutes, so the pick is never a session still running, including
-the querying agent's own. `EXISTS` over `events_settled` inherits the
-view's exact settled semantics, including the NULL-timestamp case.
+the querying agent's own. `sessions_settled` applies the exact settled
+semantics of the view, including the NULL-timestamp case, and hides
+companion sessions.
 
 ```sql
 SELECT s.id, s.agent, s.device_id, substr(s.first_prompt, 1, 160) AS first_prompt, s.last_event_at_ms
-FROM sessions s WHERE s.repo = 'github.com/owner/name'
-  AND EXISTS (SELECT 1 FROM events_settled e WHERE e.session_id = s.id)
+FROM sessions_settled s WHERE s.repo = 'github.com/owner/name'
 ORDER BY s.last_event_at_ms DESC LIMIT 1;
 ```
 
@@ -989,7 +1009,7 @@ SELECT DISTINCT model FROM sessions;
 
 ```sql
 SELECT s.id, s.agent, s.device_id, substr(s.first_prompt, 1, 160) AS first_prompt, s.last_event_at_ms
-FROM sessions s WHERE s.model = 'claude-sonnet-4-5'
+FROM sessions_settled s WHERE s.model = 'claude-sonnet-4-5'
 ORDER BY s.last_event_at_ms DESC LIMIT 10;
 ```
 
@@ -1005,7 +1025,7 @@ SELECT DISTINCT device_id FROM sessions;
 
 ```sql
 SELECT s.id, s.agent, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, s.last_event_at_ms
-FROM sessions s WHERE s.device_id = 'laptop'
+FROM sessions_settled s WHERE s.device_id = 'laptop'
 ORDER BY s.last_event_at_ms DESC LIMIT 10;
 ```
 

@@ -97,6 +97,41 @@ authenticated connection, as it does for annotations.
   writes, the writer's device owns the observation, and an observation never
   changes after its first write.
 
+## Amendment (2026-12-07): sessions without a repository
+
+`sessions.repo` stays NULL for three kinds of session, and each result is
+correct:
+
+- An ephemeral worktree, such as a checkout under `~/.looper/`.
+- A session that ran in the home directory or under `/tmp`, where no
+  repository sits above the working directory.
+- A local repository without an `origin` remote.
+
+On the deployed hub on 2026-12-06, 3,062 of 7,556 real sessions (40.5%)
+had no repository: 1,186 in ephemeral worktrees, 786 in a home or
+temporary directory, and 1,087 in other directories, mostly local
+repositories without a remote. Three sessions had no `cwd`.
+
+The MCP instructions told agents to scope project history by
+`sessions.repo` rather than by `cwd`, and gave no fallback. An agent that
+followed them and met one of these sessions got an empty result, and some
+agents reported that no history existed.
+
+- The guidance now pairs a repository filter with its fallbacks. When few
+  rows return, the agent filters `cwd =`, or lists sessions by agent and
+  time window. The MCP instructions, the recipes of the `sql` tool, and
+  the installed skill say so.
+- Migration 016 adds `sessions_settled`, the sessions idle at least 10
+  minutes without the synthetic companion sessions. Every recipe that
+  lists sessions reads it, so a listing shows no companion session. The
+  hub still derives `sessions.repo` by the one rule above.
+- The hub does not infer a repository from a stored input, such as the
+  last path segment of `cwd`. Heuristic inference stays deferred until a
+  rule is provably pure from stored inputs.
+- The recipes that read `sessions_settled` need hub schema 16. A device
+  that runs a newer skill against a hub below schema 16 gets `no such
+  table: sessions_settled` from them. Upgrade the hub first.
+
 ## Rejected alternatives
 
 - **Parse git config inside the parsers:** this breaks parser purity and

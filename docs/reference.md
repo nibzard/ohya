@@ -516,7 +516,8 @@ stored records are never modified. The tool
 description publishes the schema, core recall recipes, the limits, and this
 device's writer ID, and steers agents to the `events_settled` view —
 `events` without sessions active in the last 10 minutes — so a querying
-agent does not read its own live session. Lower-frequency playbooks
+agent does not read its own live session, and to `sessions_settled` for
+every session listing. Lower-frequency playbooks
 (`ohya://guides/garbage-audit` and `ohya://guides/analytics-and-review`) are
 served on demand as MCP resources instead of being loaded upfront on every
 session. Passing `--slim-schema` to `ohya mcp` (opt-in, off by default) shrinks

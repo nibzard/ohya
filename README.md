@@ -183,11 +183,17 @@ policy, and hub-derived `writer_id` as the MCP tools.
 an agent does not read its own live transcript through this view. For an
 immediate handoff from an active session, the receiving agent can query
 `events` explicitly; settled recall becomes available after 10 minutes idle.
+Session listings read `sessions_settled`, which applies the same rule and
+also leaves out the internal `ohya-synthetic:` companion sessions.
 
 `sessions.repo` names the project as `host/path`, for example
 `github.com/nibzard/ohya`, and it matches across devices even when the
 working directory differs. Each device reads the git remote of its session
-directories and sends only the normalized value to the hub.
+directories and sends only the normalized value to the hub. `repo` is NULL
+for sessions outside a repository, such as a worktree, the home directory,
+or `/tmp`, and for local repositories without an `origin` remote, so the
+recall guidance pairs a repository filter with a `cwd` filter and a time
+window.
 
 ## Share memory across machines
 

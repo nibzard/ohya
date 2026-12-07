@@ -11,15 +11,15 @@ const GuideRecipesURI = "ohya://guides/recipes"
 const coreRecallRecipes = `Recipes (substr/snippet; datetime(col/1000,'unixepoch'); session_id =, no LIKE; search text with MATCH; covering subqueries on events_settled):
 
 Recent sessions:
-SELECT id, agent, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc, event_count FROM sessions ORDER BY last_event_at_ms DESC LIMIT 5;
+SELECT id, agent, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc, event_count FROM sessions_settled ORDER BY last_event_at_ms DESC LIMIT 5;
 
-Project sessions (repo=host/path; if NULL try cwd/window):
-SELECT device_id, agent, cwd, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc FROM sessions
+Project sessions (repo=host/path; repo is often NULL: then try cwd/window):
+SELECT device_id, agent, cwd, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc FROM sessions_settled
 WHERE repo = 'github.com/owner/name' ORDER BY last_event_at_ms DESC LIMIT 10;
 
 Sessions by agent/window (claude-code, codex, pi, antigravity):
 SELECT s.id, s.device_id, s.repo, substr(s.first_prompt,1,160) AS first_prompt, datetime(s.last_event_at_ms/1000,'unixepoch') AS last_utc
-FROM sessions s WHERE s.agent = 'claude-code' AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400)*1000
+FROM sessions_settled s WHERE s.agent = 'claude-code' AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400)*1000
 ORDER BY s.last_event_at_ms DESC LIMIT 20;
 
 Project recent events:
@@ -38,7 +38,7 @@ ORDER BY e.time_ms DESC;
 
 Resume, step 1 — repo's last settled session:
 SELECT s.id, s.agent, s.device_id, substr(s.first_prompt,1,160) AS first_prompt, datetime(s.last_event_at_ms/1000,'unixepoch') AS last_utc
-FROM sessions s WHERE s.repo = 'github.com/owner/name' AND EXISTS (SELECT 1 FROM events_settled e WHERE e.session_id = s.id)
+FROM sessions_settled s WHERE s.repo = 'github.com/owner/name'
 ORDER BY s.last_event_at_ms DESC LIMIT 1;
 
 Resume, step 2 — newest 50 records oldest-first:
@@ -78,14 +78,14 @@ func SlimToolDescription(o memory.Options) string {
 Bounds: %d rows, %d B JSON, %s deadline, %d concurrent ("truncated": true, truncation_reason). Redaction: [redacted:<kind>], "redactions" count (best-effort; ohya purge deletes). Writer ID: %s
 
 Tables/views (sqlite_master, PRAGMA table_info/index_list, EXPLAIN QUERY PLAN):
-- sessions(id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, metadata)
+- sessions, sessions_settled (idle >=10m, no synthetic rows)(id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, metadata)
 - events(id, session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of)
 - events_settled (idle >=10m, non-duplicate); events_fts (FTS5 on text, rowid=events.id); events_cjk_fts (CJK via cjk_bigrams())
 - workspaces, sources, session_token_usage, event_annotations, schema_migrations
 
 Invariants:
-- Query events_settled by default; filter duplicate_of IS NULL on events.
-- id = agent:device_id:native_id; repo = host/path (NULL if unresolved: try cwd/time window); *_ms = epoch ms via datetime(col/1000,'unixepoch').
+- List sessions from sessions_settled; query events_settled by default; filter duplicate_of IS NULL on events.
+- id = agent:device_id:native_id; repo = host/path (NULL for worktrees, home, /tmp, no origin: try cwd/time window); *_ms = epoch ms via datetime(col/1000,'unixepoch').
 - Quote punctuation in MATCH (e.g. '"auth-refresh"'). Limit FTS ids before joins, sorts, or LIKE. For substrings, scope to a session and time range. For totals, use sum(event_count) in place of count(*) on events.
 
 Guides: %s, %s, %s.

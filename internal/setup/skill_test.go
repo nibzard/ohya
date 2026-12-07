@@ -37,6 +37,7 @@ func TestSkillInstallIdempotencePreserveAndRemove(t *testing.T) {
 			for _, want := range []string{
 				"name: ohya",
 				"events_settled",
+				"sessions_settled",
 				"snippet(events_fts",
 				"ohya sql --json",
 				"ohya annotate --json",

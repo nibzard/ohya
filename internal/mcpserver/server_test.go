@@ -73,7 +73,7 @@ func TestServerServesSQLTool(t *testing.T) {
 	}
 	description := sql.Description
 	for _, want := range []string{
-		"Current writer ID", releaseWriterID, "events_fts", "events_settled", "event_annotations",
+		"Current writer ID", releaseWriterID, "events_fts", "events_settled", "sessions_settled", "event_annotations",
 		"session_token_usage", "sqlite_master", "one statement per call", "search text with MATCH",
 		"truncated", "MATCH", "Secret redaction", "[redacted:", "redactions",
 		"Best-effort risk reduction, never a guarantee", "ohya purge",

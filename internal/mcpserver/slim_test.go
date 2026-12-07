@@ -33,7 +33,7 @@ func connectWithOptions(t *testing.T, o memory.Options, slimSchema bool) *mcp.Cl
 func TestSlimServerPromptBudgetAndResources(t *testing.T) {
 	const releaseWriterID = "0123456789abcdef0123456789abcdef"
 	const maxSlimToolBytes = 2200
-	const maxSlimUpfrontBytes = 3200
+	const maxSlimUpfrontBytes = 3300
 
 	session := connectWithOptions(t, memory.Options{WriterID: releaseWriterID}, true)
 	ctx := context.Background()
@@ -77,6 +77,7 @@ func TestSlimServerPromptBudgetAndResources(t *testing.T) {
 		"sessions",
 		"events",
 		"events_settled",
+		"sessions_settled",
 		"duplicate_of IS NULL",
 		"events_fts",
 		"events_cjk_fts",

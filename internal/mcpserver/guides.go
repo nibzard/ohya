@@ -141,12 +141,12 @@ SELECT id, session_id, agent, cwd, utc_time, excerpt, min(rk) AS best_rank FROM 
 
 One model's sessions (discover values first with SELECT DISTINCT model FROM sessions; NULL means the records carried no model):
 SELECT s.id, s.agent, s.device_id, substr(s.first_prompt, 1, 160) AS first_prompt, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc
-FROM sessions s WHERE s.model = 'claude-sonnet-4-5'
+FROM sessions_settled s WHERE s.model = 'claude-sonnet-4-5'
 ORDER BY s.last_event_at_ms DESC LIMIT 10;
 
 One device's sessions (discover values first with SELECT DISTINCT device_id FROM sessions; name the device of each session you cite):
 SELECT s.id, s.agent, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc
-FROM sessions s WHERE s.device_id = 'laptop'
+FROM sessions_settled s WHERE s.device_id = 'laptop'
 ORDER BY s.last_event_at_ms DESC LIMIT 10;
 
 Session digest (one row per user prompt with the final text reply of that exchange; keeps the first 5 and last 5 exchanges; tool results and tool calls are skipped; drill into the event ids with a session_id read):
