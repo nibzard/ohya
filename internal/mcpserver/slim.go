@@ -68,7 +68,7 @@ SELECT count(DISTINCT e.session_id) AS sessions, count(*) AS events
 FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'authentication AND refresh';
 
 Inspect one record by id:
-SELECT id, kind, role, tool_name, datetime(time_ms/1000,'unixepoch') AS utc_time, raw_json FROM events WHERE id = 42;`
+SELECT id, kind, role, tool_name, datetime(time_ms/1000,'unixepoch') AS utc_time, text FROM events WHERE id = 42;`
 
 func SlimToolDescription(o memory.Options) string {
 	o = o.WithDefaults()

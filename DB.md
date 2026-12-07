@@ -1243,8 +1243,7 @@ which only the owner runs.
 
 Select the next page of events that need your review (bind the current
 writer and the last seen ID). The page holds ids only: one record can hold
-more bytes than the `sql` tool returns in a row. Read each record with
-`SELECT id, raw_json FROM events WHERE id = <id>`.
+more bytes than the `sql` tool returns in a call.
 
 ```sql
 SELECT e.id
@@ -1261,6 +1260,23 @@ ORDER BY e.id LIMIT 100;
 ```
 
 These are illustrative SQL parameters; `sql(query)` callers substitute SQL literals.
+Read each record of the page in pieces of its text:
+
+```sql
+SELECT id, kind, role, tool_name, substr(text, 1, 40000) AS text FROM events WHERE id = 42;
+```
+
+`substr` counts characters. A longer text continues with
+`substr(text, 40001, 40000)`, and so on until a piece holds fewer than
+40000 characters. The `sql` tool returns at most 256 KiB of rows in a call.
+A row that does not fit ends the result with `truncated` set to `true`: a
+whole `text` or `raw_json` above 256 KiB, read alone, gives no row. A
+piece of 40000 characters stays below the bound for every content: a
+character takes at most 6 bytes in the JSON row. A value above 4194304
+bytes fails the statement with `string or blob too big`: the `sql` tool
+cannot return any part of it. `octet_length(text)` returns the size of
+every record.
+
 Rows are written only through the `annotate` MCP tool (`internal/store.DB.Annotate`):
 the hub assigns `writer_id` from the device identity, values are stored as
 compact JSON text, an identical upsert rewrites nothing (timestamps included),

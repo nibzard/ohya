@@ -10,14 +10,19 @@ import (
 	"github.com/nibzard/ohya/internal/memory"
 )
 
-const databaseDocSQLBlockCount = 30
+const databaseDocSQLBlockCount = 31
 
-func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {
+func databaseDoc(t *testing.T) string {
+	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("..", "..", "DB.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocks := publishedSQLBlocks(t, "DB.md", string(raw), databaseDocSQLBlockCount)
+	return string(raw)
+}
+
+func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {
+	blocks := publishedSQLBlocks(t, "DB.md", databaseDoc(t), databaseDocSQLBlockCount)
 	e := openPublishedRecipesHub(t)
 	ran := make([]memory.Result, len(blocks))
 	for i, block := range blocks {
@@ -64,5 +69,10 @@ func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {
 	}
 	if !slices.Equal(resume, []int64{1, 2, 3}) {
 		t.Fatalf("resume step 2 of DB.md = %v, want the three records of claude-code:dev1:s1 oldest-first", resume)
+	}
+
+	recordRead := find("substr(text, 1, 40000) AS text FROM events WHERE id = 42")
+	if len(recordRead.Rows) != 1 || recordRead.Rows[0][0] != int64(42) || recordRead.Rows[0][4] != "inspect me by id" {
+		t.Fatalf("record read of DB.md = %v, want event 42 with its text", recordRead.Rows)
 	}
 }

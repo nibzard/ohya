@@ -43,7 +43,7 @@ func addGuides(server *mcp.Server, o memory.Options, slim bool) {
 				uri:         GuideRecipesURI,
 				name:        "recipes",
 				title:       "Core recall SQL recipes",
-				description: "Core SQL recipes for recent sessions, project/agent/date scoping, session resume, FTS5 BM25 search, context around a hit, matching counts, and inspecting raw records.",
+				description: "Core SQL recipes for recent sessions, project/agent/date scoping, session resume, FTS5 BM25 search, context around a hit, matching counts, and inspecting one record by id.",
 				text:        RecipesGuide(),
 			},
 		}, guides...)
@@ -207,5 +207,9 @@ WHERE e.id > 100 AND NOT EXISTS (
   AND a.writer_id = '%s' AND a.namespace = 'security' AND a.key = 'review'
   AND json_extract(a.value, '$.status') = 'reviewed')
 ORDER BY e.id LIMIT 100;
+
+Read one record of the page in pieces of its text. The sql tool returns at most 256 KiB of rows in a call, so a whole text or raw_json above 256 KiB gives no row.
+substr counts characters. A longer text continues with substr(text, 40001, 40000) until a piece holds fewer than 40000 characters. A value above 4194304 bytes fails with string or blob too big.
+SELECT id, kind, role, tool_name, substr(text, 1, 40000) AS text FROM events WHERE id = 42;
 `, o.WriterID)
 }

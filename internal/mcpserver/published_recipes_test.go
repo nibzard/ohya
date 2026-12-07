@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"github.com/nibzard/ohya/internal/memory"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +18,7 @@ import (
 const (
 	toolDescriptionSQLBlockCount = 12
 	garbageGuideSQLBlockCount    = 8
-	analyticsGuideSQLBlockCount  = 9
+	analyticsGuideSQLBlockCount  = 10
 )
 
 var sqlBlockOpeners = []string{"SELECT ", "WITH ", "PRAGMA ", "EXPLAIN ", "VALUES "}
@@ -312,14 +314,22 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		t.Fatalf("device recipe = %v, want only the settled laptop session and neither the live one nor the synthetic companion on that device", device.Rows)
 	}
 
-	inspect := eventIDs(find("WHERE id = 42"))
-	if !slices.Equal(inspect, []int64{42}) {
-		t.Fatalf("inspect-by-id recipe = %v, want only event 42", inspect)
+	inspect := find("AS utc_time, text FROM events WHERE id = 42")
+	if ids := eventIDs(inspect); !slices.Equal(ids, []int64{42}) {
+		t.Fatalf("inspect-by-id recipe = %v, want only event 42", ids)
+	}
+	if text, ok := inspect.Rows[0][5].(string); !ok || text != "inspect me by id" {
+		t.Fatalf("inspect-by-id recipe text = %v, want the text of the record: the recipe reads text, not raw_json", inspect.Rows[0][5])
 	}
 
 	review := eventIDs(find("json_extract(a.value"))
 	if !slices.Equal(review, []int64{101, 102}) {
 		t.Fatalf("security-review recipe = %v, want the two unreviewed events 101 and 102", review)
+	}
+
+	recordRead := find("substr(text, 1, 40000) AS text FROM events WHERE id = 42")
+	if len(recordRead.Rows) != 1 || recordRead.Rows[0][0] != int64(42) || recordRead.Rows[0][4] != "inspect me by id" {
+		t.Fatalf("record read of the security review = %v, want event 42 with its text", recordRead.Rows)
 	}
 
 	staleSources := find("src.updated_at_ms <")
@@ -427,6 +437,112 @@ func TestOneHitPerSessionFTSDeduplicatesSession(t *testing.T) {
 	if !seen["claude-code:dev1:s1"] || !seen["codex:dev1:s2"] {
 		t.Fatalf("sessions = %v, want both s1 and s2", seen)
 	}
+}
+
+func TestPublishedRecordReadSurvivesAWideRecord(t *testing.T) {
+	var reads []string
+	for _, src := range []struct {
+		label string
+		text  string
+		count int
+	}{
+		{GuideAnalyticsReviewURI, AnalyticsReviewGuide(memory.Options{WriterID: "dev1"}), analyticsGuideSQLBlockCount},
+		{"DB.md", databaseDoc(t), databaseDocSQLBlockCount},
+	} {
+		reads = append(reads, publishedBlockWith(t, src.label, src.text, src.count, "substr(text, 1,"))
+	}
+	piece := regexp.MustCompile(`substr\(text, 1, (\d+)\) AS text`)
+	sizes := piece.FindStringSubmatch(reads[0])
+	if sizes == nil {
+		t.Fatalf("the published record read holds no first piece:\n%s", reads[0])
+	}
+	size, err := strconv.Atoi(sizes[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	hub, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close() })
+	settled := time.Now().UnixMilli() - 3600_000
+	ascii := strings.Repeat("wide text ", 300000/len("wide text "))
+	texts := []any{ascii, nil, strings.Repeat("認証", 100000), strings.Repeat("&", 240000), strings.Repeat("a", 4194304), strings.Repeat("a", 4194305)}
+	raws := []any{strings.Repeat("x", 1<<20), strings.Repeat("x", 5<<20), "{}", "{}", "{}", "{}"}
+	seed := []string{
+		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,last_event_at_ms,event_count) VALUES
+		 ('claude-code:dev1:s-wide','claude-code','dev1','s-wide','/repo',%d,%d)`, settled, len(texts)),
+		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-wide','dev1','claude-code','/repo/wide.jsonl')`,
+	}
+	for i := range texts {
+		seed = append(seed, fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,tool_name,text,raw_json) VALUES
+		 (%d,'claude-code:dev1:s-wide','src-wide',%d,%d,'assistant','assistant','Read',?,?)`, i+1, 10*(i+1), settled))
+	}
+	for i, q := range seed {
+		var values []any
+		if i >= 2 {
+			values = []any{texts[i-2], raws[i-2]}
+		}
+		if _, err := hub.Writer().Exec(q, values...); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readers.Close() })
+	e := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
+
+	firstPieces := []any{ascii[:size], nil, strings.Repeat("認証", size/2), strings.Repeat("&", size), strings.Repeat("a", size)}
+	for _, read := range reads {
+		for i, want := range firstPieces {
+			res, err := e.Query(context.Background(), strings.Replace(read, "id = 42", fmt.Sprintf("id = %d", i+1), 1))
+			if err != nil || res.Truncated || res.RowCount != 1 || len(res.Rows[0]) != len(firstPieces) || res.Rows[0][4] != want {
+				t.Fatalf("record read over record %d = %d rows, truncated %t, %v; want one row with the first %d characters of its text, for every record with a text of at most 4194304 bytes:\n%s", i+1, res.RowCount, res.Truncated, err, size, read)
+			}
+		}
+		res, err := e.Query(context.Background(), strings.Replace(read, "id = 42", "id = 6", 1))
+		if err == nil || !strings.Contains(err.Error(), "string or blob too big") {
+			t.Fatalf("record read over record 6 = %d rows, %v; want the failure that the guides name for a value above 4194304 bytes", res.RowCount, err)
+		}
+	}
+
+	pieces := map[int]string{size + 1: ascii[size : 2*size], 7*size + 1: ascii[7*size:]}
+	for start, want := range pieces {
+		res, err := e.Query(context.Background(), fmt.Sprintf(`SELECT substr(text, %d, %d) FROM events WHERE id = 1`, start, size))
+		if err != nil || res.Truncated || res.RowCount != 1 || res.Rows[0][0] != want {
+			t.Fatalf("piece of the text from character %d = %d rows, %v; want 1 row of %d bytes", start, res.RowCount, err, len(want))
+		}
+	}
+	for i := range texts {
+		res, err := e.Query(context.Background(), fmt.Sprintf(`SELECT octet_length(text), octet_length(raw_json) FROM events WHERE id = %d`, i+1))
+		var wantText any
+		if s, ok := texts[i].(string); ok {
+			wantText = int64(len(s))
+		}
+		if err != nil || res.RowCount != 1 || res.Rows[0][0] != wantText || res.Rows[0][1] != int64(len(raws[i].(string))) {
+			t.Fatalf("octet_length of record %d = %v, %v; want the sizes of every record", i+1, res.Rows, err)
+		}
+	}
+	for _, column := range []string{"text", "raw_json"} {
+		res, err := e.Query(context.Background(), fmt.Sprintf(`SELECT id, %s FROM events WHERE id = 1`, column))
+		if err != nil || res.RowCount != 0 || !res.Truncated || res.TruncationReason != memory.TruncationReasonBytes {
+			t.Fatalf("whole %s of record 1 = %d rows (truncated %t, %s), %v; want no row and the byte limit", column, res.RowCount, res.Truncated, res.TruncationReason, err)
+		}
+	}
+}
+
+func publishedBlockWith(t *testing.T, label, text string, count int, marker string) string {
+	t.Helper()
+	for _, block := range publishedSQLBlocks(t, label, text, count) {
+		if strings.Contains(block, marker) {
+			return block
+		}
+	}
+	t.Fatalf("%s holds no statement with %q", label, marker)
+	return ""
 }
 
 func runPublishedRecipe(t *testing.T, e *memory.Engine, recipe string) memory.Result {

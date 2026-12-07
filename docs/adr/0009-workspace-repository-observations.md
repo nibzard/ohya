@@ -134,9 +134,9 @@ agents reported that no history existed.
   that runs a newer CLI or skill against a hub below schema 16 gets `no
   such table: sessions_settled` from them. The published statements
   that read the view are the 4 recipes among the 12 of the `sql` tool
-  description (the recipes guide repeats them), 2 of the 9 statements of
+  description (the recipes guide repeats them), 2 of the 10 statements of
   the analytics review guide, 2 of the 8 fenced blocks of the skill, one
-  example of `ohya sql` help, and 5 of the 30 statements of DB.md.
+  example of `ohya sql` help, and 5 of the 31 statements of DB.md.
   `ohya sessions` sends the query of the view first, so it gets
   the same error there, and then evaluates the 10-minute cutoff itself,
   so it keeps working with an older hub. Over `--remote`, the hub and
