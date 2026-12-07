@@ -116,3 +116,18 @@ A device below this change keeps the connection open for `CodeDeadline`,
 prints it by its number, and records the call as `sql_error`. The
 device-side record of a hub deadline is exact only after the devices have
 this change too.
+
+## Amendment (2026-12-07): the input bounds of the wire
+
+The two input bounds of the wire (`hubsync.MaxQueryBytes`,
+`hubsync.MaxAnnotateRequestBytes`) take their value from the engine
+defaults, not from the bounds of the hub's engine. A hub that builds its
+engine with a smaller input bound refuses a request that the device
+accepted, and the device reports the refusal by its wire code, not by its
+cause. For a query the hub answers `CodeInternal`, so `ohya sql --remote`
+reports `query_failed` and a device-side record counts `sql_error`; a
+local engine with that bound reports `query_too_large` and `rejected`.
+For an annotate request the hub answers `CodeRejected`, so the device
+reports `annotate_rejected`, the code that a local engine with that bound
+reports. Build the hub's engine with the default input bounds; `serve`
+does.
