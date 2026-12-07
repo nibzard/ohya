@@ -20,6 +20,7 @@ import (
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
@@ -706,24 +707,25 @@ func hubThatAnswersWith(t *testing.T, reply []byte) string {
 	return ln.Addr().String()
 }
 
+func remoteSQLFailure(t *testing.T, state, query string) *jsonError {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	args := []string{"--remote", "--state", state, "--json", query}
+	if err := runSQLWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpRecallBackendOpener); err == nil {
+		t.Fatalf("the query over --remote succeeded (stdout %q)", stdout.String())
+	}
+	env := decodeEnvelope(t, stdout.String())
+	if env.Command != "ohya sql" || env.Error == nil {
+		t.Fatalf("envelope = %+v; want a failure", env)
+	}
+	return env.Error
+}
+
 func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 	const unbounded = `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c`
-	runRemote := func(t *testing.T, state, query string) *jsonError {
-		t.Helper()
-		var stdout, stderr bytes.Buffer
-		args := []string{"--remote", "--state", state, "--json", query}
-		if err := runSQLWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpRecallBackendOpener); err == nil {
-			t.Fatalf("the query through a failing hub succeeded (stdout %q)", stdout.String())
-		}
-		env := decodeEnvelope(t, stdout.String())
-		if env.Command != "ohya sql" || env.Error == nil {
-			t.Fatalf("envelope = %+v; want a failure", env)
-		}
-		return env.Error
-	}
 
 	t.Run("a hub that drops every connection", func(t *testing.T) {
-		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t)), unbounded)
+		failure := remoteSQLFailure(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t)), unbounded)
 		if failure.Code != "hub_unreachable" || failure.Hint != "check the connection to the hub, then retry" {
 			t.Fatalf("error = %+v; want hub_unreachable with the connection hint", failure)
 		}
@@ -740,7 +742,7 @@ func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 		}
 		defer hub.Close()
 		sink := &memorytest.UsageRecorder{}
-		failure := runRemote(t, serveRecallHub(t, hub, sink, memory.Options{Deadline: 80 * time.Millisecond}), unbounded)
+		failure := remoteSQLFailure(t, serveRecallHub(t, hub, sink, memory.Options{Deadline: 80 * time.Millisecond}), unbounded)
 		if failure.Code != "query_deadline" || failure.Hint != "" {
 			t.Fatalf("error = %+v; want query_deadline without a hint: the engine error names the cause", failure)
 		}
@@ -756,7 +758,7 @@ func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 	t.Run("a reply above its bound", func(t *testing.T) {
 		overBound := []byte{'S', hubsync.ProtocolVersion, 0x40, 0, 0, 1}
 		hub := hubThatAnswersWith(t, overBound)
-		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hub), unbounded)
+		failure := remoteSQLFailure(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hub), unbounded)
 		if failure.Code != "query_failed" || failure.Hint != "" {
 			t.Fatalf("error = %+v; want query_failed: a reply that breaks the protocol is not a failed transport", failure)
 		}
@@ -766,7 +768,7 @@ func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 	})
 
 	t.Run("an empty query", func(t *testing.T) {
-		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t)), "")
+		failure := remoteSQLFailure(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t)), "")
 		if failure.Code != "empty_query" || failure.Hint != "pass a SELECT or allow-listed read-only PRAGMA statement" {
 			t.Fatalf("error = %+v; want empty_query with the hint of the local path", failure)
 		}
@@ -774,6 +776,53 @@ func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 			t.Fatalf("message = %q; want no retry of a request that the device refused to send", failure.Message)
 		}
 	})
+}
+
+func TestRemoteSQLNamesABusyHub(t *testing.T) {
+	const unbounded = `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c`
+	db := seedRecallDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	obs := observertest.New()
+	sink := &memorytest.UsageRecorder{}
+	state := serveRecallHub(t, hub, sink, memory.Options{
+		MaxConcurrency: 1, Deadline: 2 * time.Second, Observer: obs,
+	})
+
+	holding := make(chan error, 1)
+	go func() {
+		var stdout, stderr bytes.Buffer
+		args := []string{"--remote", "--state", state, "--json", unbounded}
+		holding <- runSQLWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpRecallBackendOpener)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for obs.Gauge("sql_active") != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("the holding query did not reach the engine of the hub")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	failure := remoteSQLFailure(t, state, `SELECT count(*) FROM events`)
+	if failure.Code != "server_busy" || failure.Hint != "retry once an active query finishes" {
+		t.Fatalf("error = %+v; want server_busy with the hint of the local path", failure)
+	}
+	if strings.Contains(failure.Message, "the first attempt failed") {
+		t.Fatalf("message = %q; want no retry of a busy hub", failure.Message)
+	}
+	if err := <-holding; !errors.Is(err, memory.ErrDeadline) {
+		t.Fatalf("the holding query = %v; want the deadline of the hub", err)
+	}
+	var outcomes []string
+	for _, record := range sink.Records() {
+		outcomes = append(outcomes, record.Outcome)
+	}
+	if !slices.Equal(outcomes, []string{observe.UsageOutcomeBusy, observe.UsageOutcomeTimeout}) {
+		t.Fatalf("hub outcomes = %v; want the busy answer, then the deadline of the holding query", outcomes)
+	}
 }
 
 func TestSQLReportsTheSameCodeForAQueryRefusedOnTheDevice(t *testing.T) {

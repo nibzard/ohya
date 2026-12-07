@@ -681,17 +681,17 @@ root otherwise (and local device identity directory for `ohya annotate`),
 0 for a printed report, 1 for a failed query, rejected annotation, or unknown
 session, 2 for a usage error. With `--json`, a failed transport on the
 remote path reports `hub_unreachable` (`annotate_unreachable` for `ohya
-annotate`) and the hub's execution deadline reports `query_deadline`
-(`annotate_deadline`). The last two codes need a hub that sends its
-deadline with its own wire code. A hub below that change sends the
-deadline as a refusal, and the command reports `query_failed` or
-`annotate_rejected`, as before. A query without a statement, with more
-than one statement, with a NUL byte, or above 64 KiB is refused on the
-device, also with `--remote`, and reports `empty_query`,
-`multiple_statements`, `query_denied`, or `query_too_large` with the hint
-of the local path. The device refuses it before it connects to the hub,
-so the report is the same when the hub is unreachable. An empty annotate
-request reports `annotate_rejected`.
+annotate`), a hub with no free query slot reports `server_busy`, and the
+hub's execution deadline reports `query_deadline` (`annotate_deadline`).
+The last two codes need a hub that sends its deadline with its own wire
+code. A hub below that change sends the deadline as a refusal, and the
+command reports `query_failed` or `annotate_rejected`, as before. A query
+without a statement, with more than one statement, with a NUL byte, or
+above 64 KiB is refused on the device, also with `--remote`, and reports
+`empty_query`, `multiple_statements`, `query_denied`, or `query_too_large`
+with the hint of the local path. The device refuses it before it connects
+to the hub, so the report is the same when the hub is unreachable. An
+empty annotate request reports `annotate_rejected`.
 
 ### Owned background service control
 

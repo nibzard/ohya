@@ -570,10 +570,15 @@ func recallQuery(ctx context.Context, backend recallBackend, query string) (memo
 		)
 	case errors.Is(err, memory.ErrDeadline):
 		return res, classify(err, "query_deadline", "")
-	case errors.Is(err, memory.ErrBusy):
+	case errors.Is(err, memory.ErrBusy), hubIsBusy(err):
 		return res, classify(err, "server_busy", "retry once an active query finishes")
 	}
 	return res, classify(fmt.Errorf("query failed: %w", err), "query_failed", "")
+}
+
+func hubIsBusy(err error) bool {
+	var perr *hubsync.Error
+	return errors.As(err, &perr) && perr.Code == hubsync.CodeBusy
 }
 
 func ftsQuotingHint(err error, ftsQuery string) error {
