@@ -1138,9 +1138,10 @@ uploader checkpoints without claiming to reproduce the hub's parser decisions
 locally.
 
 Release preparation is documented in [release and recovery operations](release-operations.md).
-The manual candidate workflow builds native archives, tests downloaded binaries,
-and exercises a real user service. It publishes no releases. Candidate packaging
-and formula generation are available under `scripts/`; no Homebrew tap exists yet.
+Qualification runs on local hosts: `python3 scripts/release-local.py` builds the
+native archives, tests the packaged binaries, and exercises a real user service.
+It publishes no releases. Candidate packaging and formula generation are
+available under `scripts/`; no Homebrew tap exists yet.
 
 ## Code map
 
