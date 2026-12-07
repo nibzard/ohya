@@ -1195,6 +1195,18 @@ func TestPayloadFramesWireFormatAndWriteErrors(t *testing.T) {
 			t.Fatalf("oversized %s = %v; want ErrTooLarge alone: the request never reached the transport", name, err)
 		}
 	}
+	refused := map[string]error{
+		"query":    WriteQuery(failingWriter{}, ""),
+		"annotate": WriteAnnotate(failingWriter{}, nil),
+	}
+	for name, err := range refused {
+		if errors.Is(err, ErrTransport) || errors.Is(err, ErrTooLarge) {
+			t.Fatalf("empty %s = %v; want the refusal of the device and not a transport failure", name, err)
+		}
+	}
+	if !errors.Is(refused["query"], memory.ErrEmptyQuery) || !errors.Is(refused["annotate"], memory.ErrAnnotateRejected) {
+		t.Fatalf("an empty request = %v, %v; want the errors of the engine for the same request", refused["query"], refused["annotate"])
+	}
 }
 
 func TestProbesRoundTripAndBounds(t *testing.T) {

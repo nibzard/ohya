@@ -152,7 +152,9 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 	})
 
 	t.Run("a dial that fails", func(t *testing.T) {
+		dials := 0
 		sink, _, session := faultSession(t, func(context.Context) (net.Conn, error) {
+			dials++
 			return nil, errors.New("no route to the hub")
 		})
 
@@ -161,11 +163,16 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 			t.Fatalf("a failed dial = %v; want ErrTransport and not the SQL deadline", err)
 		}
 		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
+		if dials != 1 {
+			t.Fatalf("dials = %d, want 1: a failed first dial returns at once, without the retry of an open connection", dials)
+		}
 	})
 
 	t.Run("a hello that cannot be written", func(t *testing.T) {
 		hub := startFakeHub(t)
+		dials := 0
 		sink, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
+			dials++
 			conn, err := tcpDialer(hub.addr)(ctx)
 			return unwritableConn{conn}, err
 		})
@@ -175,6 +182,9 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 			t.Fatalf("a failed hello = %v; want ErrTransport and not the SQL deadline", err)
 		}
 		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
+		if dials != 1 {
+			t.Fatalf("dials = %d, want 1: a failed first hello returns at once, without the retry of an open connection", dials)
+		}
 	})
 
 	t.Run("a caller that stops waiting", func(t *testing.T) {

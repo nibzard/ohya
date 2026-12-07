@@ -679,6 +679,33 @@ func hubThatDropsConnections(t *testing.T) string {
 	return ln.Addr().String()
 }
 
+func hubThatAnswersWith(t *testing.T, reply []byte) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = conn.Write(reply)
+			go func() {
+				<-done
+				_ = conn.Close()
+			}()
+		}
+	}()
+	t.Cleanup(func() {
+		close(done)
+		_ = ln.Close()
+	})
+	return ln.Addr().String()
+}
+
 func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 	const unbounded = `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c`
 	runRemote := func(t *testing.T, state, query string) *jsonError {
@@ -723,6 +750,18 @@ func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 		records := sink.Records()
 		if len(records) != 1 || records[0].Outcome != observe.UsageOutcomeTimeout {
 			t.Fatalf("hub outcomes = %+v; want one timeout", records)
+		}
+	})
+
+	t.Run("a reply above its bound", func(t *testing.T) {
+		overBound := []byte{'S', hubsync.ProtocolVersion, 0x40, 0, 0, 1}
+		hub := hubThatAnswersWith(t, overBound)
+		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hub), unbounded)
+		if failure.Code != "query_failed" || failure.Hint != "" {
+			t.Fatalf("error = %+v; want query_failed: a reply that breaks the protocol is not a failed transport", failure)
+		}
+		if !strings.Contains(failure.Message, "frame exceeds its bounds") || strings.Contains(failure.Message, "the first attempt failed") {
+			t.Fatalf("message = %q; want the bound of the reply and no retry", failure.Message)
 		}
 	})
 
