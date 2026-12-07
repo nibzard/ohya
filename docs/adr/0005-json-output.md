@@ -146,10 +146,12 @@ Every failure maps to exactly one code.
 | `fts_syntax_error` | `search` failed to parse an FTS5 query (for example unquoted punctuation) | wrap punctuation-bearing terms in double quotes |
 | `session_not_found` | `show` named an unknown session ID | find session ids with `ohya search` or `ohya sessions` |
 | `query_denied` / `query_failed` | the read-only recall query was denied or failed | — |
+| `hub_unreachable` / `annotate_unreachable` | a `--remote` command got no answer from the hub: the dial, the hello, the request, or the reply failed on the transport, before and after one retry | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
 
 Classification is by sentinel (`errors.Is`), never by matching message text:
 `watch.ErrStateLost` and `device.ErrUnusable` map to `state_recovery_failed`,
-`registry.ErrDeviceUnknown` and `registry.ErrAlreadyRevoked` to their codes.
+`registry.ErrDeviceUnknown` and `registry.ErrAlreadyRevoked` to their codes,
+`hubsync.ErrTransport` to `hub_unreachable` and `annotate_unreachable`.
 Failures whose class only the failing call site knows are wrapped there;
 `hub_identity_absent` wraps `address.ErrNoIdentity` at the invite call site.
 
@@ -187,3 +189,12 @@ output does not change: the command still lists active sessions and marks
 them. A database or a hub below schema 16 has no view, and there the
 command evaluates the cutoff itself, so `--remote` keeps working with an
 older hub.
+
+## Amendment (2026-12-07): a failed transport is not a deadline
+
+The table gets `hub_unreachable` and `annotate_unreachable`
+([ADR 0003](0003-remote-query-annotate.md), amendment of the same date).
+Before, a failed dial or a stalled connection left a `--remote` command
+with `query_failed` or `annotate_failed`, next to the hub's deadline as
+`query_deadline` or `annotate_deadline`. `annotate_unreachable` carries a
+hint, because the request can reach the hub and lose its answer.

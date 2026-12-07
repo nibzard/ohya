@@ -167,6 +167,10 @@ type showEventJSON struct {
 }
 
 func runSQLCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	return runSQLWithOpener(args, stdin, stdout, stderr, openRecallBackend)
+}
+
+func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, opener recallBackendOpener) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
@@ -206,7 +210,7 @@ func runSQLCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	backend, closeBackend, err := openRecallBackend(target)
+	backend, closeBackend, err := opener(target)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
 	}
@@ -558,6 +562,12 @@ func recallQuery(ctx context.Context, backend recallBackend, query string) (memo
 		return res, classify(err, "empty_query", "pass a SELECT or allow-listed read-only PRAGMA statement")
 	case errors.Is(err, memory.ErrQueryTooLarge):
 		return res, classify(err, "query_too_large", "shorten the query to at most 64 KiB")
+	case errors.Is(err, hubsync.ErrTransport):
+		return res, classify(
+			fmt.Errorf("the device got no answer from the hub: %w", err),
+			"hub_unreachable",
+			"check the connection to the hub, then retry",
+		)
 	case errors.Is(err, memory.ErrDeadline):
 		return res, classify(err, "query_deadline", "")
 	case errors.Is(err, memory.ErrBusy):

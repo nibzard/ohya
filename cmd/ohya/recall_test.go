@@ -558,7 +558,7 @@ func TestSessionsReadsTheSettledViewAndFallsBackOnASchema15Hub(t *testing.T) {
 			var sink *memorytest.UsageRecorder
 			if tc.remote {
 				sink = &memorytest.UsageRecorder{}
-				args = []string{"--remote", "--state", serveRecallHub(t, hub, sink), "--json"}
+				args = []string{"--remote", "--state", serveRecallHub(t, hub, sink, memory.Options{}), "--json"}
 				opener = tcpRecallBackendOpener
 			}
 
@@ -607,7 +607,7 @@ func TestSessionsReadsTheSettledViewAndFallsBackOnASchema15Hub(t *testing.T) {
 	}
 }
 
-func serveRecallHub(t *testing.T, hub *store.DB, sink *memorytest.UsageRecorder) string {
+func serveRecallHub(t *testing.T, hub *store.DB, sink *memorytest.UsageRecorder, options memory.Options) string {
 	t.Helper()
 	reg, err := registry.Open(filepath.Join(t.TempDir(), registry.FileName))
 	if err != nil {
@@ -628,7 +628,8 @@ func serveRecallHub(t *testing.T, hub *store.DB, sink *memorytest.UsageRecorder)
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, nil, memory.Options{WriterID: "hub-device", Usage: sink})
+	options.WriterID, options.Usage = "hub-device", sink
+	engine := memory.New(readers, hub, options)
 	endpoint, err := hubsync.NewEndpoint(hub, &registry.Authenticator{DB: reg}, hubsync.Options{Remote: engine})
 	if err != nil {
 		t.Fatal(err)
@@ -644,23 +645,97 @@ func serveRecallHub(t *testing.T, hub *store.DB, sink *memorytest.UsageRecorder)
 		stopServe()
 		<-serveDone
 	})
-	joinState := t.TempDir()
-	if err := device.SaveCredential(joinState, device.Credential{DeviceID: deviceID, Secret: cred.Secret}); err != nil {
+	return pairedState(t, deviceID, cred.Secret, ln.Addr().String())
+}
+
+func pairedState(t *testing.T, deviceID, secret, addr string) string {
+	t.Helper()
+	state := t.TempDir()
+	if err := device.SaveCredential(state, device.Credential{DeviceID: deviceID, Secret: secret}); err != nil {
 		t.Fatal(err)
 	}
-	if err := device.SaveHubAddress(joinState, ln.Addr().String()); err != nil {
+	if err := device.SaveHubAddress(state, addr); err != nil {
 		t.Fatal(err)
 	}
-	return joinState
+	return state
+}
+
+func hubThatDropsConnections(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	t.Cleanup(func() { _ = ln.Close() })
+	return ln.Addr().String()
+}
+
+func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
+	const unbounded = `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c`
+	runRemote := func(t *testing.T, state string) *jsonError {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		args := []string{"--remote", "--state", state, "--json", unbounded}
+		if err := runSQLWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpRecallBackendOpener); err == nil {
+			t.Fatalf("the query through a failing hub succeeded (stdout %q)", stdout.String())
+		}
+		env := decodeEnvelope(t, stdout.String())
+		if env.Command != "ohya sql" || env.Error == nil {
+			t.Fatalf("envelope = %+v; want a failure", env)
+		}
+		return env.Error
+	}
+
+	t.Run("a hub that drops every connection", func(t *testing.T) {
+		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t)))
+		if failure.Code != "hub_unreachable" || failure.Hint != "check the connection to the hub, then retry" {
+			t.Fatalf("error = %+v; want hub_unreachable with the connection hint", failure)
+		}
+		if !strings.Contains(failure.Message, "the first attempt failed after") {
+			t.Fatalf("message = %q; want the stalled first attempt named after the retry", failure.Message)
+		}
+	})
+
+	t.Run("a hub that stops the query at its deadline", func(t *testing.T) {
+		db := seedRecallDatabase(t)
+		hub, err := store.Open(t.Context(), db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hub.Close()
+		sink := &memorytest.UsageRecorder{}
+		failure := runRemote(t, serveRecallHub(t, hub, sink, memory.Options{Deadline: 80 * time.Millisecond}))
+		if failure.Code != "query_deadline" || failure.Hint != "" {
+			t.Fatalf("error = %+v; want query_deadline without a hint: the engine error names the cause", failure)
+		}
+		if !strings.Contains(failure.Message, "(80ms per call)") || strings.Contains(failure.Message, "the first attempt failed") {
+			t.Fatalf("message = %q; want the hub's deadline and no retry", failure.Message)
+		}
+		records := sink.Records()
+		if len(records) != 1 || records[0].Outcome != observe.UsageOutcomeTimeout {
+			t.Fatalf("hub outcomes = %+v; want one timeout", records)
+		}
+	})
+}
+
+func tcpDialOverride(addr string) func(context.Context) (net.Conn, error) {
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}
 }
 
 func tcpRecallBackendOpener(target recallTarget) (recallBackend, func(), error) {
-	return openRemoteRecallBackend(target.stateDir, func(addr string) func(context.Context) (net.Conn, error) {
-		return func(ctx context.Context) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "tcp", addr)
-		}
-	})
+	return openRemoteRecallBackend(target.stateDir, tcpDialOverride)
 }
 
 func seedLiveAndSyntheticSessions(t *testing.T, hub *store.DB, liveMS int64, prompt string) {

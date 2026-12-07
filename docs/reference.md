@@ -668,7 +668,10 @@ neutralized before printing. Flags: `--db` for the database (ignored with
 root otherwise (and local device identity directory for `ohya annotate`),
 `--remote`, and `--json`. Exit codes follow the CLI contract:
 0 for a printed report, 1 for a failed query, rejected annotation, or unknown
-session, 2 for a usage error.
+session, 2 for a usage error. With `--json`, a failed transport on the
+remote path reports `hub_unreachable` (`annotate_unreachable` for `ohya
+annotate`) and the hub's execution deadline reports `query_deadline`
+(`annotate_deadline`).
 
 ### Owned background service control
 

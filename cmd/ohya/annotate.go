@@ -233,6 +233,12 @@ func annotateApply(ctx context.Context, backend annotateBackend, writerID string
 		)
 	case errors.Is(err, memory.ErrAnnotateRejected), errors.Is(err, store.ErrAnnotationRejected):
 		return res, classify(err, "annotate_rejected", "")
+	case errors.Is(err, hubsync.ErrTransport):
+		return res, classify(
+			fmt.Errorf("the device got no answer from the hub: %w", err),
+			"annotate_unreachable",
+			"the hub may or may not have stored the request; annotate is idempotent, so retry it",
+		)
 	case errors.Is(err, memory.ErrDeadline):
 		return res, classify(err, "annotate_deadline", "")
 	case errors.Is(err, memory.ErrBusy):

@@ -16,6 +16,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
@@ -441,16 +442,10 @@ func TestAnnotateRemoteInProcessHub(t *testing.T) {
 	}
 
 	opener := func(ctx context.Context, target annotateTarget) (annotateBackend, string, func(), error) {
-		if !target.remote {
-			return openAnnotateBackend(ctx, target)
+		if target.remote {
+			return tcpAnnotateBackendOpener(ctx, target)
 		}
-		backend, closeBackend, err := openRemoteAnnotateBackend(target.joinStateDir, func(addr string) func(context.Context) (net.Conn, error) {
-			return func(ctx context.Context) (net.Conn, error) {
-				var d net.Dialer
-				return d.DialContext(ctx, "tcp", addr)
-			}
-		})
-		return backend, "", closeBackend, err
+		return openAnnotateBackend(ctx, target)
 	}
 
 	runRemote := func(args []string, stdin string) (string, error) {
@@ -532,6 +527,54 @@ func (f annotateBackendFunc) AnnotateAs(ctx context.Context, writerID string, ra
 	return f(ctx, writerID, raw)
 }
 
+func tcpAnnotateBackendOpener(_ context.Context, target annotateTarget) (annotateBackend, string, func(), error) {
+	backend, closeBackend, err := openRemoteAnnotateBackend(target.joinStateDir, tcpDialOverride)
+	return backend, "", closeBackend, err
+}
+
+func TestRemoteAnnotateNamesATransportFailureAndAHubDeadline(t *testing.T) {
+	const request = `{"operations":[{"op":"upsert","event_id":2,"namespace":"tags","key":"remote-mark","value":1}]}`
+	runRemote := func(t *testing.T, state string) *jsonError {
+		t.Helper()
+		var stdout, stderr bytes.Buffer
+		args := []string{"--remote", "--state", state, "--json", request}
+		if err := runAnnotateWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpAnnotateBackendOpener); err == nil {
+			t.Fatalf("the annotate through a failing hub succeeded (stdout %q)", stdout.String())
+		}
+		env := decodeEnvelope(t, stdout.String())
+		if env.Command != "ohya annotate" || env.Error == nil {
+			t.Fatalf("envelope = %+v; want a failure", env)
+		}
+		return env.Error
+	}
+
+	t.Run("a hub that drops every connection", func(t *testing.T) {
+		addr := hubThatDropsConnections(t)
+		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", addr))
+		if failure.Code != "annotate_unreachable" ||
+			failure.Hint != "the hub may or may not have stored the request; annotate is idempotent, so retry it" {
+			t.Fatalf("error = %+v; want annotate_unreachable with the retry hint", failure)
+		}
+	})
+
+	t.Run("a hub that stops the annotate at its deadline", func(t *testing.T) {
+		db := seedRecallDatabase(t)
+		hub, err := store.Open(t.Context(), db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hub.Close()
+		state := serveRecallHub(t, hub, &memorytest.UsageRecorder{}, memory.Options{Deadline: time.Nanosecond})
+		failure := runRemote(t, state)
+		if failure.Code != "annotate_deadline" || failure.Hint != "" {
+			t.Fatalf("error = %+v; want annotate_deadline without a hint", failure)
+		}
+		if strings.Contains(failure.Message, "the first attempt failed") {
+			t.Fatalf("message = %q; want the hub's deadline without a retry", failure.Message)
+		}
+	})
+}
+
 func TestAnnotateApplyErrorClassification(t *testing.T) {
 	cases := []struct {
 		name     string
@@ -544,6 +587,7 @@ func TestAnnotateApplyErrorClassification(t *testing.T) {
 		{"remote too large", &hubsync.Error{Code: hubsync.CodeTooLarge, Message: "too large"}, "annotate_too_large"},
 		{"remote rejected", &hubsync.Error{Code: hubsync.CodeRejected, Message: "rejected"}, "annotate_rejected"},
 		{"too large sentinel", hubsync.ErrTooLarge, "annotate_too_large"},
+		{"transport failure", fmt.Errorf("hubsync: remote annotate: %w: hubsync: read frame: %w", hubsync.ErrTransport, os.ErrDeadlineExceeded), "annotate_unreachable"},
 		{"generic failure", errors.New("boom"), "annotate_failed"},
 	}
 	for _, tc := range cases {
