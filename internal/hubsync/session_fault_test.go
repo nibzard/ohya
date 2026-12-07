@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"regexp"
@@ -280,8 +281,8 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 			{"a dial that fails", func(context.Context) (net.Conn, error) {
 				return nil, errors.New("no route to the hub")
 			}},
-			{"a hello that cannot be written", func(ctx context.Context) (net.Conn, error) {
-				conn, err := tcpDialer(hub.addr)(ctx)
+			{"a hello that cannot be written", func(context.Context) (net.Conn, error) {
+				conn, err := tcpDialer(hub.addr)(context.Background())
 				return unwritableConn{conn}, err
 			}},
 		} {
@@ -392,6 +393,30 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 		}
 		soleRecord(t, sink, observe.UsageToolAnnotate, observe.UsageOutcomeTimeout)
 	})
+}
+
+func TestRemoteSessionPutsTheEndOfACallerBeforeAConnectionFailure(t *testing.T) {
+	s := startUsageSessionHub(t, memory.Options{})
+	_, session, dials := countedSession(t, s)
+	if err := session.call(clientContext(), func(*RemoteClient) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(clientContext())
+	defer cancel()
+	cancel()
+
+	err := session.call(ctx, func(*RemoteClient) error {
+		return fmt.Errorf("hubsync: remote query: %w: read tcp: %w", ErrTransport, os.ErrDeadlineExceeded)
+	})
+	if !errors.Is(err, context.Canceled) || errors.Is(err, ErrTransport) {
+		t.Fatalf("a connection failure after the caller gave up = %v; want the caller's context error alone", err)
+	}
+	session.mu.Lock()
+	open := session.client != nil
+	session.mu.Unlock()
+	if open || *dials != 1 {
+		t.Fatalf("connection open = %t, dials = %d; want the failed connection dropped and no reconnect", open, *dials)
+	}
 }
 
 func TestRemoteSessionKeepsABrokenReplyOutOfTheTransportClass(t *testing.T) {
