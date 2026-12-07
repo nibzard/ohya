@@ -3854,6 +3854,15 @@ How to use this file:
     uses the defaults. Decision: add `memory.ErrQueryTooLarge` to the
     `CodeRejected` case of `queryErrorCode`, so that the device record
     counts `rejected`, or keep it.
+  - W4, a denial by the hub (2026-12-07). Over `--remote`, a query that
+    the policy of the hub denies reports `query_failed`, and the local
+    engine reports the same denial as `query_denied` (`3a59362`). The
+    device checks the size and the shape of the statement only, and the
+    read-only policy runs on the hub. So the two codes differ for every
+    statement that the policy denies, also with one build on both
+    sides. Decision: a wire code of its own for a denial by the policy
+    of the hub, so that the command reports `query_denied`, or keep
+    `query_failed`.
   - Commit hygiene (2026-12-07). Commit `76adeaa` holds the change of
     the crash-test kill point in addition to the tests of the final
     scan that its subject names. Its message also names two tests that
@@ -3876,7 +3885,7 @@ How to use this file:
       every block of `DB.md`. The mutant of the `events_fts` rank
       recipe died at its parent on the marker of `4d0ec04`.
     - `b68347c` gives one cutoff range for two views. Before it, the
-      store tests held `sessions_settled` from 300 to 610 seconds and
+      store tests held `sessions_settled` from 300 to 609 seconds and
       `events_settled` with no upper bound.
       `TestPublishedRecipesRunVerbatim` held `events_settled` below
       1800 seconds.
@@ -3887,6 +3896,26 @@ How to use this file:
       eight.
     - `55f9378` says "23 more bytes". The inspect recipe needs 19 or
       21 ("Tool text budgets").
+    - `3a59362` states that the check of the device and the engine of
+      the hub each use the read-only policy of their version. The
+      device checks the size and the shape of the statement only ("W4,
+      a denial by the hub"). `21b3363` corrects ADR 0005.
+    - `9394d1c` says that each run reports `annotate_rejected` with its
+      hint. The text run prints `ohya: annotate tool: missing
+      arguments` on stderr, with no code and no hint.
+    - `d6d0678` edits `docs/reference.md`, and no bullet of its message
+      names the file. It adds the connection bound to the clause on
+      `server_busy`, and it replaces "The last two codes need a hub
+      that sends its deadline with its own wire code" with one sentence
+      for `server_busy` and one for `query_deadline` and
+      `annotate_deadline`. It also renames
+      `TestRemoteAnnotateNamesATransportFailureAndAHubDeadline` to
+      `TestRemoteAnnotateNamesAFailingHub` and adds a `wantHint` column
+      to `TestAnnotateApplyErrorClassification`.
+    - `d15b6bf` says "seven recipe mutants that no test kills". The
+      sentence that it adds to "Recipe test gaps" names six. The
+      seventh survivor is the cutoff of 540 seconds, which the message
+      gives its own bullet.
     Rewording needs a rewrite of unpushed commits, so it waits for the
     owner. A note in `refs/notes/context` corrects a message without
     a rewrite.
@@ -3899,7 +3928,7 @@ How to use this file:
   - Engine without a reader pool (2026-12-07). `memory.New(nil, hub,
     …)` accepts a nil reader pool for an engine that only annotates,
     as `openAnnotateBackend` builds one. `Query` on that engine
-    panics at `e.readers.Conn` (`internal/memory/query.go:181`). No
+    panics at `e.readers.Conn` (`internal/memory/query.go:182`). No
     production path queries such an engine. Decision: return an error
     from `Query` when the engine has no reader pool, or keep it.
   - `go test -race ./cmd/ohya` reports 11 data races. All are in
