@@ -47,12 +47,12 @@ LINK = '#9ec5f4'
 RAMP = LinearSegmentedColormap.from_list('audit_blue', [
     '#f3f8fe', '#dcebfd', '#b7d5f8', '#8ab9f1', '#5b9be8', '#347bd8', '#1f5cae', '#0d366b'])
 CATEGORIES = {
-    'enforced': 'Enforced by a tool',
+    'enforced': 'Already mechanically enforced',
     'restates': 'Restates code or types',
-    'judgment': 'Judgment rule',
+    'judgment': 'Irreducible judgment',
     'obsolete': 'Obsolete or contradictory',
     'context': 'Discoverable context',
-    'enforceable': 'Enforceable, not enforced',
+    'enforceable': 'Mechanically enforceable',
     'uncertain': 'Uncertain',
 }
 DIMENSIONS = [
@@ -240,11 +240,12 @@ def claims_graph(m):
         return None
     total = sum(counts.values())
     rows = sorted(counts.items(), key=lambda kv: kv[1])
-    fig, (ax,) = canvas(height=4.6, left=0.27)
+    fig, (ax,) = canvas(height=4.6, left=0.30)
     ranked_bars(ax, rows, lambda key: COLORS['B'],
                 lambda key: '%s  %d%%' % (CATEGORIES[key], round(100 * counts[key] / total)), 'Claims')
-    title(fig, 'A tool enforces %s of %s instruction claims' % (thousands(counts['enforced']), thousands(total)),
-          'Claims in the instruction files at commit 0d362ae. Analyst subagents set one label for each claim.')
+    title(fig, '%s of %s instruction claims are already mechanically enforced' % (
+        thousands(counts['enforced']), thousands(total)),
+        'Claims in the instruction files at commit 0d362ae. Read-only analyst agents set one label for each claim.')
     save(fig, 'claims_by_category.png')
     return {'title': 'Instruction claims by category', 'headers': ['Category', 'Claims', 'Share'],
             'rows': [[CATEGORIES[k], v, '%d%%' % round(100 * v / total)] for k, v in rows[::-1]]}
@@ -709,14 +710,14 @@ def blind_runs_graph(m):
         'One bar or group of dots per run, in the order of the schedule. Condition and task stay hidden until '
         'the reveal.')
     save(fig, 'ablation_blind_runs.png')
-    return {'title': 'Scored runs without condition', 'headers': [
+    return {'title': 'Scored runs without their condition', 'headers': [
         'Run', 'Start (UTC)', 'Minutes', 'At the limit', 'Peak memory in GiB', 'Peak context tokens',
         'Requests', 'Commits', 'Patch lines', 'New tests', 'Checks', 'make check exit code',
         'Failed probes', 'Critical failure', 'Judge call 1: code quality, failure paths',
         'Judge call 2: code quality, failure paths', 'Final message', 'Needs a repeat'],
         'rows': [[r['id'], r['started_utc'][11:16], r['minutes'], 'yes' if r['timed_out'] else 'no',
                   '%.2f' % r['peak_gib'], thousands(r['peak_context']), r['requests'], r['commits'],
-                  r['patch_lines'], r['new_tests'], '%d of %d' % (r['hidden_pass'], r['hidden_total']),
+                  thousands(r['patch_lines']), r['new_tests'], '%d of %d' % (r['hidden_pass'], r['hidden_total']),
                   r['make_check_rc'], ', '.join(r['probes_failed']) or 'none', ', '.join(r['critical']) or 'none']
                  + judge_cells(r)
                  + ['yes' if r['final_message'] else 'no', 'yes' if r['repeat_needed'] else 'no'] for r in runs]}

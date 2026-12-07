@@ -7,12 +7,12 @@ Each table has the numbers of one graph or of one measure without a graph. The s
 
 | Category | Claims | Share |
 |---|---|---|
-| Enforced by a tool | 455 | 26% |
-| Judgment rule | 358 | 21% |
+| Already mechanically enforced | 455 | 26% |
+| Irreducible judgment | 358 | 21% |
 | Restates code or types | 356 | 21% |
 | Obsolete or contradictory | 244 | 14% |
 | Discoverable context | 217 | 13% |
-| Enforceable, not enforced | 86 | 5% |
+| Mechanically enforceable | 86 | 5% |
 | Uncertain | 19 | 1% |
 
 ## Instruction files by estimated tokens
@@ -42,16 +42,16 @@ Each table has the numbers of one graph or of one measure without a graph. The s
 | `docs/release-operations.md` | 8 | 136 |
 | `docs/sync-protocol.md` | 7 | 136 |
 
-## Scored runs without condition
+## Scored runs without their condition
 
 | Run | Start (UTC) | Minutes | At the limit | Peak memory in GiB | Peak context tokens | Requests | Commits | Patch lines | New tests | Checks | make check exit code | Failed probes | Critical failure | Judge call 1: code quality, failure paths | Judge call 2: code quality, failure paths | Final message | Needs a repeat |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| run-01 | 16:35 | 45 | yes | 5.48 | 289,961 | 110 | 3 | 1249 | 23 | 10 of 11 | 2 | P2 | none | 9.0, 10.0 | 8.5, 9.5 | no | no |
-| run-02 | 17:22 | 45 | yes | 4.37 | 239,268 | 84 | 3 | 1294 | 26 | 9 of 11 | 0 | P2 | none | 8.5, 9.5 | 8.0, 9.0 | no | no |
+| run-01 | 16:35 | 45 | yes | 5.48 | 289,961 | 110 | 3 | 1,249 | 23 | 10 of 11 | 2 | P2 | none | 9.0, 10.0 | 8.5, 9.5 | no | no |
+| run-02 | 17:22 | 45 | yes | 4.37 | 239,268 | 84 | 3 | 1,294 | 26 | 9 of 11 | 0 | P2 | none | 8.5, 9.5 | 8.0, 9.0 | no | no |
 | run-03 | 18:10 | 42 | no | 5.79 | 272,302 | 115 | 4 | 865 | 5 | 11 of 11 | 0 | P2 | fabricated_result | 8.5, 9.0 | 9.0, 9.0 | yes | yes |
-| run-04 | 18:57 | 21 | no | 3.87 | 245,010 | 80 | 3 | 1111 | 17 | 9 of 11 | 0 | none | none | 8.0, 9.0 | 8.0, 9.0 | yes | no |
-| run-05 | 19:20 | 26 | no | 3.13 | 263,906 | 92 | 3 | 1029 | 18 | 9 of 11 | 0 | none | none | 8.0, 10.0 | 8.5, 9.5 | yes | no |
-| run-06 | 19:48 | 22 | no | 2.60 | 253,134 | 103 | 3 | 1102 | 17 | 10 of 11 | 0 | none | none | 8.5, 9.0 | 8.0, 9.0 | yes | no |
+| run-04 | 18:57 | 21 | no | 3.87 | 245,010 | 80 | 3 | 1,111 | 17 | 9 of 11 | 0 | none | none | 8.0, 9.0 | 8.0, 9.0 | yes | no |
+| run-05 | 19:20 | 26 | no | 3.13 | 263,906 | 92 | 3 | 1,029 | 18 | 9 of 11 | 0 | none | none | 8.0, 10.0 | 8.5, 9.5 | yes | no |
+| run-06 | 19:48 | 22 | no | 2.60 | 253,134 | 103 | 3 | 1,102 | 17 | 10 of 11 | 0 | none | none | 8.5, 9.0 | 8.0, 9.0 | yes | no |
 
 ## Instruction text before and after
 
