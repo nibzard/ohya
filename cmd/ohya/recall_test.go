@@ -879,6 +879,50 @@ func TestRemoteSQLNamesAHubAtItsConnectionBound(t *testing.T) {
 	}
 }
 
+func TestRemoteSQLReportsADenialByTheHubAsQueryFailed(t *testing.T) {
+	const query = `SELECT count(*) FROM sessions`
+	hub, err := store.Open(t.Context(), seedRecallDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	stricter := memory.Options{DenyTables: []string{"sessions"}}
+	sink := &memorytest.UsageRecorder{}
+	state := serveRecallHub(t, hub, sink, stricter, hubsync.Options{})
+
+	t.Run("the local engine", func(t *testing.T) {
+		readers, err := hub.Reader()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { readers.Close() })
+		engine := memory.New(readers, hub, stricter)
+		_, err = recallQuery(t.Context(), engine, query)
+		var classified *classifiedError
+		if !errors.As(err, &classified) || classified.code != "query_denied" || classified.hint != "" {
+			t.Fatalf("error = %v; want query_denied without a hint", err)
+		}
+	})
+
+	t.Run("the hub over --remote", func(t *testing.T) {
+		failure := remoteSQLFailure(t, state, query)
+		if failure.Code != "query_failed" || failure.Hint != "" {
+			t.Fatalf("error = %+v; want query_failed without a hint: the wire has one code for every rejection", failure)
+		}
+		if strings.Contains(failure.Message, "the first attempt failed") {
+			t.Fatalf("message = %q; want no retry of a query that the hub denied", failure.Message)
+		}
+	})
+
+	var outcomes []string
+	for _, record := range sink.Records() {
+		outcomes = append(outcomes, record.Outcome)
+	}
+	if !slices.Equal(outcomes, []string{observe.UsageOutcomeRejected}) {
+		t.Fatalf("hub outcomes = %v; want the one denial", outcomes)
+	}
+}
+
 func TestSQLReportsTheSameCodeForAQueryRefusedOnTheDevice(t *testing.T) {
 	rows := []struct {
 		name, query, code, hint string

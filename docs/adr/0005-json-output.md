@@ -145,7 +145,7 @@ Every failure maps to exactly one code.
 | `unauthorized` | the hub refused the device credential during remote recall | device was revoked or state belongs to a different hub |
 | `fts_syntax_error` | `search` failed to parse an FTS5 query (for example unquoted punctuation) | wrap punctuation-bearing terms in double quotes |
 | `session_not_found` | `show` named an unknown session ID | find session ids with `ohya search` or `ohya sessions` |
-| `query_denied` / `query_failed` | the recall query of `sql`, `search`, `show`, or `sessions` was denied by the read-only policy or failed with no class below | — |
+| `query_denied` / `query_failed` | the recall query of `sql`, `search`, `show`, or `sessions` was denied by the read-only policy or failed with no class below. The device reports a denial by its own check, and by the local engine, as `query_denied`. Over `--remote`, the hub sends a denial by its policy in its rejection frame, so the command reports `query_failed` | — |
 | `empty_query` / `multiple_statements` / `query_too_large` | the recall commands refused the query before it ran: it holds no statement, more than one statement, or more than 64 KiB; with `--remote` the device refuses it before it connects, also when the hub is unreachable | `pass a SELECT or allow-listed read-only PRAGMA statement` / `pass exactly one SQL statement per call` / `shorten the query to at most 64 KiB` |
 | `query_read_failed` | `ohya sql -` could not read the query from stdin | — |
 | `query_deadline` / `annotate_deadline` | the execution deadline of the engine ended the call: of the local engine, or over `--remote` of a hub that sends its deadline with its own wire code | — |
@@ -249,3 +249,9 @@ Over `--remote`, the hint of `server_busy` also names a closing
 connection. The hub answers `busy` when its engine has no free slot, and
 also when it serves its bound of connections, in total or for the device.
 No query has to end for the second bound to open.
+
+A denial by the hub is `query_failed` over `--remote`, where the local
+engine reports the same denial as `query_denied`: the wire has one code
+for every rejection of the hub. The check of the device and the engine of
+the hub each use the read-only policy of their version, so the two codes
+differ only for a hub with another policy than the device.

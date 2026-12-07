@@ -692,8 +692,11 @@ without a statement, with more than one statement, with a NUL byte, or
 above 64 KiB is refused on the device, also with `--remote`, and reports
 `empty_query`, `multiple_statements`, `query_denied`, or `query_too_large`
 with the hint of the local path. The device refuses it before it connects
-to the hub, so the report is the same when the hub is unreachable. An
-empty annotate request reports `annotate_rejected`.
+to the hub, so the report is the same when the hub is unreachable. A
+denial by the policy of the hub reports `query_failed` over `--remote`,
+because the hub sends every rejection with one wire code; the local path
+reports the same denial as `query_denied`. An empty annotate request
+reports `annotate_rejected`.
 
 ### Owned background service control
 
