@@ -143,7 +143,7 @@ func TestSlimServerPromptBudgetAndResources(t *testing.T) {
 }
 
 func TestSlimRecipesGuideRunsVerbatim(t *testing.T) {
-	e := openPublishedRecipesHub(t)
+	e, _ := openPublishedRecipesHub(t)
 	blocks := publishedSQLBlocks(t, GuideRecipesURI, RecipesGuide(), toolDescriptionSQLBlockCount)
 	for _, block := range blocks {
 		res := runPublishedRecipe(t, e, block)

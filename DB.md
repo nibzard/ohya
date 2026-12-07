@@ -752,7 +752,7 @@ SELECT e.id, e.session_id, s.repo, s.agent, s.device_id,
        datetime(e.time_ms/1000, 'unixepoch') AS utc_time,
        snippet(events_fts, 0, '[', ']', '...', 24) AS excerpt
 FROM events_fts
-JOIN events e ON e.id = events_fts.rowid
+JOIN events_settled e ON e.id = events_fts.rowid
 JOIN sessions s ON s.id = e.session_id
 WHERE events_fts MATCH 'authentication AND refresh'
 ORDER BY events_fts.rank
