@@ -784,6 +784,8 @@ func TestSQLReportsTheSameCodeForAQueryRefusedOnTheDevice(t *testing.T) {
 		{"a query with two statements", "SELECT 1; SELECT 2", "multiple_statements", "pass exactly one SQL statement per call"},
 		{"a query with a NUL byte", "SELECT 1\x00", "query_denied", ""},
 		{"a query above its bound", strings.Repeat("a", memory.DefaultMaxQueryBytes+1), "query_too_large", "shorten the query to at most 64 KiB"},
+		{"spaces above its bound", strings.Repeat(" ", memory.DefaultMaxQueryBytes+1), "query_too_large", "shorten the query to at most 64 KiB"},
+		{"two statements above its bound", "SELECT 1; SELECT 2" + strings.Repeat(" ", memory.DefaultMaxQueryBytes), "query_too_large", "shorten the query to at most 64 KiB"},
 	}
 	const deviceID = "0123456789abcdef0123456789abcdef"
 	paths := []struct {

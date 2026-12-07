@@ -1103,8 +1103,15 @@ func TestQueryAnnotateFrameRoundTrip(t *testing.T) {
 	if err := WriteQuery(&buf, ""); !errors.Is(err, memory.ErrEmptyQuery) {
 		t.Fatalf("empty query error = %v; want ErrEmptyQuery", err)
 	}
-	if err := WriteQuery(&buf, strings.Repeat("a", MaxQueryBytes+1)); !errors.Is(err, ErrTooLarge) || !errors.Is(err, memory.ErrQueryTooLarge) {
-		t.Fatalf("oversized query error = %v; want ErrTooLarge and ErrQueryTooLarge", err)
+	for _, sql := range []string{
+		strings.Repeat("a", MaxQueryBytes+1),
+		strings.Repeat(" ", MaxQueryBytes+1),
+		strings.Repeat("a", MaxQueryBytes) + "\x00",
+		strings.Repeat("a", MaxQueryBytes) + "; SELECT 2",
+	} {
+		if err := WriteQuery(&buf, sql); !errors.Is(err, ErrTooLarge) || !errors.Is(err, memory.ErrQueryTooLarge) {
+			t.Fatalf("query of %d bytes = %v; want ErrTooLarge and ErrQueryTooLarge above the bound, also when the statement check would refuse it", len(sql), err)
+		}
 	}
 	if err := WriteAnnotate(&buf, nil); err == nil {
 		t.Fatal("empty annotate request was written")
