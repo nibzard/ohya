@@ -201,19 +201,53 @@ on a shared virtual disk.
   1,241.
 - `ohya doctor --deep` exited 0 in 24.4 minutes. The schema, the parser
   versions, and the FTS5 integrity check passed.
-- A second `ohya rederive` found no stale source and exited in 2.2
+- A second `ohya rederive` found no stale source. The pass took 2.2
   seconds.
+
+The rehearsal ran before five commits that change how the pass classifies
+and words an error (`6525a79`, `938bd6c`, `5ded527`, `e5fa613`,
+`b52917e`). One of them lets the final scan finish after an interrupt.
+The parser output is the same in both builds.
 
 An earlier build of the chunked re-derive (`9b8cdc6`) rewrote every key
 column of each row and needed 1,088 MiB at peak and 28.4 minutes for the
 same pass ([Re-derivation](../DB.md#re-derivation)). The gate of plan
 008 was a peak below 512 MiB.
 
-The pass does not stop ingestion. Writers that need the write lock, such
-as ingest and annotate, wait up to the length of one stretch. Plan about
-20 to 30 minutes for a hub of this size on a similar disk. Run
-`ohya doctor --deep` after the pass; it takes about as long as the pass
-on a full-size hub.
+### Live pass of the re-derive
+
+The pass does not stop reads, and it does not queue writers. A writer
+that needs the write lock, such as ingest and annotate, waits up to one
+busy timeout of 5 seconds. A longer stretch makes that write fail with
+`database is locked`. The hub service gives up a batch after about 15
+seconds and sends no acknowledgment. The device sends the batch again
+later. The ingest service reports the source and reads it again on its
+next pass. An annotate call fails, and the agent must call again. In the
+rehearsal, 7 of 725 stretches lasted 5 seconds or longer. The longest
+stretch was 20.6 seconds, in the first chunk.
+
+Plan about 20 to 30 minutes for a hub of this size on a similar disk.
+The rehearsal on the full copy ran steps 3 to 5 in that order.
+
+1. Compare the revision of `ohya version` with the schema of the hub. A
+   build from `main` after `5ad6595` applies migration 016 when it opens
+   a schema 15 hub with a writer: `ohya mcp`, `serve`, `ingest`,
+   `rederive`, `purge`, `annotate`, `sources reallow`, and `setup`.
+   Writers of a release without migration 016, such as v0.8.6, then fail
+   with `migration 016 is applied but missing from the binary`. Run the
+   pass with build `4acd23e`, the build of the rehearsal. Or wait for
+   the next release, and run the pass after its `ohya setup` saved a
+   recovery point and migrated the hub.
+2. Run `ohya doctor` without `--deep`. Correct what it reports.
+3. Run `ohya rederive` in a quiet window. When it stops, do what the
+   hint of the error says, and run it again. The pass continues after
+   its committed chunks.
+4. Run `ohya rederive` again until it reports that nothing is stale.
+5. Run `ohya doctor --deep` once, after the pass. It needs free disk a
+   little more than the database size under `TMPDIR`. Do not run it
+   during a pass. Its long read can keep the write-ahead log from
+   truncating, and the pass then stops with `write_ahead_log_blocked`
+   when the log reaches 2 GiB.
 
 ## Recovery point cost
 
