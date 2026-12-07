@@ -79,6 +79,10 @@ func tcpDialer(addr string) func(context.Context) (net.Conn, error) {
 	}
 }
 
+type unwritableConn struct{ net.Conn }
+
+func (unwritableConn) Write([]byte) (int, error) { return 0, errors.New("send queue full") }
+
 func faultSession(t *testing.T, dial func(context.Context) (net.Conn, error)) (*remoteUsageSink, *observertest.Recorder, *RemoteSession) {
 	t.Helper()
 	sink := &remoteUsageSink{}
@@ -150,6 +154,20 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
 	})
 
+	t.Run("a hello that cannot be written", func(t *testing.T) {
+		hub := startFakeHub(t)
+		sink, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) {
+			conn, err := tcpDialer(hub.addr)(ctx)
+			return unwritableConn{conn}, err
+		})
+
+		_, err := session.Query(clientContext(), `SELECT 1`)
+		if !errors.Is(err, ErrTransport) || errors.Is(err, memory.ErrDeadline) {
+			t.Fatalf("a failed hello = %v; want ErrTransport and not the SQL deadline", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
+	})
+
 	t.Run("a caller that stops waiting", func(t *testing.T) {
 		hub := startFakeHub(t)
 		sink, _, session := faultSession(t, tcpDialer(hub.addr))
@@ -173,7 +191,7 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 				return tcpDialer(hub.addr)(ctx)
 			}
 			<-ctx.Done()
-			return nil, ctx.Err()
+			return nil, &net.OpError{Op: "dial", Net: "tcp", Err: os.ErrDeadlineExceeded}
 		})
 		ctx, cancel := context.WithTimeout(clientContext(), 50*time.Millisecond)
 		defer cancel()
