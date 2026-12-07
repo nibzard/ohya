@@ -225,11 +225,6 @@ func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {
 		return strings.NewReplacer(":after_id", "0", ":writer_id", "'dev1'").Replace(block)
 	}
 	r := runPublishedBlocks(t, e, "DB.md", databaseDoc(t), databaseDocSQLBlockCount, bind)
-	for _, block := range r.blocks {
-		if !ftsRecipeBoundedOrRanked(block) {
-			t.Fatalf("DB.md has an unbounded FTS recipe without rank sort:\n%s", block)
-		}
-	}
 	assertRecipesThatDBMDRepeats(t, e, r)
 
 	if rows := r.find(t, "GROUP BY s.id").RowCount; rows != 11+fillSessions {
@@ -762,35 +757,57 @@ func runPublishedRecipe(t *testing.T, e *memory.Engine, recipe string) memory.Re
 	return result
 }
 
+var (
+	ftsTableRE   = regexp.MustCompile(`\bEVENTS_(?:CJK_)?FTS\b`)
+	rankOrderRE  = regexp.MustCompile(`\bORDER BY (?:\w+\.)?RANK\b`)
+	outerLimitRE = regexp.MustCompile(`\bLIMIT\s+-?\d+\s*;?\s*$`)
+)
+
 func ftsRecipeBoundedOrRanked(sql string) bool {
-	upper := strings.ToUpper(sql)
-	if !strings.Contains(upper, "EVENTS_FTS") || !strings.Contains(upper, "MATCH") {
+	upper := strings.ToUpper(flattened(sql))
+	if !ftsTableRE.MatchString(upper) || !strings.Contains(upper, " MATCH ") {
 		return true
 	}
-	if strings.Contains(upper, "SELECT COUNT(") && !strings.Contains(upper, "ORDER BY") {
+	if strings.HasPrefix(upper, "SELECT COUNT(") && !strings.Contains(upper, "LIMIT ") {
 		return true
 	}
-	if strings.Contains(upper, "ORDER BY EVENTS_FTS.RANK") || strings.Contains(upper, "ORDER BY RANK") {
-		return true
-	}
-	subIdx := strings.Index(upper, "(SELECT ")
-	if subIdx < 0 {
+	if !outerLimitRE.MatchString(upper) {
 		return false
 	}
+	return matchIsBounded(upper, strings.Index(upper, " MATCH "))
+}
+
+func matchIsBounded(sql string, at int) bool {
 	depth := 0
-	for i := subIdx; i < len(upper); i++ {
-		switch upper[i] {
+	for i := at - 1; i >= 0; i-- {
+		switch sql[i] {
+		case ')':
+			depth++
+		case '(':
+			if depth > 0 {
+				depth--
+			} else if strings.HasPrefix(strings.TrimLeft(sql[i+1:], " "), "SELECT") {
+				return strings.Contains(sql[i:matchingParen(sql, i)+1], "LIMIT ")
+			}
+		}
+	}
+	return rankOrderRE.MatchString(sql)
+}
+
+func matchingParen(sql string, open int) int {
+	depth := 0
+	for i := open; i < len(sql); i++ {
+		switch sql[i] {
 		case '(':
 			depth++
 		case ')':
 			depth--
 			if depth == 0 {
-				sub := upper[subIdx : i+1]
-				return strings.Contains(sub, "EVENTS_FTS") && strings.Contains(sub, "LIMIT ")
+				return i
 			}
 		}
 	}
-	return false
+	return len(sql) - 1
 }
 
 func TestPublishedFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
@@ -804,14 +821,15 @@ func TestPublishedFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
 		{GuideRecipesURI, RecipesGuide(), toolDescriptionSQLBlockCount},
 		{GuideGarbageAuditURI, GarbageAuditGuide(), garbageGuideSQLBlockCount},
 		{GuideAnalyticsReviewURI, AnalyticsReviewGuide(opts), analyticsGuideSQLBlockCount},
+		{"DB.md", databaseDoc(t), databaseDocSQLBlockCount},
 	}
 	checked := 0
 	for _, src := range sources {
 		for _, block := range publishedSQLBlocks(t, src.label, src.text, src.count) {
-			if strings.Contains(strings.ToUpper(block), "EVENTS_FTS") {
+			if ftsTableRE.MatchString(strings.ToUpper(block)) {
 				checked++
 				if !ftsRecipeBoundedOrRanked(block) {
-					t.Fatalf("%s has unbounded FTS recipe without rank sort:\n%s", src.label, block)
+					t.Fatalf("%s has an unbounded full-text recipe:\n%s", src.label, block)
 				}
 			}
 		}
@@ -819,7 +837,31 @@ func TestPublishedFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("expected at least one published events_fts recipe")
 	}
-	if ftsRecipeBoundedOrRanked(`SELECT e.id FROM events e WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'x') ORDER BY e.time_ms DESC LIMIT 40`) {
-		t.Fatal("unbounded FTS outside-sort shape must fail check")
+	const cte = `WITH hits AS (%s) SELECT id FROM hits GROUP BY session_id ORDER BY best_rank LIMIT 10;`
+	bounded := []string{
+		`SELECT e.id FROM events e WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'x' ORDER BY rowid DESC LIMIT 1000) ORDER BY e.time_ms DESC LIMIT 40`,
+		`SELECT e.id FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'x' ORDER BY events_fts.rank LIMIT 10;`,
+		`SELECT e.id FROM events_cjk_fts f JOIN events_settled e ON e.id = f.rowid WHERE events_cjk_fts MATCH '"x"' ORDER BY f.rank LIMIT 10;`,
+		fmt.Sprintf(cte, `SELECT e.id, events_fts.rank AS rk FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'x' ORDER BY events_fts.rank LIMIT 100`),
+		`SELECT count(DISTINCT e.session_id) FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'x';`,
+		`SELECT e.id FROM events_fts WHERE (events_fts MATCH 'x') ORDER BY events_fts.rank LIMIT 10;`,
+	}
+	unbounded := []string{
+		`SELECT e.id FROM events e WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'x') ORDER BY e.time_ms DESC LIMIT 40`,
+		`SELECT e.id FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'x' ORDER BY events_fts.rank;`,
+		`SELECT e.id FROM events_fts JOIN events e ON e.id = events_fts.rowid WHERE events_fts MATCH 'x' ORDER BY e.time_ms DESC LIMIT 40;`,
+		`SELECT e.id FROM events_cjk_fts f JOIN events_settled e ON e.id = f.rowid WHERE events_cjk_fts MATCH '"x"' ORDER BY f.rank;`,
+		fmt.Sprintf(cte, `SELECT e.id, events_fts.rank AS rk FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'x' ORDER BY events_fts.rank`),
+		`SELECT e.id FROM events e WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'x') AND (SELECT count(*) FROM sessions) > 0 ORDER BY e.time_ms DESC;`,
+	}
+	for _, sql := range bounded {
+		if !ftsRecipeBoundedOrRanked(sql) {
+			t.Fatalf("bounded full-text recipe fails the check:\n%s", sql)
+		}
+	}
+	for _, sql := range unbounded {
+		if ftsRecipeBoundedOrRanked(sql) {
+			t.Fatalf("unbounded full-text recipe passes the check:\n%s", sql)
+		}
 	}
 }
