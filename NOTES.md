@@ -2432,15 +2432,24 @@ How to use this file:
     the hub-side engine record owns them; ohya usage reads both through
     the same observe/ tree per --state, and joining across machines stays
     plan 001 milestone 5 (T098).
-  - Outcome classification is wire-code based (remoteUsageOutcome): hub
-    CodeBusy → busy, CodeRejected/CodeTooLarge/ErrTooLarge/auth refusal →
-    rejected, ctx cancel → cancelled, ctx or conn deadline → timeout
-    (os.ErrDeadlineExceeded — the conn deadline surfaces as a net error,
-    not context.DeadlineExceeded), everything else (dial loss, protocol
-    garbage, CodeInternal carrying the real SQLite error) → sql_error. A
-    hub-side timeout arrives as CodeRejected (the endpoint folds
-    ErrDeadline into it), so the device cannot distinguish it — the
-    hub-side record does.
+  - Outcome classification is wire-code based (remoteUsageOutcome), since
+    2026-12-07 (plan 008 W4): a transport failure → transport_error
+    (hubsync.ErrTransport on a failed dial, hello, request write, or read
+    on the connection, or a bare os.ErrDeadlineExceeded — the conn
+    deadline surfaces as a net error, not context.DeadlineExceeded);
+    CodeBusy → busy; CodeRejected/CodeTooLarge/ErrTooLarge/auth refusal/
+    ErrEmptyQuery/ErrAnnotateRejected → rejected; ctx cancel → cancelled;
+    ctx deadline or CodeDeadline → timeout; everything else (a reply that
+    breaks the protocol, CodeInternal carrying the real SQLite error) →
+    sql_error. The hub sends its execution deadline with CodeDeadline
+    now, so the hub-side and the device-side record agree on it. The
+    deadline of an older hub arrives as CodeRejected and stays rejected
+    on the device. Before this change the device recorded a stalled
+    transport as timeout and a hub deadline as rejected; the record
+    format stays at version 1 (ADR 0010, amendment of 2026-12-07).
+    `transport_error` must stay in the `query_outcome` label catalogue
+    (`internal/observe/catalog.go`), or the recorder folds it into
+    `other`; TestUsageOutcomesAreQueryOutcomeLabelValues guards this.
   - The origin Path from mcpserver.requestOrigin is always local (an
     Engine default); RemoteSession ignores it and stamps remote, because
     the session knows it is the client end.
