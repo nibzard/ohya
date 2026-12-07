@@ -294,8 +294,12 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   stays open. Policy and input rejections map to `CodeRejected`, contention
   to `CodeBusy`, an expired execution deadline to `CodeDeadline`, and other
   failures to `CodeInternal`. `CodeDeadline` is the only code that reports
-  the hub's execution deadline. A device built before this code prints it by
-  its number (`hubsync: code(12): …`); the message still names the deadline.
+  the hub's execution deadline. A hub below this code reports the deadline
+  as `CodeRejected`. A device below this code keeps the connection open,
+  prints the frame by its number (`hubsync: code(12): …`), reports the
+  call as `query_failed` or `annotate_failed`, and records it as
+  `sql_error`. The device-side record of a hub deadline is exact only
+  after the device has this code too.
 - Cancelling `Serve` closes every connection and waits for the handlers and
   for the pending overload replies. A batch in flight either commits or
   leaves the cursor unchanged.
@@ -452,14 +456,23 @@ not retried. A refused credential is terminal (`ErrRemoteUnauthorized`). A
 reply that does not decode, and a reply above its bound (`ErrTooLarge`), make
 the session drop the connection before it returns the error, because the
 unread bytes of that reply would desync the next exchange.
-- A failed dial, hello, request write, or reply read is a transport failure:
-  the error wraps `hubsync.ErrTransport`. A transport failure is never the
-  hub's execution deadline. When the retry after a transport failure fails
-  too, the returned error names the first attempt and how long it ran.
-- A call whose caller context ended returns the caller's context error, also
-  when the connection fails at the caller's own deadline or during the
-  retry. It is not a transport failure.
-- An error frame with `CodeDeadline` is returned as `memory.ErrDeadline` as
-  well as `*Error`, so callers classify it with `errors.Is` and do not read
-  the message. A `CodeDeadline` frame from an older hub arrives as
-  `CodeRejected` and stays a rejection.
+- A failed dial, a failed hello, and a failed request write or reply read
+  on the connection are transport failures: the error wraps
+  `hubsync.ErrTransport`. A reply that breaks the protocol is not a
+  transport failure. A transport failure is never the hub's execution
+  deadline.
+- The session retries an exchange once when it fails on an open
+  connection: it drops the connection, connects again, and repeats the
+  exchange. When the retry fails too, the returned error names the first
+  attempt and how long it ran. A failed first dial or hello returns at
+  once. A request that the device refuses to send is not retried and
+  leaves the connection open.
+- A call whose caller context ended returns the caller's context error,
+  also when the connection fails at the caller's own deadline or during
+  the retry. It is not a transport failure.
+- An error frame with `CodeDeadline` is returned as `memory.ErrDeadline`
+  as well as `*Error`, so callers classify it with `errors.Is` and do not
+  read the message. The execution deadline of a hub below this code
+  arrives in a `CodeRejected` frame and stays a rejection on the device.
+- The device-side usage record counts a transport failure as
+  `transport_error` and the execution deadline of the hub as `timeout`.

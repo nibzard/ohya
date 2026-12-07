@@ -146,7 +146,7 @@ Every failure maps to exactly one code.
 | `fts_syntax_error` | `search` failed to parse an FTS5 query (for example unquoted punctuation) | wrap punctuation-bearing terms in double quotes |
 | `session_not_found` | `show` named an unknown session ID | find session ids with `ohya search` or `ohya sessions` |
 | `query_denied` / `query_failed` | the read-only recall query was denied or failed | — |
-| `hub_unreachable` / `annotate_unreachable` | a `--remote` command got no answer from the hub: the dial, the hello, the request, or the reply failed on the transport, before and after one retry | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
+| `hub_unreachable` / `annotate_unreachable` | a `--remote` command got no answer from the hub: the dial, the hello, the request, or the reply failed on the connection | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
 
 Classification is by sentinel (`errors.Is`), never by matching message text:
 `watch.ErrStateLost` and `device.ErrUnusable` map to `state_recovery_failed`,
@@ -195,6 +195,19 @@ older hub.
 The table gets `hub_unreachable` and `annotate_unreachable`
 ([ADR 0003](0003-remote-query-annotate.md), amendment of the same date).
 Before, a failed dial or a stalled connection left a `--remote` command
-with `query_failed` or `annotate_failed`, next to the hub's deadline as
-`query_deadline` or `annotate_deadline`. `annotate_unreachable` carries a
-hint, because the request can reach the hub and lose its answer.
+with `query_failed` or `annotate_failed`, and the device-side usage
+record counted the stall as `timeout`, the outcome of the 5 s SQL
+deadline.
+
+The hub's execution deadline changes its code over `--remote` at the
+same time, because the hub now sends it with its own wire code. `ohya
+sql` reports `query_deadline`, where it reported `query_failed`. `ohya
+annotate` reports `annotate_deadline`, where it reported
+`annotate_rejected`, because the hub sent the deadline as a rejection. A
+hub below this change still sends its deadline as a rejection, and the
+commands report it as before.
+
+The session repeats a failed exchange once on a new connection. When
+that retry fails too, the error names the first attempt. A failed first
+dial or hello returns at once. `annotate_unreachable` carries a hint,
+because the request can reach the hub and lose its answer.

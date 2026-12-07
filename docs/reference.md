@@ -355,10 +355,11 @@ but executes them on the hub through the joined device: `--remote` selects
 the joined hub and `--state` names the join state directory, which holds
 the device identity, pairing credential, and the saved hub address. The hub
 derives the annotation writer from the authenticated device, so a caller
-cannot choose it. A transport failure — a failed dial, hello, request
-write, or reply read — drops the connection, and the same call reconnects
-and repeats the exchange once. When that fails too, the tool error names
-the first attempt and how long it ran. A transport failure is not the
+cannot choose it. An exchange that fails on the connection — a failed
+request write or reply read — makes the same call drop the connection,
+reconnect, and repeat the exchange once. When that fails too, the tool
+error names the first attempt and how long it ran. A failed first dial or
+hello returns at once. A transport failure is not the
 hub's 5 second execution deadline: its error says `transport failed` and
 narrowing the query does not help, while the hub's deadline says
 `execution deadline exceeded`. Each exchange has a 60 s timeout.
@@ -671,7 +672,10 @@ root otherwise (and local device identity directory for `ohya annotate`),
 session, 2 for a usage error. With `--json`, a failed transport on the
 remote path reports `hub_unreachable` (`annotate_unreachable` for `ohya
 annotate`) and the hub's execution deadline reports `query_deadline`
-(`annotate_deadline`).
+(`annotate_deadline`). The last two codes need a hub that sends its
+deadline with its own wire code. A hub below that change sends the
+deadline as a refusal, and the command reports `query_failed` or
+`annotate_rejected`, as before.
 
 ### Owned background service control
 

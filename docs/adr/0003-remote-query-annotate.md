@@ -94,15 +94,25 @@ only `mcpserver` and the commands that serve or verify MCP import the SDK.
 The endpoint folded `memory.ErrDeadline` into `CodeRejected`, so a device
 could not tell the hub's execution deadline from a policy rejection. The
 hub now answers an expired execution deadline with `CodeDeadline` (12).
+A context deadline without the sentinel leaves with the same code, so no
+deadline of the hub leaves as a refusal.
 `hubsync.RemoteClient` returns that frame as an error that is both
 `memory.ErrDeadline` and `*hubsync.Error`, so a caller classifies it with
 `errors.Is` and `errors.As` and never reads the message.
 
 The device side got its own class at the same time. A failed dial, hello,
-request write, or reply read wraps `hubsync.ErrTransport`, and the
-device-side usage record counts it as `transport_error`. Before, a stalled
-connection was recorded as `timeout`, so a call that waited on the
-transport read as a 5 s SQL deadline in the usage records. The two
-classes share no error: an `os.ErrDeadlineExceeded` from the connection
-socket is a transport failure, and `memory.ErrDeadline` comes only from
-the hub's error frame.
+request write, or a failed read on the connection wraps
+`hubsync.ErrTransport`, and the device-side usage record counts it as
+`transport_error`. A reply that breaks the protocol is not a transport
+failure. Before, a stalled connection was recorded as `timeout`, so a
+call that waited on the transport read as a 5 s SQL deadline in the
+usage records. The two classes share no error: an `os.ErrDeadlineExceeded`
+from the connection socket is a transport failure, and
+`memory.ErrDeadline` comes only from the hub's error frame.
+
+A hub below this change reports its deadline as `CodeRejected`, and a new
+device keeps that as a rejection, because it does not read the message.
+A device below this change keeps the connection open for `CodeDeadline`,
+prints it by its number, and records the call as `sql_error`. The
+device-side record of a hub deadline is exact only after the devices have
+this change too.
