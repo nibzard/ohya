@@ -760,7 +760,8 @@ func runPublishedRecipe(t *testing.T, e *memory.Engine, recipe string) memory.Re
 var (
 	ftsTableRE   = regexp.MustCompile(`\bEVENTS_(?:CJK_)?FTS\b`)
 	rankOrderRE  = regexp.MustCompile(`\bORDER BY (?:\w+\.)?RANK\b`)
-	outerLimitRE = regexp.MustCompile(`\bLIMIT\s+-?\d+\s*;?\s*$`)
+	outerLimitRE = regexp.MustCompile(`\bLIMIT\s+\d+\s*;?\s*$`)
+	innerLimitRE = regexp.MustCompile(`\bLIMIT\s+\d+`)
 )
 
 func ftsRecipeBoundedOrRanked(sql string) bool {
@@ -787,7 +788,7 @@ func matchIsBounded(sql string, at int) bool {
 			if depth > 0 {
 				depth--
 			} else if strings.HasPrefix(strings.TrimLeft(sql[i+1:], " "), "SELECT") {
-				return strings.Contains(sql[i:matchingParen(sql, i)+1], "LIMIT ")
+				return innerLimitRE.MatchString(sql[i : matchingParen(sql, i)+1])
 			}
 		}
 	}
@@ -853,6 +854,8 @@ func TestPublishedFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
 		`SELECT e.id FROM events_cjk_fts f JOIN events_settled e ON e.id = f.rowid WHERE events_cjk_fts MATCH '"x"' ORDER BY f.rank;`,
 		fmt.Sprintf(cte, `SELECT e.id, events_fts.rank AS rk FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'x' ORDER BY events_fts.rank`),
 		`SELECT e.id FROM events e WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'x') AND (SELECT count(*) FROM sessions) > 0 ORDER BY e.time_ms DESC;`,
+		`SELECT e.id FROM events_fts JOIN events_settled e ON e.id = events_fts.rowid WHERE events_fts MATCH 'x' ORDER BY events_fts.rank LIMIT -1;`,
+		`SELECT e.id FROM events e WHERE e.id IN (SELECT rowid FROM events_fts WHERE events_fts MATCH 'x' ORDER BY rowid DESC LIMIT -1000) ORDER BY e.time_ms DESC LIMIT 40`,
 	}
 	for _, sql := range bounded {
 		if !ftsRecipeBoundedOrRanked(sql) {
