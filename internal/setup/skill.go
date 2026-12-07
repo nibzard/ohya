@@ -74,7 +74,7 @@ ORDER BY last_event_at_ms DESC LIMIT 10;
 
 A repo filter skips every session whose ` + "`repo`" + ` is NULL. That is normal for ephemeral worktrees, for sessions in the home directory or under ` + "`/tmp`" + `, and for local repositories without an ` + "`origin`" + ` remote. When the results look thin, also try a ` + "`cwd`" + ` filter or the agent and time window recipe below. Read ` + "`sessions`" + ` itself only for totals, for audits, or for one session that you name by id.
 
-Find settled sessions by agent and time window (` + "`claude-code`" + `, ` + "`codex`" + `, ` + "`pi`" + `, ` + "`antigravity`" + `):
+Find settled sessions by agent and time window (` + "`claude-code`" + `, ` + "`codex`" + `, ` + "`pi`" + `, ` + "`opencode`" + `, ` + "`antigravity`" + `):
 
 ` + "```sql" + `
 SELECT s.id, s.device_id, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc

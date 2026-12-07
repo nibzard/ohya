@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nibzard/ohya/internal/events"
+	"github.com/nibzard/ohya/internal/mcpserver"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -314,5 +317,43 @@ func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
 	counts := one("count(DISTINCT e.session_id)")
 	if len(counts.Rows) != 1 || counts.Rows[0][0] != int64(2) || counts.Rows[0][1] != int64(2) {
 		t.Fatalf("count block of the skill = %v, want 2 sessions and 2 events", counts.Rows)
+	}
+}
+
+func TestPublishedAgentListsNameEveryStoredAgent(t *testing.T) {
+	want := slices.Sorted(slices.Values(events.Agents))
+	doc, err := os.ReadFile(filepath.Join("..", "..", "DB.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	between := func(text, from, to string) string {
+		t.Helper()
+		_, rest, ok := strings.Cut(text, from)
+		if !ok {
+			t.Fatalf("the text misses %q", from)
+		}
+		span, _, ok := strings.Cut(rest, to)
+		if !ok {
+			t.Fatalf("the text misses %q after %q", to, from)
+		}
+		return span
+	}
+	plain := regexp.MustCompile(`[a-z][a-z-]+`)
+	quoted := regexp.MustCompile(`'([a-z-]+)'`)
+	for _, list := range []struct {
+		name, text, from, to string
+		names                *regexp.Regexp
+	}{
+		{"the skill", string(SkillContent()), "Find settled sessions by agent and time window (", ")", plain},
+		{"the recipes guide", mcpserver.RecipesGuide(), "By agent/window (", ")", plain},
+		{"DB.md", string(doc), "`events`. Replace ", "* 1000", quoted},
+	} {
+		var names []string
+		for _, m := range list.names.FindAllStringSubmatch(between(list.text, list.from, list.to), -1) {
+			names = append(names, m[len(m)-1])
+		}
+		if !slices.Equal(slices.Sorted(slices.Values(names)), want) {
+			t.Fatalf("the list of agents in %s = %v, want every stored agent %v", list.name, names, want)
+		}
 	}
 }

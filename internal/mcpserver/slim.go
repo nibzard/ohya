@@ -17,7 +17,7 @@ Project sessions (repo=host/path; repo is often NULL: then try cwd/window):
 SELECT device_id, agent, cwd, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc FROM sessions_settled
 WHERE repo = 'github.com/owner/name' ORDER BY last_event_at_ms DESC LIMIT 10;
 
-Sessions by agent/window (claude-code, codex, pi, antigravity):
+By agent/window (claude-code, codex, pi, opencode, antigravity):
 SELECT s.id, s.device_id, s.repo, substr(s.first_prompt,1,160) AS first_prompt, datetime(s.last_event_at_ms/1000,'unixepoch') AS last_utc
 FROM sessions_settled s WHERE s.agent = 'claude-code' AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400)*1000
 ORDER BY s.last_event_at_ms DESC LIMIT 20;

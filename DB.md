@@ -912,8 +912,8 @@ cause.
 
 **Sessions by agent and time window.** Scope `sessions_settled` by `agent`
 and `last_event_at_ms` first, then inspect the chosen `session_id` through
-`events`. Replace `'claude-code'` with `'codex'`, `'pi'`, or
-`'antigravity'`, or bound one UTC day with
+`events`. Replace `'claude-code'` with `'codex'`, `'pi'`,
+`'opencode'`, or `'antigravity'`, or bound one UTC day with
 `CAST(strftime('%s','2026-11-20') AS INTEGER) * 1000`:
 
 ```sql
