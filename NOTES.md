@@ -3729,18 +3729,23 @@ How to use this file:
     `/var/tmp/ohya-plan008-w1-rehearsal/ohya-4acd23e`, or the next
     release after its `ohya setup` migrated the hub. No writer from
     `main` may open the live hub before that. No build after `4acd23e`
-    ran the pass on a full copy. The first chunk held the writer for
-    20.6 s on the full copy. Unverified: one source in the first chunk
-    may shorten that stretch. The change needs a new rehearsal.
-  - W1, disk (2026-12-07). The host has 37.3 GB free, and the hub is
-    26.7 GB. The recovery point of the next release needs about 36.1 GB
-    free, so `ohya setup` may refuse until space is freed.
-  - W1, full-disk test gap. When the mapping of a full disk at the
-    checkpoint is removed (`diskFull` at the checkpoint site in
-    `internal/store/rederive.go`), `make check` still passes. A real
-    full disk at that point needs a full filesystem or an `LD_PRELOAD`
-    shim; the procedure is in the research note. Decision: add a
-    Linux-only test with the shim, or keep the procedure manual.
+    re-derived a full copy. One later build ran the pass on the full
+    copy with nothing stale, to apply migration 016. After `4acd23e`,
+    the pass changed only in how it classifies and words an error and
+    in its final scan after an interrupt. The chunk loop did not
+    change. The first chunk held the writer for 20.6 s on the full
+    copy.
+    Unverified: one source in the first chunk may shorten that stretch.
+    The change needs a new rehearsal.
+  - W1, disk (2026-12-07, 15:35). The host has 30.4 GB free, and the
+    hub is 26.8 GB. The recovery point of the next release needs about
+    36.4 GB free, so `ohya setup` refuses until about 6 GB more is
+    free. The Go build cache under `~/.cache/go-build` holds 27.2 GB.
+  - W1, test gap. A second read of the plan before the first chunk
+    passes every test. One scan took 2.2 s on the full copy. Fix form:
+    a counter `rederive_plan_scans` in `observe.Catalog`, and a test
+    that requires 1 scan for a pass with no chunk and 2 for a pass
+    with committed chunks. Decision: add the metric or accept the gap.
   - W1, data. The full-copy pass left 1,241 Codex sessions with an empty
     `first_prompt` (3,652 before). The cause is not known. A scan of
     2,560 local rollout files is in the research note. 92 hold a user
@@ -3758,9 +3763,10 @@ How to use this file:
   - W2, older hub. A device with a newer CLI or skill on a hub below
     schema 16 gets `no such table: sessions_settled`. The statements
     that read the view are 4 of the 12 recipes (in the `sql` tool
-    description and again in the recipes guide), 2 of the 9 statements
-    of the analytics guide, 2 of the 8 fenced blocks of the skill, one
-    example of `ohya sql` help, and 5 of the 30 statements of DB.md.
+    description and again in the recipes guide), 2 of the 10
+    statements of the analytics guide, 2 of the 8 fenced blocks of the
+    skill, one example of `ohya sql` help, and 5 of the 31 statements
+    of DB.md.
     Each failed call over `--remote` stores one `sql_error` usage
     record on the hub. `ohya mcp --remote` stores one on the device
     too; `ohya sql --remote` and `ohya sessions --remote` store none.
@@ -3768,10 +3774,25 @@ How to use this file:
     `ohya sessions --remote` falls back. Decision: a hub schema check
     in `ohya doctor`, or a rule that says to upgrade the hub before
     its devices.
+  - W2, security review pages. DB.md requires `analysis_version` "v1"
+    and `status` "reviewed" from the writer. The analytics guide
+    requires `status` "reviewed" only. Decision: one rule for both, or
+    keep the difference.
   - Tool text budgets (2026-12-07). The full upfront MCP prompt is
-    7,999 of 8,000 bytes (instructions 736, `sql` 6,270, `annotate`
-    993). The slim prompt is 3,284 of 3,300. One more word in the `sql`
-    tool description exceeds the budget.
+    7,995 of 8,000 bytes (instructions 736, `sql` 6,266, `annotate`
+    993). The slim prompt is 3,284 of 3,300 (`sql` 1,555). A sentence
+    more in the `sql` tool description exceeds the budget. The inspect
+    recipe of the tool description returns the whole `text`. A piece
+    of 40000 characters in its place needs 23 bytes more. Decision:
+    drop `utc_time` from that recipe, or raise the budgets.
+  - Recipe test gaps (2026-12-07). The tests pass when a statement
+    without `MATCH` loses its `LIMIT` and the seed holds fewer rows
+    than the limit: the sessions with no repository, the empty
+    sessions, the largest sources, and the sessions of one model,
+    device, or project. They also pass when the one-hit-per-session
+    CTE lists `sessions_settled` in place of `sessions`, and when the
+    handoff takes its event id range from `events_settled`. The
+    changed statements return the same rows over the seed.
   - W3 Step 1 is not run. It spends API budget, so the owner must
     approve it. The estimate for `glm-5.4` is about $34 and 2 h for each
     arm with 6 repeats. The baseline binaries are pinned at `2ec951d` in
@@ -3783,12 +3804,20 @@ How to use this file:
     rule to retry a remote call has no TLA+ model.
   - Commit hygiene (2026-12-07). Commit `76adeaa` holds the change of
     the crash-test kill point in addition to the tests of the final
-    scan that its subject names. The messages of `2ec951d`, `1daa147`,
-    `21afbdc`, `3ff2091`, `ae56980`, and `4059e55` state counts or a
-    test run that the diff does not show, and the subject of `3ff2091`
-    has 63 characters. Commit `5ded527` landed with a failing test that
-    `21afbdc` fixed. Rewording needs a rewrite of unpushed commits, so
-    it waits for the owner.
+    scan that its subject names. Its message also names two tests that
+    hold the reader pool, where one does. The messages of `2ec951d`,
+    `1daa147`, `21afbdc`, `3ff2091`, `ae56980`, and `4059e55` state
+    counts or a test run that the diff does not show. The subject of
+    `3ff2091` has 63 characters, and `9b8cdc6` has three body lines of
+    73. `97b8af6` does not name the two pins on duplicates that it
+    adds. `c8613d5` dropped the usage check of the query deadline
+    subtest, and `27163c0` restored it. `eef87c8` gives totals of 50
+    and 37 statements where 42 and 29 hold. `94f9425` says that the
+    old recipe returned the JSON of 100 records; the seed holds 21 and
+    the query returned none. `b52917e` lists no test for the mapping
+    at the checkpoint; `c998e92` added it. Commit `5ded527` landed
+    with a failing test that `21afbdc` fixed. Rewording needs a
+    rewrite of unpushed commits, so it waits for the owner.
   - `go test -race ./cmd/ohya` reports 11 data races. All are in
     end-to-end tests that share one `bytes.Buffer` between child
     processes (`serve_e2e_test.go`, `setup_hub_e2e_test.go`,
