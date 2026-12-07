@@ -48,8 +48,9 @@ including the trailing `\n`, so tests can assert exact offsets.
 
 ### main-session.jsonl
 
-One short session: the system preamble, the user request, a planner response
-with one tool call, the tool result, the final planner text, and a checkpoint.
+One short session. It holds the system preamble, the user request, a planner
+response with one tool call, the tool result, the final planner text, and a
+checkpoint.
 `TestParseMainSessionFixture` reads it.
 
 | Line | Bytes | Type | Notes |
