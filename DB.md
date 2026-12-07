@@ -190,7 +190,10 @@ attempt on a busy error until one busy timeout has passed since the attempt that
 and returns the error with a hint. `store.WaitForLock(report)` removes that limit: the open then
 repeats its attempt until its context ends and calls `report` after a busy attempt, at most once
 per busy timeout. `ohya mcp`, `ohya serve`, `ohya rederive`, and the ingest service open with it.
-The other one-shot commands and `ohya setup` open without it. A context that ends does not shorten
+The option also removes the limit for the transactions that the store begins for those callers:
+the begin of each chunk of a re-derive pass and the record of a local ingest device repeat their
+attempt until the write lock is free or the context ends. The other one-shot commands and
+`ohya setup` open without it. A context that ends does not shorten
 the wait of one attempt, so an open that is stopped during the wait returns up to one busy timeout
 later.
 
@@ -586,8 +589,9 @@ foreign keys on, SQLite runs an `UPDATE` that sets a key column as a delete
 of the stored row plus an insert of a new row, and it writes a statement
 journal for each statement. The statement of the derived columns only
 overwrites the pages that changed and needs no statement journal. In a
-fixture with 12 KiB rows and unchanged text, the first form wrote 85 KiB per
-row and the second form 8 KiB per row (2026-12-07).
+fixture with 12 KiB rows and unchanged text, the statement that sets
+`session_id` and `duplicate_of` wrote 85 KiB per row and the statement of the
+derived columns only 8 KiB per row (2026-12-07).
 
 Every committed chunk leaves complete sessions, so a stop (a crash, an
 interrupt, an error) keeps the work of the earlier chunks. An error after the
@@ -597,7 +601,9 @@ error itself, because nothing stays committed. Rerun the command to continue.
 
 After each commit, the pass pauses for 250 ms and truncates the write-ahead log
 with `PRAGMA wal_checkpoint(TRUNCATE)` on a pinned writer connection that has a
-250 ms busy timeout. Hub writers get the write lock between chunks. A
+250 ms busy timeout. Hub writers get the write lock between chunks. A chunk
+that starts while another process holds the write lock waits until the lock
+is free, and it logs the wait at most once per busy timeout. A
 checkpoint that finds a reader on an old snapshot reports `busy`: the pass
 counts it, prints a note, and continues. When the log is then 2 GiB or larger,
 the pass stops with `ErrReDeriveWALBlocked`, because a long reader also

@@ -130,7 +130,7 @@ Every failure maps to exactly one code.
 | `internal_error` | Any failure no rule below classifies | — |
 | `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`) | check the `--db` path and its permissions |
 | `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: the next chunk; `setup`: a recovery point) | free space where the hint names it, then rerun |
-| `rederive_stopped` | `rederive` stopped on an interrupt or an error (a row above this build's parser version included), after committed chunks or before its first commit | the hint says whether committed chunks stay; rerun `ohya rederive` |
+| `rederive_stopped` | `rederive` stopped on an interrupt, or on an error after it committed at least one chunk; any other error before the first commit is `internal_error` | the hint says whether committed chunks stay; rerun `ohya rederive` |
 | `write_ahead_log_blocked` | `rederive` stopped because a reader kept the write-ahead log at 2 GiB or larger | wait until long readers finish, then rerun; the committed chunks stay |
 | `state_recovery_failed` | The state directory's identity or checkpoint files exist but cannot be used (`ingest`) | restore them from a backup |
 | `missing_agent_root` | A session directory passed with `--<agent>-root` does not exist (`ingest`) | pass the flag or create the directory |

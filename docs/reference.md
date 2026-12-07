@@ -285,7 +285,8 @@ SIGTERM; the process exits 0 whether the signal arrives during startup
 another process holds the write lock of the database at start, for example
 a migration, serve waits for the lock and logs `ohya: hub database is busy,
 waiting for its write lock` at most once per 5 s. The ingest service and
-`ohya rederive` wait in the same way; `ohya ingest --once` and the other
+`ohya rederive` wait in the same way, as does each chunk of a re-derive
+pass; `ohya ingest --once` and the other
 one-shot commands fail after one busy timeout (5 s) with `database is
 locked` and a hint. On its
 first start it creates the Tailcat hub identity — node key,
@@ -454,13 +455,17 @@ rewrote), `sessions`, `chunks`, `expansions`, `stale_sources` and
 Each chunk aims at about two seconds of writes. Then it commits and
 truncates the write-ahead log, so other writers reach the hub database
 between chunks and the hub can ingest during a pass. A large source is
-rewritten alone and can take longer. A stopped pass (an interrupt, a crash,
-an error) keeps its committed chunks; rerun `ohya rederive` to continue,
-and the exit is `rederive_stopped`. The hint of that exit says whether
-committed chunks stay: an interrupt before the first commit leaves nothing
-to keep. When sources receive rows from a device on an older build during
-the pass, the result counts them in `stale_sources`. Rerun after that
-device is up to date.
+rewritten alone and can take longer. When another process holds the write
+lock as a chunk starts, the chunk waits for the lock and logs `ohya: hub
+database is busy, waiting for its write lock` at most once per 5 s. A
+stopped pass (an interrupt, a crash, an error) keeps its committed chunks;
+rerun `ohya rederive` to continue, and the exit is `rederive_stopped`. An
+interrupt before the first commit leaves nothing to keep, and it exits
+`rederive_stopped` too; the hint of that exit says whether committed chunks
+stay. Any other error before the first commit exits `internal_error`. When
+sources receive rows from a device on an older build during the pass, the
+result counts them in `stale_sources`. Rerun after that device is up to
+date.
 
 The command has no `--temp-dir` flag and moves no temporary files. For each
 chunk it needs free space for about four times the source bytes of the
