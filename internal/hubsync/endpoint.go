@@ -632,13 +632,12 @@ func queryErrorCode(err error) ErrorCode {
 	switch {
 	case errors.Is(err, memory.ErrBusy):
 		return CodeBusy
-	case errors.Is(err, memory.ErrDeadline):
+	case errors.Is(err, memory.ErrDeadline), errors.Is(err, context.DeadlineExceeded):
 		return CodeDeadline
 	case errors.Is(err, memory.ErrDenied),
 		errors.Is(err, memory.ErrMultipleStatements),
 		errors.Is(err, memory.ErrEmptyQuery),
-		errors.Is(err, context.Canceled),
-		errors.Is(err, context.DeadlineExceeded):
+		errors.Is(err, context.Canceled):
 		return CodeRejected
 	default:
 		return CodeInternal
@@ -649,12 +648,11 @@ func annotateErrorCode(err error) ErrorCode {
 	switch {
 	case errors.Is(err, memory.ErrBusy):
 		return CodeBusy
-	case errors.Is(err, memory.ErrDeadline):
+	case errors.Is(err, memory.ErrDeadline), errors.Is(err, context.DeadlineExceeded):
 		return CodeDeadline
 	case errors.Is(err, memory.ErrAnnotateRejected),
 		errors.Is(err, store.ErrAnnotationRejected),
-		errors.Is(err, context.Canceled),
-		errors.Is(err, context.DeadlineExceeded):
+		errors.Is(err, context.Canceled):
 		return CodeRejected
 	default:
 		return CodeInternal

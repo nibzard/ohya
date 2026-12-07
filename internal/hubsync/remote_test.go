@@ -470,3 +470,42 @@ func TestRemoteResultMeterAndWireCompatibility(t *testing.T) {
 		}
 	})
 }
+
+func TestHubAnswersEveryDeadlineWithItsOwnCode(t *testing.T) {
+	queryCodes := []struct {
+		name string
+		err  error
+		want ErrorCode
+	}{
+		{"the deadline of the engine", fmt.Errorf("%w (5s per call): context deadline exceeded", memory.ErrDeadline), CodeDeadline},
+		{"a deadline without the sentinel", fmt.Errorf("acquire reader: %w", context.DeadlineExceeded), CodeDeadline},
+		{"a canceled context", context.Canceled, CodeRejected},
+		{"a denied query", memory.ErrDenied, CodeRejected},
+		{"an empty query", memory.ErrEmptyQuery, CodeRejected},
+		{"contention", memory.ErrBusy, CodeBusy},
+		{"a failed query", errors.New("boom"), CodeInternal},
+	}
+	for _, tc := range queryCodes {
+		if got := queryErrorCode(tc.err); got != tc.want {
+			t.Errorf("queryErrorCode(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+
+	annotateCodes := []struct {
+		name string
+		err  error
+		want ErrorCode
+	}{
+		{"the deadline of the engine", fmt.Errorf("%w (5s per call): context deadline exceeded", memory.ErrDeadline), CodeDeadline},
+		{"a deadline without the sentinel", fmt.Errorf("annotate: %w", context.DeadlineExceeded), CodeDeadline},
+		{"a canceled context", context.Canceled, CodeRejected},
+		{"a refused operation", memory.ErrAnnotateRejected, CodeRejected},
+		{"an operation the store refuses", store.ErrAnnotationRejected, CodeRejected},
+		{"contention", memory.ErrBusy, CodeBusy},
+	}
+	for _, tc := range annotateCodes {
+		if got := annotateErrorCode(tc.err); got != tc.want {
+			t.Errorf("annotateErrorCode(%s) = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
