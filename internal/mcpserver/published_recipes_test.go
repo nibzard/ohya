@@ -68,8 +68,9 @@ func openPublishedRecipesHub(t *testing.T) *memory.Engine {
 		 ('claude-code:dev1:s-old','claude-code','dev1','s-old','github.com/owner/name','/repo',NULL,'old session',%d,6),
 		 ('claude-code:dev1:s-live','claude-code','dev1','s-live','github.com/owner/name','/repo',NULL,'live session',%d,1),
 		 ('claude-code:laptop:s-lap','claude-code','laptop','s-lap','github.com/owner/demo','/demo','claude-sonnet-4-5','laptop session',%d,0),
+		 ('claude-code:laptop:s-lap-live','claude-code','laptop','s-lap-live','github.com/owner/demo','/demo','claude-sonnet-4-5','live laptop session',%d,2),
 		 ('claude-code:dev1:s-gone','claude-code','dev1','s-gone',NULL,'/gone','claude-3-opus-20240229','gone session',%d,0)`,
-			settled1, settled2, old, live, now-3*hour, old),
+			settled1, settled2, old, live, now-3*hour, live, old),
 		fmt.Sprintf(`INSERT INTO sources(id,device_id,agent,path,cursor_bytes,updated_at_ms) VALUES
 		 ('src-1','dev1','claude-code','/repo/1.jsonl',1000,%d),
 		 ('src-2','dev1','claude-code','/repo/2.jsonl',500,%d),
@@ -108,8 +109,9 @@ func openPublishedRecipesHub(t *testing.T) *memory.Engine {
 		`INSERT INTO session_token_usage VALUES('claude-code:dev1:s1','msg-1',110,20,30,40)`,
 		`INSERT INTO event_annotations VALUES(100,'security','review','{"status":"reviewed"}','dev1',1,1)`,
 		`INSERT INTO event_annotations VALUES(7,'tags','garbage','{"reason":"stale model session","evidence":7}','dev1',1,1)`,
-		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,last_event_at_ms,event_count) VALUES
-		 ('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1',%d,1)`, now-30*60_000),
+		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,model,last_event_at_ms,event_count) VALUES
+		 ('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1',NULL,%d,1),
+		 ('claude-code:laptop:ohya-synthetic:src-lap','claude-code','laptop','ohya-synthetic:src-lap','claude-sonnet-4-5',%d,1)`, now-30*60_000, now-3*hour),
 		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,raw_json) VALUES
 		 (70,'claude-code:dev1:ohya-synthetic:src-1','src-1',400,%d,'unknown','{}')`, now-30*60_000),
 	}
@@ -302,12 +304,12 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 	modelSessions := sessionIDs(find("s.model = 'claude-sonnet-4-5'"))
 	slices.Sort(modelSessions)
 	if !slices.Equal(modelSessions, []string{"claude-code:dev1:s1", "claude-code:laptop:s-lap"}) {
-		t.Fatalf("model recipe = %v, want exactly the two seeded claude-sonnet-4-5 sessions", modelSessions)
+		t.Fatalf("model recipe = %v, want the two settled claude-sonnet-4-5 sessions and neither the live one nor the synthetic companion of that model", modelSessions)
 	}
 
 	device := find("s.device_id = 'laptop'")
-	if len(device.Rows) != 1 || device.Rows[0][0] != "claude-code:laptop:s-lap" {
-		t.Fatalf("device recipe = %v, want exactly the seeded laptop session", device.Rows)
+	if device.RowCount != 1 || device.Rows[0][0] != "claude-code:laptop:s-lap" {
+		t.Fatalf("device recipe = %v, want only the settled laptop session and neither the live one nor the synthetic companion on that device", device.Rows)
 	}
 
 	inspect := eventIDs(find("WHERE id = 42"))
