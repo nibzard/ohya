@@ -176,3 +176,14 @@ sentinel list above are updated: `coordination_plane_absent` and
 `devices invite` fails with `hub_identity_absent` (wrapping
 `address.ErrNoIdentity`, T122) when the state directory holds no hub
 identity. No other code changed.
+
+## Amendment (2026-12-07): `sessions` reads the settled state from a view
+
+Migration 016 adds `sessions_settled`, the sessions idle at least 10
+minutes without the synthetic companion sessions. The `settled` field of
+each `ohya sessions` row now comes from that view, so the 10-minute cutoff
+is defined in the database and no longer copied into the command. The
+output does not change: the command still lists active sessions and marks
+them. A database or a hub below schema 16 has no view, and there the
+command evaluates the cutoff itself, so `--remote` keeps working with an
+older hub.

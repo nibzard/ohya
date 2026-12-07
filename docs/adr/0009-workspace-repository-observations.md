@@ -129,8 +129,10 @@ agents reported that no history existed.
   last path segment of `cwd`. Heuristic inference stays deferred until a
   rule is provably pure from stored inputs.
 - The recipes that read `sessions_settled` need hub schema 16. A device
-  that runs a newer skill against a hub below schema 16 gets `no such
-  table: sessions_settled` from them. Upgrade the hub first.
+  that runs a newer CLI or skill against a hub below schema 16 gets `no
+  such table: sessions_settled` from them. `ohya sessions` evaluates the
+  10-minute cutoff itself there, so it keeps working with an older hub.
+  Upgrade the hub first.
 
 ## Rejected alternatives
 

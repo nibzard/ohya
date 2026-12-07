@@ -96,9 +96,21 @@ the other is NULL, and a NULL sorts last in a descending order.
 [016_sessions_settled_view.sql](internal/store/migrations/016_sessions_settled_view.sql)
 creates `sessions_settled`, the view over sessions idle at least 10 minutes
 without the synthetic companion sessions (see "Settled events"). Do not
-duplicate the DDL here. Every recipe that lists sessions reads it. The
-migration runs one `CREATE VIEW` and reads no table, so its cost does
-not depend on the size of the hub.
+duplicate the DDL here. Every recipe that lists sessions reads it, and
+`ohya sessions` reads the settled state of each listed session from it.
+The migration runs one `CREATE VIEW` and reads no table, so its cost
+does not depend on the size of the hub. Measured on a full-size copy of
+the deployed hub (2026-12-07; 8,286 sessions: 7,395 settled and 891
+companion): every listing recipe selects the same index through the view
+as through `sessions`, and the warm median of a listing is 26 µs to
+191 µs through the view (15 µs to 152 µs through `sessions`). Two
+queries cost more. The listing for the device with the most sessions
+takes 5.9 ms through the view and 5.6 ms through `sessions`, because it
+reads and sorts about 4,500 rows. `count(*) FROM sessions_settled`
+takes 4.6 ms, against 0.03 ms on `sessions`, because it evaluates the
+cutoff on each session. `ohya sessions` reads the settled state of its
+20 rows from the view in 0.08 ms (0.06 ms with the cutoff computed in
+the query).
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
 v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, v0.8.4 ships schema 11,
@@ -354,8 +366,10 @@ queries that deliberately want the live tail.
 of a source that belong to no real session. It has no prompt, working
 directory, or repository, and its records have no text. Every recipe that
 lists sessions reads `sessions_settled`, so a listing shows neither the
-session that reads it nor companion sessions. Read `sessions` itself for
-totals, for audits, and for one session that you name by id.
+session that reads it nor companion sessions. `ohya sessions` reads the
+`settled` state of each listed session from the view and still lists active
+sessions, marked active. Read `sessions` itself for totals, for audits, and
+for one session that you name by id.
 
 `events_settled` keeps the records of companion sessions. On the deployed
 hub on 2026-12-07 they were 19,005 of 3,461,702 records (0.55%), and none
@@ -363,9 +377,10 @@ had text, so no full-text search, digest, or count of matching records
 shows them. A filter in `events_settled` would cost every event query a
 join with `sessions` or a `LIKE` on `session_id`.
 
-A hub below schema 16 has no `sessions_settled`. The recipes that read
-the view fail with `no such table: sessions_settled`. Upgrade the hub
-before you use them.
+A hub below schema 16 has no `sessions_settled`. Against such a hub,
+`ohya sessions` evaluates the cutoff itself, as it did before the view
+existed, and the recipes that read the view fail with `no such table:
+sessions_settled`. Upgrade the hub before you use them.
 
 ## Invariants
 

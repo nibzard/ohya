@@ -32,6 +32,7 @@ const (
 	showDefaultLast     = 20
 	sessionsDefaultLim  = 20
 	sessionsMaxLimit    = 500
+	settledViewClause   = "EXISTS (SELECT 1 FROM sessions_settled v WHERE v.id = s.id)"
 	settledWindowClause = "(s.last_event_at_ms IS NULL OR s.last_event_at_ms <= (CAST(strftime('%s', 'now') AS INTEGER) - 600) * 1000)"
 )
 
@@ -46,7 +47,7 @@ var sqlSpec = commandSpec{
 	args: "<query | ->  one SQL SELECT or read-only PRAGMA statement, or - to read it from stdin",
 	examples: []string{
 		`ohya sql "SELECT agent, count(*) FROM sessions GROUP BY agent"`,
-		`ohya sql --json "SELECT id, repo, last_event_at_ms FROM sessions ORDER BY last_event_at_ms DESC LIMIT 5"`,
+		`ohya sql --json "SELECT id, repo, last_event_at_ms FROM sessions_settled ORDER BY last_event_at_ms DESC LIMIT 5"`,
 		`ohya sql --remote --json - < query.sql`,
 	},
 }
@@ -339,6 +340,12 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 }
 
 func runSessionsCommand(args []string, stdout, stderr io.Writer) error {
+	return runSessionsWithOpener(args, stdout, stderr, openRecallBackend)
+}
+
+type recallBackendOpener func(recallTarget) (recallBackend, func(), error)
+
+func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recallBackendOpener) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
@@ -372,12 +379,12 @@ func runSessionsCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	backend, closeBackend, err := openRecallBackend(target)
+	backend, closeBackend, err := opener(target)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
 	}
 	defer closeBackend()
-	res, err := recallQuery(ctx, backend, sessionsQuery(*repo, *agent, *limit))
+	res, err := listSessions(ctx, backend, *repo, *agent, *limit)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
 	}
@@ -386,6 +393,14 @@ func runSessionsCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	printSessionsResult(stdout, res)
 	return nil
+}
+
+func listSessions(ctx context.Context, backend recallBackend, repo, agent string, limit int) (memory.Result, error) {
+	res, err := recallQuery(ctx, backend, sessionsQuery(repo, agent, limit))
+	if err != nil && strings.Contains(err.Error(), "no such table: sessions_settled") {
+		res, err = recallQuery(ctx, backend, sessionsQueryOnHubWithoutSettledView(repo, agent, limit))
+	}
+	return res, err
 }
 
 type recallTarget struct {
@@ -439,7 +454,7 @@ func missingHubDatabase(path string) error {
 
 func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
 	if target.remote {
-		return openRemoteRecallBackend(target.stateDir)
+		return openRemoteRecallBackend(target.stateDir, nil)
 	}
 	if _, err := os.Stat(target.dbPath); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
@@ -471,7 +486,7 @@ func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
 	return memory.New(reader, nil, memory.Options{}), closeBackend, nil
 }
 
-func openRemoteRecallBackend(stateDir string) (recallBackend, func(), error) {
+func openRemoteRecallBackend(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (recallBackend, func(), error) {
 	cred, err := device.LoadCredential(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, classify(
@@ -493,6 +508,10 @@ func openRemoteRecallBackend(stateDir string) (recallBackend, func(), error) {
 	}
 	if err != nil {
 		return nil, nil, err
+	}
+	if dialOverride != nil {
+		session := hubsync.NewRemoteSession(dialOverride(hubAddr), cred.Secret, hubsync.RemoteSessionOptions{})
+		return session, func() { session.Close() }, nil
 	}
 	node := address.NewDevice(address.DeviceOptions{})
 	dial := func(ctx context.Context) (net.Conn, error) {
@@ -619,9 +638,17 @@ func showEventsQuery(sessionID string, last int) string {
 }
 
 func sessionsQuery(repo, agent string, limit int) string {
+	return sessionsQuerySettledBy(settledViewClause, repo, agent, limit)
+}
+
+func sessionsQueryOnHubWithoutSettledView(repo, agent string, limit int) string {
+	return sessionsQuerySettledBy(settledWindowClause, repo, agent, limit)
+}
+
+func sessionsQuerySettledBy(settled, repo, agent string, limit int) string {
 	query := "SELECT s.id, s.agent, s.device_id, s.native_id, s.repo, s.cwd, s.branch, s.model, " +
 		"substr(s.first_prompt, 1, " + strconv.Itoa(recallExcerptChars) + ") AS first_prompt, " +
-		"s.started_at_ms, s.last_event_at_ms, s.event_count, " + settledWindowClause + " AS settled " +
+		"s.started_at_ms, s.last_event_at_ms, s.event_count, " + settled + " AS settled " +
 		"FROM sessions s WHERE s.native_id NOT LIKE 'ohya-synthetic:%'"
 	if repo != "" {
 		query += " AND s.repo = '" + sqlString(repo) + "'"

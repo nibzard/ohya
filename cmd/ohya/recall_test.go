@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,7 +15,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
+	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -463,17 +469,7 @@ func TestSessionsListsRecentExcludesSyntheticRedactsAndTracksSettled(t *testing.
 	}
 	liveMS := time.Now().UnixMilli()
 	token := "ghp_" + strings.Repeat("A", 36)
-	for _, q := range []string{
-		`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,branch,model,first_prompt,started_at_ms,last_event_at_ms,event_count)
-		 VALUES('pi:dev1:live-1','pi','dev1','live-1','github.com/example/app','/home/dev/app','feat','claude-sonnet-4-5','Check token ` + token + `',` + itoa(liveMS-1000) + `,` + itoa(liveMS) + `,2)`,
-		`INSERT INTO sessions(id,agent,device_id,native_id,cwd,first_prompt,started_at_ms,last_event_at_ms,event_count)
-		 VALUES('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1','/home/dev/app','synthetic',` + itoa(liveMS) + `,` + itoa(liveMS) + `,1)`,
-	} {
-		if _, err := hub.Writer().Exec(q); err != nil {
-			hub.Close()
-			t.Fatal(err)
-		}
-	}
+	seedLiveAndSyntheticSessions(t, hub, liveMS, "Check token "+token)
 	hub.Close()
 
 	code, out, errOut := runRecallCLI(t, "sessions", "--db", db, "--json")
@@ -524,6 +520,163 @@ func TestSessionsListsRecentExcludesSyntheticRedactsAndTracksSettled(t *testing.
 	}
 }
 
+func TestSessionsReadsTheSettledViewAndFallsBackOnASchema15Hub(t *testing.T) {
+	type listed struct {
+		id         string
+		settled    bool
+		eventCount int64
+	}
+	live, settled := false, true
+	want := []listed{{"pi:dev1:live-1", live, 2}, {"claude-code:dev1:sess-1", settled, 5}, {"codex:dev2:thread-9", settled, 1}}
+	for _, tc := range []struct {
+		name     string
+		remote   bool
+		schema15 bool
+	}{
+		{name: "local hub on the current schema"},
+		{name: "local hub on schema 15", schema15: true},
+		{name: "remote hub on the current schema", remote: true},
+		{name: "remote hub on schema 15", remote: true, schema15: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := seedRecallDatabase(t)
+			hub, err := store.Open(t.Context(), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer hub.Close()
+			seedLiveAndSyntheticSessions(t, hub, time.Now().UnixMilli(), "live")
+			if tc.schema15 {
+				for _, q := range []string{`DROP VIEW sessions_settled`, `DELETE FROM schema_migrations WHERE version = 16`} {
+					if _, err := hub.Writer().Exec(q); err != nil {
+						t.Fatalf("take the hub back to schema 15: %v", err)
+					}
+				}
+			}
+			args := []string{"--db", db, "--json"}
+			opener := openRecallBackend
+			var sink *memorytest.UsageRecorder
+			if tc.remote {
+				sink = &memorytest.UsageRecorder{}
+				args = []string{"--remote", "--state", serveRecallHub(t, hub, sink), "--json"}
+				opener = tcpRecallBackendOpener
+			}
+
+			var stdout, stderr bytes.Buffer
+			if err := runSessionsWithOpener(args, &stdout, &stderr, opener); err != nil {
+				t.Fatalf("sessions exit: %v (stderr %q)", err, stderr.String())
+			}
+			env := decodeEnvelope(t, stdout.String())
+			if env.Command != "ohya sessions" || env.Error != nil {
+				t.Fatalf("envelope = %+v", env)
+			}
+			var got sessionsJSONData
+			if err := json.Unmarshal(env.Data, &got); err != nil {
+				t.Fatal(err)
+			}
+			var sessions []listed
+			for _, s := range got.Sessions {
+				if s.Settled == nil {
+					t.Fatalf("session %s carries no settled state", s.ID)
+				}
+				sessions = append(sessions, listed{s.ID, *s.Settled, s.EventCount})
+			}
+			if !slices.Equal(sessions, want) {
+				t.Fatalf("sessions = %+v, want %+v: the live session, then the settled ones, and never the synthetic companion", sessions, want)
+			}
+			if sink != nil {
+				var outcomes []string
+				for _, record := range sink.Records() {
+					outcomes = append(outcomes, record.Outcome)
+				}
+				wantOutcomes := []string{observe.UsageOutcomeOK}
+				if tc.schema15 {
+					wantOutcomes = []string{observe.UsageOutcomeSQLError, observe.UsageOutcomeOK}
+				}
+				if !slices.Equal(outcomes, wantOutcomes) {
+					t.Fatalf("hub query outcomes = %v, want %v", outcomes, wantOutcomes)
+				}
+			}
+			if tc.schema15 {
+				var views int
+				if err := hub.Writer().QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = 'sessions_settled'`).Scan(&views); err != nil || views != 0 {
+					t.Fatalf("the schema 15 hub holds %d sessions_settled objects after the listing, want 0 (%v)", views, err)
+				}
+			}
+		})
+	}
+}
+
+func serveRecallHub(t *testing.T, hub *store.DB, sink *memorytest.UsageRecorder) string {
+	t.Helper()
+	reg, err := registry.Open(filepath.Join(t.TempDir(), registry.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reg.Close() })
+	const deviceID = "0123456789abcdef0123456789abcdef"
+	inv, err := reg.Issue(t.Context(), time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cred, err := reg.Consume(t.Context(), inv.Secret, deviceID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readers.Close() })
+	engine := memory.New(readers, nil, memory.Options{WriterID: "hub-device", Usage: sink})
+	endpoint, err := hubsync.NewEndpoint(hub, &registry.Authenticator{DB: reg}, hubsync.Options{Remote: engine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	serveCtx, stopServe := context.WithCancel(context.Background())
+	serveDone := make(chan error, 1)
+	go func() { serveDone <- endpoint.Serve(serveCtx, ln) }()
+	t.Cleanup(func() {
+		stopServe()
+		<-serveDone
+	})
+	joinState := t.TempDir()
+	if err := device.SaveCredential(joinState, device.Credential{DeviceID: deviceID, Secret: cred.Secret}); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.SaveHubAddress(joinState, ln.Addr().String()); err != nil {
+		t.Fatal(err)
+	}
+	return joinState
+}
+
+func tcpRecallBackendOpener(target recallTarget) (recallBackend, func(), error) {
+	return openRemoteRecallBackend(target.stateDir, func(addr string) func(context.Context) (net.Conn, error) {
+		return func(ctx context.Context) (net.Conn, error) {
+			var d net.Dialer
+			return d.DialContext(ctx, "tcp", addr)
+		}
+	})
+}
+
+func seedLiveAndSyntheticSessions(t *testing.T, hub *store.DB, liveMS int64, prompt string) {
+	t.Helper()
+	for _, q := range []string{
+		`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,branch,model,first_prompt,started_at_ms,last_event_at_ms,event_count)
+		 VALUES('pi:dev1:live-1','pi','dev1','live-1','github.com/example/app','/home/dev/app','feat','claude-sonnet-4-5','` + prompt + `',` + itoa(liveMS-1000) + `,` + itoa(liveMS) + `,2)`,
+		`INSERT INTO sessions(id,agent,device_id,native_id,cwd,first_prompt,started_at_ms,last_event_at_ms,event_count)
+		 VALUES('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1','/home/dev/app','synthetic',` + itoa(liveMS-3_600_000) + `,` + itoa(liveMS-3_600_000) + `,1)`,
+	} {
+		if _, err := hub.Writer().Exec(q); err != nil {
+			t.Fatalf("seed a live and a synthetic session: %v", err)
+		}
+	}
+}
+
 func TestSessionsQueryWalksTheRecencyIndex(t *testing.T) {
 	db := seedRecallDatabase(t)
 	hub, err := store.Open(t.Context(), db)
@@ -540,31 +693,42 @@ func TestSessionsQueryWalksTheRecencyIndex(t *testing.T) {
 		"one repository": {"github.com/example/app", "", []string{"sessions_repo_recent"}},
 		"repo and agent": {"github.com/example/app", "pi", []string{"sessions_repo_recent", "sessions_agent_recent"}},
 	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			rows, err := hub.Writer().Query("EXPLAIN QUERY PLAN " + sessionsQuery(tc.repo, tc.agent, 20))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer rows.Close()
-			var plan []string
-			for rows.Next() {
-				var id, parent, unused int
-				var detail string
-				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
-					t.Fatal(err)
-				}
-				plan = append(plan, detail)
-			}
-			got := strings.Join(plan, "\n")
-			words := strings.Fields(got)
-			walks := slices.ContainsFunc(tc.indexes, func(index string) bool {
-				return slices.Contains(words, index)
+	queries := map[string]func(repo, agent string, limit int) string{
+		"settled view":       sessionsQuery,
+		"hub without a view": sessionsQueryOnHubWithoutSettledView,
+	}
+	for queryName, query := range queries {
+		for name, tc := range cases {
+			t.Run(queryName+"/"+name, func(t *testing.T) {
+				assertWalksTheRecencyIndex(t, hub, query(tc.repo, tc.agent, 20), tc.indexes)
 			})
-			if !walks || strings.Contains(got, "TEMP B-TREE FOR ORDER BY") {
-				t.Fatalf("plan does not walk %v in recency order:\n%s", tc.indexes, got)
-			}
-		})
+		}
+	}
+}
+
+func assertWalksTheRecencyIndex(t *testing.T, hub *store.DB, query string, indexes []string) {
+	t.Helper()
+	rows, err := hub.Writer().Query("EXPLAIN QUERY PLAN " + query)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	got := strings.Join(plan, "\n")
+	words := strings.Fields(got)
+	walks := slices.ContainsFunc(indexes, func(index string) bool {
+		return slices.Contains(words, index)
+	})
+	if !walks || strings.Contains(got, "TEMP B-TREE FOR ORDER BY") {
+		t.Fatalf("plan of %s does not walk %v in recency order:\n%s", query, indexes, got)
 	}
 }
 
