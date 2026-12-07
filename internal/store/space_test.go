@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -134,4 +135,55 @@ func TestReDeriveRefusesAnExpandedChunkWithoutFreeSpace(t *testing.T) {
 		t.Fatalf("the refused pass changed the rows:\nbefore %v\nafter  %v", before, got)
 	}
 	assertSessionAggregatesMatch(t, hub)
+}
+
+func TestReDeriveReportsAFullDiskInsideAChunkAsInsufficientSpace(t *testing.T) {
+	ctx := context.Background()
+	next := claudecode.OutputVersion + 1
+	hub := ingestHub(t)
+	for _, id := range []string{"s1", "s2"} {
+		mustRegister(t, hub, id, "/"+id+".jsonl")
+		mustIngest(t, hub, Batch{SourceID: id, Events: []Event{userEvent("sess-"+id, 0, "note from "+id, claudecode.OutputVersion)}})
+	}
+	hub.chunking = rederiveChunking{events: 1, sources: 1, bytes: 1 << 50, hold: time.Hour, walCap: defaultReDeriveChunking.walCap}
+	var pages int
+	if err := hub.Writer().QueryRow(`PRAGMA page_count`).Scan(&pages); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Writer().Exec(fmt.Sprintf(`PRAGMA max_page_count = %d`, pages)); err != nil {
+		t.Fatal(err)
+	}
+	rowsBefore := tableLines(t, hub, `SELECT id, session_id, text, parser_version FROM events WHERE source_id = 's2' ORDER BY id`)
+	growSecondSource := func(e *Event) {
+		if e.Text == "note from s2" {
+			e.Text += strings.Repeat("x", 1<<16)
+		}
+	}
+
+	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, growSecondSource)})
+	if !errors.Is(err, ErrReDeriveSpace) || !errors.Is(err, ErrReDeriveStopped) ||
+		!strings.Contains(err.Error(), "database or disk is full") {
+		t.Fatalf("re-derive on a full disk = %v; want the SQLite error wrapped in ErrReDeriveSpace and in ErrReDeriveStopped", err)
+	}
+	if res.Chunks != 1 || res.Events != 1 {
+		t.Fatalf("result = %+v; want the first chunk committed and nothing else", res)
+	}
+	if got := tableLines(t, hub, `SELECT id, session_id, text, parser_version FROM events WHERE source_id = 's2' ORDER BY id`); !slices.Equal(got, rowsBefore) {
+		t.Fatalf("the failed chunk changed its source:\nbefore %v\nafter  %v", rowsBefore, got)
+	}
+	var check string
+	if err := hub.Writer().QueryRow(`PRAGMA quick_check`).Scan(&check); err != nil || check != "ok" {
+		t.Fatalf("quick_check = %q, %v; want ok after the failed chunk", check, err)
+	}
+
+	if _, err := hub.Writer().Exec(`PRAGMA max_page_count = 1073741823`); err != nil {
+		t.Fatal(err)
+	}
+	again, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, growSecondSource)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.Events != 1 || again.Chunks != 1 || again.StaleSources != 0 {
+		t.Fatalf("rerun on free space = %+v; want the failed source alone and nothing left stale", again)
+	}
 }

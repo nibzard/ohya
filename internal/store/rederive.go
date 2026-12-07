@@ -12,6 +12,8 @@ import (
 	"os"
 	"slices"
 	"time"
+
+	"github.com/mattn/go-sqlite3"
 )
 
 type DeriveInput struct {
@@ -130,6 +132,14 @@ func (r ReDeriveResult) stopped(err error) error {
 	}
 	return fmt.Errorf("store: re-derive: %w (%d chunks, %d events, %d sessions): %w",
 		ErrReDeriveStopped, r.Chunks, r.Events, r.Sessions, err)
+}
+
+func diskFullInsideChunk(err error) error {
+	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.Code&0xff == sqlite3.ErrFull {
+		return fmt.Errorf("%w: SQLite stopped a write inside a chunk: %w", ErrReDeriveSpace, err)
+	}
+	return err
 }
 
 func rederiveBindings(parsers []ParserDeriver) (map[string]ParserDeriver, error) {
@@ -319,7 +329,7 @@ func (d *DB) rederiveChunk(ctx context.Context, p ParserDeriver, queue []staleSo
 	})
 	chunk.held = held
 	if err != nil {
-		return chunkResult{}, nil, err
+		return chunkResult{}, nil, diskFullInsideChunk(err)
 	}
 	if chunk.committed || len(outside) == 0 {
 		return chunk, nil, nil

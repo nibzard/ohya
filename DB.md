@@ -653,6 +653,9 @@ interrupt, an error) keeps the work of the earlier chunks. An error after the
 first committed chunk wraps `ErrReDeriveStopped` and reports the counts of the
 committed chunks. An interrupt or an error before the first commit returns the
 error itself, because nothing stays committed. Rerun the command to continue.
+When SQLite reports a full disk inside a chunk, the chunk rolls back and the
+error also wraps `ErrReDeriveSpace`: the estimate of step 1 was too low, or
+another process took the space during the chunk.
 
 After each commit, the pass pauses for 250 ms and truncates the write-ahead log
 with `PRAGMA wal_checkpoint(TRUNCATE)` on a pinned writer connection that has a
