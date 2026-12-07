@@ -2,10 +2,16 @@ package setup
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func TestSkillInstallIdempotencePreserveAndRemove(t *testing.T) {
@@ -188,5 +194,125 @@ func TestSkillFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("SkillContent missing %q", want)
 		}
+	}
+}
+
+const skillSQLBlockCount = 8
+
+func skillSQLBlocks(t *testing.T) []string {
+	t.Helper()
+	var blocks, current []string
+	open := false
+	for _, line := range strings.Split(string(SkillContent()), "\n") {
+		switch {
+		case strings.HasPrefix(line, "```sql"):
+			open, current = true, nil
+		case open && strings.HasPrefix(line, "```"):
+			blocks = append(blocks, strings.TrimSpace(strings.Join(current, "\n"))+"\n")
+			open = false
+		case open:
+			current = append(current, line)
+		}
+	}
+	if len(blocks) != skillSQLBlockCount {
+		t.Fatalf("the skill holds %d SQL blocks, want %d; update the count pin after a deliberate example change", len(blocks), skillSQLBlockCount)
+	}
+	return blocks
+}
+
+func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
+	hub, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close() })
+	now := time.Now().UnixMilli()
+	settled := now - 3600_000
+	seed := []string{
+		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,first_prompt,last_event_at_ms,event_count) VALUES
+		 ('claude-code:dev1:s1','claude-code','dev1','s1','github.com/owner/name','/repo','settled session',%d,3),
+		 ('claude-code:dev1:s-live','claude-code','dev1','s-live','github.com/owner/name','/repo','live session',%d,1),
+		 ('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1','github.com/owner/name','/repo','synthetic',%d,1)`, settled, now, settled),
+		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude-code','/repo/1.jsonl')`,
+		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
+		 (1,'claude-code:dev1:s1','src-1',10,%d,'message','user','first record','{}'),
+		 (2,'claude-code:dev1:s1','src-1',20,%d,'message','assistant','hello authentication world, refresh the token','{}'),
+		 (3,'claude-code:dev1:s1','src-1',30,%d,'message','assistant','third record','{}'),
+		 (4,'claude-code:dev1:s-live','src-1',40,%d,'message','assistant','live refresh the token authentication record','{}'),
+		 (5,'claude-code:dev1:ohya-synthetic:src-1','src-1',50,%d,'message','assistant','synthetic refresh the token authentication record','{}')`,
+			settled, settled+10, settled+20, now, settled),
+	}
+	for i, q := range seed {
+		if _, err := hub.Writer().Exec(q); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readers.Close() })
+	e := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
+
+	column := func(res memory.Result, i int) []string {
+		values := make([]string, 0, len(res.Rows))
+		for _, row := range res.Rows {
+			values = append(values, fmt.Sprint(row[i]))
+		}
+		return values
+	}
+	one := func(marker string) memory.Result {
+		t.Helper()
+		var found []memory.Result
+		for _, block := range skillSQLBlocks(t) {
+			if !strings.Contains(block, marker) {
+				continue
+			}
+			res, err := e.Query(context.Background(), block)
+			if err != nil {
+				t.Fatalf("skill block failed: %v\n%s", err, block)
+			}
+			if res.Truncated || res.RowCount == 0 {
+				t.Fatalf("skill block returned %d rows (truncated %t) over the seeded hub:\n%s", res.RowCount, res.Truncated, block)
+			}
+			found = append(found, res)
+		}
+		if len(found) != 1 {
+			t.Fatalf("marker %q matched %d skill blocks, want exactly 1", marker, len(found))
+		}
+		return found[0]
+	}
+
+	byRepo := one("WHERE repo = 'github.com/owner/name'")
+	if got := column(byRepo, 3); !slices.Equal(got, []string{"settled session"}) {
+		t.Fatalf("project sessions of the skill = %v, want the settled session and neither the live one nor the synthetic companion", got)
+	}
+	byAgent := one("WHERE s.agent = 'claude-code'")
+	if got := column(byAgent, 0); !slices.Equal(got, []string{"claude-code:dev1:s1"}) {
+		t.Fatalf("agent window of the skill = %v, want the settled session and neither the live one nor the synthetic companion", got)
+	}
+
+	eventIDs := func(marker string) []int64 {
+		t.Helper()
+		res := one(marker)
+		ids := make([]int64, 0, len(res.Rows))
+		for _, row := range res.Rows {
+			id, ok := row[0].(int64)
+			if !ok {
+				t.Fatalf("first column = %T (%v), want an event id", row[0], row[0])
+			}
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		return ids
+	}
+	for _, marker := range []string{"ORDER BY events_fts.rank LIMIT 10", "ORDER BY rowid DESC LIMIT 200", "ORDER BY rowid DESC LIMIT 1000"} {
+		if ids := eventIDs(marker); !slices.Equal(ids, []int64{2, 5}) {
+			t.Fatalf("full-text block of the skill (%s) = %v, want the records of the settled session and of the companion, and not the record of the live session", marker, ids)
+		}
+	}
+	counts := one("count(DISTINCT e.session_id)")
+	if len(counts.Rows) != 1 || counts.Rows[0][0] != int64(2) || counts.Rows[0][1] != int64(2) {
+		t.Fatalf("count block of the skill = %v, want 2 sessions and 2 events", counts.Rows)
 	}
 }
