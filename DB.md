@@ -93,7 +93,11 @@ order is the same as the earlier `COALESCE(last_event_at_ms,
 started_at_ms, 0)`, because ingest and re-derive set `started_at_ms` and
 `last_event_at_ms` from the same timed events: one is NULL exactly when
 the other is NULL, and a NULL sorts last in a descending order.
-Do not duplicate the DDL here.
+[016_sessions_settled_view.sql](internal/store/migrations/016_sessions_settled_view.sql)
+creates `sessions_settled`, the view over sessions idle at least 10 minutes
+without the synthetic companion sessions (see "Settled events"). Do not
+duplicate the DDL here. The migration runs one `CREATE VIEW` and reads
+no table, so its cost does not depend on the size of the hub.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
 v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, v0.8.4 ships schema 11,
@@ -207,6 +211,7 @@ later.
 | `events_fts` | Porter-stemmed search index over event text, maintained transactionally |
 | `event_cjk`, `events_cjk_fts` | Bigram strings of Chinese and Japanese runs, and their search index |
 | `events_settled` | View over `events` holding only records of sessions idle at least 10 minutes |
+| `sessions_settled` | View over `sessions` holding the sessions idle at least 10 minutes, without the synthetic companion sessions |
 | `workspaces` | Write-once repository observation for one session working directory on one device |
 | `purged_sources` | Tombstone of one owner-purged source; refuses the write path until the owner re-admits it |
 
@@ -342,6 +347,22 @@ running agent from reading, and acting on, its own live context. The cutoff
 is fixed at 10 minutes so the view needs no parameters and stays
 deterministic for a given clock. `events` itself stays fully readable for
 queries that deliberately want the live tail.
+
+`sessions_settled` applies the same cutoff to sessions and also hides the
+`ohya-synthetic:` companion sessions. A companion session holds the records
+of a source that belong to no real session. It has no prompt, working
+directory, or repository, and its records have no text. Read `sessions`
+itself for totals, for audits, and for one session that you name by id.
+
+`events_settled` keeps the records of companion sessions. On the deployed
+hub on 2026-12-07 they were 19,005 of 3,461,702 records (0.55%), and none
+had text, so no full-text search, digest, or count of matching records
+shows them. A filter in `events_settled` would cost every event query a
+join with `sessions` or a `LIKE` on `session_id`.
+
+A hub below schema 16 has no `sessions_settled`. A query that reads the
+view fails with `no such table: sessions_settled`. Upgrade the hub before
+you use it.
 
 ## Invariants
 

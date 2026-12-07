@@ -19,14 +19,15 @@ type queryableSchema struct {
 
 var coreTableRank = map[string]int{
 	"sessions":            1,
-	"events":              2,
-	"events_settled":      3,
-	"sources":             4,
-	"workspaces":          5,
-	"session_token_usage": 6,
-	"event_annotations":   7,
-	"events_fts":          8,
-	"events_cjk_fts":      9,
+	"sessions_settled":    2,
+	"events":              3,
+	"events_settled":      4,
+	"sources":             5,
+	"workspaces":          6,
+	"session_token_usage": 7,
+	"event_annotations":   8,
+	"events_fts":          9,
+	"events_cjk_fts":      10,
 }
 
 func tablePriority(name string) int {
@@ -164,10 +165,12 @@ func formatColumnOwnersHint(col string, owners []string, mentioned map[string]bo
 		display = display[:4]
 	}
 	base := fmt.Sprintf("%s is a column of %s", col, strings.Join(display, ", "))
-	if slices.Contains(owners, "sessions") && (mentioned["events"] || mentioned["events_settled"]) && !mentioned["sessions"] {
+	if slices.Contains(owners, "sessions") && (mentioned["events"] || mentioned["events_settled"]) &&
+		!mentioned["sessions"] && !mentioned["sessions_settled"] {
 		return base + "; join sessions s ON s.id = e.session_id"
 	}
-	if slices.Contains(owners, "events") && mentioned["sessions"] && !mentioned["events"] && !mentioned["events_settled"] {
+	if slices.Contains(owners, "events") && (mentioned["sessions"] || mentioned["sessions_settled"]) &&
+		!mentioned["events"] && !mentioned["events_settled"] {
 		return base + "; join events_settled e ON e.session_id = s.id"
 	}
 	return base
@@ -191,10 +194,11 @@ func closestSchemaColumn(target string, mentioned map[string]bool, schema querya
 	bestMentioned := false
 
 	for _, tbl := range schema.tableList {
-		if tbl == "events_settled" && schema.tables["events"] != nil {
+		base, settled := strings.CutSuffix(tbl, "_settled")
+		if settled && schema.tables[base] != nil {
 			continue
 		}
-		isMentioned := mentioned[tbl] || (tbl == "events" && mentioned["events_settled"])
+		isMentioned := mentioned[tbl] || mentioned[tbl+"_settled"]
 		cols := make([]string, 0, len(schema.tables[tbl]))
 		for c := range schema.tables[tbl] {
 			cols = append(cols, c)

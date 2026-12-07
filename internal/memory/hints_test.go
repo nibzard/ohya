@@ -156,6 +156,41 @@ func TestColumnErrorHintsForEvidenceCases(t *testing.T) {
 	}
 }
 
+func TestColumnErrorHintsTreatTheSettledViewsAsTheirBaseTables(t *testing.T) {
+	e := newTestEngine(t, Options{})
+	cases := []struct {
+		name, query, wantHint string
+	}{
+		{"an event column on the settled sessions view",
+			`SELECT text FROM sessions_settled s`,
+			"text is a column of events, events_settled, events_fts; join events_settled e ON e.session_id = s.id"},
+		{"a session column beside the settled sessions view",
+			`SELECT e.repo FROM events_settled e JOIN sessions_settled v ON v.id = e.session_id`,
+			"repo is a column of sessions, sessions_settled, workspaces"},
+		{"a session column without any sessions table",
+			`SELECT e.repo FROM events_settled e`,
+			"repo is a column of sessions, sessions_settled, workspaces; join sessions s ON s.id = e.session_id"},
+		{"a typo on the settled sessions view",
+			`SELECT first_promt FROM sessions_settled`,
+			"first_promt: did you mean sessions.first_prompt?"},
+		{"the first event time on the settled sessions view",
+			`SELECT first_event_at_ms FROM sessions_settled`,
+			"first_event_at_ms: did you mean sessions.started_at_ms?"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := e.Query(context.Background(), tc.query)
+			if err == nil {
+				t.Fatalf("query %q succeeded, want error", tc.query)
+			}
+			parts := strings.Split(err.Error(), "\n")
+			if len(parts) != 2 || parts[1] != tc.wantHint {
+				t.Fatalf("error = %q, want one hint line %q", err.Error(), tc.wantHint)
+			}
+		})
+	}
+}
+
 func TestColumnErrorHintSkipsAliasMistakesAndUnknownCTEColumns(t *testing.T) {
 	e := newTestEngine(t, Options{})
 	for _, q := range []string{

@@ -84,6 +84,18 @@ func TestUsageRecordsAuthorizerReadsAndFunctions(t *testing.T) {
 	}
 }
 
+func TestUsageKeepsTheColumnsReadThroughTheSettledSessionsView(t *testing.T) {
+	e, sink := newUsageTestEngine(t, Options{}, nil)
+
+	mustQuery(t, e, `SELECT id, agent FROM sessions_settled`)
+	record := mustRecord(t, sink, 1)
+	for _, read := range []string{"sessions_settled.id", "sessions_settled.agent", "sessions.last_event_at_ms"} {
+		if !slices.Contains(record.Reads, read) {
+			t.Fatalf("reads = %v, want %s", record.Reads, read)
+		}
+	}
+}
+
 func TestUsageRecordsLikeFunction(t *testing.T) {
 	e, sink := newUsageTestEngine(t, Options{}, nil)
 

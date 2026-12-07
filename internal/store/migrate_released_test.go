@@ -278,6 +278,13 @@ func assertReleasedRowsSurviveUpgrade(t *testing.T, db *sql.DB, fromSchema, toSc
 	if toSchema >= 14 {
 		assertQueryIndexesServeTheirLookups(t, db, "tags", "released", 1)
 	}
+	if toSchema >= 16 {
+		var settled int
+		if err := db.QueryRow(`SELECT count(*) FROM sessions_settled WHERE id IN (?, ?)`, releasedClaudeSession, releasedCodexSession).
+			Scan(&settled); err != nil || settled != 2 {
+			t.Fatalf("sessions_settled rows for the released sessions = %d, %v; want 2", settled, err)
+		}
+	}
 }
 
 func ingestAfterReleasedUpgrade(t *testing.T, hub *DB) {
