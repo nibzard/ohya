@@ -603,3 +603,34 @@ func TestAnnotateApplyErrorClassification(t *testing.T) {
 		})
 	}
 }
+
+func TestAnnotateRefusesAnEmptyRequestBeforeItOpensTheRemoteBackend(t *testing.T) {
+	t.Run("a paired state and an opener that must not run", func(t *testing.T) {
+		state := pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", "hub.example:443")
+		var stdout, stderr bytes.Buffer
+		args := []string{"--remote", "--state", state, "--json", ""}
+		err := runAnnotateWithOpener(args, strings.NewReader(""), &stdout, &stderr,
+			func(context.Context, annotateTarget) (annotateBackend, string, func(), error) {
+				return nil, "", nil, errors.New("the command opened the remote backend for a request it refuses")
+			})
+		if err == nil {
+			t.Fatalf("the empty annotate over --remote succeeded (stdout %q)", stdout.String())
+		}
+		env := decodeEnvelope(t, stdout.String())
+		if env.Error == nil || env.Error.Code != "annotate_rejected" ||
+			env.Error.Hint != `pass one JSON object matching {"operations":[...]}` {
+			t.Fatalf("error = %+v; want annotate_rejected with the hint of the local path", env.Error)
+		}
+	})
+
+	t.Run("an unpaired state and the opener of the command", func(t *testing.T) {
+		code, out, _ := runRecallCLI(t, "annotate", "--remote", "--state", t.TempDir(), "--json", "")
+		if code != 1 {
+			t.Fatalf("exit = %d; want 1", code)
+		}
+		env := decodeEnvelope(t, out)
+		if env.Error == nil || env.Error.Code != "annotate_rejected" {
+			t.Fatalf("error = %+v; want annotate_rejected and not not_paired: the request is read before the backend opens", env.Error)
+		}
+	})
+}
