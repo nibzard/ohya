@@ -1,22 +1,18 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
-#include <limits.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static int fail_target(int fd, const char *call) {
 	const char *path = getenv("STORETEST_FAIL_PATH");
 	const char *want = getenv("STORETEST_FAIL_CALL");
 	if (path == 0 || want == 0 || strcmp(want, call) != 0) return 0;
-	char link[32], target[PATH_MAX + 1];
-	snprintf(link, sizeof link, "/proc/self/fd/%d", fd);
-	ssize_t n = readlink(link, target, PATH_MAX);
-	if (n <= 0) return 0;
-	target[n] = 0;
-	return strcmp(target, path) == 0;
+	struct stat opened, armed;
+	if (fstat(fd, &opened) != 0 || stat(path, &armed) != 0) return 0;
+	return opened.st_dev == armed.st_dev && opened.st_ino == armed.st_ino;
 }
 
 int fsync(int fd) {
