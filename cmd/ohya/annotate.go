@@ -248,7 +248,7 @@ func annotateApply(ctx context.Context, backend annotateBackend, writerID string
 	case errors.As(err, &perr):
 		switch perr.Code {
 		case hubsync.CodeBusy:
-			return res, classify(err, "server_busy", "retry once an active request finishes")
+			return res, classify(err, "server_busy", "retry once an active request finishes or a connection to the hub closes")
 		case hubsync.CodeTooLarge:
 			return res, classify(err, "annotate_too_large", "keep the annotate request to at most 1 MiB")
 		case hubsync.CodeRejected:

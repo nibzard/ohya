@@ -570,8 +570,10 @@ func recallQuery(ctx context.Context, backend recallBackend, query string) (memo
 		)
 	case errors.Is(err, memory.ErrDeadline):
 		return res, classify(err, "query_deadline", "")
-	case errors.Is(err, memory.ErrBusy), hubIsBusy(err):
+	case errors.Is(err, memory.ErrBusy):
 		return res, classify(err, "server_busy", "retry once an active query finishes")
+	case hubIsBusy(err):
+		return res, classify(err, "server_busy", "retry once an active query finishes or a connection to the hub closes")
 	}
 	return res, classify(fmt.Errorf("query failed: %w", err), "query_failed", "")
 }

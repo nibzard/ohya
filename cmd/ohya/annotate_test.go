@@ -17,6 +17,7 @@ import (
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/memory/memorytest"
+	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
@@ -532,25 +533,26 @@ func tcpAnnotateBackendOpener(_ context.Context, target annotateTarget) (annotat
 	return backend, "", closeBackend, err
 }
 
-func TestRemoteAnnotateNamesATransportFailureAndAHubDeadline(t *testing.T) {
-	const request = `{"operations":[{"op":"upsert","event_id":2,"namespace":"tags","key":"remote-mark","value":1}]}`
-	runRemote := func(t *testing.T, state string) *jsonError {
-		t.Helper()
-		var stdout, stderr bytes.Buffer
-		args := []string{"--remote", "--state", state, "--json", request}
-		if err := runAnnotateWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpAnnotateBackendOpener); err == nil {
-			t.Fatalf("the annotate through a failing hub succeeded (stdout %q)", stdout.String())
-		}
-		env := decodeEnvelope(t, stdout.String())
-		if env.Command != "ohya annotate" || env.Error == nil {
-			t.Fatalf("envelope = %+v; want a failure", env)
-		}
-		return env.Error
-	}
+const remoteAnnotateRequest = `{"operations":[{"op":"upsert","event_id":2,"namespace":"tags","key":"remote-mark","value":1}]}`
 
+func remoteAnnotateFailure(t *testing.T, state string) *jsonError {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	args := []string{"--remote", "--state", state, "--json", remoteAnnotateRequest}
+	if err := runAnnotateWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpAnnotateBackendOpener); err == nil {
+		t.Fatalf("the annotate through a failing hub succeeded (stdout %q)", stdout.String())
+	}
+	env := decodeEnvelope(t, stdout.String())
+	if env.Command != "ohya annotate" || env.Error == nil {
+		t.Fatalf("envelope = %+v; want a failure", env)
+	}
+	return env.Error
+}
+
+func TestRemoteAnnotateNamesAFailingHub(t *testing.T) {
 	t.Run("a hub that drops every connection", func(t *testing.T) {
 		addr := hubThatDropsConnections(t)
-		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", addr))
+		failure := remoteAnnotateFailure(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", addr))
 		if failure.Code != "annotate_unreachable" ||
 			failure.Hint != "the hub may or may not have stored the request; annotate is idempotent, so retry it" {
 			t.Fatalf("error = %+v; want annotate_unreachable with the retry hint", failure)
@@ -564,8 +566,8 @@ func TestRemoteAnnotateNamesATransportFailureAndAHubDeadline(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer hub.Close()
-		state := serveRecallHub(t, hub, &memorytest.UsageRecorder{}, memory.Options{Deadline: time.Nanosecond})
-		failure := runRemote(t, state)
+		state := serveRecallHub(t, hub, &memorytest.UsageRecorder{}, memory.Options{Deadline: time.Nanosecond}, hubsync.Options{})
+		failure := remoteAnnotateFailure(t, state)
 		if failure.Code != "annotate_deadline" || failure.Hint != "" {
 			t.Fatalf("error = %+v; want annotate_deadline without a hint", failure)
 		}
@@ -573,22 +575,66 @@ func TestRemoteAnnotateNamesATransportFailureAndAHubDeadline(t *testing.T) {
 			t.Fatalf("message = %q; want the hub's deadline without a retry", failure.Message)
 		}
 	})
+
+	t.Run("a hub at its bound of connections", func(t *testing.T) {
+		hub, err := store.Open(t.Context(), seedRecallDatabase(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hub.Close()
+		obs := observertest.New()
+		limits := hubsync.Options{MaxConns: 1, Observer: obs}
+		state := serveRecallHub(t, hub, &memorytest.UsageRecorder{}, memory.Options{}, limits)
+		idle, closeIdle, err := openRemoteAnnotateBackend(state, tcpDialOverride)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(closeIdle)
+		if _, err := idle.AnnotateAs(t.Context(), "", json.RawMessage(`{"operations":[]}`)); err != nil {
+			t.Fatalf("the connection that takes the last slot of the hub: %v", err)
+		}
+
+		failure := remoteAnnotateFailure(t, state)
+		if failure.Code != "server_busy" || failure.Hint != "retry once an active request finishes or a connection to the hub closes" {
+			t.Fatalf("error = %+v; want server_busy with the hint for a busy or a bound hub", failure)
+		}
+		if !strings.Contains(failure.Message, "hub is serving its limit of 1 connections") || strings.Contains(failure.Message, "the first attempt failed") {
+			t.Fatalf("message = %q; want the bound that the hub named, and no retry", failure.Message)
+		}
+
+		closeIdle()
+		deadline := time.Now().Add(5 * time.Second)
+		for obs.Gauge("hub_active_connections") != 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("the hub did not release the connection that the device closed")
+			}
+			time.Sleep(time.Millisecond)
+		}
+		var stdout, stderr bytes.Buffer
+		args := []string{"--remote", "--state", state, "--json", remoteAnnotateRequest}
+		if err := runAnnotateWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpAnnotateBackendOpener); err != nil || stderr.Len() != 0 {
+			t.Fatalf("the annotate after a connection closed: %v (stdout %q, stderr %q)", err, stdout.String(), stderr.String())
+		}
+	})
 }
 
 func TestAnnotateApplyErrorClassification(t *testing.T) {
+	const retry = "the hub may or may not have stored the request; annotate is idempotent, so retry it"
+	const tooLarge = "keep the annotate request to at most 1 MiB"
 	cases := []struct {
 		name     string
 		err      error
 		wantCode string
+		wantHint string
 	}{
-		{"deadline", memory.ErrDeadline, "annotate_deadline"},
-		{"busy", memory.ErrBusy, "server_busy"},
-		{"remote busy", &hubsync.Error{Code: hubsync.CodeBusy, Message: "busy"}, "server_busy"},
-		{"remote too large", &hubsync.Error{Code: hubsync.CodeTooLarge, Message: "too large"}, "annotate_too_large"},
-		{"remote rejected", &hubsync.Error{Code: hubsync.CodeRejected, Message: "rejected"}, "annotate_rejected"},
-		{"too large sentinel", hubsync.ErrTooLarge, "annotate_too_large"},
-		{"transport failure", fmt.Errorf("hubsync: remote annotate: %w: hubsync: read frame: %w", hubsync.ErrTransport, os.ErrDeadlineExceeded), "annotate_unreachable"},
-		{"generic failure", errors.New("boom"), "annotate_failed"},
+		{"deadline", memory.ErrDeadline, "annotate_deadline", ""},
+		{"busy", memory.ErrBusy, "server_busy", "retry once an active request finishes"},
+		{"remote busy", &hubsync.Error{Code: hubsync.CodeBusy, Message: "busy"}, "server_busy", "retry once an active request finishes or a connection to the hub closes"},
+		{"remote too large", &hubsync.Error{Code: hubsync.CodeTooLarge, Message: "too large"}, "annotate_too_large", tooLarge},
+		{"remote rejected", &hubsync.Error{Code: hubsync.CodeRejected, Message: "rejected"}, "annotate_rejected", ""},
+		{"too large sentinel", hubsync.ErrTooLarge, "annotate_too_large", tooLarge},
+		{"transport failure", fmt.Errorf("hubsync: remote annotate: %w: hubsync: read frame: %w", hubsync.ErrTransport, os.ErrDeadlineExceeded), "annotate_unreachable", retry},
+		{"generic failure", errors.New("boom"), "annotate_failed", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -597,8 +643,8 @@ func TestAnnotateApplyErrorClassification(t *testing.T) {
 			})
 			_, err := annotateApply(context.Background(), backend, "dev1", json.RawMessage(`{"operations":[]}`))
 			var classified *classifiedError
-			if !errors.As(err, &classified) || classified.code != tc.wantCode {
-				t.Fatalf("error = %v; want code %q", err, tc.wantCode)
+			if !errors.As(err, &classified) || classified.code != tc.wantCode || classified.hint != tc.wantHint {
+				t.Fatalf("error = %v; want code %q with hint %q", err, tc.wantCode, tc.wantHint)
 			}
 		})
 	}

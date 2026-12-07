@@ -149,14 +149,14 @@ Every failure maps to exactly one code.
 | `empty_query` / `multiple_statements` / `query_too_large` | the recall commands refused the query before it ran: it holds no statement, more than one statement, or more than 64 KiB; with `--remote` the device refuses it before it connects, also when the hub is unreachable | `pass a SELECT or allow-listed read-only PRAGMA statement` / `pass exactly one SQL statement per call` / `shorten the query to at most 64 KiB` |
 | `query_read_failed` | `ohya sql -` could not read the query from stdin | — |
 | `query_deadline` / `annotate_deadline` | the execution deadline of the engine ended the call: of the local engine, or over `--remote` of a hub that sends its deadline with its own wire code | — |
-| `server_busy` | every query slot of the engine was taken; over `--remote`, the hub has no free query slot or no free connection | retry once an active query finishes; for `annotate`: retry once an active request finishes |
+| `server_busy` | every query slot of the engine was taken; over `--remote`, the hub has no free query slot, or it serves its bound of connections in total or for this device | `retry once an active query finishes`; for `annotate`: `retry once an active request finishes`; over `--remote`, both hints add `or a connection to the hub closes` |
 | `annotate_rejected` | `annotate` refused the request: it is empty, it breaks a rule of the tool or of the store, or the hub rejected it; a hub below the deadline change sends its deadline as a rejection | for an empty request: `pass one JSON object matching {"operations":[...]}`; otherwise — |
 | `annotate_too_large` | the annotate request holds more than 1 MiB; the device refuses it before it connects, and the hub refuses it too | keep the annotate request to at most 1 MiB |
 | `annotate_read_failed` | `ohya annotate -` could not read the request from stdin | — |
 | `annotate_failed` | `annotate` failed with no class above | — |
 | `source_not_purged` | `sources reallow` named a source that is not purged | run `ohya purge` with the selectors of the purge; its report prints the purged source IDs |
 | `reallow_failed` | `sources reallow` failed | check the hub database state and retry |
-| `hub_unreachable` / `annotate_unreachable` | a `--remote` recall command got no answer from the hub: the dial, the hello, the request, or the reply failed on the connection | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
+| `hub_unreachable` / `annotate_unreachable` | a `--remote` recall command got no answer from the hub: the dial, the hello, the request, or the reply failed on the connection. A hub that already authenticates its bound of connections sends its busy answer and closes at once, so the device can lose that answer; then the command reports this code, where it reports `server_busy` when the answer arrives | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
 
 Classification is by sentinel (`errors.Is`), never by matching message text:
 `watch.ErrStateLost` and `device.ErrUnusable` map to `state_recovery_failed`,
@@ -244,3 +244,8 @@ codes of `sources reallow`, `source_not_purged` and `reallow_failed`,
 are in the table for the same reason. The recall commands report a busy
 hub as `server_busy` since the same day; before, they reported
 `query_failed`, where `ohya annotate` reported `server_busy`.
+
+Over `--remote`, the hint of `server_busy` also names a closing
+connection. The hub answers `busy` when its engine has no free slot, and
+also when it serves its bound of connections, in total or for the device.
+No query has to end for the second bound to open.
