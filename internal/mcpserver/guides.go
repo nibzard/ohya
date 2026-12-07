@@ -34,7 +34,7 @@ func addGuides(server *mcp.Server, o memory.Options, slim bool) {
 			name:        "analytics-and-review",
 			title:       "Analytics, filtering, and review pagination recipes",
 			description: "SQL recipes for session digests, handoffs with git drift checks, model and device scoping, session token totals, and paginated security-review annotation loops.",
-			text:        AnalyticsReviewGuide(o),
+			text:        AnalyticsReviewGuide("'" + o.WriterID + "'"),
 		},
 	}
 	if slim {
@@ -129,7 +129,7 @@ The dry run prints the affected sessions, sources, event counts, and bytes; --ap
 `
 }
 
-func AnalyticsReviewGuide(o memory.Options) string {
+func AnalyticsReviewGuide(writerLiteral string) string {
 	return fmt.Sprintf(`Analytics, filtering, and review pagination recipes for the ohya sql tool.
 
 One hit per session (dedupes noisy multi-mention sessions; keep ORDER BY + LIMIT inside the CTE so snippet() stays valid):
@@ -200,16 +200,16 @@ FROM events e WHERE e.id IN (
   AND e.duplicate_of IS NULL
 ORDER BY e.id;
 
-Events still missing your security review (page by id; bind your writer ID as a literal):
+Events still missing your security review (page by id; bind your writer ID as a single-quoted literal):
 SELECT e.id FROM events e
 WHERE e.id > 100 AND NOT EXISTS (
   SELECT 1 FROM event_annotations a WHERE a.event_id = e.id
-  AND a.writer_id = '%s' AND a.namespace = 'security' AND a.key = 'review'
+  AND a.writer_id = %s AND a.namespace = 'security' AND a.key = 'review'
   AND json_extract(a.value, '$.status') = 'reviewed')
 ORDER BY e.id LIMIT 100;
 
 Read one record of the page in pieces of its text. The sql tool returns at most 256 KiB of rows in a call, so a whole text or raw_json above 256 KiB gives no row.
 substr counts characters. A longer text continues with substr(text, 40001, 40000) until a piece holds fewer than 40000 characters. A value above 4194304 bytes fails with string or blob too big.
 SELECT id, kind, role, tool_name, substr(text, 1, 40000) AS text FROM events WHERE id = 42;
-`, o.WriterID)
+`, writerLiteral)
 }

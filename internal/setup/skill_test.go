@@ -393,3 +393,66 @@ func TestPublishedAgentListsNameEveryStoredAgent(t *testing.T) {
 		}
 	}
 }
+
+func TestSkillSecurityReviewPageNeedsTheWriterBound(t *testing.T) {
+	text := string(SkillContent())
+	const marker = "Events still missing your security review"
+	head := strings.Index(text, marker)
+	if head < 0 {
+		t.Fatalf("the skill lost its security-review page")
+	}
+	page := text[head:]
+	from := strings.Index(page, "SELECT e.id FROM events e")
+	if from < 0 {
+		t.Fatalf("the skill holds no review page below %q:\n%s", marker, page)
+	}
+	page = page[from:]
+	statement, _, _ := strings.Cut(page, ";")
+	if statement == page {
+		t.Fatalf("the review page of the skill does not end with a semicolon:\n%s", page)
+	}
+
+	hub, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close() })
+	at := time.Now().Add(-time.Hour).UnixMilli()
+	seed := []string{
+		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,first_prompt,last_event_at_ms,event_count) VALUES
+		 ('claude-code:dev1:s1','claude-code','dev1','s1','github.com/owner/name','/repo','settled session',%d,4)`, at),
+		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude-code','/repo/1.jsonl')`,
+		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
+		 (100,'claude-code:dev1:s1','src-1',0,%d,'message','assistant','reviewed already','{}'),
+		 (101,'claude-code:dev1:s1','src-1',1,%d,'message','assistant','reviewed without a version','{}'),
+		 (102,'claude-code:dev1:s1','src-1',2,%d,'message','assistant','reviewed by another writer','{}'),
+		 (103,'claude-code:dev1:s1','src-1',3,%d,'message','assistant','review still pending','{}')`, at, at+1, at+2, at+3),
+		`INSERT INTO event_annotations VALUES(100,'security','review','{"analysis_version":"v1","status":"reviewed","findings":[]}','dev1',1,1)`,
+		`INSERT INTO event_annotations VALUES(101,'security','review','{"status":"reviewed"}','dev1',1,1)`,
+		`INSERT INTO event_annotations VALUES(102,'security','review','{"analysis_version":"v1","status":"reviewed","findings":[]}','dev2',1,1)`,
+		`INSERT INTO event_annotations VALUES(103,'security','review','{"analysis_version":"v1","status":"pending","findings":[]}','dev1',1,1)`,
+	}
+	for i, q := range seed {
+		if _, err := hub.Writer().Exec(q); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readers.Close() })
+	engine := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
+
+	if _, err := engine.Query(context.Background(), statement); err == nil || !strings.Contains(err.Error(), `near "<": syntax error`) {
+		t.Fatalf("the page as the skill publishes it = %v; want a syntax error at the placeholder, so that it lists no event", err)
+	}
+	bound := strings.ReplaceAll(statement, "<your-writer-id>", "'dev1'")
+	res, err := engine.Query(context.Background(), bound)
+	if err != nil {
+		t.Fatalf("the page with the writer of this device bound: %v", err)
+	}
+	if len(res.Rows) != 2 || fmt.Sprint(res.Rows[0][0]) != "102" || fmt.Sprint(res.Rows[1][0]) != "103" {
+		t.Fatalf("the page = %v, want the events 102 and 103, the ones that dev1 did not review", res.Rows)
+	}
+}

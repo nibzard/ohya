@@ -181,7 +181,7 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 	}{
 		{"sql tool description", ToolDescription(opts), toolDescriptionSQLBlockCount},
 		{GuideGarbageAuditURI, GarbageAuditGuide(), garbageGuideSQLBlockCount},
-		{GuideAnalyticsReviewURI, AnalyticsReviewGuide(opts), analyticsGuideSQLBlockCount},
+		{GuideAnalyticsReviewURI, AnalyticsReviewGuide("'" + opts.WriterID + "'"), analyticsGuideSQLBlockCount},
 	} {
 		part := runPublishedBlocks(t, e, src.label, src.text, src.count, nil)
 		r.blocks, r.ran = append(r.blocks, part.blocks...), append(r.ran, part.ran...)
@@ -494,7 +494,7 @@ func TestPublishedRecordReadSurvivesAWideRecord(t *testing.T) {
 		text  string
 		count int
 	}{
-		{GuideAnalyticsReviewURI, AnalyticsReviewGuide(memory.Options{WriterID: "dev1"}), analyticsGuideSQLBlockCount},
+		{GuideAnalyticsReviewURI, AnalyticsReviewGuide("'dev1'"), analyticsGuideSQLBlockCount},
 		{"DB.md", databaseDoc(t), databaseDocSQLBlockCount},
 	} {
 		reads = append(reads, publishedBlockWith(t, src.label, src.text, src.count, "substr(text, 1,"))
@@ -722,7 +722,7 @@ func TestOneHitPerSessionFTSDeduplicatesSession(t *testing.T) {
 	e := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
 
 	var recipe string
-	for _, block := range publishedSQLBlocks(t, GuideAnalyticsReviewURI, AnalyticsReviewGuide(memory.Options{WriterID: "dev1"}), analyticsGuideSQLBlockCount) {
+	for _, block := range publishedSQLBlocks(t, GuideAnalyticsReviewURI, AnalyticsReviewGuide("'dev1'"), analyticsGuideSQLBlockCount) {
 		if strings.Contains(block, "GROUP BY session_id ORDER BY best_rank") {
 			recipe = block
 			break
@@ -820,7 +820,7 @@ func TestPublishedFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
 		{"sql tool description", ToolDescription(opts), toolDescriptionSQLBlockCount},
 		{GuideRecipesURI, RecipesGuide(), toolDescriptionSQLBlockCount},
 		{GuideGarbageAuditURI, GarbageAuditGuide(), garbageGuideSQLBlockCount},
-		{GuideAnalyticsReviewURI, AnalyticsReviewGuide(opts), analyticsGuideSQLBlockCount},
+		{GuideAnalyticsReviewURI, AnalyticsReviewGuide("'" + opts.WriterID + "'"), analyticsGuideSQLBlockCount},
 		{"DB.md", databaseDoc(t), databaseDocSQLBlockCount},
 	}
 	checked := 0

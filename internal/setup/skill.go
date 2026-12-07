@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/nibzard/ohya/internal/mcpserver"
-	"github.com/nibzard/ohya/internal/memory"
 )
 
 func SkillPath(o ClientOptions, c Client) (string, error) {
@@ -153,7 +152,7 @@ WHERE events_fts MATCH 'authentication AND refresh';
 `)
 	b.WriteString(mcpserver.GarbageAuditGuide())
 	b.WriteString("\n## Analytics and Security Review Playbook\n\n")
-	b.WriteString(mcpserver.AnalyticsReviewGuide(memory.Options{WriterID: "<your-writer-id>"}))
+	b.WriteString(mcpserver.AnalyticsReviewGuide("<your-writer-id>"))
 	return []byte(b.String())
 }
 
