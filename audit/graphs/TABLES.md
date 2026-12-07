@@ -29,6 +29,8 @@ Each table has the numbers of one graph or of one measure without a graph. The s
 
 ## Sessions that read an instruction file
 
+README.md also has 7 sessions. The figure and the table do not show it.
+
 | File | Sessions | Of |
 |---|---|---|
 | `MANIFESTO.md` | 73 | 136 |

@@ -284,15 +284,17 @@ def session_reads_graph(m):
     tied = sorted(k for k, v in reads.items() if v == rows[0][1] and k not in shown)
     sub = ('Session records in the ohya hub for this repository. The ten files with the most sessions.\n'
            'Reads with the Read tool or a shell command.')
+    note = None
     if tied:
-        sub += '\n%s also %s %d sessions. The figure does not show %s.' % (
-            ', '.join(tied), 'have' if len(tied) > 1 else 'has', rows[0][1], 'them' if len(tied) > 1 else 'it')
+        note = wrap('%s also %s %d sessions. The figure and the table do not show %s.' % (
+            ', '.join(tied), 'have' if len(tied) > 1 else 'has', rows[0][1], 'them' if len(tied) > 1 else 'it'))
+        sub += '\n' + note
     fig, (ax,) = canvas(height=4.8, left=0.25)
     ranked_bars(ax, rows, lambda key: COLORS['B'], lambda key: key, 'Sessions of %s that read the file' % sampled)
     ax.set_xlim(0, sampled)
     title(fig, '%s of %s sampled sessions read MANIFESTO.md' % (reads['MANIFESTO.md'], sampled), sub)
     save(fig, 'session_reads.png')
-    return {'title': 'Sessions that read an instruction file', 'headers': ['File', 'Sessions', 'Of'],
+    return {'title': 'Sessions that read an instruction file', 'note': note, 'headers': ['File', 'Sessions', 'Of'],
             'rows': [['`%s`' % k, v, sampled] for k, v in rows[::-1]]}
 
 
@@ -576,20 +578,13 @@ def dumbbell(ax, rows, unit):
     ax.set_yticks(range(len(rows)))
     ax.set_yticklabels([label for label, _, _ in rows], fontsize=10, color=INK2)
     pad = top * 0.025
-    lift = px(ax, 3, vertical=True)
     for i, (_, before, after) in enumerate(rows):
         dot(ax, before, i, BEFORE, zorder=4)
         dot(ax, after, i, AFTER, zorder=5)
-        if before == after:
-            ax.text(after + pad, i, thousands(after), va='center', ha='left', fontsize=10, color=INK)
-            continue
-        low, high = sorted((before, after))
-        ax.plot([low, high], [i, i], color=LINK, linewidth=2 * PT, solid_capstyle='round', zorder=3)
-        if low > top * 0.09:
-            ax.text(low - pad, i, thousands(low), va='center', ha='right', fontsize=10, color=INK2)
-        else:
-            ax.text(low + pad, i + lift, thousands(low), va='bottom', ha='left', fontsize=10, color=INK2)
-        ax.text(high + pad, i, thousands(high), va='center', ha='left', fontsize=10, color=INK2)
+        if before != after:
+            ax.plot([before, after], [i, i], color=LINK, linewidth=2 * PT, solid_capstyle='round', zorder=3)
+        label = thousands(after) if before == after else '%s → %s' % (thousands(before), thousands(after))
+        ax.text(max(before, after) + pad, i, label, va='center', ha='left', fontsize=10, color=INK2)
     ax.set_xlabel(unit, fontsize=10)
 
 
@@ -613,7 +608,8 @@ def context_graph(m):
     if not rows:
         return None
     change_chart('instruction_context_before_after.png', 'Instruction text that a session loads at start',
-                 'Estimated tokens: bytes divided by four. The light dot is the state before the changes.', rows,
+                 'Estimated tokens: bytes divided by four. Each label is the value before the changes, then the '
+                 'value after.', rows,
                  0.25, 'Estimated tokens')
     return {'title': 'Instruction text before and after', 'headers': ['Item', 'Before', 'After', 'Change'],
             'rows': [[label, thousands(b), thousands(a), a - b] for label, b, a in rows]}
@@ -827,7 +823,7 @@ def main():
         curves_graph(metrics),
         context_graph(metrics),
         counts_graph(metrics, 'defects_before_after.png', 'Defects in the instruction text',
-                     'Lower is better. Counts at 0d362ae and after the changes.\n'
+                     'Lower is better. Each label is the count at 0d362ae, then the count after the changes.\n'
                      'The 1,735 claims of the audit have no count after the changes: nobody classified them again.\n'
                      'The 17 line anchors are in three dated reports.',
                      [(('inventory', 'links', 'broken'), ('inventory', 'links', 'broken'), 'Broken relative links'),
