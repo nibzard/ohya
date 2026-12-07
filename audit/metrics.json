@@ -903,14 +903,14 @@
    "unchanged": true
   },
   "inventory": {
-   "commit": "fd0a7c5f3e9d3f1e2d5db0e5104339b181fdf38d",
+   "commit": "cd5866936e4802b028c0c5039fb7fd3b04742078",
    "context": {
     "always_injected_bytes": 2938,
     "always_injected_tokens_est": 734,
     "mandated_read_first_pass_bytes": 157801,
     "mandated_read_first_pass_tokens_est": 39450,
-    "mandated_read_full_bytes": 272466,
-    "mandated_read_full_tokens_est": 68116,
+    "mandated_read_full_bytes": 272782,
+    "mandated_read_full_tokens_est": 68195,
     "typical_session_start_tokens_est": 40184
    },
    "instruction_files": {
@@ -957,11 +957,11 @@
      "tokens_est": 3783
     },
     "NOTES.md": {
-     "bytes": 257332,
+     "bytes": 257648,
      "first_2000_lines_bytes": 142667,
      "first_2000_lines_tokens_est": 35666,
-     "lines": 3760,
-     "tokens_est": 64333
+     "lines": 3766,
+     "tokens_est": 64412
     }
    },
    "limit_mentions": {
@@ -995,13 +995,13 @@
     "tracked_hook_files": []
    },
    "markdown": {
-    "bytes": 1309868,
+    "bytes": 1310184,
     "files": 67,
     "groups": {
      "(root)": {
-      "bytes": 466665,
+      "bytes": 466981,
       "files": 13,
-      "lines": 7554
+      "lines": 7560
      },
      ".agents": {
       "bytes": 3342,
@@ -1044,8 +1044,8 @@
       "lines": 572
      }
     },
-    "lines": 20501,
-    "tokens_est": 327467
+    "lines": 20507,
+    "tokens_est": 327546
    },
    "mcp_text_templates": {
     "internal/mcpserver/annotate.go": {
@@ -1069,7 +1069,7 @@
      "total_bytes": 5408
     }
    },
-   "measured_utc": "2026-12-07T13:44:21Z",
+   "measured_utc": "2026-12-07T16:21:38Z",
    "method": {
     "links": "relative Markdown link targets that do not resolve to a tracked path; anchors_past_end counts line anchors whose last line is beyond the end of the target",
     "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
@@ -1079,8 +1079,8 @@
    },
    "notes": {
     "sub_bullets": 351,
-    "top_level_bullets": 168,
-    "top_level_bullets_with_date": 147
+    "top_level_bullets": 169,
+    "top_level_bullets_with_date": 148
    },
    "test_names_without_test": {
     "count": 2,
@@ -1994,7 +1994,7 @@
    "instruction_context_before_after.png",
    "defects_before_after.png"
   ],
-  "rendered_utc": "2026-12-07T14:07:59Z",
+  "rendered_utc": "2026-12-07T16:21:47Z",
   "script": "audit/graphs.py",
   "tables": "audit/graphs/TABLES.md"
  },
@@ -2004,11 +2004,11 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-07T14:07:58Z",
+ "updated_utc": "2026-12-07T16:21:46Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",
-  "head_commit": "fd0a7c5f3e9d3f1e2d5db0e5104339b181fdf38d",
+  "head_commit": "cd5866936e4802b028c0c5039fb7fd3b04742078",
   "raw_runs_dir": "/home/agent/ohya-ablation-runs",
   "worktree": "/home/agent/ohya-wt/instruction-audit"
  }

@@ -59,7 +59,7 @@ Each table has the numbers of one graph or of one measure without a graph. The s
 |---|---|---|---|
 | Loaded in each session | 734 | 734 | 0 |
 | Mandated reads, first pass | 39,454 | 39,450 | -4 |
-| Mandated reads, complete | 68,110 | 68,116 | 6 |
+| Mandated reads, complete | 68,110 | 68,195 | 85 |
 | Session start, typical | 40,189 | 40,184 | -5 |
 
 ## Defects in the instruction text
