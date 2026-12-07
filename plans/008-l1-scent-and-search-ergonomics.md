@@ -2,7 +2,14 @@
 
 Written 2026-12-06 against `main` `0d362ae` (v0.8.6+, schema 15).
 
-Status: proposed.
+Status: in delivery (2026-12-07).
+
+| Workstream | State on 2026-12-07 |
+| --- | --- |
+| W1 | On `main`. The rehearsal on a full copy passed the gate: 456.9 MiB of extra disk at peak and a clean `ohya doctor --deep`. The live hub pass waits for a quiet window and for a binary that does not apply migration 016. |
+| W2 | On `main`: migration 016 and the guidance of [ADR 0009](../docs/adr/0009-workspace-repository-observations.md). |
+| W3 | Step 1 is not run. It spends API budget and waits for approval. Step 2 waits for Step 1. |
+| W4 | On `main`. |
 
 Provenance: synthesis of Arjun Kumar's *The bitter lesson for agent memory*
 (Hatchery, 2026-12-02), Plan 007 acceptance traces
@@ -171,7 +178,11 @@ Tests & acceptance:
   75.8 GB) and clean `ohya doctor --deep`.
 - Live hub execution: run `ohya rederive` on `~/.ohya/hub.db` to populate the
   ~3,251 empty Codex `first_prompt` rows and advance all stale Claude Code and
-  Codex sources.
+  Codex sources. The installed v0.8.6 has the single-transaction pass, and a
+  binary from `main` applies migration 016 to the live hub. Use the rehearsed
+  binary of `4acd23e` or the next release, then run `ohya doctor --deep`. On
+  the full copy, the pass left 1,241 Codex sessions with an empty
+  `first_prompt`.
 
 ### W2 — Clean L1 session surface (`sessions_settled` view + ADR 0009 guidance) (P1)
 

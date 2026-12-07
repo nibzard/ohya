@@ -9,7 +9,7 @@
 | [005: macOS menu bar app](005-macos-menubar.md) | P2 | M5.2 needs Apple Developer ID signing on macOS | IN DELIVERY — v0.8.6 includes the verified universal disk image. Clean-account first launch, signing, notarization, and cask publication remain open. |
 | [006: Pull-path recall upgrades](006-pull-path-recall-upgrades.md) | P2 | None | IMPLEMENTED — the recall benchmark (F1f) and optional menu bar handoff (R1d) remain open. |
 | [007: SQL tool error reduction](007-sql-tool-error-reduction.md) | P1 | None | ACCEPTANCE MISSED — SQL errors fell from 83 to 81 and deadlines from 48 to 34. Accuracy stayed at 41 of 42. |
-| [008: L1 information scent, chunked re-derivation, and gated search ergonomics](008-l1-scent-and-search-ergonomics.md) | P0 (W1), P1 (W2–W3), P2 (W4) | W3 Step 2 gated on frontier + 0d362ae recall-bench | PROPOSED — chunked re-derive to unblock live hub, sessions_settled view, and evidence-gated search surface decision. |
+| [008: L1 information scent, chunked re-derivation, and gated search ergonomics](008-l1-scent-and-search-ergonomics.md) | P0 (W1), P1 (W2–W3), P2 (W4) | W3 Step 2 gated on frontier + 0d362ae recall-bench | IN DELIVERY — W1, W2, and W4 are on `main` (2026-12-07). The live hub pass (W1) and the benchmark gate (W3 Step 1) wait for the owner. |
 
 Plan 001 was written against `33df75d` on 2026-11-15. Implement local collection before remote aggregates; measure overhead before optimizing product behavior. Its milestones 1–4 shipped on 2026-11-16 and 2026-11-17.
 

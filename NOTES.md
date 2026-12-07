@@ -3303,34 +3303,15 @@ How to use this file:
     `request-log.jsonl`). A type that is not known yet contributes no text.
   - Operator step, not done: `ohya rederive` on the live hub. It re-parses
     about 839k Claude Code rows (765k on the Linux device, 74k on the
-    MacBook) and rebuilds `events_fts` across all agents in one transaction.
-    v0.8.4 is installed on the hub and the MacBook since 2026-11-30, so
-    the step can run now. After the next release, one run on each device
-    also applies the Codex prompt fix ("Hub measurements 2026-11-30").
-  - Cost of the step, measured on 2026-11-30 on a clone of the hub backup
-    on the MacBook (build `3867e57`, schema 13): migrations 012 and 013
-    took 3 min 33 s. Then `ohya rederive` re-derived 3,225,768 events (all
-    Claude Code and Codex rows) in 7,887 sessions in 18 min 08 s. The free
-    space fell by up to 38 GiB: the write-ahead log for 19.8 GiB (21.28 GB,
-    about the size of the database file) and about 18 GiB more that was
-    released at the end (SQLite temporary files, inferred). The file stayed
-    at 19.9 GiB and `PRAGMA integrity_check` returned ok. The duration on
-    the hub was not measured.
-  - The step does not fit on the hub as it is (2026-11-30, 22:54): the hub
-    has 54 GiB free, and `TMPDIR` is unset there, so temporary files go to
-    `/var/tmp` on the same file system. `ohya setup` of the next release
-    adds a recovery point of 19.9 GiB and keeps the remaining one
-    (17.7 GiB, because `recoveryPointsKept` is 2), which leaves about
-    34 GiB for a step that needs about 38 GiB. Since 2026-12-01 `ohya
-    rederive` refuses before the pass when it measures less than two
-    database sizes plus margins (WAL and SQLite temporary files on one
-    filesystem); `--temp-dir` moves the temporary files. Recovery points of
-    the next setup are zstd files of about a fifth of the database size,
-    so the point of that release costs about 4.2 GB, not 22 GB.
-    Options: remove the remaining recovery point before the release (the
-    backup of the same day is newer), or enlarge the disk of the VM. The step holds the only writer
-    connection of the hub for its full duration, so run it in a quiet
-    window.
+    MacBook). The parser of v0.8.6 also fills the Codex first prompt
+    ("Hub measurements 2026-11-30"), so one run on the hub applies both
+    fixes.
+  - The single-transaction build does not fit on the hub (measured
+    2026-11-30 on a clone of the hub backup on the MacBook, build
+    `3867e57`, schema 13): it re-derived 3,225,768 events in 18 min 08 s,
+    held the only writer for that time, and used up to 38 GiB more disk.
+    The chunked pass of plan 008 W1 replaced it on 2026-12-07. See
+    [Release operations](docs/release-operations.md#re-derive-rehearsal).
   - Open: a blob with role `system` (tool additions, injected system text; 20
     of 2,477 blobs in the sample) is in no transcript message. That text is
     now in `raw_json` only. The recall bench (plan 003 R5) must show if a
@@ -3339,8 +3320,10 @@ How to use this file:
     the record types that make about 20% of the rows of a real 2.1.328 file.
 
 - Historical sessions keep a NULL `repo` when their directory is gone at
-  observation time (observed 2026-11-25 with the hub `sql` tool; open
-  decision, ADR 0009): `sessions.repo` comes from the session's own records,
+  observation time (observed 2026-11-25 with the hub `sql` tool; decided
+  2026-12-07 in the amendment of
+  [ADR 0009](docs/adr/0009-workspace-repository-observations.md)):
+  `sessions.repo` comes from the session's own records,
   or else from the write-once workspace observation of `(device_id, cwd)`
   (`internal/store/workspace.go`). Derivation reads no sibling session. The
   first workspace observations are dated 2026-11-16 on the Linux device and
@@ -3362,12 +3345,11 @@ How to use this file:
     `claude-code` sessions (`2026-11-18`–`19`) with NULL `repo`. This shows
     the gap also happens whenever git/remote setup occurs after the first
     Claude Code or Pi session in a directory, not only for deleted checkouts.
-  - Option A, keep ADR 0009: a fallback reads a repository that the session
-    process did not use, and a directory can hold a different project later.
-  - Option B, amend ADR 0009: a session with a NULL `repo` inherits the
-    repository of the sibling session nearest in time, on the same device and
-    in the same directory. This needs a derivation change, a DB.md update,
-    and `ohya rederive`.
+  - Decision (plan 008 W2, 2026-12-07): the hub keeps its one rule. A
+    fallback reads a repository that the session process did not use, and
+    a directory can hold a different project later. The guidance now pairs
+    a repository filter with `cwd` and a time window. A rule that is
+    provably pure from stored inputs can reopen the derivation.
 
 - v0.8.0 release (2026-11-25, 22:29:02Z; the tag points to `915df53` on
   `main`, after `make check` with `GOFLAGS=-count=1` and `make tla` passed
@@ -3573,17 +3555,19 @@ How to use this file:
   - Temp spill: a read-only `sqlite3` GROUP BY over `events` joined to
     `sources` wrote 25 GB of temporary files to `/var/tmp` in 30 minutes
     and was stopped. Hub-wide analytics need a clone on another volume or
-    `PRAGMA temp_store=MEMORY`. `ohya rederive` now checks the space of
-    its temporary directory first. Open: batch the re-derive pass, so its
-    WAL stays bounded instead of one database size.
+    `PRAGMA temp_store=MEMORY`. `ohya rederive` needs no temporary files
+    since 2026-12-07 (plan 008 W1): the pass commits in chunks, so its
+    write-ahead log stays bounded.
 
-- Hub on v0.8.5 since 2026-12-01 23:29 (schema 14, see
-  [release operations](docs/release-operations.md)). A read-only check on
-  2026-12-02 found Claude Code events at parser versions 2 to 3 and Codex
-  events at versions 4 to 5. The hub database was 22.88 GB and its
-  filesystem had 55.74 GB available. The database and `/var/tmp` share
-  that filesystem. Reserve a quiet window for `ohya rederive`, which
-  holds the writer for its full pass. The registry and source cursor
+- Hub on v0.8.5 from 2026-12-01 23:29, and on v0.8.6 (schema 15) since
+  2026-12-02 (see [release operations](docs/release-operations.md)). A
+  read-only check on 2026-12-02 found Claude Code events at parser
+  versions 2 to 3 and Codex events at versions 4 to 5. The hub database
+  was 22.88 GB and its filesystem had 55.74 GB available. The database
+  and `/var/tmp` share that filesystem. Run `ohya rederive` in a quiet
+  window. The chunked pass releases the writer between its chunks, and
+  its longest stretch on a full copy was 20.6 s (2026-12-07). The
+  registry and source cursor
   updates confirm that the MacBook synced again on 2026-12-02. Its
   installed version still needs verification. Migrations 012 to 014 took
   about 37 min on the hub disk. The entire upgrade stopped ingestion for
@@ -3707,11 +3691,13 @@ How to use this file:
   receipt no longer makes it guess Linux); `ohya secrets scan` pages events
   through `store.DB.ScanRawEvents`. Candidates: `ohya usage`
   (`cmd/ohya/usage_transcript.go`) still holds hub SQL and the Claude Code
-  and Codex tool call record shapes in the CLI; `recall.go`
-  `settledWindowClause` copies the 10-minute rule of the `events_settled`
-  view (a fix needs a sessions view, and `--remote` must still work with
-  older hubs); `store.Event` is the domain event type but lives in the
-  persistence package (ARCHITECTURE.md documents `events` → `store`).
+  and Codex tool call record shapes in the CLI. Fixed 2026-12-07 (plan
+  008 W2): `ohya sessions` reads the settled state from the
+  `sessions_settled` view. Still open: `ohya show` applies the 10-minute
+  rule of `recall.go` `settledWindowClause` itself, because the view also
+  hides the companion sessions; a fix needs a second view.
+  `store.Event` is the domain event type but lives in the persistence
+  package (ARCHITECTURE.md documents `events` → `store`).
 
 - Weekly review follow-up (2026-12-05). Merge `afe2655` integrates
   GitHub's Plan 007 changes with the local memory package. Linux
@@ -3728,11 +3714,45 @@ How to use this file:
   T099 stays blocked until Codex reaches 200 calls in a qualifying
   window. See [Plan 002](plans/002-usage-instrumentation.md).
 
-- Re-derive rehearsal (2026-12-05). A 1.62 GB sample from the recovery
-  point took 72 seconds to rebuild, with about 46 seconds of writer
-  unavailability and 2.22 GB of extra disk use at peak. The full copy
-  and workspace need about 75.8 GB, above the 67.3 GB available at
-  preflight. See [Release operations](docs/release-operations.md#re-derive-rehearsal).
+- Plan 008 state (2026-12-07). W1, W2, and W4 are on `main` and are not
+  released. Both re-derive rehearsals are in
+  [Release operations](docs/release-operations.md#re-derive-rehearsal).
+  Research note: /notes/2026-12-07-ohya-plan008-w1-w2-w4.md. Open:
+  - W1, live pass. The owner must approve it. The installed v0.8.6 has
+    the single-transaction pass, and a binary from `main` applies
+    migration 016, so use the rehearsed binary
+    `/var/tmp/ohya-plan008-w1-rehearsal/ohya-4acd23e` or the next
+    release. Run `ohya doctor --deep` after the pass (24.4 min on the
+    full copy). The first chunk held the writer for 20.6 s on the full
+    copy. One source in the first chunk would shorten that stretch, and
+    that change needs a new rehearsal.
+  - W1, data. The full-copy pass left 1,241 Codex sessions with an empty
+    `first_prompt` (3,652 before). The cause is not known. Inspect a few
+    before the live pass.
+  - W2. The recipes that read `sessions_settled` fail with `no such
+    table` on a hub below schema 16, so upgrade the hub before the
+    devices.
+  - W3 Step 1 is not run. It spends API budget, so the owner must
+    approve it. The estimate for `glm-5.4` is about $34 and 2 h for each
+    arm with 6 repeats. The baseline binaries are pinned at `2ec951d` in
+    `/var/tmp/ohya-plan008-w1-rehearsal/bin-2ec951d`; the tool text on
+    `main` changed after that build (W2). No frontier model endpoint is
+    configured on this host. Step 2 waits for Step 1.
+  - W4. A device at v0.8.6 records the execution deadline of a newer hub
+    as `sql_error`. The device-side usage record stays at version 1. The
+    rule to retry a remote call has no TLA+ model.
+  - A query above the transport bound that goes over `--remote` exits
+    `query_failed` with an empty hint. A query above the query bound
+    exits `query_too_large` with a hint (`cmd/ohya/recall.go`).
+  - `go test -race ./cmd/ohya` reports 11 data races. All are in
+    end-to-end tests that share one `bytes.Buffer` between child
+    processes (`serve_e2e_test.go`, `setup_hub_e2e_test.go`,
+    `drain_exit_test.go`, `mcp_test.go`). `make check` runs without
+    `-race`.
+  - Index candidates for the session recipes, not measured:
+    `sessions(model, last_event_at_ms DESC)`,
+    `sessions(cwd, last_event_at_ms DESC)`, and
+    `sessions(device_id, last_event_at_ms DESC)`.
 
 - SQL tool errors in field use (2026-12-05, window 2026-11-26 14:25 UTC to
   2026-12-03 14:25 UTC; see
