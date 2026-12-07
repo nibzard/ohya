@@ -330,7 +330,7 @@ an observation, never inside derivation.
 
 ### Settled events
 
-`events_settled` mirrors the `events` columns, except `parser_version`, and
+`events_settled` mirrors the `events` columns, except `parser_version`. It
 hides records whose session was active in the last 10 minutes
 (`last_event_at_ms` newer than that; sessions without timestamps count as
 settled). It is the default surface the
