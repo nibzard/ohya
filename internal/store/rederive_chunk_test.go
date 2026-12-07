@@ -332,7 +332,7 @@ func TestReDeriveLearnsTheCostOfAChunkFromItsChunks(t *testing.T) {
 			Agent:         inner.Agent,
 			OutputVersion: version,
 			Derive: func(in DeriveInput) (Event, error) {
-				time.Sleep(3 * time.Millisecond)
+				time.Sleep(10 * time.Millisecond)
 				return inner.Derive(in)
 			},
 		}
@@ -341,13 +341,13 @@ func TestReDeriveLearnsTheCostOfAChunkFromItsChunks(t *testing.T) {
 	t.Run("a cost above the guess keeps a source out", func(t *testing.T) {
 		hub := build(0, 10)
 		hub.chunking.sources = 2
-		hub.chunking.hold = 50 * time.Millisecond
+		hub.chunking.hold = 150 * time.Millisecond
 		res, err := hub.ReDerive(ctx, []ParserDeriver{slow(next)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if res.Chunks != 3 || res.Events != 40 {
-			t.Fatalf("re-derive = %+v; want 3 chunks: the first takes 2 sources, whose 10 records of 3 ms each teach the pacer to keep the fourth source out of the 50 ms hold", res)
+			t.Fatalf("re-derive = %+v; want 3 chunks: the first takes 2 sources, whose 10 records of 10 ms each teach the pacer to keep the fourth source out of the 150 ms hold", res)
 		}
 	})
 
@@ -1177,4 +1177,45 @@ func TestReDeriveRefillsARowInPlaceWhenItsKeysStay(t *testing.T) {
 	if !slices.Contains(move, "Delete") {
 		t.Fatalf("moving a row to another session or replay original no longer deletes the stored row first; SQLite changed its update plan, so re-measure the rewrite cost:\n%v", move)
 	}
+}
+
+func TestReDeriveMovesOnlyTheRowsWhoseKeysChange(t *testing.T) {
+	ctx := context.Background()
+	probe := func(hub *DB) func() int {
+		t.Helper()
+		for _, q := range []string{
+			`CREATE TABLE moved_rows (event_id INTEGER)`,
+			`CREATE TRIGGER moved_rows_probe AFTER UPDATE OF session_id, duplicate_of ON events
+			 BEGIN INSERT INTO moved_rows(event_id) VALUES (OLD.id); END`,
+		} {
+			if _, err := hub.Writer().Exec(q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return func() int { return countEvents(t, hub, `SELECT count(*) FROM moved_rows`) }
+	}
+
+	t.Run("rows that keep their session and replay original", func(t *testing.T) {
+		next := claudecode.OutputVersion + 1
+		hub := twoSourceHub(t)
+		moved := probe(hub)
+		if _, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)}); err != nil {
+			t.Fatal(err)
+		}
+		if n := moved(); n != 0 {
+			t.Fatalf("%d rows with unchanged keys ran the statement that sets session_id and duplicate_of; want the refill of the derived columns only", n)
+		}
+	})
+
+	t.Run("a row that moves to another session", func(t *testing.T) {
+		hub := movedRowHub(t)
+		chunkPerSource(hub)
+		moved := probe(hub)
+		if _, err := hub.ReDerive(ctx, mixPass()); err != nil {
+			t.Fatal(err)
+		}
+		if n := moved(); n != 1 {
+			t.Fatalf("rows that ran the statement that sets session_id and duplicate_of = %d; want 1 for the record that moves to its own session", n)
+		}
+	})
 }

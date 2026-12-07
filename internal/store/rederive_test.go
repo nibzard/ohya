@@ -973,14 +973,16 @@ func TestReDeriveSucceedsWhenTheWALCheckpointIsBusy(t *testing.T) {
 	}()
 
 	next := claudecode.OutputVersion + 1
+	const checkpointWait = 250 * time.Millisecond
+	hub.chunking.pause = 0
 	began := time.Now()
 	res, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(next, nil)})
 	if err != nil || res.Events != 1 {
 		t.Fatalf("re-derive with a reader on the WAL = %+v, %v; want one rewritten event and no error", res, err)
 	}
-	if elapsed := time.Since(began); elapsed >= busyTimeout/2 {
-		t.Fatalf("one chunk with one blocked checkpoint took %s; want the checkpoint to give up after %s, not after the %s busy timeout",
-			elapsed, rederiveCheckpointWait, busyTimeout)
+	if elapsed := time.Since(began); elapsed >= busyTimeout/2 || elapsed < checkpointWait/2 {
+		t.Fatalf("one chunk with one blocked checkpoint took %s; want the checkpoint to wait up to %s for the reader, not the %s busy timeout and not less than half of that wait",
+			elapsed, checkpointWait, busyTimeout)
 	}
 	if got := obs.Counter("sqlite_outcomes", "busy"); got != 1 {
 		t.Fatalf("busy SQLite outcomes = %d, want 1 for the checkpoint that a reader blocked", got)

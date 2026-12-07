@@ -168,6 +168,10 @@ func TestRederiveReportsAnInterruptAsAStoppedPass(t *testing.T) {
 	})
 
 	t.Run("while it waits for the write lock", func(t *testing.T) {
+		if testing.Short() {
+			t.Skip("waits for the 5 second busy timeout")
+		}
+		t.Parallel()
 		dbPath := filepath.Join(t.TempDir(), "hub.db")
 		ingestStaleSources(t, dbPath, 3)
 		release := holdHubDatabase(t, dbPath)
