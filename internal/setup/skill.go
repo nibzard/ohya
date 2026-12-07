@@ -43,7 +43,7 @@ func SkillContent() []byte {
 	b.WriteString(`---
 name: ohya
 description: >-
-  Shared local-first memory across Claude Code, Codex, Pi, and Antigravity sessions
+  Shared local-first memory across Claude Code, Codex, Pi, Antigravity, and OpenCode sessions
   on all paired devices. Use when recalling prior decisions, handoffs, debugging
   history, unfinished work, cross-device context, or auditing and marking stale
   ohya history for owner purge.

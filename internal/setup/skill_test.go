@@ -351,6 +351,10 @@ func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
 
 func TestPublishedAgentListsNameEveryStoredAgent(t *testing.T) {
 	want := slices.Sorted(slices.Values(events.Agents))
+	products := []string{"Antigravity", "Claude Code", "Codex", "OpenCode", "Pi"}
+	if len(products) != len(want) {
+		t.Fatalf("the product names of this test = %d, want one for each stored agent (%d)", len(products), len(want))
+	}
 	doc, err := os.ReadFile(filepath.Join("..", "..", "DB.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -369,20 +373,23 @@ func TestPublishedAgentListsNameEveryStoredAgent(t *testing.T) {
 	}
 	plain := regexp.MustCompile(`[a-z][a-z-]+`)
 	quoted := regexp.MustCompile(`'([a-z-]+)'`)
+	productNames := regexp.MustCompile(`[A-Z][A-Za-z]+(?: [A-Z][A-Za-z]+)*`)
 	for _, list := range []struct {
 		name, text, from, to string
 		names                *regexp.Regexp
+		want                 []string
 	}{
-		{"the skill", string(SkillContent()), "Find settled sessions by agent and time window (", ")", plain},
-		{"the recipes guide", mcpserver.RecipesGuide(), "By agent/window (", ")", plain},
-		{"DB.md", string(doc), "`events`. Replace ", "* 1000", quoted},
+		{"the skill", string(SkillContent()), "Find settled sessions by agent and time window (", ")", plain, want},
+		{"the recipes guide", mcpserver.RecipesGuide(), "By agent/window (", ")", plain, want},
+		{"DB.md", string(doc), "`events`. Replace ", "* 1000", quoted, want},
+		{"the description of the skill", string(SkillContent()), "Shared local-first memory across ", " sessions", productNames, products},
 	} {
 		var names []string
 		for _, m := range list.names.FindAllStringSubmatch(between(list.text, list.from, list.to), -1) {
 			names = append(names, m[len(m)-1])
 		}
-		if !slices.Equal(slices.Sorted(slices.Values(names)), want) {
-			t.Fatalf("the list of agents in %s = %v, want every stored agent %v", list.name, names, want)
+		if !slices.Equal(slices.Sorted(slices.Values(names)), list.want) {
+			t.Fatalf("the list of agents in %s = %v, want %v", list.name, names, list.want)
 		}
 	}
 }
