@@ -549,6 +549,25 @@ func TestUsageWindowAndFlagErrors(t *testing.T) {
 	}
 }
 
+func TestUsageNamesAHubThatCannotBeOpened(t *testing.T) {
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "hub.db")
+	if err := os.WriteFile(broken, []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	args := []string{"usage", "--db", broken, "--state", dir, "--until", usageUntil, "--json"}
+	code := cliMain(args, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr.String())
+	}
+	env := decodeEnvelope(t, stdout.String())
+	if env.Error == nil || env.Error.Code != "database_open_failed" ||
+		env.Error.Hint != "check the --db path and its permissions; another ohya process may hold the database" {
+		t.Fatalf("error = %+v; want database_open_failed with the hint of the recall commands", env.Error)
+	}
+}
+
 func TestUsageMissingDatabaseFails(t *testing.T) {
 	dir := t.TempDir()
 	var stdout, stderr bytes.Buffer

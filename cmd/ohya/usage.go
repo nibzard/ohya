@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
@@ -15,7 +14,6 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/observe"
-	"github.com/nibzard/ohya/internal/store"
 )
 
 const (
@@ -304,19 +302,14 @@ func usageDetail(calls []usageCall) []usageCallDetail {
 }
 
 func collectUsageReport(ctx context.Context, dbPath, stateDir string, window usageWindow, limits usageLimits) (*usageReport, []usageCall, error) {
-	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, missingHubDatabase(dbPath)
-	}
-	hub, err := store.OpenReadOnly(dbPath)
+	hub, reader, err := openReadOnlyHub(dbPath)
 	if err != nil {
 		return nil, nil, err
 	}
-	defer hub.Close()
-	reader, err := hub.Reader()
-	if err != nil {
-		return nil, nil, err
-	}
-	defer reader.Close()
+	defer func() {
+		reader.Close()
+		hub.Close()
+	}()
 
 	report := &usageReport{SchemaVersion: 1, SinceMS: window.SinceMS, UntilMS: window.UntilMS}
 	calls, transcriptTruncated, transcriptErr := collectTranscriptCalls(ctx, reader, window, limits)

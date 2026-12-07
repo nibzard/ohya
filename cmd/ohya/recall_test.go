@@ -923,6 +923,34 @@ func TestRemoteSQLReportsADenialByTheHubAsQueryFailed(t *testing.T) {
 	}
 }
 
+func TestRecallCommandsNameAHubThatCannotBeOpened(t *testing.T) {
+	dir := t.TempDir()
+	broken := filepath.Join(dir, "hub.db")
+	if err := os.WriteFile(broken, []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	commands := [][]string{
+		{"sql", "SELECT 1"},
+		{"search", "authentication"},
+		{"show", "any"},
+		{"sessions"},
+	}
+	for _, command := range commands {
+		t.Run(command[0], func(t *testing.T) {
+			args := append([]string{command[0], "--db", broken, "--json"}, command[1:]...)
+			code, out, _ := runRecallCLI(t, args...)
+			if code != 1 {
+				t.Fatalf("exit = %d (stdout %q); want 1", code, out)
+			}
+			env := decodeEnvelope(t, out)
+			if env.Error == nil || env.Error.Code != "database_open_failed" ||
+				env.Error.Hint != "check the --db path and its permissions; another ohya process may hold the database" {
+				t.Fatalf("error = %+v; want database_open_failed with the hint of the open failure", env.Error)
+			}
+		})
+	}
+}
+
 func TestSQLReportsTheSameCodeForAQueryRefusedOnTheDevice(t *testing.T) {
 	rows := []struct {
 		name, query, code, hint string

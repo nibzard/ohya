@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -460,20 +461,32 @@ func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
 	if target.remote {
 		return openRemoteRecallBackend(target.stateDir, nil)
 	}
-	if _, err := os.Stat(target.dbPath); err != nil {
+	hub, reader, err := openReadOnlyHub(target.dbPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	closeBackend := func() {
+		reader.Close()
+		hub.Close()
+	}
+	return memory.New(reader, nil, memory.Options{}), closeBackend, nil
+}
+
+func openReadOnlyHub(path string) (*store.DB, *sql.DB, error) {
+	if _, err := os.Stat(path); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, missingHubDatabase(target.dbPath)
+			return nil, nil, missingHubDatabase(path)
 		}
 		return nil, nil, classify(
-			fmt.Errorf("stat %s: %w", target.dbPath, err),
+			fmt.Errorf("stat %s: %w", path, err),
 			"database_open_failed",
 			"check the --db path and its permissions",
 		)
 	}
-	hub, err := store.OpenReadOnly(target.dbPath)
+	hub, err := store.OpenReadOnly(path)
 	if err != nil {
 		return nil, nil, classify(
-			fmt.Errorf("open %s read-only: %w; check the --db path and its permissions; another ohya process may hold the database", target.dbPath, err),
+			fmt.Errorf("open %s read-only: %w; check the --db path and its permissions; another ohya process may hold the database", path, err),
 			"database_open_failed",
 			"check the --db path and its permissions; another ohya process may hold the database",
 		)
@@ -483,11 +496,7 @@ func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
 		hub.Close()
 		return nil, nil, classify(err, "database_open_failed", "check the --db path and its permissions")
 	}
-	closeBackend := func() {
-		reader.Close()
-		hub.Close()
-	}
-	return memory.New(reader, nil, memory.Options{}), closeBackend, nil
+	return hub, reader, nil
 }
 
 func openRemoteRecallBackend(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (recallBackend, func(), error) {
