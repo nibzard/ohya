@@ -46,7 +46,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 > **Status (2026-12-02): implemented.** [PR #4](https://github.com/nibzard/ohya/pull/4) added progress to setup and secrets scanning. `ohya rederive` now reports stages and cumulative event counts on stderr.
 - **Where:** [secrets.go](../cmd/ohya/secrets.go#L120-L169), [engine.go](../internal/setup/engine.go#L473-L480), [rederive.go](../internal/store/rederive.go#L276-L353)
 - **Before these changes:**
-  - `ohya secrets scan` takes 12–53 minutes on the live ~20 GiB hub ([NOTES.md](../NOTES.md#L203-L208)) and prints nothing until completion (one remote run was abandoned after 35 minutes).
+  - `ohya secrets scan` takes 12–53 minutes on the live ~20 GiB hub ([NOTES.md](../NOTES.md#L310-L312)) and prints nothing until completion (one remote run was abandoned after 35 minutes, [NOTES.md](../NOTES.md#L203-L208)).
   - `ohya setup` prints decile progress during `store.Backup`, then prints `"compressing recovery point…"` and goes completely silent during zstd compression + full decompression verification of a 20 GiB file.
   - `ohya rederive` similarly has no stderr progress reporting while rewriting millions of rows and rebuilding FTS5 + CJK indexes.
 - **Improvements:** Emit periodic progress on stderr for `secrets scan`, `rederive`, and `compressRecoveryCopy`. Keep stdout available for machine-readable output with `--json`.
@@ -110,7 +110,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
     - `collectCodexCalls` evaluates 5 `json_extract(e.raw_json, ...)` predicates on every `event_msg` event in every Codex session in the window, even though `e.metadata` already stores `payloadType` ([codex/parser.go](../internal/codex/parser.go#L168)). Filtering `json_extract(e.metadata, '$.payloadType') IN ('item_completed', 'mcp_tool_call_end')` first avoids touching `raw_json` overflow pages for all other `event_msg` rows.
     - `collectAvailability` evaluates `json_extract(e.raw_json, '$.attachment.type')` on every `attachment` row, even though `e.metadata` already stores `attachmentType` ([claudecode/parser.go](../internal/claudecode/parser.go#L245)).
     - `Ohya.app` runs `ohya usage --since 24h --json` every 60 s when the popover is open solely to display `max(usage.transcript.calls, usage.server.records)`.
-  - **Double JSON marshaling in `mcpserver.Engine.query`:** [query.go](../internal/memory/query.go#L233-L244) calls `json.Marshal(row)` per row solely to measure `len(encoded)` and discards the bytes, then marshals the full `Result` again for MCP/wire output; `scanRawRow` also allocates fresh `values` and `targets` slices on every row instead of reusing `targets`.
+  - **Double JSON marshaling in `memory.Engine.query`:** [query.go](../internal/memory/query.go#L233-L244) calls `json.Marshal(row)` per row solely to measure `len(encoded)` and discards the bytes, then marshals the full `Result` again for MCP/wire output; `scanRawRow` also allocates fresh `values` and `targets` slices on every row instead of reusing `targets`.
 
 ### 9. Hub Sync Memory & CPU Overhead (`Endpoint.normalize`, `registry.Authorize`)
 

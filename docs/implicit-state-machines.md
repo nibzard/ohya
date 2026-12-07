@@ -1,6 +1,6 @@
 # Implicit State Machines Audit
 
-Note of 2026-12-06: commit `f0661b0` moved `query.go`, `usage.go`, `observer.go`, and `statement.go` from `internal/mcpserver/` to `internal/memory/`. The links to these files point to the new paths.
+Note of 2026-12-06, completed on 2026-12-07: commit `f0661b0` moved the memory engine out of `internal/mcpserver/`. The files `query.go`, `usage.go`, `observer.go`, and `statement.go` are in `internal/memory/` now, and so are the functions `AnnotateAs` and `annotateAs`. The links point to the new paths. Their line numbers, the field `hub *store.DB`, and the line of `e.readers.Conn(ctx)` in finding C2 are those of the current code.
 
 **Date:** 2026-11-26
 
@@ -202,10 +202,10 @@ Note of 2026-12-06: commit `f0661b0` moved `query.go`, `usage.go`, `observer.go`
 - **Invariants & risks:** `Close()` waits `<-o.done` (`L67`) *before* calling `o.cancel()` (`L68`), hanging shutdown when `open(ctx)` is blocked on a hub write lock. Calling `Close()` twice invokes `o.close()` twice; calling `Query`/`AnnotateAs` after `Close()` still passes `ready()`; `open` returning `(nil, _, nil)` panics.
 
 #### C2. `Engine` concurrency, tracing & pooled-connection guard (`medium`)
-- **Location:** [`internal/memory/query.go`](../internal/memory/query.go#L99-L262), [`usage.go`](../internal/memory/usage.go#L65-L223), [`annotate.go`](../internal/mcpserver/annotate.go#L50-L127), [`observer.go`](../internal/memory/observer.go#L11-L23).
-- **How state is implicitly encoded:** `slots chan struct{}`, `active int64`, nullable `writer *sql.DB`, `traced bool`, `queryTrace.closed`, `annotateOps != nil`, and sticky `RegisterAuthorizer`/`SetLimit` on pooled `*sqlite3.SQLiteConn`s in `e.readers`.
+- **Location:** [`internal/memory/query.go`](../internal/memory/query.go#L99-L262), [`usage.go`](../internal/memory/usage.go#L65-L223), [`annotate.go`](../internal/memory/annotate.go#L34-L110), [`observer.go`](../internal/memory/observer.go#L11-L23).
+- **How state is implicitly encoded:** `slots chan struct{}`, `active int64`, nullable `hub *store.DB`, `traced bool`, `queryTrace.closed`, `annotateOps != nil`, and sticky `RegisterAuthorizer`/`SetLimit` on pooled `*sqlite3.SQLiteConn`s in `e.readers`.
 - **States & transitions:** `queryTrace`: `collecting` → `finished` (`closed=true`); pooled `SQLiteConn`: `unconfigured` → `bound_to_trace_N` → returned to pool via `defer conn.Close()` without clearing `RegisterAuthorizer(nil)`.
-- **Invariants & risks:** Pooled reader connections retain the prior query's `trace.authorizer` + `e.authorize` + `SetLimit`. `annotateAs` shares `e.slots` without updating `sql_busy_rejections` or `sql_active`, and `e.readers.Conn(ctx)` timeouts (`L176`) bypass `queryError` and `ErrDeadline`.
+- **Invariants & risks:** Pooled reader connections retain the prior query's `trace.authorizer` + `e.authorize` + `SetLimit`. `annotateAs` shares `e.slots` without updating `sql_busy_rejections` or `sql_active`, and `e.readers.Conn(ctx)` timeouts (`L184`) bypass `queryError` and `ErrDeadline`.
 
 #### C3. On-disk `observe/` instance lifecycle & stale cleanup (`medium`)
 - **Location:** [`internal/observe/instance.go`](../internal/observe/instance.go#L22-L45), [`publisher.go`](../internal/observe/publisher.go#L401-L477), [`discovery.go`](../internal/observe/discovery.go#L12-L120), [`process.go`](../internal/observe/process.go#L11-L30).

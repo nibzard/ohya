@@ -1,6 +1,6 @@
 # Plan for removing code comments
 
-Note of 2026-12-06: commit `f0661b0` moved `internal/mcpserver/statement_test.go` to `internal/memory/statement_test.go`. The links of this report point to the new paths.
+Note of 2026-12-06: commit `f0661b0` moved `internal/mcpserver/statement_test.go` to `internal/memory/statement_test.go`. The link of this plan points to the new path.
 
 Status: complete and merged into `main`. This document plans the cleanup; it does not authorize behavior changes.
 
