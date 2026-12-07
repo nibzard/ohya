@@ -416,6 +416,13 @@
      "seconds": 151.1
     }
    },
+   "cold_make_check": {
+    "note": "The first make check in the sandbox, with a cold build cache. It returned exit code 2: TestSystemdAcceptsGeneratedUnit and TestHubRestoreReplaysRetainedFiles failed. The values come from the output of the harness in the transcript of the session.",
+    "peak_bytes": 4431839232,
+    "rc": 2,
+    "seconds": 168.1,
+    "utc": "2026-12-06T10:51Z"
+   },
    "cpus": 8,
    "gocache_bytes": 857386179,
    "gopath_bytes": 844820601,

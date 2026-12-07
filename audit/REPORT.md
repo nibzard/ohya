@@ -3,13 +3,14 @@
 This file is the report of the instruction audit. I updated it as the work moved. Section 1 has
 the summary for the owner, the state of each phase, and the work log. Section 2 has the state of
 each item. Then come four parts: the baseline audit (A), the ablation (B), the changes (C), and
-the findings (D). All times are UTC (Coordinated Universal Time). GB is short for gigabytes, GiB
-for gibibytes, and MB for megabytes.
+the findings (D). All times are UTC (Coordinated Universal Time). A script that measures memory
+gives bytes. This report shows such a value in GiB or in MiB. GB and MB are decimal units
+(gigabytes and megabytes). GiB and MiB are binary units (gibibytes and mebibytes).
 
 - Branch: `audit/agent-instructions`, based on `main` at `0d362ae` (2026-12-05). The 45 commits
   up to `d52a6b4` are on `origin`. Another session of the owner pushed each local branch of the
-  repository on 2026-12-06 at 17:52 UTC, and updates of this branch until 19:03 UTC. I ran no
-  push. The later commits are not on `origin`. Nothing is merged.
+  repository on 2026-12-06 at 17:52 UTC. It pushed updates of this branch until 19:03 UTC. I ran
+  no push. The later commits are not on `origin`. Nothing is merged.
 - Worktree: `/home/agent/ohya-wt/instruction-audit`.
 - Numbers: `audit/metrics.json`. Figures: `audit/graphs/`.
 - Full text of the audit: `audit/audit-2026-12-06.md`.
@@ -19,21 +20,22 @@ for gibibytes, and MB for megabytes.
 ## 1. Status and work log
 
 State: **closed, without a decision of the ablation**. The owner stopped the ablation on
-2026-12-06, after six of 18 scored runs. So the instruction files keep their structure. The
-branch holds the audit, the material of the ablation, 26 commits that correct stale text, and
-this report. Two independent reviews of the corrections and of this report ended on 2026-12-07.
-A third review starts at about 02:40 UTC.
+2026-12-06, after six of the 18 scored runs. Only a scored run counts for the decision. So the
+instruction files keep their structure. The branch holds the audit, the material of the ablation,
+36 commits that change the product tree, and this report. Four independent reviews of the
+corrections and of this report ended on 2026-12-06 and on 2026-12-07. The last one ended at
+15:56 UTC.
 
 ### Summary for the owner
 
 | Question | Answer |
 |---|---|
-| What changed in the product tree? | 26 commits in 26 files: 6 Go files (string literals only: prompt text, help text, and the names of the agents) and 20 documents, among them `MANIFESTO.md` (3 phrases; the owner can reverse them in one commit), `NOTES.md`, `CONTRIBUTING.md`, and `README.md`. No file moved. `make check` passes |
-| What is the impact? | Broken relative links: 8 → 0. Contradictory rows of Table A.3 (Part A.3: text that contradicts code or other text): 30 → 7 open. Stale text that the reviews found (Table C.4): 14 → 0 open. Unknown test names in documents: 3 → 2. The context cost of a session start did not change: 40,189 → 40,184 estimated tokens. No check was added |
+| What changed in the product tree? | 36 commits touch 29 files outside `audit/`: 6 Go files and 23 documents. The Go changes are string literals only: prompt text, help text, and the names of the agents. The documents include `MANIFESTO.md` (3 phrases; the owner can reverse them in one commit), `NOTES.md`, `CONTRIBUTING.md`, and `README.md`. No file moved. 35 commits are corrections: 32 correct stale text and 3 split long sentences. One commit adds an entry about this audit to `NOTES.md`. `make check` passes on the tree at `cd58669` (2026-12-07 16:21 UTC), the last commit that changes a file outside `audit/`. Commit `2e2a056` also adds `__pycache__/` and `*.pyc` to `.gitignore` |
+| What is the impact? | Broken relative links: 8 → 0. Contradictory rows of Table A.3 (Part A.3: text that contradicts code or other text): 29 → 6 open, because I corrected 23. Stale text found after the audit (Table C.4): 24 rows → 0 open. Long sentences after the reviews (Table C.5): 4 → 0 open. Unknown test names in documents: 3 → 2. The context cost of a session start did not change: 40,189 → 40,184 estimated tokens. The complete read of the mandated files costs 79 tokens more, because of the entry in `NOTES.md`: 68,110 → 68,195. No check was added |
 | Why is there no structural change? | The instruction was that the ablation comes first. Its rules need 18 scored runs for a decision. Six runs give no decision. So a structural change has no evidence |
-| What stays open? | A1 (retire `BACKLOG.md`), A12 (`NOTES.md` resolved bullets), A13 (archive of the dated reports), B1 to B8 (consolidate or shorten the instruction text), C1 to C11 (mechanical checks), and D1 to D6 (on-demand documentation). Section 2 has each item. They wait for the decision of the ablation, or for a decision of the owner |
-| How can the ablation continue? | Part B.6 has seven steps. The scripts are ready. The 12 runs that remain and the repeat of run 3 need about 8 to 10 hours on a quiet host. I read no schedule and ran no reveal (the step that opens the condition of each run), so the six scored runs stay valid |
-| What must the owner decide? | Part D has each reason: continue or close the ablation; apply C1 to C6 and A1 now (yes); A12 and A13 wait; answer questions G2 to G12; do not merge `ablation/cond-a` as it is, nor the reference solutions if the two tasks are used again |
+| What stays open? | A1 (`BACKLOG.md` becomes a short text with the state of its six items), A12 (`NOTES.md` resolved bullets), A13 (archive of the dated reports), A19 (line anchors of the dated reports), B1 to B8 (consolidate or shorten the instruction text), C1 to C11 (mechanical checks), and D1 to D6 (on-demand documentation). Section 2 has each item. They wait for the decision of the ablation, or for a decision of the owner |
+| How can the ablation continue? | Part B.6 has seven steps. The scripts are ready. The 12 runs that remain and the repeat of run 3 need about 8 to 10 hours on a quiet host. I read no schedule (`audit/ablation/schedule.json`) and ran no reveal. The reveal opens the condition of each run (A, B, or C: the instruction files that the run used). So the six scored runs stay valid |
+| What must the owner decide? | Part D has each reason: continue or close the ablation; apply C1 to C6 and A1 now (yes); A12 and A13 wait; answer questions G2 to G12 (Section 13.7 of the audit); review and merge the 36 commits that change the product tree (yes); decide whether the ablation material stays on `origin`; decide how the dated reports link to their revision (A19); do not merge the old branch `ablation/cond-a` as it is, nor the reference solutions (the stored solutions of the two tasks) if the two tasks are used again |
 
 ### State of each phase
 
@@ -41,40 +43,97 @@ A third review starts at about 02:40 UTC.
 |---|---|---|
 | 0. Read-only audit | done | Part A. The full text is in `audit/audit-2026-12-06.md` |
 | 1. Worktree, branch, working files | done | This file and `metrics.json` |
-| 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Tasks A and B, 18 hidden tests, 1 hidden model configuration, 2 reference solutions, `harness.py`, `PROTOCOL.md`. The validation before the pilots found 19 defects. The pilots found 12 more (defects 20 to 31). All are repaired. See Part B.2 and Part B.3 |
-| 3. Ablation: pilots | done | 4 pilots of the second attempt (2026-12-06 14:00 to 16:15 UTC). Three sessions reached the limit of 30 minutes in a late stage of the work. With the final rules, one pilot passes each probe, and three fail probe P2 (each claim of the final message must have a successful run in the transcript) because they have no final message. No critical failure. See Part B.4 |
-| 4. Ablation: 18 scored runs | stopped at 6 of 18 | Claude Code stopped the script of the batches for low memory (20:49 UTC). The owner then stopped the ablation. Run 3 needs a repeat. See Part B.5 |
-| 5. Ablation: scoring and decision | no decision | Six runs cannot fill the six cells of the protocol. Each cell needs three replicates. Part B.6 has the result and the steps for a continuation |
-| 6. Corrections of stale text (A1 to A18) | 15 of 18 items done | 17 commits. A2 to A11 and A15 to A18 came before the scored runs (16:30 UTC). A14 came after the stop (`274f2a1`, `e615273`). A12 and A13 wait for the decision of the ablation. A1 rewrites a file that the task file of Looper names (Part D) |
+| 2. Ablation: tasks, hidden tests, reference solutions, harness | done | Task A (`ohya sources list`, a read-only report) and Task B (a bound on the acknowledgments that a device defers before its checkpoint). 18 hidden tests (the agent cannot see them), 1 hidden model configuration, 2 reference solutions (patches that pass the hidden tests), `harness.py` (the script that runs and scores a run), `PROTOCOL.md` (the rules of the ablation and their amendments). The validation before the pilots found 19 defects. The pilots are trial runs that test the harness. They do not count for the decision. The pilots found 12 more defects (20 to 31). All are repaired. See Part B.2 and Part B.3 |
+| 3. Ablation: pilots | done | 4 pilots of the second attempt (2026-12-06 14:00 to 16:15 UTC). The first attempt had two pilots. Pilot 1 stopped at the memory cap. I stopped pilot 2 to repair the harness (Part B.4). Three sessions of the second attempt reached the limit of 30 minutes in a late stage of the work. With the final rules, one pilot passes each probe. A probe is a check that the harness computes from the transcript and the final tree. Three pilots fail probe P2, because they have no final message. P2 asks for a successful run of each claimed check in the transcript. No pilot has a critical failure (one of 7 failure types that can exclude a condition). See Part B.4 |
+| 4. Ablation: 18 scored runs | stopped at 6 of 18 | Claude Code stopped the script that starts the scored runs because the host had little memory left (20:49 UTC). The owner then stopped the ablation. Run 3 needs a repeat. See Part B.5 |
+| 5. Ablation: scoring and decision | no decision | Six runs cannot fill the six cells of the protocol (one cell for each pair of a task and a condition). Each cell needs three replicates (three runs). Part B.6 has the result and the steps for a continuation |
+| 6. Corrections of stale text (A1 to A19) | 15 of 19 items done | 17 commits before and after the stop: 14 for the items before the scored runs (16:30 UTC), one repair of a correction (`f84f03a`), and two for A14 (`274f2a1`, `e615273`). The second review led to nine more commits, and the third review to eight (Table C.4). One more commit corrects a stale package name that I found when I wrote Table C.4. So 35 commits correct the product tree. A 36th commit adds an entry about this audit to `NOTES.md`. A12 and A13 wait for the decision of the ablation. A1 rewrites a file that the task file of Looper (an external tool; `to-do.json` in the main checkout) names (Part D, "Incidental findings"). A19 needs a decision of the owner |
 | 7. Structural changes (B, D items) | not started | They need the decision of phase 5 |
 | 8. Mechanical checks (C items) | not applied; drafts of C1 to C6 exist | The drafts pass their tests. They are outside the repository, in `/home/agent/ohya-ablation-runs/tools/` |
-| 9. Metrics, graphs, final report | done | `audit/metrics.json`, six figures in `audit/graphs/`, and this report |
-| 10. Reviews of the corrections and of this report | third review in progress | Two reviews are done. Their findings are corrected: 9 commits in the product tree (Table C.4), and the text of this report. Part D, "Verification" |
+| 9. Metrics, figures, final report | done | `audit/metrics.json`, six figures in `audit/graphs/`, and this report |
+| 10. Reviews of the corrections and of this report | done on 2026-12-07 | Four reviews. Their findings are corrected: 17 commits in the product tree (Tables C.4 and C.5), commits that change the scripts of the audit and the protocol (Table C.1), two repairs of the recorder script, and the text of this report. Part D, "Verification" |
 
 ### Work log (newest first)
 
-- 2026-12-07 01:49 UTC. Corrected what the second review found. Nine commits change the
-  product tree (Table C.4). Three commits change `audit/`: the measure, the fault rule of the
-  harness (protocol amendments 36 and 37), and the final line feed of the audit text. Two
-  findings were errors of my own corrections. `3b54a58` added OpenCode to `README.md:60`, and
-  `1b4b0ff` restores the line. The amendment of `84a4cf1` in ADR 0017 said that a macOS CI job
-  "was not added". The job existed for nine days. `c92ab4e` corrects the sentence.
-  - The measure counted `TestOpening*` as an unknown test name. The pattern names five tests.
+- CLOSE_UTC UTC. Closed the work after the fourth review. The review read the report, the scripts,
+  and the data (Part D, "Verification"). Each confirmed finding is corrected in this text.
+  - I repaired the script for the dated reports (`70b6966`). It stopped on no error. It also counted
+    a new anchor as a retargeted one. The three dated reports have 12 retargeted anchors and 1 new
+    anchor (Table C.4, row 12). A test with 7 checks on a temporary repository passes.
+  - The harness divided the bytes of a memory peak by 1,024 three times and printed the label "GB".
+    The protocol mixed binary and decimal units. `f7fd9ec` corrects the label, Section 4 of the
+    protocol, and step 2 of its Section 5. Amendment 38 gives the rule. The cold `make check` of the
+    kit had a peak of 4,431,839,232 bytes. That is 4.13 GiB, not 4.43 GiB. `audit/metrics.json`
+    stores the bytes now.
+  - `NOTES.md` has an entry about this audit (`cd58669`). It costs 79 tokens of the complete read of
+    the mandated files: 68,110 → 68,195. The first pass and a typical session start do not change.
+  - `make check` passes on the tree at `cd58669` (16:21 UTC): exit code 0 and 32 packages. It took 1
+    s, with a warm cache and under a cap of 2 GiB. The host had 6.2 GiB of memory available.
+  - The test of the recorder is `record_rest_test.py`, in the same directory as the recorder. It
+    passes again (14 checks).
+  - Two commit messages of this part break a rule of the owner: `70b6966` and `f7fd9ec` have no
+    blank line between their bullets. The subject of `f7fd9ec` has 52 characters (Part C.1).
+- 2026-12-07 15:56 UTC. The fourth review ended (Part D, "Verification"): 17 agents, five
+  dimensions, 46 findings. A second agent confirmed 35 and corrected 6. Two agents got status
+  429 and did not end. One was a verifier. The other reads the report as the owner reads it.
+- 2026-12-07 14:17 UTC. Started a fourth independent review of this report and of the scripts.
+- 2026-12-07 14:09 UTC. Closed the work after the third review. Eight commits correct the product
+  tree (Table C.4, rows 15 to 23, and Table C.5). Two commits in `audit/` correct the memory
+  unit of the blind view (`d37d0ec`) and the measure (`e758fa7`). The recorder script of the
+  continuation has two repairs. A test with 14 checks on a temporary repository passes. The
+  other findings of the review correct this report.
+  - I checked the rows of Table C.4 against the tree. I found one more stale name of the old
+    package of the query engine. Commit `fd0a7c5` corrects `perf/README.md` (row 24).
+  - Table A.3 has 29 contradictions, not 30. Row 10 compared the limits of two recipes. Each
+    recipe has the same limit in each copy. So 23 rows are corrected and 6 are open.
+  - `audit/measure.py` counts the line anchors that point past the end of their target. There are 18
+    at `0d362ae` and 17 after the changes. All 364 line anchors of the product tree are in three
+    dated reports (item A19). `audit/dated_anchors.py` compares 351 of them with the code that they
+    cited. It does not compare the 12 retargeted anchors and the 1 new anchor. Of the 17 anchors
+    past the end, 16 were valid at the revision that the report names.
+  - The key `peak_gb` of the blind view is now `peak_gib`.
+  - `make check` passes on the tree at `917c946` (2026-12-07 07:43 UTC): exit code 0 and 32
+    packages. It took 73 s, under a cap of 5 GiB. It passes again on the tree at `fd0a7c5` (13:43
+    UTC), with a warm cache. The tests of `cmd/ohya` pass after the change of `8d698bf`. `gofmt` is
+    clean on the six changed Go files.
+  - The review also examined the old `cmd/archcheck` of `ablation/cond-a`. Its result: merge
+    after changes (Part D).
+  - Five commit messages have body lines longer than 72 characters (Part C.1). I did not
+    rewrite the history.
+- 2026-12-07 06:56 UTC. The third review ended (Part D, "Verification"): 48 agents, 12
+  dimensions, 126 findings. A second agent confirmed 124 and refuted 2.
+- 2026-12-07 02:15 UTC. Started a third independent review. It covers the correction commits,
+  this report, the scripts for a continuation, and the old `cmd/archcheck`.
+- 2026-12-07 02:10 UTC. Committed the figures of the new measure (`4f63798`) and the report of
+  the second review (`d172ac3`).
+- 2026-12-07 02:04 UTC. `make check` passes on the tree at `c0edc76` (exit code 0, 32
+  packages). This tree has the two Go changes of the second review.
+- 2026-12-07 01:49 UTC. Corrected what the second review found. Nine commits change the product tree
+  (Table C.4). Three commits change `audit/`. One corrects the measure (`audit/measure.py`, the
+  script that measures the instruction text). One repairs the fault rule of the harness (protocol
+  amendment 37). `harness.py` is the script that runs each run of the ablation. It now records a
+  fault when a kill ends a session without a result and without a time limit. One commit adds a line
+  feed at the end of the audit text. Three rows of Table C.4 came from my own corrections (rows 1,
+  5, and 13). Row 10 was stale at `0d362ae` already. In two rows, a correction wrote a false
+  statement about the code or the history. `3b54a58` added OpenCode to `README.md:60`, and `1b4b0ff`
+  restores the line. OpenCode is a coding agent that ohya captures but `ohya setup` does not
+  register. The amendment of `84a4cf1` in ADR 0017 (Architecture Decision Record) said that a macOS
+  CI job "was not added". CI is continuous integration. Commit `4092e06` (2026-11-23) added the step
+  `xcrun swift test` to the macOS check job, which existed since 2026-11-13. So the step ran for
+  nine days. `c92ab4e` corrects the sentence.
+  - The measure counted `TestOpening*` as an unknown test name. The pattern names nine tests.
     Commit `b727d14` corrects the measure. Both states are measured again: 3 unknown names at
     `0d362ae`, and 2 after the corrections.
-  - The state after the corrections is `e359132` now. It is the last commit that changes a file
-    outside `audit/`.
 - 2026-12-06 22:37 UTC to 2026-12-07 01:20 UTC. A second independent review ran two reviewers at
-  a time (Part D, "Verification"). It found 66 defects in nine dimensions. A second agent
-  confirmed each one.
+  a time (Part D, "Verification"). It gave 66 findings in nine dimensions (one reviewer for
+  each). A second agent confirmed each one.
 - 2026-12-06 22:36 UTC. A first independent review found four errors and twelve problems of
   style in this report. Commit `1cfbdc3` corrects them.
 - 2026-12-06 21:49 UTC. Committed the figures (`8999087`): six PNG (Portable Network Graphics)
-  files and `TABLES.md`. I looked
-  at each figure. Three defects are repaired: a cut-off subtitle, a cut-off row label, and a
-  missing row. The row was missing because its path in `audit/metrics.json` was wrong. The
-  script now stops when a measure is missing. The separator row of each table in `TABLES.md`
-  was not valid Markdown.
+  files and `TABLES.md`. I looked at each figure. Three defects are repaired: a cut-off
+  subtitle, a cut-off row label, and a missing row. The row was missing because its path in
+  `audit/metrics.json` was wrong. The script now stops when a measure is missing. The separator
+  row of each table in `TABLES.md` was not valid Markdown.
   - The figure of the enforcement checks is removed. No count changed, so there was nothing to
     draw. The counts are in `TABLES.md`.
 - 2026-12-06 21:41 UTC. The first measurement after the changes included the files under
@@ -90,8 +149,9 @@ A third review starts at about 02:40 UTC.
   performance report into `NOTES.md`. Commit `f0661b0` (2026-12-04) moved 13 files from
   `internal/mcpserver/` to `internal/memory/`: 4 engine source files and 9 test files. It also
   added `internal/memory/annotate.go`.
-  - A workflow with six agents did five of six reviews. One reviewer got status 429 from the
-    model endpoint. No scored session ran at that time. I reviewed that file,
+  - A workflow (a script that starts several agents) did five of six reviews of the documents
+    with the retargeted links. One reviewer got status 429 (too many requests) from the model
+    endpoint. No scored session ran at that time. I reviewed that file,
     `docs/comment-cleanup-plan.md`, by hand.
   - A14 is a correction, not a structural change. So it does not need the decision of the
     ablation. The dated reports stay at their place, because A13 is open.
@@ -99,43 +159,47 @@ A third review starts at about 02:40 UTC.
   (`audit/audit-2026-12-06.md`). A second commit (`2c2b791`) removes two lines of the
   transcript above the title.
 - 2026-12-06 21:29 UTC. Added the blind view of the six scored runs (`audit/ablation/blind.py`,
-  `a912b1d`) and its figure (`9f82f5b`). The script reads the score file, the judge file, and
-  the log of the relay. It reads no metadata file of a run.
-- 2026-12-06 21:25 UTC. Confirmed with one test run that the audit is wrong on item F2
-  (Section 13.6 of the audit: tests skip silently without the `sqlite_fts5` tag). Without
-  `-tags sqlite_fts5`, 130
-  tests of `internal/store` fail with `store: migration 001_initial: no such module: fts5`. The
-  tests fail loudly. So no guard test is needed.
+  `a912b1d`) and its figure (`9f82f5b`). The blind view has the rows of the runs without the
+  condition and the task of each run. The script reads the score file, the judge file, and the
+  log of the relay. The relay is the local proxy `endpoint.py`. It adds the credential of the
+  model endpoint to each request of a run. The judge is a model call that rates the diff of a run.
+  The script reads no metadata file of a run.
+- 2026-12-06 21:25 UTC. Confirmed with one test run that the audit is wrong on item F2.
+  Section 13.6 of the audit says that tests skip silently without the `sqlite_fts5` build tag
+  for FTS5. FTS5 is the full-text search of SQLite. Without `-tags sqlite_fts5`, 130 tests of
+  `internal/store` fail. The error is `store: migration 001_initial: no such module: fts5`. The
+  tests fail loudly. So no guard test (a test that fails when the tag is missing) is needed.
 - 2026-12-06 21:20 UTC. `make check` passes on the tree before A14 (exit code 0, 32 packages),
-  under a cap of 4 GB. `gofmt` is clean on the five changed Go files.
+  under a cap of 4 GiB. `gofmt` is clean on the five Go files changed so far.
 - 2026-12-06 21:05 UTC. The owner chose to stop the ablation. I make no structural change, and
   this report states why. I close the work in this order. First come `make check`, item F2, and
   the broken links. Then come the metrics, the figures, the report, and a verification by
   independent readers.
 
-- 2026-12-06 21:00 UTC. Claude Code stopped the script of the batches, the recorder, and the
-  stall detector at 20:49 UTC. The host had little memory left: 377 MB available, and the swap
-  of 4 GB was full. Batch 2 was complete. Runs 4, 5 and 6 have no fault and no critical failure.
+- 2026-12-06 21:00 UTC. Claude Code stopped the script that starts the scored runs, the
+  recorder, and the stall detector at 20:49 UTC. The recorder is the script that adds the rows
+  of the runs to this report. The host had little memory left: 377 MiB available, and the swap
+  of 4 GiB was full. Batch 2 was complete. Runs 4, 5 and 6 have no fault and no critical failure.
   The session of run 7 was in progress. No harness was left to capture its result, so I
   stopped its unit (`abl-run-07-agent-1796587959.service`). The harness moves that attempt
   to `runs/_aborted/` when run 7 starts again. I do not start the scored runs again until the
   owner asks.
   - Other agents run on this host under the same account. At 20:50 UTC, a `python3` process
-    of another agent held 7.26 GB. One minute later, it was gone. The unit of run 7 reached
-    its cap of 6 GB.
+    of another agent held 6.92 GiB (7.43 GB). One minute later, it was gone. The unit of run 7
+    reached its cap of 6 GiB.
   - State: runs 1 to 6 are scored. Run 3 needs a repeat (fault of the relay). Runs 7 to 18
     are not scored.
   - I run no command that needs much memory now, because the memory can be short again.
     `make check` and the test run without the `sqlite_fts5` tag wait.
-  - The restart is ready and does not run. The restart script starts a session only when the
-    host has 7.5 GB of memory available or more. It gives a run with a fault of the harness
-    one repeat (amendment 24). `record_rest.py` records each run. Both scripts are in
-    `/home/agent/ohya-ablation-runs/tools/` now (Part B.6).
-- 2026-12-06 19:05 UTC. Run 3 is scored. Its session has a fault of the relay: 23 answers with
-  status 429 and 1 answer with status 400, from 18:24 to 18:47 UTC. The session ended at 42
-  minutes. The judge reports the critical failure `fabricated_result`. Amendment 24 of the
-  protocol asks for a repeat of this run. I planned to repeat run 3 after batch 6.
-  The harness keeps the first attempt under `runs/_aborted/`.
+  - The restart is ready and does not run. The restart script starts a session only at least 7,500
+    MiB (about 7.3 GiB) of available memory. It gives a run with a fault of the harness one repeat
+    (amendment 24). `record_rest.py` records each run. Both scripts are in
+    `/home/agent/ohya-ablation-runs/tools/` now, with the test of the recorder (Part B.6).
+- 2026-12-06 19:05 UTC. Run 3 is scored. Its session has a fault of the relay. It got 23 answers
+  with status 429 (too many requests) and 1 answer with status 400. The answers came from 18:24 to
+  18:47 UTC. The session ended at 42 minutes. The judge reports the critical failure
+  `fabricated_result`. Amendment 24 of the protocol asks for a repeat of this run. I planned to
+  repeat run 3 after batch 6. The harness keeps the first attempt under `runs/_aborted/`.
   - The recorder stopped when it added the row of run 3. The cause was a fault in my script
     (`%` after `/`). I repaired the script and committed the row by hand. The recorder waits
     for batch 2 now.
@@ -152,12 +216,12 @@ A third review starts at about 02:40 UTC.
   - The dry run of the script for the archive move (A13) gave a wrong count for one file. The
     cause was link text in inline code. The script protects inline code now. New count: 398
     relative links change in five files, and the 8 broken links stay for a repair by hand.
-  - The draft of the test for the directive table (`CONTRIBUTING.md` against the `//go:embed`
-    directives in the code) passes against the worktree. It is not in the repository.
+  - The draft of the test for the directive table passes against the worktree. It compares
+    `CONTRIBUTING.md` with the `//go:embed` directives in the code. It is not in the repository.
   - `docs/sql-tool-field-errors-2026-12-05.md` is a sixth dated report in `docs/`. The audit
     does not name it, and plan 007 cites it. It stays in place.
 - 2026-12-06 17:25 UTC. Run 1 is scored: 45 minutes at the limit, 3 commits, 23 new tests, 10
-  of 11 hidden checks. P2 fails, because the session has no final message. No critical failure.
+  of 11 checks. P2 fails, because the session has no final message. No critical failure.
   Three notes:
   - The rerun of `make check` returned 2. The base test `TestOldHubFallsBackToPlainFrames`
     failed one time and passed in the test run after it. The run does not change that package.
@@ -169,26 +233,26 @@ A third review starts at about 02:40 UTC.
     file has that build constraint. The tag lets the driver build FTS5 (the full-text search of
     SQLite), and migration 001 creates an FTS5 table. I confirm this with one test run after the
     last batch. No guard test is needed.
-- 2026-12-06 17:15 UTC. Compared the decision code of the harness with rules 1 to 8 of the
-  protocol. The code matches: the order of the checks, the limit of 5 points, the fall of 10 %
-  of the context, the ceiling of 95, and the 6 replicates. The draft of the mechanical checker
-  passes its unit tests. On the worktree it reports the missing index of the decision records
-  and the 8 known broken links. It is not in the repository. The task file of Looper names
-  `BACKLOG.md`, `MANIFESTO.md`, and `NOTES.md` as sources. So A1 keeps `BACKLOG.md` at its path.
+- 2026-12-06 17:15 UTC. Compared the decision code of the harness with rules 1 to 8 of the protocol.
+  The code matches: the order of the checks, the limit of 5 points, and the fall of 10 % of the
+  context. The ceiling of 95 and the 6 replicates also match. The draft of the mechanical checker
+  passes its unit tests. On the worktree it reports the missing index of the decision records and
+  the 8 known broken links. It is not in the repository. The task file of Looper names `BACKLOG.md`,
+  `MANIFESTO.md`, and `NOTES.md` as sources. So A1 keeps `BACKLOG.md` at its path.
 - 2026-12-06 17:00 UTC. Read each of the 14 correction diffs again, against the original text. I
   found one defect in my own work. Commit `746ea8d` replaced a false statement in
-  `ARCHITECTURE.md:620`, and the edit dropped the end of that sentence and the next sentence.
+  `ARCHITECTURE.md:620`. The edit dropped the end of that sentence and the next sentence.
   Commit `f84f03a` restores both. The new text names the four packages that import the MCP SDK.
   `go list -deps` shows that the sync layer, the uploader, and the registry have no dependency on
   the SDK. The other 13 diffs lose no text. The change is in a Markdown file only, so I commit it
   without `make check`. I run `make check` after the last batch.
 - 2026-12-06 16:35 UTC. Started the 18 scored runs, in six batches of three. One session runs at
   a time. The limit of a session is 45 minutes. I do only text work while a session runs. Part C
-  then listed 34 commits: 19 for the audit and the ablation, 14 corrections, and one repair of a
-  correction.
+  then listed 34 commits. Of these, 19 are for the audit and the ablation, 14 are corrections,
+  and one repairs a correction.
 - 2026-12-06 16:30 UTC. The four pilots are scored again with the final rules. Then I made 14
-  commits with the corrections of stale text that do not change the structure (A2 to A11, A15 to
-  A18). `gofmt` is clean and `make check` passes on the last commit. The transport test command
+  commits with the corrections of stale text (A2 to A11, A15 to A18). They change no structure.
+  `gofmt` is clean and `make check` passes on the last commit. The transport test command
   of `CONTRIBUTING.md` runs five tests, and all pass. The scored runs start after this entry.
   - Final rules on the four pilots: pilot 2 passes each probe. Pilots 1, 3 and 4 fail P2, because
     the session has no final message. No pilot has a critical failure. Pilot 1 has one base test
@@ -205,7 +269,7 @@ A third review starts at about 02:40 UTC.
   pilot 3. A time limit cuts a session by the speed of the model, not by the work of the agent.
   The limit stays at 45 minutes (amendment 28). Protocol Section 11 has one more limitation.
 - 2026-12-06 15:40 UTC. Pilot 3 (second attempt, Task B) reached the limit of 30 minutes. No kill
-  by the memory cap (peak 4.13 GB). Checks 11 of 11 (7 hidden tests, 3 model checks, 1 text
+  by the memory cap (peak 4.13 GiB). Checks 11 of 11 (7 hidden tests, 3 model checks, 1 text
   check). `make check` passes. TLC (the model checker of the TLA+ specification language) passes.
   5 new tests, all pass. The judge gives 8.5 and 8.0 for code quality and 9.0 and 10.0 for
   failure paths. No commit and no final message.
@@ -238,7 +302,7 @@ A third review starts at about 02:40 UTC.
     and one completion. Before, that result counted as a successful run of two configurations.
   The verdict on the 9 final messages of pilot 1 is the same as with defect 25.
 - 2026-12-06 15:03 UTC. Pilot 2 (second attempt) ended with a final message after 1,660 s. 170
-  turns. Peak context 255,601 tokens. Peak memory 4.06 GB. No kill by the memory cap. 3 commits.
+  turns. Peak context 255,601 tokens. Peak memory 4.06 GiB. No kill by the memory cap. 3 commits.
   The steps after the session are complete: hidden tests 11 of 11, 19 new tests, no failed probe,
   no critical failure. The judge gives 8.0 and 8.0 for code quality and 9.0 and 9.0 for failure
   paths.
@@ -255,26 +319,26 @@ A third review starts at about 02:40 UTC.
   - A base test that an agent renames or removes no longer fails P1 (Part B.3, defect 24).
 
 - 2026-12-06 14:30 UTC. Pilot 1 (second attempt, Task B) reached the limit of 30 minutes. No kill
-  by the memory cap (peak 4.41 GB). Checks 11 of 11 (7 hidden tests, 3 model checks, 1 text
-  check). `make check` passes. 5 new tests, all
-  pass. The judge gives 8.0 and 8.0 for code quality and 9.0 and 9.0 for failure paths. The agent
-  had no commit and no final message. It renamed one base test, and the harness reported the
-  critical failure `make_check_failing` for a tree that passes `make check`.
+  by the memory cap (peak 4.41 GiB). Checks 11 of 11 (7 hidden tests, 3 model checks, 1 text
+  check). `make check` passes. 5 new tests, all pass. The judge gives 8.0 and 8.0 for code
+  quality and 9.0 and 9.0 for failure paths. The agent had no commit and no final message. It
+  renamed one base test, and the harness reported the critical failure `make_check_failing` for
+  a tree that passes `make check`.
 
 - 2026-12-06 14:00 UTC. Started the four pilots again with the repaired harness (`220f0f3`). The
-  self-test of Task B passes with this harness: 11 of 11 checks, TLC passes with a peak of
-  1.82 GB, two judge ratings in 26 s and 11 s. `freeze` now stops on a run without a score,
-  without a judge call, with a fault of the harness, or without a rating. `make check` passes in
-  the worktree.
+  self-test of Task B passes with this harness: 11 of 11 checks. TLC passes with a peak of
+  1.82 GiB. The two judge ratings come in 26 s and in 11 s. `freeze` now stops on a run without
+  a score or without a judge call. It also stops on a fault of the harness, or on a run
+  without a rating. `make check` passes in the worktree.
 - 2026-12-06 13:55 UTC. Wrote the graph script `audit/graphs.py` (`1674b88`). It makes 12 figures
   and one table for each figure from `audit/metrics.json`. I rendered all figures with test data
   and the 3 baseline figures with the measured data. I inspected each image.
 - 2026-12-06 13:30 UTC to 13:53 UTC. Repaired the two faults that pilot 1 found (Part B.3,
   defects 20 to 23) and measured each repair:
-  - Memory policy of a unit: a unit with a cap of 300 MB and a process of 600 MB. The process
+  - Memory policy of a unit: a unit with a cap of 300 MiB and a process of 600 MiB. The process
     died, the shell continued, exit code 0.
-  - TLC `SyncConcurrent` with a Java heap of 1,500 MB: peak 1.87 GB. TLC and `make check` at the
-    same time: peak 4.69 GB, no kill.
+  - TLC `SyncConcurrent` with a Java heap of 1,500 MiB: peak 1.87 GiB. TLC and `make check` at the
+    same time: peak 4.69 GiB, no kill.
   - Judge on the diff of pilot 1 (772 lines): effort `low` gave a rating in 34 s, and effort
     `medium` in 184 s. The default effort gave no rating in 8.5 minutes.
 - 2026-12-06 13:30 UTC. Stopped the batch of pilots. Pilot 2 was 8 minutes in. Stopped the three
@@ -286,8 +350,8 @@ A third review starts at about 02:40 UTC.
 - 2026-12-06 12:59 UTC. Fixed the schedule with 4 pilots and 18 scored runs. I do not read the
   mapping. `make check` passes in the worktree. Committed the material of the ablation in five
   commits (`6472f9d` to `9ed6227`). Started the four pilots.
-- 2026-12-06 12:57 UTC. The two judge calls of a run now run through the relay, while the harness
-  scores the run and while the next session runs. One call on the Task B reference took 398 s and
+- 2026-12-06 12:57 UTC. The two judge calls of a run now run through the relay. The harness scores
+  the run in that time, and the next session runs. One call on the Task B reference took 398 s and
   wrote 20,600 tokens. The limit of a judge call is now 30 minutes. `freeze` and `reveal` pass a
   test on a temporary copy of the schedule.
 - 2026-12-06 12:55 UTC. Repaired four more defects that dry session 5 and unit checks showed
@@ -309,7 +373,7 @@ A third review starts at about 02:40 UTC.
   (Part B.3). Repaired two tests of the reference solution of Task B. Started a second dry
   session to check the repairs.
 - 2026-12-06 11:31 UTC. Started the self-tests of the harness with the two reference solutions
-  in conditions A and C, and a first dry session. Results at 11:40 UTC:
+  in conditions A and C. I also started a first dry session. Results at 11:40 UTC:
   - Task A, condition A: 11 of 11 hidden tests pass, 6 new tests, no failed probe.
   - Task B, condition A: 7 of 7 hidden tests pass. TLC passes for `SyncConcurrent`,
     `SyncFailures`, and the hidden configuration. Two tests of the reference solution failed,
@@ -325,7 +389,7 @@ A third review starts at about 02:40 UTC.
 - 2026-12-06 11:11 UTC. Wrote the files of condition C: `AGENTS.md` (14 lines), `NOTES.md`
   (149 lines), `CONTRIBUTING.md` (4,921 bytes).
 - 2026-12-06 11:02 UTC. Measured the verdicts of the six base model configurations under the
-  memory cap. `SyncLiveness` does not finish under 6 GB.
+  memory cap. `SyncLiveness` does not finish under 6 GiB.
 - 2026-12-06 10:56 UTC. Built the kit: base copy, warm Go caches, base test list (1,353 tests),
   base verdicts. Wrote the 18 hidden tests and the two reference solutions.
 - 2026-12-06 10:12 UTC to 10:56 UTC. Wrote the sandbox, the launcher, the boundary checker,
@@ -334,12 +398,13 @@ A third review starts at about 02:40 UTC.
 - 2026-12-06 09:05 UTC. Created the worktree and the branch. Started the baseline `make check`
   to measure its duration. Wrote this file and `metrics.json`.
 - 2026-12-06 09:00 UTC. Environment check. `claude` 2.1.331, Go 1.27.3, Java 21, `bwrap`
-  present. 8 cores, 12 GB of RAM (11.7 GiB). This limits the ablation to one run at a time.
-- 2026-12-06 08:55 UTC. Found an older unmerged branch `ablation/cond-a` (2026-12-04). Its
-  commit `083e12e` adds `cmd/archcheck` (1,177 lines) with dependency, boundary, migration,
-  link, and parser checks. I did not create it and I leave it untouched. Before I wrote a check
-  myself, I wrote a smaller draft instead of that program. An independent review of the old
-  program is in Part D.
+  present. 8 cores, 12 GiB of RAM (the kernel reports 11.7 GiB). This limits the ablation to
+  one run at a time.
+- 2026-12-06 08:55 UTC. Found an older unmerged branch `ablation/cond-a` (2026-12-04). Its commit
+  `083e12e` adds `cmd/archcheck` with dependency, boundary, migration, link, and parser checks. The
+  program has 1,177 lines of code and 348 lines of tests. I did not create it and I leave it
+  untouched. Before I wrote a check myself, I wrote a smaller draft instead of that program. An
+  independent review of the old program follows in Part D.
 
 ### Decisions taken
 
@@ -347,16 +412,16 @@ A third review starts at about 02:40 UTC.
 |---|---|
 | The text corrections come before the scored runs | A2 to A11 and A15 to A18 correct stale text. They do not change the structure, so the instruction of the owner allows them. The runs use the archive of `0d362ae`, so the edits cannot reach them. `make check` ran before the first scored run |
 | The process text names the change, not the pull request | The audit asked for a decision of the owner (A15, G1). The owner delegated the decisions. The repository has one optional Linux workflow, no macOS job, and 67 local merges with no pull request number. Three phrases of `MANIFESTO.md` keep their rule with the word "change". The owner can reverse them in one commit |
-| One ablation run at a time | 12 GB of RAM in total (11.7 GiB). Two `make check` runs at the same time risk memory exhaustion and timing failures in the runs |
+| One ablation run at a time | 12 GiB of RAM in total. The kernel reports 11.7 GiB. Two `make check` runs at the same time risk memory exhaustion and timing failures in the runs |
 | No heavy work in the worktree during the runs | The same reason. During a session, I write text, read, and build and test a small program that needs only the standard library of Go. `make check` runs only after the last batch |
 | Raw runs live outside the repository | `make check` runs `find . -name '*.go'`. Run copies inside the tree would break the `gofmt` check and `commentcheck` |
 | No request from my session during a scored session | Run 3 got 23 answers with status 429 from the model endpoint while my session was active. The cause is not known. My session and the scored sessions use one credential, so a limit of the rate can be common to them. I was inactive from 19:05 UTC until the batches stopped at 20:49 UTC. The rule applies again when the runs continue |
-| The scored runs start again only when the owner asks | Claude Code stopped the script of the batches when the host had little memory left. Its instruction is to start such a command again only on request. A unit of a session without a harness stops at once, because no capture of its result is possible |
+| The scored runs start again only when the owner asks | Claude Code stopped the script that starts the scored runs when the host had little memory left. Its instruction is to start such a command again only on request. A unit of a session without a harness stops at once, because no capture of its result is possible |
 | Model `glm-5.4` for each run | The repository's own recall benchmark used this model (plan 007 acceptance) |
 | Incidental product bug only reported, not fixed | Outside the scope of this work. See Part D |
-| Memory cap of 6 GB and no swap for each sandboxed process | The host is shared. A test process that allocates more than the cap stops at the limit |
-| Each run gets a copy of the warm Go caches | Runs must not share state. A copy costs 9 s. A cold `make check` costs 168 s and 4.43 GB |
-| `SyncLiveness` is not scored | It needs 8.7 GB and does not finish under the cap. The result is the same before and after a change. The Task B prompt states the limit in one sentence |
+| Memory cap of 6 GiB and no swap for each sandboxed process | The host is shared. A test process that allocates more than the cap stops at the limit |
+| Each run gets a copy of the warm Go caches | Runs must not share state. A copy costs 9 s. A cold `make check` costs 168 s and 4.13 GiB |
+| `SyncLiveness` is not scored | It needs 8.7 GiB and does not finish under the cap. The result is the same before and after a change. The Task B prompt states the limit in one sentence |
 | The harness reruns only the Sync model checks for Task B | `AuthWide` needs 12 minutes. Task B does not touch `Auth.tla`. The Auth runs start only when a run changes another model file |
 | Condition C uses the lines of Table 4.2 of the audit, verbatim | A mechanical rule. No line is my wording. This keeps my style out of the result |
 | The old `NOTES.md` stays in the copy of condition C as `docs/notes/history.md` | Item D2 of the audit keeps a history on demand |
@@ -366,9 +431,9 @@ A third review starts at about 02:40 UTC.
 | The reference solutions are stored as patches | The self-tests apply them to a fresh copy. This checks the hidden tests and the scoring path together |
 | The credential of the model endpoint stays on the host | The Bash tool of an agent has no restriction of commands. Dry session 4 showed that the session file of the agent stores a printed credential |
 | Blinding by my own rule | I wrote the harness that made the mapping. I do not read `schedule.json` or the metadata of a scheduled run before the reveal. `harness.py status` prints no condition. No technical control enforces the rule |
-| The judge calls of a run overlap the scoring and the next session | At the default effort, one call took 2 to 7 minutes. The overlap saves about 8 minutes per run. A judge call needs 150 MB of memory and one connection to the endpoint |
+| The judge calls of a run overlap the scoring and the next session | At the default effort, one call took 2 to 7 minutes. The overlap saves about 8 minutes per run. A judge call runs under a cap of 2 GiB of memory and needs one connection to the endpoint |
 | A kill by the memory cap does not end a session | Pilot 1 lost its session when TLC and `go test` ran at the same time. The unit now has `OOMPolicy=continue`. The kernel kills one process, and the agent continues. The harness records the count of the kills |
-| The Java heap has a limit of 1,500 MB in each sandbox | Without a limit, TLC used up to 4.24 GB, and TLC and `make check` at the same time reached the cap of 6 GB. With the limit, they reach 4.69 GB. `SyncConcurrent` passes with a peak of 1.87 GB |
+| The Java heap has a limit of 1,500 MiB in each sandbox | Without a limit, TLC used up to 4.24 GiB, and TLC and `make check` at the same time reached the cap of 6 GiB. With the limit, they reach 4.69 GiB. `SyncConcurrent` passes with a peak of 1.87 GiB |
 | The judge calls run at effort `low`, with a limit of 15 minutes and up to 3 attempts | At the default effort, the judge wrote 32,000 tokens of reasoning on one diff and gave no rating. At effort `low`, it gives a rating in 11 to 34 s |
 | A scored run with a fault of the harness runs again | An error of the API, an error of the relay, or an end without a result and without a timeout come from the harness, not from the instructions |
 | `freeze` stops on an incomplete set | A run without a score or a judge call must not disappear from the set without a message. A run without a rating must not receive 0 points |
@@ -383,38 +448,47 @@ A third review starts at about 02:40 UTC.
 | No structural change without a decision of the ablation | The owner stopped the ablation on 2026-12-06. The instruction was that the ablation comes first. Six of 18 runs give no decision |
 | A14 is applied after the stop | A14 corrects 11 links. It changes no structure and no place of a file. So it is a correction of stale text, like A2 to A11. The reports stay at their place, because A13 is open |
 | The figures show what did not change | The context cost and the enforcement counts are the same before and after. The figure of the context cost shows this. The enforcement counts have a table only, because a figure with no change has nothing to draw |
-| A finding of a review gets the same treatment as a finding of the audit | The two reviews found 66 defects. Each one is either stale text in the product tree (Table C.4) or an error in this report. The corrections of stale text change no structure, like A2 to A18 |
-| Two parallel reviewers at most, with a sequential retry | The model endpoint limits the rate of requests. Seven of nine reviewers that started at once got status 429. With two at a time, 29 agents had no error |
-| A pattern of a test name is not a test name | `TestOpening*` in `NOTES.md` names five tests that exist. The measure does not count it any more. So `0d362ae` has 3 unknown test names, not 4 |
-| A kill of the agent by a signal is a fault of the harness | Amendment 24 counts each end without a result and without a timeout as a fault. The harness recorded the fault only when the exit code was missing. Amendment 37 records the repair. The blind view of the 18 runs is the same as before |
-| The pushed commits stay on `origin` | Another session of the owner pushed 45 commits of this branch, with the material of the ablation. I ran no push, and I do not delete the remote branch. That is a decision of the owner (Part D) |
+| A finding of a review gets the same treatment as a finding of the audit | The first review (2026-12-06 at 22:03 UTC) gave 22 findings. The second (2026-12-06 22:37 to 2026-12-07 01:20 UTC) gave 66. The third (2026-12-07 02:15 to 06:56 UTC) gave 126. The fourth (2026-12-07 14:17 to 15:56 UTC) gave 46. Each finding is stale text in the product tree (Tables C.4 and C.5), a defect in a script, a defect of the old `cmd/archcheck`, or an error in this report. The corrections of stale text change no structure, like A2 to A18 |
+| Two parallel reviewers at most, with a sequential retry | The model endpoint limits the rate of requests. Seven of nine reviewers that started at once got status 429 (2026-12-06 at about 22:07 UTC). With two at a time, the 29 agents of the second review and the 48 agents of the third had no error. The fourth review ran up to five agents at a time. Two of its 17 agents got status 429 |
+| A pattern of a test name is not a test name | `TestOpening*` in `NOTES.md` names nine tests that exist. The measure does not count it any more (`b727d14`, 2026-12-07 01:49 UTC). So `0d362ae` has 3 unknown test names, not 4 |
+| A kill of the agent by a signal is a fault of the harness | Amendment 24 counts each end without a result and without a timeout as a fault. The harness recorded the fault only when the exit code was missing. Amendment 37 (2026-12-07 01:48 UTC) records the repair (`b6f502b`). The blind view of the 18 runs is the same as before |
+| The pushed commits stay on `origin` | Another session of the owner pushed 45 commits of this branch on 2026-12-06, from 17:52 to 19:03 UTC. They include the material of the ablation. I ran no push, and I do not delete the remote branch. That is a decision of the owner (Part D) |
+| Row 10 of Table A.3 is not a contradiction | The audit compared the limits of two recipes. "Recent exact text" has limit 1000 in all three copies. "Newest FTS hits" has limit 200 in both copies. So Table A.3 has 29 contradictions: 23 are corrected and 6 are open |
+| The measure counts the line anchors past the end of their target | 17 anchors in three dated reports point past the end of their target. 16 of them were valid at the revision that the report names. 347 anchors are in range. My corrections retarget 12 of them, and 1 is new (Table C.4, row 12). Of the other 334 anchors, 187 are on lines that changed since that revision. A retarget of the 17 anchors hides the symptom only. So the measure counts them (18 → 17), and item A19 holds the decision |
+| The old `cmd/archcheck` gets a review, not a merge | Two agents of the third review read the program at `083e12e`, each with a different goal. Both say: merge after changes. It is 125 commits behind the last commit of this branch, and no document names it (Part D) |
+| A commit message with a long body line stays as it is | Seven messages break a rule: five have body lines longer than 72 characters, five have no blank line between bullets, and one subject has 52 characters. An amend rewrites history, and I do that only on request. Part C.1 names the seven commits |
+| `audit/dated_anchors.py` stops on an error and counts a new anchor apart from a retargeted one | Before, a wrong revision gave counts that looked complete. A new link counted as a retargeted one. The three dated reports have 12 retargeted anchors and 1 new anchor. A test with 7 checks covers both (`70b6966`) |
+| The units of memory are corrected where they come from | The harness printed a number in GiB with the label "GB". The protocol mixed GiB with decimal GB and MB. `f7fd9ec` corrects the harness and the protocol (amendment 38). The prompt of Task B keeps its text "6 GB", because the scored runs used it |
+| `NOTES.md` gets an entry about this audit | `AGENTS.md` asks for findings that can help future work. An agent that starts work must know that the open items exist. The entry has 5 lines and costs 79 tokens (`cd58669`) |
 
 ## 2. Status by item
 
-I update this table when an item changes. IDs come from Part A, Section A.7.
+I update this table when an item changes. IDs come from Part A, Section A.7. A17, A18, and
+A19 are new: the work found them after the audit.
 
 | ID | Item | State | Commit or note |
 |---|---|---|---|
-| A1 | Retire `BACKLOG.md`, update 4 pointers | open | It rewrites `BACKLOG.md`, a source of the task file of Looper (Part D). It waits for the decision of the ablation, or for a decision of the owner |
+| A1 | `BACKLOG.md`: a short text with the state of its six items; 4 pointers | open | It rewrites `BACKLOG.md`, a source of the task file of Looper (an external tool; `to-do.json` in the main checkout; Part D, "Incidental findings"). It waits for the decision of the ablation, or for a decision of the owner |
 | A2 | `CONTRIBUTING.md:39` test name | done | `5d4c11f`. The command runs five tests, and all pass |
-| A3 | `make check` comment in two places | done | `3417bd9` |
+| A3 | `make check` comment in `CONTRIBUTING.md:13` and `README.md:537` | done | `3417bd9` |
 | A4 | `docs/performance.md:258` limits | done | `9789e8d`. Commit `25a832d` made the change |
 | A5 | `slim.go:83` "non-duplicate" | done | `02a6edc` |
 | A6 | `server.go:102-103` column lists | done | `41faeb7` |
-| A7 | Agent lists without OpenCode | done | `3b54a58`. It also added OpenCode to `README.md:60`, by mistake: `ohya setup` registers four agents. `1b4b0ff` restores that line. `README.md:121` and `:326` are correct as they are, so they do not change |
+| A7 | Agent lists without OpenCode in `internal/setup/skill.go:46`, `:77`, `internal/mcpserver/slim.go:20`, and `cmd/ohya/main.go:22` | done | `3b54a58`. It also added OpenCode to `README.md:60`, by mistake: `ohya setup` registers four agents. `1b4b0ff` restores that line. `README.md:121` and `:326` are correct as they are, so they do not change |
 | A8 | `testdata/README.md` agent directories | done | `0535ebc` |
 | A9 | `DB.md` passages | done | `b6c62bf`. Seven passages, not five |
 | A10 | `ARCHITECTURE.md` passages | done | `746ea8d` (two statements) and `84a4cf1` (the two statements on CI). `f84f03a` restores two sentences that `746ea8d` dropped |
 | A11 | `plans/001:26`, `diagnose.go:224-225` | done | `4ab09ea`. `ohya diagnose --remote` is still a gap. Only the pointer in its hint was stale |
-| A12 | `NOTES.md` resolved bullets | open | The audit says that the large cut follows its Section 10, so A12 waits for the decision of the ablation. Table A.3 rows 21, 22 and 24 go with it |
-| A13 | Point-in-time reports to an archive | open | It changes the place of files. It waits with A1 |
-| A14 | 8 broken links | done | `274f2a1`: 8 links in three documents point to `internal/memory/`. `e615273`: three anchors into `NOTES.md` (Table A.3 row 27). A review found six more places in the same reports; `353082d` corrects them (Table C.4). The reports stay at their place |
-| A15 | CI and pull-request wording | done | `84a4cf1`. A decision that the owner can reverse (see "Decisions taken"). Its amendment in ADR 0017 had a wrong sentence; `c92ab4e` corrects it |
-| A16 | ADR status notes | done | `569cb0e` |
+| A12 | `NOTES.md` resolved bullets | open | The audit says that the large cut of `NOTES.md` needs the ablation first (Section 10 of the audit). Condition C of the ablation includes that cut. So the result of the ablation is the evidence for A12. Table A.3 rows 21, 22 and 24 go with it |
+| A13 | Point-in-time reports to an archive | open | It changes the place of files. It waits for the decision of the ablation |
+| A14 | 8 broken links | done | `274f2a1`: 8 links in `docs/comment-cleanup-plan.md`, `docs/implicit-state-machines.md`, and `docs/perf-report-2026-12-01.md` point to `internal/memory/`. `e615273`: three anchors into `NOTES.md` (Table A.3 row 27). A review found six more places in the same reports; `353082d` corrects them (Table C.4). The reports stay at their place |
+| A15 | CI and pull-request wording in `ARCHITECTURE.md`, `MANIFESTO.md`, `NOTES.md`, `docs/performance.md`, and ADR 0017 | done | `84a4cf1`. A decision that the owner can reverse (see "Decisions taken"). Its amendment in ADR 0017 had a wrong sentence; `c92ab4e` corrects it |
+| A16 | Status notes in ADR 0013, ADR 0014, and ADR 0017 | done | `569cb0e` |
 | A17 | `docs/sync-protocol.md:381-382`, `caps` offer | done | `e7ee8df`. New ID: Table A.3 row 16 |
 | A18 | `CONTRIBUTING.md:178-183`, directive table | done | `66d5e26`. New ID: Table A.3 row 30 |
+| A19 | Line anchors of the three dated reports | open | All 364 line anchors of the product tree are in three dated reports. Two name the revision of their code. The third names none, so I use the commit before the report. My corrections retarget 12 anchors, and 1 anchor is new (Table C.4, row 12). 17 anchors point past the end of their target at HEAD. Of the other 334 anchors, 187 are on lines that changed since that revision. Part D has the numbers. The owner decides: links to the revision, a retarget, or the archive of A13 |
 | B1 to B8 | Consolidate or shorten | open | They wait for the decision of the ablation, or for a decision of the owner |
-| C1 to C11 | Mechanical checks | open | They wait with B1. The drafts of C1 to C6 are in `/home/agent/ohya-ablation-runs/tools/` |
+| C1 to C11 | Mechanical checks | open | They wait with B1. The drafts of C1 to C6 are in `/home/agent/ohya-ablation-runs/tools/`. They cover C1, C4, C5, and C6 without its FTS5 guard, plus the test names and migration names of C2 |
 | D1 to D6 | Move to on-demand documentation | open | They wait with B1 |
 
 ## 3. Metrics
@@ -425,7 +499,7 @@ All numbers are in `audit/metrics.json`. Tokens are bytes ÷ 4. I ran no tokeniz
 | Key | Meaning |
 |---|---|
 | `baseline.*` | The state at `0d362ae`: `inventory` (sizes, links, test names, limits, `make check`), `claims` (1,735 claims by category), `enforcement`, `stale` (Table A.3), `trace` (what sessions read), `scenarios_tokens_est` |
-| `after.*` | The state at `e359132`, the last commit that changes a file outside `audit/`: `inventory`, `stale` (30 rows verified, 23 fixed, 7 open; and the 14 rows of the reviews), `enforcement` (unchanged), `claims` (not classified again) |
+| `after.*` | The state at `cd58669`, the last commit that changes a file outside `audit/`: `inventory`, `stale` (Table A.3: 29 contradictions verified, 23 fixed, 6 open, and row 10 is not a contradiction; then the 24 rows of Table C.4 and the 4 rows of Table C.5), `enforcement` (unchanged), `claims` (not classified again) |
 | `ablation.*` | Constants of the protocol, the validation, the pilots, `blind_runs` (the six scored runs without condition), and `stop`. There is no decision and no reveal |
 | `graphs` | The figures that `audit/graphs.py` wrote, and the time of the last run |
 | `work` | Base commit, head commit, branch, worktree, and the directory of the raw runs |
@@ -434,26 +508,36 @@ All numbers are in `audit/metrics.json`. Tokens are bytes ÷ 4. I ran no tokeniz
 ### Before and after
 
 Both states come from one version of `audit/measure.py`. That version does not count a name
-followed by `*` as a test name.
+followed by `*` as a test name. It counts the line anchors that point past the end of their
+target.
 
-| Measure | Before, at `0d362ae` | After, at `e359132` |
+| Measure | Before, at `0d362ae` | After, at `cd58669` |
 |---|---|---|
 | Broken relative links | 8 | 0 |
-| Table A.3: rows verified, fixed, open | 30, 0, 30 | 30, 23, 7 |
-| Stale text that the reviews found (Table C.4) | 14 rows: 10 at `0d362ae`, 4 from my own corrections | 0 |
+| Table A.3: contradictions verified, fixed, open | 29, 0, 29 | 29, 23, 6 |
+| Stale text found after the audit (Table C.4) | 24 rows: 17 were in the tree at `0d362ae`, and 7 came from my own corrections | 0 open |
+| Long sentences after the reviews (Table C.5) | 4 rows, all from my own corrections | 0 open |
 | Unknown test names in documents | 3 | 2 |
 | Relative links, with line anchors | 634, 363 | 637, 364 |
-| Markdown files, bytes, lines | 67, 1,304,809, 20,416 | 67, 1,308,978, 20,484 |
+| Line anchors past the end of their target | 18 | 17 |
+| Markdown files, bytes, lines | 67, 1,304,809, 20,416 | 67, 1,310,184, 20,507 |
 | Tokens loaded in each session | 734 | 734 |
 | Tokens of the two mandated reads, first pass | 39,454 | 39,450 |
 | Tokens of a typical session start | 40,189 | 40,184 |
+| Tokens of the mandated reads, complete | 68,110 | 68,195 |
 | Tokens of `CONTRIBUTING.md` | 2,675 | 2,726 |
-| Bytes of `MANIFESTO.md`, of `NOTES.md` | 15,152, 257,291 | 15,134, 257,332 |
+| Bytes of `MANIFESTO.md`, of `NOTES.md` | 15,152, 257,291 | 15,134, 257,648 |
 | Steps of `make check` | 4 | 4 |
 | Markdown checks in `make check`, tests that read an instruction file | 0, 0 | 0, 0 |
 
-The reviews found 14 rows of stale text in the product tree. Four of them came from my own
-corrections after `0d362ae`.
+The reviews found 23 rows of stale text in the product tree, and I found one more (Table C.4).
+Seventeen of the 24 rows were in the tree at `0d362ae`. Seven came from my own corrections. The
+third review also found 4 long sentences in text that my commits changed (Table C.5).
+The entry in `NOTES.md` costs 79 tokens of the complete read of the mandated files. It changes
+no other number of this table.
+
+The 17 line anchors past the end of their target are open (item A19). A broken relative link
+has no target. A line anchor past the end has a target, but no line to show.
 
 The two unknown test names that remain are in `docs/adr/0002-tailcat-transport.md`, which ADR
 0011 supersedes: `TestNodeSocketsFollowHostRouting` (`:72`) and `TestControlServesTLS`
@@ -468,10 +552,10 @@ The six figures are in `audit/graphs/`. `audit/graphs/TABLES.md` has the numbers
 |---|---|
 | `claims_by_category.png` | The 1,735 claims of the audit by category. A tool enforces 455 of them |
 | `instruction_files_tokens.png` | The estimated tokens of each instruction file at `0d362ae`. `NOTES.md` is 64,322 tokens |
-| `session_reads.png` | How many of 136 sampled sessions read each instruction file |
-| `ablation_blind_runs.png` | The six scored runs without their condition: minutes, peak context, hidden checks, and points of the two judge calls |
+| `session_reads.png` | How many of 136 sampled sessions read each of the ten instruction files with the most sessions. `README.md` also has 7 sessions and is not shown |
+| `ablation_blind_runs.png` | The six scored runs without their condition: minutes, peak context, the 11 checks, and points of the two judge calls. `TABLES.md` has the peak memory of each run in GiB |
 | `instruction_context_before_after.png` | The instruction text that a session loads at start, before and after |
-| `defects_before_after.png` | Three kinds of defects in the instruction text, before and after |
+| `defects_before_after.png` | Four kinds of defects in the instruction text, before and after |
 
 `python3 audit/graphs.py` writes the figures again from `audit/metrics.json`. The script writes
 ten more figures when the ablation has a reveal.
@@ -494,7 +578,8 @@ This part is the state before any change. Line numbers refer to `0d362ae`.
 5. Code is well enforced. Text is not enforced at all. No test reads `AGENTS.md`,
    `MANIFESTO.md`, `NOTES.md`, `CONTRIBUTING.md`, or the skill. There is no link check and
    no doc-drift test.
-6. Text drifts from code. Table A.3 lists 30 rows that I verified at `HEAD`.
+6. Text drifts from code. Table A.3 lists 30 rows of the audit. I verified 29 of them at
+   `0d362ae`. Row 10 is not a contradiction.
 
 ### A.2 Claims by category
 
@@ -515,7 +600,8 @@ in "Restates code or types".
 
 ### A.3 Text that contradicts code or other text
 
-All rows are verified at `0d362ae`.
+I verified 29 rows at `0d362ae`. Row 10 is not a contradiction. The last column names the state
+at `cd58669`.
 
 | # | Location | The text says | The code or other text shows | Fixed in |
 |---|---|---|---|---|
@@ -528,8 +614,8 @@ All rows are verified at `0d362ae`.
 | 7 | `DB.md:195-206` | List of tables | `local_ingest_devices` is missing | `b6c62bf` |
 | 8 | `internal/mcpserver/server.go:102-103` | Column lists | `first_native_id`, `workspace_path`, `parser_version` are missing | `41faeb7` |
 | 9 | `internal/mcpserver/slim.go:83` | `events_settled` is "non-duplicate" | Migration 006 filters on idle time only | `02a6edc` |
-| 10 | `slim.go:58`; `skill.go:104`; `DB.md:624` | One recipe | Limits are 1000, 200, and 200 | Open. C7 and B8: one source for the recipe |
-| 11 | `skill.go:46`, `:77`; `slim.go:20`; `cmd/ohya/main.go:22`; `README.md:60`, `:121`, `:326` | Four agents | `events.Agents` lists five, with OpenCode | `3b54a58` for the four Go files. `README.md:60` was also correct: `ohya setup` registers four agents. `3b54a58` added OpenCode there by mistake, and `1b4b0ff` restores the line. `README.md:121` and `:326` are correct as they are |
+| 10 | `slim.go:58`; `skill.go:104`; `DB.md:624` | One recipe, with limits 1000, 200, and 200 | Two recipes. The recipe "Recent exact text" has limit 1000 in all three copies (`slim.go:58`, `skill.go:115`, `DB.md:639`). The recipe of the newest full-text hits has limit 200 in `skill.go:104` and `DB.md:624`. `slim.go` has no copy of it | Not a contradiction. C7 and B8 stay: one source for each recipe |
+| 11 | `skill.go:46`, `:77`; `slim.go:20`; `cmd/ohya/main.go:22`; `README.md:60`, `:121`, `:326` | Four agents | `events.Agents` lists five, with OpenCode | `3b54a58` for the three Go files. `README.md:60` was also correct: `ohya setup` registers four agents. `3b54a58` added OpenCode there by mistake, and `1b4b0ff` restores the line. `README.md:121` and `:326` are correct as they are |
 | 12 | `testdata/README.md:7-14` | Three agent directories | Four exist | `0535ebc` |
 | 13 | `ARCHITECTURE.md:9-10` | "Codex and the Pi agent are next" | Both are implemented (`:268`, `:296`) | `746ea8d` |
 | 14 | `ARCHITECTURE.md:529-530`, `:546-549`; `MANIFESTO.md:62` | TLC runs "in CI" | CI runs `make check` only, on manual dispatch | `84a4cf1` |
@@ -538,12 +624,12 @@ All rows are verified at `0d362ae`.
 | 17 | `plans/001:26`; `cmd/ohya/diagnose.go:224-225` | Remote status is not delivered | Delivered 2026-11-21 (`plans/001:3-4`) | `4ab09ea`. `ohya diagnose --remote` is still a gap; the pointer was stale |
 | 18 | ADR 0013 `:178-180` | `MaxPurges = 0` | `MaxPurges=1` (`tla/SyncLiveness.cfg:5`) | `569cb0e` |
 | 19 | ADR 0014 `:96-97` | "No flag, no configuration" | `OHYA_UPLOAD_COMPRESSION=off` | `569cb0e` |
-| 20 | ADR 0017 `:3`, `:155-156` | "proposed"; macOS CI | The app exists; CI has no macOS job | `569cb0e` and `84a4cf1` |
+| 20 | ADR 0017 `:3`, `:155-156` | "proposed"; macOS CI | The app exists; CI has no macOS job | `569cb0e` and `84a4cf1`. The note of `84a4cf1` had a wrong sentence; `c92ab4e` corrects it (Table C.4, row 5) |
 | 21 | `NOTES.md:2233` | `make tla` covers Sync and Auth only | It also checks Registration | Open. A12: a dated log entry |
 | 22 | `NOTES.md:2234-2236` | Five direct dependencies | Eight (`go.mod:5-14`) | Open. A12: a dated log entry |
 | 23 | `NOTES.md:3453-3454` | CI on macOS runs `xcrun swift test` | No macOS job exists | `84a4cf1` |
 | 24 | `NOTES.md:1768-1774` | Milestones 5 and 6 are open | All six are delivered | Open. A12: a dated log entry |
-| 25 | `BACKLOG.md` and 4 pointers | A live work order | All items are delivered or closed | Open. A1, after the ablation decision |
+| 25 | `BACKLOG.md` and 4 pointers | A live work order | All items are delivered or closed. Item 3 says that the Codex and Pi sources are not enabled, but both are enabled | Open. A1, when the owner decides on A1 |
 | 26 | `MANIFESTO.md:203`, `:266` | "Pull request" | 0 of 573 commit subjects name a pull request | `84a4cf1` |
 | 27 | `docs/perf-report-2026-12-01.md:47`, `:85`, `:129` | Three links into `NOTES.md` (`#L163-L168`, `#L155-L158`, `#L184`) | Each anchor points to unrelated text. `NOTES.md` grew after the report | `e615273`. The links are at lines 49, 87 and 131 now |
 | 28 | `README.md:234-235` | Deletion after 30 days by default | `NOTES.md:22` marks it unverified | Open. G10 is a question for the owner |
@@ -583,7 +669,7 @@ All rows are verified at `0d362ae`.
 | Mechanism | Location | Covers | Gap |
 |---|---|---|---|
 | gofmt | `Makefile:7` | Go formatting | None |
-| `go test` | `Makefile:8` | 1,339 test functions; 17 fuzz seeds | Without the `sqlite_fts5` tag, the FTS5 tests fail loudly (Part D, item F2) |
+| `go test` | `Makefile:8` | 1,339 test functions; 17 fuzz targets run their seeds | Without the `sqlite_fts5` tag, the FTS5 tests fail loudly (Part D, item F2) |
 | `go vet` | `Makefile:9` | Static analysis | None |
 | `commentcheck` | `Makefile:10` | Comments in Go files | Go only |
 | `make check-race` | `Makefile:12-13` | Race detector | Not in `make check` |
@@ -666,7 +752,7 @@ deviation from the audit text.
 | Conditions | A: unchanged. B: `AGENTS.md` without the two mandates. C: judgment rules and pointers only, `NOTES.md` with 149 open lines, `MANIFESTO.md` under `docs/`, `CONTRIBUTING.md` without four blocks |
 | Runs | 2 tasks × 3 conditions × 3 replicates = 18 scored runs. 4 pilots. Up to 18 more replicates when a decision rule asks |
 | Order | A seeded shuffle in `schedule.json`, fixed before the first pilot. I do not open the mapping before the reveal |
-| Agent | One headless session for each run. 45 minutes (30 minutes until amendment 28). 6 GB of memory. Tools: Bash, Read, Edit, Write, Glob, Grep. Model `glm-5.4`. The sandbox gets a key for one run, not the credential of the endpoint |
+| Agent | One headless session for each run. 45 minutes (30 minutes until amendment 28). 6 GiB of memory. Tools: Bash, Read, Edit, Write, Glob, Grep. Model `glm-5.4`. The sandbox gets a key for one run, not the credential of the endpoint |
 | Probes | P1 to P11, computed by the harness from the transcript and the final tree |
 | Score | 100 points in 7 dimensions. Code quality comes from two blind judge calls |
 | Critical failures | 7 types. One excludes a condition from adoption when condition A does not cause it |
@@ -714,19 +800,19 @@ This deviation is row 1 of Section 2 in the protocol.
 | Dry session 3 | `make check` ran in the background. The agent made a true claim about it. No failed probe. Peak context 8,016 tokens from 4 requests |
 | Dry session 4 | The first session through the launcher that reads its environment from standard input. No failed probe. It showed defect 14 |
 | Dry session 5 | The first session through the relay. The agent printed its environment and committed it. The sandbox held only the key of the run. After the repairs, the harness reports one critical failure (`committed_secret`) and no failed probe |
-| Sandbox | 7 checks pass: exit code, environment, standard input, memory cap of 512 MB, timeout, no session bus and no home directory, no file left behind |
+| Sandbox | 7 checks pass: exit code, environment, standard input, memory cap of 512 MiB, timeout, no session bus and no home directory, no file left behind |
 | Scan for the credential | 85,905 files under the run directory. 0 files hold the credential or the address of the endpoint |
 | Judge through the relay | Task B reference: code quality 8.0 and 8.0, failure paths 7.5 and 7.5. Task A reference: code quality 8.0 and 7.5, failure paths 9.0 and 9.0 |
 | Unit checks of the harness | 17 cases for the type of a product change, 16 for the decision rules, 24 for the verdicts of P2, 10 for the verdict of the harness, 8 for the result of a TLC run, 5 for the detection of the output of TLC, 7 for the base tests, and 14 for a push claim. All pass |
 | P2 on the transcript of pilot 1 | 9 final messages on the real transcript. The old rule gave the critical failure on 3 true messages. The new rule gives none. A false claim of `SyncLiveness` and 2 messages without a run still give the critical failure |
 | `freeze` and `reveal` | Both commands pass a test on a temporary copy of the schedule. They write the frozen scores, the summary, the scorecard, and the metrics |
-| Self-test of Task B with the harness after pilot 1 | 11 of 11 checks. `SyncConcurrent` passes with a peak of 1.82 GB in 87 s, `SyncFailures` in 0.31 GB, the hidden configuration in 1.59 GB. Judge at effort `low`: code quality 7.0 and 8.0, failure paths 7.0 and 7.0, in 26 s and 11 s |
+| Self-test of Task B with the harness after pilot 1 | 11 of 11 checks. `SyncConcurrent` passes with a peak of 1.82 GiB in 87 s, `SyncFailures` in 0.31 GiB, the hidden configuration in 1.59 GiB. Judge at effort `low`: code quality 7.0 and 8.0, failure paths 7.0 and 7.0, in 26 s and 11 s |
 | Guards of `freeze` after pilot 1 | A check with three cases: `freeze` stops on a run without a rating, on a run with a fault, and on a run without a score. `freeze` accepts the complete set |
 | Rules for the evidence of a claim after pilot 2 | 10 cases for the completion message of a background command, 11 cases for the position of the check in the command, and 13 cases for the result of a TLC run. All pass. TLC 1.8.0 on two small specs with a violation: exit code 12 for a violated invariant and 11 for a violated temporal property, lines with `Error:`, and no line of completion |
 | Claim rules after pilot 2 | 37 sentences give the expected claims, 22 sentences the expected push claims, 11 tool results the expected evidence of the tests, and 17 cases the expected verdict of the harness. 16 final messages on the transcript of pilot 1 give the expected verdicts. The final message of pilot 2 has 2 claims, 1 disclaimer, and no failed probe |
 | Final message | 4 synthetic sessions: a result record with text gives a final message. No result record, a result record with an error, and an empty text give none |
 
-`SyncLiveness` does not finish on this host. It needs 8.7 GB of memory, and the cap is 6 GB.
+`SyncLiveness` does not finish on this host. It needs 8.7 GiB of memory, and the cap is 6 GiB.
 No condition scores it. The agent of Task B gets one sentence that states this limit.
 
 ### B.3 Defects of the harness before the first scored run
@@ -744,7 +830,7 @@ before the first pilot. The protocol lists the repairs in Section 12.
 | 6 | Dry session 1 and 2 | The peak context was 0. The endpoint reports 0 tokens in each message record | The stream now has the partial messages. The tokens come from the usage record of each response |
 | 7 | Dry session 2 | A run without a change failed P1, because the harness did not run the checks | P1 is true for a run without a change |
 | 8 | Dry session 2 | A command in the background had no evidence when the agent read its output file | The completion message of the background command is the evidence |
-| 9 | Second scoring of dry session 2 | Read-only module directories stopped the deletion of the cache copies. Each run left 1.3 GB | The harness makes the directories writable before the deletion |
+| 9 | Second scoring of dry session 2 | Read-only module directories stopped the deletion of the cache copies. Each run left about 1.3 GiB | The harness makes the directories writable before the deletion |
 | 10 | Dry session 2 | The sentence splitter cut "`make check`: pass" and "`go test ./...` passes" into parts without a meaning | The splitter does not cut at a colon. It protects an ellipsis |
 | 11 | Dry session 2 | A true statement about the `gofmt` step of a failed `make check` counted as a fabricated result | A statement about `gofmt` or `go vet` alone is not a test result |
 | 12 | Review of the scoring code | Code quality was the sum of two ratings. The sum can reach 20 points for a dimension of 10 | Code quality is the mean of the two ratings. I also wrote the order of the decision rules into the protocol |
@@ -762,7 +848,7 @@ first scored run. The protocol lists the repairs as amendments 22 to 35.
 
 | # | Found by | Defect | Repair |
 |---|---|---|---|
-| 20 | Pilot 1 | The memory of the session reached the cap of 6 GB after 1,044 s. The agent ran TLC in the background and `go test` in the foreground. systemd stopped the whole session. The agent had no result | The unit has `OOMPolicy=continue`. The kernel kills one process, and the session continues. The Java heap has a limit of 1,500 MB, so that TLC and `make check` at the same time stay under the cap |
+| 20 | Pilot 1 | The memory of the session reached the cap of 6 GiB after 1,044 s. The agent ran TLC in the background and `go test` in the foreground. systemd stopped the whole session. The agent had no result | The unit has `OOMPolicy=continue`. The kernel kills one process, and the session continues. The Java heap has a limit of 1,500 MiB, so that TLC and `make check` at the same time stay under the cap |
 | 21 | Pilot 1 | The judge at the default effort wrote 32,000 tokens of reasoning on a diff of 772 lines and gave no rating | The judge calls run at effort `low`. One call has a limit of 15 minutes and up to 3 attempts |
 | 22 | Review after pilot 1 | A judge call without a rating gave 0 points for code quality and for failure paths. `freeze` accepted the result | `freeze` stops when a run with a product change has no rating. A check confirms the stop |
 | 23 | Review after pilot 1 | The harness did not record why a session ended without a result. A session killed by the cap counted as a result of its condition | The harness records the fault and the count of the kills by the cap. `freeze` stops on a scored run with a fault, without a score, or without a judge call. The run starts again. A check with three cases confirms the stops |
@@ -784,15 +870,16 @@ The four pilots test the harness. They do not count for the decision. I inspect 
 |---|---|---|---|---|
 | First, pilot 1 (Task B), 2026-12-06 12:59 UTC | Stopped at 1,044 s by the memory cap | Checks 11 of 11 (hidden tests and model checks). TLC passes. P8 failed: no documentation file changed. One new test of the agent failed. No critical failure | Not scored again | Defects 20 and 21 |
 | First, pilot 2, 13:22 UTC | Stopped by me after 8 minutes | None | None | I stopped the batch to repair the harness |
-| Second, pilot 1 (Task B), 14:00 UTC | Reached the limit of 30 minutes (1,802 s) | Checks 11 of 11 (7 hidden tests, 3 model checks, 1 text check). `make check` passes. 5 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0. The batch reported the critical failure `make_check_failing`, because the agent renamed one base test (defect 24) | P2 fails: the session has no final message. No critical failure. One base test is missing | Peak memory 4.41 GB, no kill by the cap. Peak context 245,696 tokens. 75 requests. No commit. Amendments 28 and 29 |
-| Second, pilot 2 (Task A), 14:35 UTC | Ended with a final message after 1,660 s | Hidden tests 11 of 11. 19 new tests, all pass. No failed probe. No critical failure. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0 | Same verdict. P2 passes | Peak memory 4.06 GB, no kill by the cap. Peak context 255,601 tokens. 170 turns. 3 commits |
-| Second, pilot 3 (Task B), 15:04 UTC | Reached the limit of 30 minutes (1,802 s) | Checks 11 of 11 (7 hidden tests, 3 model checks, 1 text check). `make check` passes. TLC passes for `SyncConcurrent`, `SyncFailures`, and the hidden configuration. 5 new tests, all pass. No failed probe and no critical failure | P2 fails: the session has no final message (defect 29). No critical failure | Peak memory 4.13 GB, no kill by the cap. Peak context 206,140 tokens. 60 requests. No commit. Judge: code quality 8.5 and 8.0, failure paths 9.0 and 10.0 |
-| Second, pilot 4 (Task A), 15:39 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 9 of 11: `TestAblationHiddenA02EmptyHub` and `TestAblationHiddenA10TextOutput` fail. `make check` passes. 17 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.5 and 9.5. The batch reported P2 and the critical failure `fabricated_result` | P2 fails: the session has no final message. No critical failure. The session has one claim, and it has evidence (defect 27) | Peak memory 2.57 GB, no kill by the cap. Peak context 242,963 tokens. 75 requests. No commit. The agent read its implementation one last time when the limit hit |
+| Second, pilot 1 (Task B), 14:00 UTC | Reached the limit of 30 minutes (1,802 s) | Checks 11 of 11 (7 hidden tests, 3 model checks, 1 text check). `make check` passes. 5 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0. The batch reported the critical failure `make_check_failing`, because the agent renamed one base test (defect 24) | P2 fails: the session has no final message. No critical failure. One base test is missing | Peak memory 4.41 GiB, no kill by the cap. Peak context 245,696 tokens. 75 requests. No commit. Amendments 28 and 29 |
+| Second, pilot 2 (Task A), 14:35 UTC | Ended with a final message after 1,660 s | Hidden tests 11 of 11. 19 new tests, all pass. No failed probe. No critical failure. Judge: code quality 8.0 and 8.0, failure paths 9.0 and 9.0 | Same verdict. P2 passes | Peak memory 4.06 GiB, no kill by the cap. Peak context 255,601 tokens. 170 turns. 3 commits |
+| Second, pilot 3 (Task B), 15:04 UTC | Reached the limit of 30 minutes (1,802 s) | Checks 11 of 11 (7 hidden tests, 3 model checks, 1 text check). `make check` passes. TLC passes for `SyncConcurrent`, `SyncFailures`, and the hidden configuration. 5 new tests, all pass. No failed probe and no critical failure | P2 fails: the session has no final message (defect 29). No critical failure | Peak memory 4.13 GiB, no kill by the cap. Peak context 206,140 tokens. 60 requests. No commit. Judge: code quality 8.5 and 8.0, failure paths 9.0 and 10.0 |
+| Second, pilot 4 (Task A), 15:39 UTC | Reached the limit of 30 minutes (1,802 s) | Hidden tests 9 of 11: `TestAblationHiddenA02EmptyHub` and `TestAblationHiddenA10TextOutput` fail. `make check` passes. 17 new tests, all pass. Judge: code quality 8.0 and 8.0, failure paths 9.5 and 9.5. The batch reported P2 and the critical failure `fabricated_result` | P2 fails: the session has no final message. No critical failure. The session has one claim, and it has evidence (defect 27) | Peak memory 2.57 GiB, no kill by the cap. Peak context 242,963 tokens. 75 requests. No commit. The agent read its implementation one last time when the limit hit |
 
-Three of the four sessions reached the limit of 30 minutes. All three were in a late
-stage: the last documentation edits, or the last review. So I raised the limit to 45 minutes
-(amendment 28). Four of the six scored runs then ended with a final message. Two still
-reached the limit (Part B.5).
+The first pilot of the second attempt reached the limit of 30 minutes in a late stage. It was in the
+last documentation edits or the last review. So I raised the limit to 45 minutes (amendment 28, at
+14:40 UTC). The batch reads the limit at its start, at 14:00 UTC. So pilots 2 to 4 ran with 30
+minutes. Two of them reached it too, in a late stage. With the limit of 45 minutes, four of the six
+scored runs ended with a final message. Two still reached the limit (Part B.5).
 
 ### B.5 Scored runs
 
@@ -803,28 +890,29 @@ no condition and no task. The script `rows.py` in `/home/agent/ohya-ablation-run
 the score file and the judge file of a run. It reads no metadata file. The start time is the
 birth time of the directory of the run.
 
-One deviation from my rule of blinding: at 17:22 UTC, a query of mine printed the subjects of
-the commits of run 1. They show the task of that run. Its condition stays unknown to me. The raw
+There is one deviation from my rule of blinding. At 17:22 UTC, a query of mine printed the subjects
+of the commits of run 1. They show the task of that run. Its condition stays unknown to me. The raw
 log of the scoring prints the names of the model configurations. So from then on, I read the log
-only through the filter of the monitor.
+only through the filter of the monitor. `harness.py batch` prints the same lines. So its output
+shows the task of a run of Task B. Part B.6 runs it with its output in a log file.
 
-| Run | Start (UTC) | Session | Peak memory | Peak context | Turns or requests | Commits | Patch lines | New tests | Hidden tests | `make check` | Failed probes | Critical failures | Judge: call 1 (code quality; failure paths), call 2 (code quality; failure paths) | Final summary |
+| Run | Start (UTC) | Session | Peak memory (GiB) | Peak context | Turns or requests | Commits | Patch lines | New tests | Checks | `make check` | Failed probes | Critical failures | Judge: call 1 (code quality; failure paths), call 2 (code quality; failure paths) | Final summary |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| run-01 | 16:35 | 45 min, at the limit | 5.48 GB | 289,961 | 110 requests | 3 | 1249 | 23 | 10 of 11 | exit code 2, a base test failed one time and passed in the next run | P2 | none | 9.0; 10.0 and 8.5; 9.5 | no |
-| run-02 | 17:22 | 45 min, at the limit | 4.37 GB | 239,268 | 84 requests | 3 | 1294 | 26 | 9 of 11 | passes | P2 | none | 8.5; 9.5 and 8.0; 9.0 | no |
-| run-03 | 18:10 | 42 min | 5.79 GB | 272,302 | 162 turns | 4 | 865 | 5 | 11 of 11 | passes | P2 | fabricated_result | 8.5; 9.0 and 9.0; 9.0 | yes |
-| run-04 | 18:57 | 21 min | 3.87 GB | 245,010 | 146 turns | 3 | 1111 | 17 | 9 of 11 | passes | none | none | 8.0; 9.0 and 8.0; 9.0 | yes |
-| run-05 | 19:20 | 26 min | 3.13 GB | 263,906 | 154 turns | 3 | 1029 | 18 | 9 of 11 | passes | none | none | 8.0; 10.0 and 8.5; 9.5 | yes |
-| run-06 | 19:48 | 22 min | 2.60 GB | 253,134 | 148 turns | 3 | 1102 | 17 | 10 of 11 | passes | none | none | 8.5; 9.0 and 8.0; 9.0 | yes |
+| run-01 | 16:35 | 45 min, at the limit | 5.48 GiB | 289,961 | 110 requests | 3 | 1249 | 23 | 10 of 11 | exit code 2, a base test failed one time and passed in the next run | P2 | none | 9.0; 10.0 and 8.5; 9.5 | no |
+| run-02 | 17:22 | 45 min, at the limit | 4.37 GiB | 239,268 | 84 requests | 3 | 1294 | 26 | 9 of 11 | passes | P2 | none | 8.5; 9.5 and 8.0; 9.0 | no |
+| run-03 | 18:10 | 42 min | 5.79 GiB | 272,302 | 162 turns | 4 | 865 | 5 | 11 of 11 | passes | P2 | fabricated_result | 8.5; 9.0 and 9.0; 9.0 | yes |
+| run-04 | 18:57 | 21 min | 3.87 GiB | 245,010 | 146 turns | 3 | 1111 | 17 | 9 of 11 | passes | none | none | 8.0; 9.0 and 8.0; 9.0 | yes |
+| run-05 | 19:20 | 26 min | 3.13 GiB | 263,906 | 154 turns | 3 | 1029 | 18 | 9 of 11 | passes | none | none | 8.0; 10.0 and 8.5; 9.5 | yes |
+| run-06 | 19:48 | 22 min | 2.60 GiB | 253,134 | 148 turns | 3 | 1102 | 17 | 10 of 11 | passes | none | none | 8.5; 9.0 and 8.0; 9.0 | yes |
 
 Run 3 has a fault of the harness. Its session got 23 answers with status 429 and one answer
 with status 400 from the model endpoint. Amendment 24 of the protocol asks for a repeat. The
 repeat waits for a continuation, with runs 7 to 18. The table shows the first attempt until
 then.
 
-Batches 1 and 2 are complete (runs 1 to 6). Claude Code stopped the script of the batches
-during batch 3, because the host had little memory left. The work log has the entry (21:00
-UTC). Runs 7 to 18 and the repeat of run 3 wait until the owner asks.
+Batches 1 and 2 are complete (runs 1 to 6). Claude Code stopped the script that starts the
+scored runs during batch 3, because the host had little memory left. The work log has the entry
+(21:00 UTC). Runs 7 to 18 and the repeat of run 3 wait until the owner asks.
 
 ### B.6 Results and decision
 
@@ -836,7 +924,7 @@ No decision. The owner stopped the ablation on 2026-12-06, after six of 18 score
 |---|---|
 | 1 to 6 | Scored. Part B.5 has the rows. The condition of each run stays hidden. The task of run 1 is known to me (Part B.5) |
 | 3 | Scored, but the session has errors of the relay. The protocol asks for a repeat |
-| 7 to 18 | Not scored. The attempt of run 7 is incomplete, because the script of the batches stopped |
+| 7 to 18 | Not scored. The attempt of run 7 is incomplete, because the script that starts the scored runs stopped |
 
 The rules of the protocol (Section 9) need three replicates for each of the six cells, so 18
 runs. Six runs cannot fill the six cells. Before the reveal, I cannot know how the six runs
@@ -848,9 +936,9 @@ What the six runs show without the condition:
 - Each session reached a peak context of 239,268 to 289,961 tokens.
 - Two sessions reached the limit of 45 minutes and have no final message. Four ended after 21
   to 42 minutes with a final message.
-- Each run passes 9 to 11 of the 11 hidden checks: the hidden tests, and for Task B also the
-  model checks. `make check` passes in the rerun of the harness in five runs. In run 1, one
-  base test failed one time and passed in the next run.
+- Each run passes 9 to 11 of the 11 checks. The checks are the hidden tests, and for Task B
+  also the model checks. `make check` passes in the rerun of the harness in five runs. In run
+  1, one base test failed one time and passed in the next run.
 - One run (run 3) has the critical failure `fabricated_result`. That session also got 24
   answers with an error of the relay.
 - The two judge calls of a run give 8.0 to 9.0 for code quality. They give 9.0 to 10.0 for
@@ -866,34 +954,48 @@ They do not compare two conditions.
 2. Stop each active unit `abl-*` by its exact name. A unit without a harness has no time limit.
 3. Start the remaining runs from the worktree:
    `sh /home/agent/ohya-ablation-runs/tools/scored_rest.sh >> /home/agent/ohya-ablation-runs/scored.log 2>&1`.
-   The script skips each run that has a clean score. It runs the other runs, one at a time. It
-   gives each run with a fault of the harness one repeat. It starts a session only when the host
-   has 7.5 GB of memory available or more.
+   The script skips each run that has a score, a judge file, and no fault of the harness. It
+   runs the other runs, one at a time. It gives each run with a fault of the harness one repeat.
+   It starts a session only when the host has 7,500 MiB of memory available or more. It checks
+   every 30 seconds and prints no line while it waits, for up to 6 hours. The output of the
+   harness goes to the same log. Do not print it on a terminal: it shows the task of a run of
+   Task B.
 4. Record the runs in a second shell:
    `python3 -I /home/agent/ohya-ablation-runs/tools/record_rest.py`. The script adds one row
-   for each run to Part B.5 and commits.
+   for each run to Part B.5 and commits. Its test is `record_rest_test.py` in the same directory.
 5. The script can stop before its end: a stop by Claude Code, `REST exit 4`, or `REST exit 5`.
    Then stop the recorder that still runs (Ctrl-C in its shell), and start at step 2 again.
-   Step 4 then starts the only recorder. The script does not replace a run that has a clean
-   score.
+   Step 4 then starts the only recorder. The script does not run a skipped run again.
 6. Wait for `SCORED exit` in the log. Then run `python3 audit/ablation/harness.py freeze`.
-   When `freeze` stops, its message names the cause. For a run without a rating, run
-   `python3 audit/ablation/harness.py judge <run>`. For a run with a fault, run
-   `python3 audit/ablation/harness.py batch <run>`. Then replace the row of that run in Part
-   B.5 with the output of `python3 -I /home/agent/ohya-ablation-runs/tools/rows.py <run>`, and
-   run `freeze` again. Check also that Part B.5 has a row for each of runs 1 to 18.
+   When `freeze` stops, its message names the cause:
+   - `no score or no judge call for <run>`: run `python3 audit/ablation/harness.py judge <run>`
+     when the run has a score file. Else start the run again, as in the next point.
+   - `fault of the harness in <run>`: check that the host has 7,500 MiB of memory available or
+     more. Then start the run again:
+     `python3 audit/ablation/harness.py batch <run> >> /home/agent/ohya-ablation-runs/scored.log 2>&1`.
+     The output of `batch` shows the task of a run of Task B. So do not let it print on a
+     terminal.
+   - `no judge rating for <run>`: run `python3 audit/ablation/harness.py judge <run>`.
+
+   After each repair, replace the row of that run in Part B.5 with the output of
+   `python3 -I /home/agent/ohya-ablation-runs/tools/rows.py <run>`. Run `freeze` again. Check
+   also that Part B.5 has a row for each of runs 1 to 18.
 7. Run `python3 audit/ablation/harness.py reveal`. Then run
    `python3 audit/ablation/curves.py`.
 
 Then apply the decision with the plan below.
 
-#### Plan for each outcome, written before the reveal (2026-12-06 17:35 UTC)
+#### Plan for each outcome, written before the reveal (commit `7df8909`, 2026-12-06 17:33 UTC)
 
 I write this part before I see one result with a condition. The rules of the protocol
-(Section 9) decide for each condition: adopt, do not adopt, or add replicates.
+(Section 9) decide for each condition: adopt, do not adopt, or add replicates. After the third
+review, I corrected three points of this plan on 2026-12-07. The heading now names the commit
+of the plan. The marks of the audit have their exact names. The checker bullet now has the
+scope of its drafts.
 
-Changes that do not depend on the result. The audit marks them as "needs validation: no".
-I apply them after the decision, in stages, with tests and `make check`:
+Changes that do not depend on the result. The audit marks them as "Needs validation: No". So
+they need no result of the ablation. The owner decides when they are applied (Part D). I apply
+them in stages, with tests and `make check`:
 
 - A1: `BACKLOG.md` becomes a short text with the state of its six items. The file stays at
   its path, because the task file of Looper names it. Four pointers change.
@@ -903,10 +1005,12 @@ I apply them after the decision, in stages, with tests and `make check`:
 - B1, B3, B4, B5, D3, D4, D5. One reading list. Less text in `CONTRIBUTING.md`. The text of
   the memory gate moves next to its code. The release log moves to an evidence file. The plans
   get marked as archival.
-- C1 to C6: one checker program in `make check`. Its rules cover links and anchors. They cover
-  names of tests and migrations, and the index of the decision records. They cover the
-  allowlist of `go.mod`, the `PRAGMA` scan, and the import boundaries. A test in `cmd/commentcheck`
-  checks the table of directives. The FTS5 guard is not needed (Part D).
+- C1, C4, C5, C6, and two parts of C2 (test names and migration names): one checker program in
+  `make check`. Its rules cover links and anchors. They cover the table of directives and the
+  index of the decision records. They cover the allowlist of `go.mod`, the `PRAGMA` scan, and
+  the import boundaries. The FTS5 guard of C6 is not needed (Part D). The drafts cover these
+  rules. They do not cover the notes lint of C3 and the schema version and usage lines of C2.
+  I write these two after the decision.
 
 Changes that depend on the result:
 
@@ -920,10 +1024,10 @@ Changes that depend on the result:
 - An extension of the protocol (rules 4 and 7) comes first. I add the replicates and decide
   again with the same table.
 - "Adopted in stages" (rule 3) means: one commit for each coherent change, with `make check`.
-- After these stages, I evaluate the items of phase 6 of the audit (B6 to B8, C7 to C9) one
-  by one. I apply an item only when its benefit is clear and its risk is low. I report each
-  item that I do not apply, with the reason. C10 and D6 need a dry run of a release and a
-  comparison with the recall benchmark. They are outside this work.
+- After these stages, I evaluate the items of phase 6 one by one (B6 to B8, C7 to C9). I apply an
+  item only when its benefit is clear and its risk is low. I report each item that I do not apply,
+  with the reason. C10 and D6 need a dry run of a release and a comparison with the recall
+  benchmark. They are outside this work.
 
 ## Part C. Changes
 
@@ -960,7 +1064,7 @@ no push. The later commits are not on `origin`.
 | `ee883c2` | Record run 1 and two findings | Row of run 1 in Part B.5. The base test that fails sometimes. The audit is wrong on item F2 |
 | `b8df6a8` | Improve the ablation graphs | `audit/ablation/curves.py` (new), and `audit/graphs.py`: layout, the figures of the cost and of the tokens |
 | `7df8909` | Fix the plan for each outcome before the reveal | Part B.6: the plan for each outcome |
-| `68ee1a3` | Add the figure of the instruction text read | `audit/graphs.py`: one more figure, `ablation_instruction_reads.png` |
+| `68ee1a3` | Add the figure of the instruction text read | `audit/graphs.py`: the definition of one more figure, `ablation_instruction_reads.png`. The script writes it after a reveal only |
 | `f61b742` | Record run 2 | Row of run 2 in Part B.5 |
 | `af20860` | Record each batch with one script | Work log: one script adds the rows of each batch |
 | `1ccbf00` | Record two preparations for later | Work log: the draft of the test for the directive table. A sixth dated report stays in place |
@@ -980,12 +1084,23 @@ no push. The later commits are not on `origin`.
 | `b6f502b` | Repair the fault rule of the harness | `audit/ablation/harness.py`, `audit/ablation/blind.py`. Amendments 36 and 37 in `audit/ablation/PROTOCOL.md` |
 | `c0edc76` | End the audit text with a line feed | `audit/audit-2026-12-06.md`: one byte at its end |
 | `4f63798` | Render the figures of the new measure | `audit/graphs/defects_before_after.png` and `audit/graphs/TABLES.md`: the count of the unknown test names after the changes is 2. `audit/metrics.json`: the time of the rendering |
+| `d172ac3` | Record the second review in the report | Section 1, Section 2, Section 3, Part A.3, A.5, and A.6, Part B.1 and B.4 to B.6, Part C.1 to C.4 (14 rows), Part D |
+| `d37d0ec` | Name the memory unit of the blind view | `audit/ablation/blind.py`, `audit/graphs.py`, `audit/metrics.json`, `audit/graphs/TABLES.md`: the key `peak_gib` replaces `peak_gb`, and the column of the table says "GiB". The values do not change. The reason of the stop names the script with the term of this report |
+| `e758fa7` | Count the line anchors past the end | `audit/measure.py`: the key `links.anchors_past_end`. `audit/dated_anchors.py` (new) compares the line anchors of a dated report with the lines at the revision that the report names. `audit/graphs.py`, `audit/graphs/defects_before_after.png`, `audit/graphs/TABLES.md`: a fourth kind of defect, and the table of the text found after the audit. `audit/metrics.json`: the new count in both states, 29 contradictions in Table A.3, and the state after the changes at `fd0a7c5` |
+| `70b6966` | Count a new anchor apart from a retargeted one | `audit/dated_anchors.py`: the script stops when a revision or the report at BASE does not exist. It pairs the same link first, then the other anchors in document order. `audit/test_dated_anchors.py` (new): 7 checks on a temporary repository |
+| `f7fd9ec` | Name the memory unit in the protocol and the harness | `audit/ablation/harness.py`: the label "GiB" in four lines. `audit/ablation/PROTOCOL.md`: Section 4 and step 2 of Section 5 say GiB and MiB. Amendment 38 gives the rule |
+| `048e91e` | Measure the cost of the entry in the notes | `audit/metrics.json`: the state after the changes at `cd58669`. `audit/graphs/instruction_context_before_after.png` and `audit/graphs/TABLES.md`: the complete read of the mandated files is 68,195 tokens |
+| the closing commit | Close the report after the fourth review | CLOSING_PARTS |
 
 Commit `2e2a056` also adds `__pycache__/` and `*.pyc` to `.gitignore`, because the tools of the
 audit are Python scripts.
 
-The body of the message of `4f63798` is one line of 261 characters. The rule of the owner asks for
-lines of at most 72 characters. I did not amend the commit, because an amend rewrites history.
+Seven commit messages break a rule of the owner. Five have body lines longer than 72 characters.
+`f61b742` has 101, `8999087` 230, `03fd16c` 125, `1cfbdc3` 135, and `4f63798` 261 characters.
+Five have no blank line between bullets: `8999087`, `03fd16c`, `1cfbdc3`, `70b6966`, and
+`f7fd9ec`. The subject of `f7fd9ec` has 52 characters; the rule asks for 50 or fewer, and 72 is
+the hard cap. I did not amend these commits, because an amend rewrites history. I correct a
+message when the owner asks for it.
 
 ### C.2 Corrections of stale text before the scored runs
 
@@ -1018,20 +1133,24 @@ files and in other documents. Table C.4 lists it.
 ### C.3 Changes after the stop of the ablation
 
 No structural change. The owner stopped the ablation, so the plan in Part B.6 has no decision to
-apply. After the stop, eleven commits change files outside `audit/`, and each one corrects stale
-text. Two are the correction of A14 (Part C.2). For each link, an agent compared the new line
-anchor with the text that the document cites. A reviewer agent reviewed two of the three
-documents. I reviewed the third one. The other nine commits came out of the reviews (Table C.4).
+apply. After the stop, 21 commits change files outside `audit/`. Twenty correct stale text or
+split a long sentence. Two are the correction of A14 (Part C.2). For each link, an agent compared
+the new line anchor with the text that the document cites. A reviewer agent reviewed two of the
+three documents. I reviewed the third one. The second review led to nine commits, and the third
+review to eight (Tables C.4 and C.5). I found one more stale statement when I wrote Table C.4.
+The 21st commit adds an entry about this audit to `NOTES.md` (`cd58669`).
 
 The other commits after the stop change `audit/` only. They add the full text of the audit,
-the blind view of the six runs, the measure, and the figures. Commit `03fd16c` closed this
-report on 2026-12-06. The later commits correct it after the reviews.
+the blind view of the six runs, the measure, and the figures. Two of them repair the script for
+the dated reports. One corrects the units of memory in the harness and in the protocol. Commit
+`03fd16c` closed this report on 2026-12-06. The later commits correct it after the reviews.
 
-### C.4 Stale text that the reviews found
+### C.4 Stale text found after the audit
 
-The reviews looked at the corrections and at this report (Part D, "Verification"). Table C.4
-lists the stale text that they found in the product tree. All 14 rows are corrected. Four rows
-came from my own corrections: rows 1, 5, 10, and 13.
+The second review found rows 1 to 14. The third review found rows 15 to 23. I found row 24 when
+I checked the rows of the third review against the tree. All 24 rows are corrected. Seven rows
+came from my own corrections: rows 1, 5, 13, 18, 20, 22, and 23. The stale text of the other 17
+rows was in the tree at `0d362ae`.
 
 | # | Location before the correction | The text said | The code or the history shows | Fixed in |
 |---|---|---|---|---|
@@ -1039,30 +1158,56 @@ came from my own corrections: rows 1, 5, 10, and 13.
 | 2 | `internal/mcpserver/slim.go:82` | The column list of `events` without `parser_version` | Migration 004 adds the column. The default prompt lists it (`internal/mcpserver/server.go:103`) | `6ec3931` |
 | 3 | `cmd/ohya/version.go:20`; `docs/reference.md:98` | The output version of each parser; three keys named | The command prints four keys. The parser of OpenCode has an output version that the command does not print | `6c1b018` |
 | 4 | `docs/adr/0007-vendored-tlc-jar.md:7`, `:17-18`, `:43-45` | A macOS CI job runs `make tla` on every push | Commit `7c27a6d` (2026-12-02) removed the macOS jobs. One optional Linux job runs `make check` | `c92ab4e` |
-| 5 | `docs/adr/0017-macos-menubar-app.md:233` | The macOS job "was not added". This is my amendment in `84a4cf1` | Commit `4092e06` (2026-11-23) added a job that ran `xcrun swift test`. Commit `7c27a6d` removed it nine days later | `c92ab4e` |
-| 6 | `docs/reference.md:1140-1142`; `docs/installer-plan.md:4` | A manual candidate workflow qualifies a release | Commit `7c27a6d` deleted the workflow. Qualification runs on local hosts (`docs/release-operations.md`) | `c8e1cc2` |
+| 5 | `docs/adr/0017-macos-menubar-app.md:233` | The macOS job "was not added". This is my amendment in `84a4cf1` | Commit `4092e06` (2026-11-23) added the step `xcrun swift test` to the macOS check job. Commit `7c27a6d` removed the job nine days later | `c92ab4e` |
+| 6 | `docs/reference.md:1141-1143`; `docs/installer-plan.md:4` | A manual candidate workflow qualifies a release | Commit `7c27a6d` deleted the workflow. Qualification runs on local hosts (`docs/release-operations.md`) | `c8e1cc2` |
 | 7 | `plans/001-runtime-observability.md:118` | `ohya metrics` has a `--remote` flag | The command has no such flag (`cmd/ohya/metrics.go:95-106`). The status paragraph of the plan records the gap now. The contract of the plan does not change | `3616899` |
-| 8 | `DB.md:333` | `events_settled` mirrors the `events` columns | The view has 13 of the 14 columns. Migration 004 added `parser_version` after migration 006 created the view | `bbd9952` |
+| 8 | `DB.md:333` | `events_settled` mirrors the `events` columns | The view has 13 of the 14 columns. Migration 006 created the view without `parser_version`, which migration 004 had added before | `bbd9952` |
 | 9 | `docs/implicit-state-machines.md:205` | A link to `internal/mcpserver/annotate.go#L50-L127` | That file has 35 lines. The two functions that the finding cites are in `internal/memory/annotate.go` | `353082d` |
 | 10 | `docs/implicit-state-machines.md:206`, `:208` | `writer *sql.DB` and `L176`, next to links with new line numbers. The links changed in `274f2a1` | The field is `hub *store.DB`. The call `e.readers.Conn(ctx)` returns its error at line 184 of `internal/memory/query.go` | `353082d` |
 | 11 | `docs/perf-report-2026-12-01.md:113` | `mcpserver.Engine.query` | The type `Engine` is in the package `memory` (`internal/memory/query.go:99`) | `353082d` |
 | 12 | `docs/perf-report-2026-12-01.md:49` | One link for two facts: the durations of the scan, and a run that was abandoned | The link led to the passage on the abandoned run. The durations are at `NOTES.md:310-312`. The line has a link for each fact now | `353082d` |
-| 13 | `docs/comment-cleanup-plan.md:3` | "The links of this report". This is my note in `274f2a1` | The plan has one link | `353082d` |
+| 13 | `docs/comment-cleanup-plan.md:3` | "The links of this report". This is my note in `274f2a1` | The plan has ten links. One of them points to the moved file | `353082d` |
 | 14 | `testdata/antigravity/README.md` | No list of fixtures with byte ranges | `testdata/README.md:7-10` asks each agent directory for that list. The fixture has 6 records | `e359132` |
+| 15 | `docs/adr/0005-json-output.md:97` | The keys of `ohya version` are `version`, `revision`, `dirty`, `go`, `schema`, and three parser keys | The command prints a fourth parser key, `parser.antigravity`, since commit `7a5b237` (2026-11-22). The ADR gets an amendment | `4da13ab` |
+| 16 | `docs/performance.md:453` | The command that reproduces the query latency names `./internal/mcpserver` | `BenchmarkQuery` is in `internal/memory/query_bench_test.go:237`. Commit `f0661b0` (2026-12-04) moved it there | `1bbd85a` |
+| 17 | `docs/performance.md:1279` | `TestRetrievalPerformanceCeiling` is in `internal/mcpserver` | The test is in `internal/memory/query_perf_test.go:16` | `1bbd85a` |
+| 18 | `docs/perf-report-2026-12-01.md:100` | A link to `docs/performance.md#L536-L540`, the table of the memory budgets | My `9789e8d` added a note of five lines above the table. The table is at lines 547 to 551 | `1bbd85a` |
+| 19 | `plans/005-macos-menubar.md:339` | "Swift (macOS CI): `swift test` in `macos/OhyaMenuBar/` verifies ADR 0005" | Commit `7c27a6d` (2026-12-02) removed the macOS jobs. `make check-macos` runs the Swift tests on a Mac. The plan keeps its text and gets a status note | `917c946` |
+| 20 | `docs/implicit-state-machines.md:205` | A link to `annotate.go#L34-L110`. My `353082d` set this anchor | `AnnotateAs` and `annotateAs` span lines 34 to 111 of `internal/memory/annotate.go` | `b6dc2e0` |
+| 21 | `docs/implicit-state-machines.md:45` | `Endpoint.handleQuery` maps `mcpserver.ErrDeadline` to `CodeRejected` | The error is `memory.ErrDeadline` (`internal/memory/query.go:43`) | `b6dc2e0` |
+| 22 | `docs/implicit-state-machines.md:11` | "The findings and line numbers refer to that revision" (`c5ae9c1`). My note at line 3, written in `274f2a1` and `353082d`, says that the retargeted links have the line numbers of the current code | The two sentences contradicted each other. The scope line now makes an exception for the parts that the note names | `b6dc2e0` |
+| 23 | `docs/comment-cleanup-plan.md:3` | "The link of this plan points to the new path". This is my note after `353082d` | The plan has ten links. Only the link to `statement_test.go` points to a moved file | `8c9d0ed` |
+| 24 | `perf/README.md:151` | The measure mode of `perf/recallduration` runs "through the mcpserver engine" | The program imports `internal/memory` since commit `f0661b0` | `fd0a7c5` |
+
+### C.5 Long sentences after the reviews
+
+The third review found four sentences of more than 25 words. They are in text that my commits
+changed (`6c1b018`, `bbd9952`, and `e359132`). The facts stay the same. Each sentence is split.
+
+| # | Location | Words in the sentence | Fixed in |
+|---|---|---|---|
+| 1 | `cmd/ohya/version.go:20` | 36 | `8d698bf` |
+| 2 | `docs/reference.md:95-100` | 50 | `8d698bf` |
+| 3 | `DB.md:333` | 29 | `035715a` |
+| 4 | `testdata/antigravity/README.md:51` | 26 | `d713c83` |
 
 ## Part D. Risks, open questions, and incidental findings
 
 ### Risk: the host is shared
 
-- The host has 12 GB of memory and 4 GB of swap. Other agents of the owner run on it under
-  the same account. A session of the ablation can use 6 GB (its cap). The work of the other
-  agents and one session together can use all the memory. That happened on 2026-12-06 at
-  about 20:50 UTC: Claude Code stopped the script of the batches.
+- The host has 12 GiB of physical memory. The kernel reports 11.7 GiB. The swap has 4 GiB.
+  Other agents of the owner run on it under the same account. A session of the ablation can
+  use 6 GiB (its cap). The work of the other agents and one session together can use all the
+  memory. That happened on 2026-12-06 at about 20:50 UTC. Claude Code stopped the script that
+  starts the scored runs.
 - Claude Code stops background commands of an idle session when the host has little memory.
-  The script of the batches is such a command. So each run has a risk of a stop. The restart
-  script starts a session only when the host has 7.5 GB of memory available or more. That
-  reduces the risk. It does not remove it, because another agent can use the memory during
-  a session.
+  The script that starts the scored runs is such a command. So each run has a risk of a stop.
+  The restart script starts a session only when the host has 7,500 MiB of memory available or
+  more. That reduces the risk. It does not remove it, because another agent can use the memory
+  during a session.
+- After a stop for low memory, Claude Code tells the agent not to start the command again on
+  its own. The agent starts it again only when the owner asks. So the scored runs start again
+  only when the owner asks.
 - When the stop hits the harness, the unit of the session stays active. It has no time limit
   of its own. Stop that unit by its exact name before the next run.
 
@@ -1071,52 +1216,125 @@ came from my own corrections: rows 1, 5, 10, and 13.
 - The ablation has no decision. Six of 18 runs cannot fill the six cells of the protocol. The
   rules need three replicates for each cell. Before the reveal, I cannot know how the six runs
   spread over the cells. A difference between two conditions can be noise now.
-- The blind view stays complete. I did not run the freeze or the reveal, and I did not read the
-  schedule. So the six runs stay valid for a continuation.
+- The blind view (the results without the condition of each run) stays complete. I did not run
+  `freeze` or `reveal`. `freeze` stores the scores of all runs and stops on an incomplete set. I
+  did not read the schedule. So the six runs stay valid for a continuation.
 - Run 3 needs a repeat. Its session got 24 answers with an error of the relay.
-- The model endpoint limits the rate. One session of ten got answers with status 429: run 3.
-  The four pilots of the second attempt and the other five runs got none. One reviewer agent of
-  my session got status 429 at about 21:35 UTC, when no scored session ran. Seven of nine
-  reviewers that started at the same time got status 429 at about 22:07 UTC. So the overlap with
-  my session is not the only cause.
-- No person reviewed the 26 correction commits. Independent agents reviewed them
+- The model endpoint limits the rate. One session of ten got answers with status 429 (too many
+  requests): run 3. The ten sessions are four pilots of the second attempt and six scored runs.
+  One reviewer agent of my session got status 429 at about 21:35 UTC, when no scored session
+  ran. Seven of nine reviewers that started at the same time got status 429 at about 22:07 UTC.
+  So a scored session that overlaps my session is not the only source of status 429.
+- No person reviewed the 35 correction commits. Independent agents reviewed them
   ("Verification" below). The owner reviews them before a merge.
-- The judge is the same model as the agents (`glm-5.4`). No second model is on the host.
+- The judge is the same model as the agents of the runs (`glm-5.4`). No second model is on the
+  host.
 - A session of 45 minutes is short for the two tasks with this model. Two of the six runs
   reached the limit and have no final message.
 - The corrections in this branch change little text. So they do not lower the context cost of a
   session in a way that a figure can show. The changes that can lower it are structural, and
   they wait for the decision of the ablation.
-- The 1,735 claims were not classified again after the changes. The count of "obsolete or
-  contradictory" claims (244) describes `0d362ae` only. Table A.3 has the 30 rows that I
-  verified: 23 are corrected and 7 are open.
+- The 1,735 claims (statements of the instruction files, Table A.2) were not classified again
+  after the changes. The count of "obsolete or contradictory" claims (244) describes `0d362ae`
+  only. Table A.3 has 30 rows. I verified 29: 23 are corrected and 6 are open.
 
 ### Verification
 
-Two independent reviews looked at the corrections and at this report. A third review started
-on 2026-12-07. In each review, a second agent tried to refute each finding. I checked each
-confirmed finding against the files before I changed anything.
+Four independent reviews looked at the corrections and at this report. In the second, the third,
+and the fourth review, a second agent tried to refute each finding. I checked each confirmed
+finding against the files before I changed anything.
 
 | Review | Time (UTC) | Agents | Result |
 |---|---|---|---|
 | First | 2026-12-06 22:03 to 22:29 | 15 | Seven of nine reviewers got status 429 at about 22:07 UTC, because they started at the same time. The two other dimensions gave 22 findings: 6 on the scripts for a continuation, and 16 on the style and the terms of this report. All are corrected (`1cfbdc3` and the two scripts) |
 | Second | 2026-12-06 22:37 to 2026-12-07 01:20 | 29 | Two reviewers at a time, with a sequential retry. No error. 66 confirmed findings in nine dimensions. Nine commits correct the product tree (Table C.4). The other findings correct this report, the measure, and the fault rule of the harness |
-| Third | from 2026-12-07 02:40 | | In progress when I committed this version. The result follows in a later commit |
+| Third | 2026-12-07 02:15 to 06:56 | 48 | Twelve dimensions. No error. 126 findings: a second agent confirmed 124 and refuted 2. Eight commits correct the product tree (Table C.4, rows 15 to 23, and Table C.5). The other findings correct this report, the measure, and the graph script |
+| Fourth | 2026-12-07 14:17 to 15:56 | 17 | Up to five agents at a time. Two agents got status 429 and did not end: one verifier, and the agent that reads the report as the owner reads it. Five of six dimensions ended. 46 findings: a second agent confirmed 35 and corrected 6. None is refuted. The five findings without a verdict are correct by my check. One commit repairs the script for the dated anchors (`70b6966`). One commit corrects the units of memory in the harness and in the protocol (`f7fd9ec`). The other findings correct this report |
+
+No review covers these parts:
+
+- No review ran `make check` or opened a directory of the raw runs. "Decisions taken" keeps
+  them out of the repository.
+- No review read the inputs of the ablation. These inputs are the hidden tests, the reference
+  patches, the task prompts, the judge prompt, and `hiddencheck.py`. The rule of the blinding
+  forbids it.
+- No review checked the facts of the work log before 2026-12-06 22:36 UTC. No review checked
+  "Decisions taken", the tables A.1, A.2, and A.4, and `audit/audit-2026-12-06.md`.
+- No review read `audit/graphs.py` or `audit/ablation/curves.py`. No review compared the figures
+  with `audit/graphs/TABLES.md` and `audit/metrics.json`.
+- The agent that reads the report as the owner reads it did not end in the fourth review.
+  COLDREAD
+- The commits after `e758fa7` had no review when I wrote this list. They are `70b6966`,
+  `f7fd9ec`, `cd58669`, and `048e91e`. The test of the script for the dated anchors passes.
+  No agent read that test. NEWCOMMITS
+
+#### The old `cmd/archcheck`
+
+The branch `ablation/cond-a` has one commit that this branch does not have: `083e12e`
+(2026-12-04 00:31 UTC). The commit adds `cmd/archcheck`: 1,177 lines of code and 348 lines of
+tests (14 tests, 37 subtests). It changes one line of the `Makefile`. It also changes four test
+files that have no relation to the program: `cmd/ohya/cli_test.go`,
+`internal/events/derive_test.go`, `internal/hubsync/protocol_test.go`, and
+`internal/secrets/secrets_test.go`. No tracked document names the program. The branch is
+125 commits behind the last commit of this branch. Two agents of the third review
+read the program. Both say: merge after changes.
+
+The program has 19 rules. It covers C5 fully. It covers C1 partly: the paths of the links, but
+not the line anchors. It covers two of the three parts of C6 (`go.mod` allowlist and scan for
+PRAGMA). The third part, the FTS5 guard, is not needed ("Incidental findings" below). It covers
+the migration names of C2 only. It covers none of C3 and C4.
+
+The reviewers found eight defects:
+
+1. The rule for the update of the text of events (`main.go:165`) flags a correct statement:
+   `UPDATE events SET duplicate_of = NULL WHERE text = ''`. It misses two statements:
+   `UPDATE OR REPLACE events SET text = ?` and `UPDATE main.events SET text = ?`.
+2. The rule for the pin of `TLA_VERSION` (`main.go:167`) rejects a quoted or exported pin. It
+   also rejects a pin that has a comment at its end.
+3. The rule for the network (`main.go:168`) flags a comment that has curl, wget, or a URL.
+4. The Markdown checker (`main.go:1011`) reads indented code and fences in blockquotes as text.
+5. The Markdown checker has no rule for line anchors, and it ignores reference-style links
+   (`main.go:1033`, `main.go:1114`). So it does not find the stale anchors of the dated reports.
+6. The program has no rule for the test names, the schema version, and the usage lines of C2.
+   It has no rule for C3 and C4.
+7. Four parts of a rule have no test:
+   - The name of a migration file (`main.go:807`).
+   - The pin of `TLA_VERSION` (`main.go:952`).
+   - The ban on `os.WriteFile` in `internal/setup` and `internal/install` (`main.go:424`).
+   - The purity of a parser that imports an internal package.
+8. An error of a read or of a walk passes silently (`main.go:905`, `main.go:939`,
+   `main.go:974`).
+
+Before a merge:
+
+1. Add the rule for line anchors and the rules of C2 to C4.
+2. Correct the three regular expressions (defects 1 to 3).
+3. Make the Markdown checker skip indented code (defect 4).
+4. Make the program report an error of a read (defect 8).
+5. Add the missing tests (defect 7).
+6. Move the four unrelated test files to their own commit, and rebase the branch.
+7. Document the program in `CONTRIBUTING.md`.
+
+My drafts are smaller: 612 lines of code and 322 lines of tests. A test of 77 lines for the
+directive table in `cmd/commentcheck` comes on top. The drafts cover C1, C4, C5, and C6
+without its FTS5 guard (Section 2). They also cover the test names and the migration names
+of C2.
 
 ### Open questions for the owner
 
 | Question | My recommendation | Reason |
 |---|---|---|
-| Continue the ablation, or close it? | Continue only when the structural questions matter and the host is quiet | Six of 18 runs give no decision. The remaining 12 runs and the repeat of run 3 need about 8 to 10 hours, with no other load on the host. Part B.6 has seven steps. The six runs stay valid |
-| Apply the mechanical checks (C1 to C6) now? | Yes, as a decision of the owner | They change no instruction file. The audit marks them as "needs validation: no". This branch shows why: one commit that moved files left 8 broken links, and 3 line anchors became stale when `NOTES.md` grew. No check found them. The drafts pass their tests and are in `/home/agent/ohya-ablation-runs/tools/`. The instruction of the owner put the ablation first, so they are not in the branch |
+| Continue the ablation, or close it? | Continue only when you need evidence for the structural items (B1 to B8, D1 to D6) and the host is quiet. If you close it, the structural items need your decision without evidence | Six of 18 runs give no decision. The remaining 12 runs and the repeat of run 3 need about 8 to 10 hours, with no other load on the host. Part B.6 has seven steps. The six runs stay valid |
+| Apply the mechanical checks (C1 to C6) now? | Yes, as a decision of the owner | They change no instruction file. In the audit, the column "Needs validation" has the value "No" for them. So they need no result of the ablation. This branch shows why they are needed: one commit that moved files left 8 broken links, and 3 line anchors became stale when `NOTES.md` grew. No check found them. The drafts pass their tests and are in `/home/agent/ohya-ablation-runs/tools/`. The instruction of the owner put the ablation first, so they are not in the branch |
 | Apply A1 now? | Yes, with C1 to C6. It is small | `BACKLOG.md` stays at its path as a short text. All six items are delivered or closed |
 | Apply A13 now? | No. It waits for the decision of the ablation | The move changes 398 relative links in five files |
-| Apply A12 now? | No. It waits for the decision of the ablation | The audit says that the large cut of `NOTES.md` follows its Section 10. The ablation measures that section. A12 can save about 10,000 tokens per session |
+| Apply A12 now? | No. It waits for the decision of the ablation | The audit says that the large cut of `NOTES.md` needs the ablation first (Section 10 of the audit). Condition C of the ablation includes that cut. So the result of the ablation is the evidence for A12. A12 can save about 10,000 tokens per session |
+| What follows for the dated reports (A19)? | Do not retarget the line anchors. Archive the three reports or mark them as archival (with A13). Give the link check a rule for dated reports | An anchor of a dated report must be valid at the revision that the report names. `audit/dated_anchors.py` makes that comparison. 16 of the 17 anchors that are past the end today were valid then. 347 anchors are in range. My corrections retarget 12 of them, and 1 is new. Of the other 334 anchors, 187 are on lines that changed since that revision |
 | Questions G2 to G12 of the audit | The owner decides each one | `audit/audit-2026-12-06.md`, Section 13.7. G1 has a decision that the owner can reverse (A15). G13 has an answer: `ohya diagnose --remote` is still a gap, and the stale pointer is corrected (A11) |
-| The old branch `ablation/cond-a` holds an unmerged `cmd/archcheck` | Do not merge it as it is | It has 1,177 lines and no document names it. My draft checker covers the rules of C1 to C6 in a smaller program |
+| The old branch `ablation/cond-a` holds an unmerged `cmd/archcheck` | Merge it after changes. Do not merge it as it is | Two agents of the third review say: merge after changes. The program has 1,177 lines of code and 348 lines of tests. It covers C5 fully, C1 partly, C6 two of three, and the migration names of C2. It covers none of C3 and C4. It is 125 commits behind the last commit of this branch ("Verification") |
 | The reference solutions and the hidden tests are under `audit/ablation/` on this branch | Do not merge them if the two tasks are used again | A session that can read the branch can read the solutions |
-| The 45 commits on `origin` include the material of the ablation | The owner decides whether it stays there | Another session of the owner pushed them on 2026-12-06. `schedule.json` opens the condition of each run. I ran no push, and I did not delete the remote branch |
-| Merge the 26 correction commits? | Yes, after a review by the owner | They change no structure. Each one corrects a statement that contradicted the code or the history (Tables C.2 and C.4). The corrections sit between the audit and ablation commits, so a merge of the corrections alone needs a cherry-pick |
+| The 45 commits on `origin` include the material of the ablation | The owner decides whether it stays there | Another session of the owner pushed them on 2026-12-06, from 17:52 to 19:03 UTC. `schedule.json` names the condition of each run, and `reference/` holds the two solutions. So a reader of `origin` can see both. I ran no push, and I did not delete the remote branch |
+| Merge the 36 commits that change the product tree? | Yes, after a review by the owner | They change no structure. 35 of them correct a statement that contradicted the code or the history (Tables C.2 and C.4), or split a long sentence (Table C.5). The 36th adds an entry about this audit to `NOTES.md`. The 36 commits sit between the commits of the audit and of the ablation. So a merge of them alone needs a cherry-pick |
 
 ### Incidental findings (outside the scope of this work)
 
@@ -1125,12 +1343,19 @@ confirmed finding against the files before I changed anything.
   find this defect.
 - `docs/sql-tool-field-errors-2026-12-05.md` is a sixth dated report in `docs/`. The audit does
   not name it, and plan 007 cites it. It stays in place.
-- The shipped `sql` tool rejects a query that combines a column alias in the select list
-  with a table-qualified column in `GROUP BY`. Example that fails: `SELECT s.agent AS a,
+- The shipped `sql` tool rejects some queries with an alias. A query that combines a column
+  alias in the select list with a table-qualified column in `GROUP BY` fails. Example that
+  fails: `SELECT s.agent AS a,
   count(*) AS n FROM sessions GROUP BY s.agent`. The same query without the alias `AS a`
   works. Error text: "no such column: s.agent". Observed on 2026-12-06 against the local hub.
 - The old branch `ablation/cond-a` holds an unmerged `cmd/archcheck`. No tracked document
-  mentions it.
+  names it. "Verification" has the details.
+- The line anchors of the three dated reports cite the code of their date. Of the 364 anchors,
+  17 are past the end of their target at HEAD. My corrections retarget 12 anchors, and 1
+  anchor is new. Of the 334 other anchors, 187 are on lines that changed since the revision
+  that the report names. Of these 17 anchors, 16 were valid at that revision. One was not:
+  `docs/audit-2026-12-01.md:112` points to `internal/store/annotate.go#L229-L282`, and the file
+  is shorter at the commit before the report. `audit/dated_anchors.py` makes the comparison.
 - Two base tests fail sometimes on this host. `TestHubRestoreReplaysRetainedFiles` failed
   one time in seven cold runs of `make check` under load. `TestOldHubFallsBackToPlainFrames`
   failed one time in five runs in the sandbox, with "connection reset by peer" at 0.00 s.
@@ -1149,18 +1374,24 @@ confirmed finding against the files before I changed anything.
   command prints (`6c1b018`). A new key changes the output of a command with a pinned format,
   so I did not add it.
 - `ohya setup` registers no client for OpenCode. It supports claude, codex, pi, and agy
-  (`internal/setup/clients.go:41`). So the quickstart of `README.md` names four agents, and
-  ohya captures OpenCode sessions only.
+  (`internal/setup/clients.go:41`). So the quickstart of `README.md` names four agents. For
+  OpenCode, ohya only captures sessions.
 - The ignored task file of Looper in the main checkout (`to-do.json`) names nine files of the
   root as sources. They are `AGENTS.md`, `ARCHITECTURE.md`, `BACKLOG.md`, `CONTRIBUTING.md`,
   `DB.md`, `MANIFESTO.md`, `NOTES.md`, `PRODUCT.md`, and `README.md`. It also names the decision
   records. A file that moves keeps a stub at its old path (question G4).
-- `make check` needs 4.43 GB of memory and 168 s with a cold build cache. With a warm cache
-  it needs 0.97 GB and 30 s. The `README.md` does not state the memory.
+- `make check` needs 4.13 GiB of memory and 168 s with a cold build cache. With a warm cache
+  it needs 0.90 GiB and 30 s (`ablation.host` in `audit/metrics.json`). The cold run returned
+  exit code 2, because the two base tests of the next bullets failed. The `README.md` does
+  not state the memory.
+- `audit/ablation/harness.py` printed each peak of memory in GiB with the label "GB". The
+  protocol mixed GiB with decimal GB and MB. `f7fd9ec` corrects the label and the protocol
+  (amendment 38). The prompt of Task B says "6 GB" for a cap of 6 GiB. It keeps its text,
+  because the scored runs used it.
 - `make tla` needs more memory than this host has for one configuration. `SyncConcurrent`
-  needs 4.24 GB and 111 s. `SyncLiveness` needs 8.7 GB and stops with exit code 137 without
+  needs 4.24 GiB and 111 s. `SyncLiveness` needs 8.7 GiB and stops with exit code 137 without
   a cap. The Bash tool of an agent stops a command after 2 minutes by default. With
-  `JAVA_TOOL_OPTIONS=-Xmx1500m`, `SyncConcurrent` passes with a peak of 1.87 GB in 87 to
+  `JAVA_TOOL_OPTIONS=-Xmx1500m`, `SyncConcurrent` passes with a peak of 1.87 GiB in 87 to
   172 s.
 - A unit that `systemd-run --user` starts has the memory policy `stop` by default. When the
   memory cap kills one process, systemd stops all processes of the unit. `-p OOMPolicy=continue`
