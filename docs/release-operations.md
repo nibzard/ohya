@@ -169,20 +169,51 @@ A binary downgrade cannot undo a schema migration or newer parser output.
 ### Re-derive rehearsal
 
 On 2026-12-05, a 1.62 GB sample from the v0.8.6 recovery point contained
-170,399 events in 919 sources. Re-deriving 157,399 Claude Code and Codex
-events took 72 seconds. A write-lock probe sampled every half-second
-observed about 46 seconds of writer unavailability. Peak extra allocated
-space was 2.22 GB, including 1.53 GB for the write-ahead log and 0.70 GB
-for SQLite temporary files. Event counts, ID bounds, and source cursor
-totals were unchanged. SQLite's quick check and foreign-key check passed.
-A second run found no stale events.
+170,399 events in 919 sources. The single-transaction `ohya rederive` of
+that build re-derived 157,399 Claude Code and Codex events in 72 seconds.
+A write-lock probe sampled every half-second observed about 46 seconds
+of writer unavailability. Peak extra allocated space was 2.22 GB,
+including 1.53 GB for the write-ahead log and 0.70 GB for SQLite
+temporary files. Event counts, ID bounds, and source cursor totals were
+unchanged. SQLite's quick check and foreign-key check passed. A second
+run found no stale events. That build needed about 75.8 GB for a full
+copy of the recovery point, above the free space of the hub host, so
+the chunked `ohya rederive` replaced it.
 
-The original recovery point expands to 23.64 GB. A full local rehearsal
-on the shared filesystem needs about 75.8 GB for the restored copy and
-the space check. The host had 67.3 GB free. Measure the full-size copy
-on a filesystem with enough space before scheduling a live rebuild.
-Use its writer downtime and peak disk use to decide whether to schedule
-a quiet window or plan a resumable rebuild.
+On 2026-12-07, the chunked `ohya rederive` ran on a full copy of the
+same recovery point: 23.64 GB, 3,461,702 events in 10,227 sources, on
+schema 15. Build `4acd23e` re-derived 2,911,911 stale Claude Code and
+Codex events in 7,702 sessions and 659 chunks in 18 minutes 18 seconds
+on a shared virtual disk.
+
+- Peak extra disk use was 456.9 MiB, almost all write-ahead log. The
+  database grew by 12.3 MiB.
+- The pass held the write lock in 725 stretches, with a median of 0.85 s
+  and a 95th percentile of 2.6 s. The longest stretch was 20.6 s, at the
+  start of the pass. Other writers reached the database between the
+  stretches.
+- The event count, the event ID bounds, the session count, the
+  annotations, the usage records, and the source cursor totals did not
+  change. SQLite's quick check passed and the foreign-key check found no
+  violation.
+- Claude Code sources moved to parser output version 3 and Codex sources
+  to version 5. Codex sessions without a first prompt fell from 3,652 to
+  1,241.
+- `ohya doctor --deep` exited 0 in 24.4 minutes. The schema, the parser
+  versions, and the FTS5 integrity check passed.
+- A second `ohya rederive` found no stale source and exited in 2.2
+  seconds.
+
+An earlier build of the chunked re-derive (`9b8cdc6`) rewrote every key
+column of each row and needed 1,088 MiB at peak and 28.4 minutes for the
+same pass ([Re-derivation](../DB.md#re-derivation)). The gate of plan
+008 was a peak below 512 MiB.
+
+The pass does not stop ingestion. Writers that need the write lock, such
+as ingest and annotate, wait up to the length of one stretch. Plan about
+20 to 30 minutes for a hub of this size on a similar disk. Run
+`ohya doctor --deep` after the pass; it takes about as long as the pass
+on a full-size hub.
 
 ## Recovery point cost
 
