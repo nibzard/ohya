@@ -296,9 +296,9 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   failures to `CodeInternal`. `CodeDeadline` is the only code that reports
   the hub's execution deadline. A hub below this code reports the deadline
   as `CodeRejected`. A device below this code keeps the connection open,
-  prints the frame by its number (`hubsync: code(12): …`), reports the
-  call as `query_failed` or `annotate_failed`, and records it as
-  `sql_error`. The device-side record of a hub deadline is exact only
+  prints the frame by its number (`hubsync: code(12): …`), reports a
+  query as `query_failed`, and records the call as `sql_error`. The
+  device-side record of a hub deadline is exact only
   after the device has this code too.
 - Cancelling `Serve` closes every connection and waits for the handlers and
   for the pending overload replies. A batch in flight either commits or
@@ -465,8 +465,10 @@ unread bytes of that reply would desync the next exchange.
   connection: it drops the connection, connects again, and repeats the
   exchange. When the retry fails too, the returned error names the first
   attempt and how long it ran. A failed first dial or hello returns at
-  once. A request that the device refuses to send is not retried and
-  leaves the connection open.
+  once. An empty query or annotate request is not sent, is not retried,
+  and leaves the connection open. A request above its bound returns at
+  once as `ErrTooLarge` and drops the connection. Neither is a transport
+  failure.
 - A call whose caller context ended returns the caller's context error,
   also when the connection fails at the caller's own deadline or during
   the retry. It is not a transport failure.

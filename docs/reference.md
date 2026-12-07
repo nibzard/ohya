@@ -359,9 +359,11 @@ cannot choose it. An exchange that fails on the connection — a failed
 request write or reply read — makes the same call drop the connection,
 reconnect, and repeat the exchange once. When that fails too, the tool
 error names the first attempt and how long it ran. A failed first dial or
-hello returns at once. A transport failure is not the
-hub's 5 second execution deadline: its error says `transport failed` and
-narrowing the query does not help, while the hub's deadline says
+hello returns at once. The device refuses to send an empty query or an
+empty annotate request: that call is not retried and the connection stays
+open. A transport failure is not the hub's 5 second execution deadline: a
+transport failure says `transport failed`, and narrowing the query does
+not help. The error of a query that ran out of the hub's deadline says
 `execution deadline exceeded`. Each exchange has a 60 s timeout.
 
 `join` and every remote MCP process dial the hub independently with their
@@ -675,7 +677,9 @@ annotate`) and the hub's execution deadline reports `query_deadline`
 (`annotate_deadline`). The last two codes need a hub that sends its
 deadline with its own wire code. A hub below that change sends the
 deadline as a refusal, and the command reports `query_failed` or
-`annotate_rejected`, as before.
+`annotate_rejected`, as before. An empty query or annotate request is
+refused on the device, also with `--remote`, and reports `empty_query` or
+`annotate_rejected`.
 
 ### Owned background service control
 
