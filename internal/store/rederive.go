@@ -140,7 +140,8 @@ func diskFull(err error, where string) error {
 	if !errors.As(err, &sqliteErr) {
 		return err
 	}
-	full := sqliteErr.Code&0xff == sqlite3.ErrFull || sqliteErr.SystemErrno == syscall.ENOSPC
+	full := sqliteErr.Code&0xff == sqlite3.ErrFull ||
+		sqliteErr.SystemErrno == syscall.ENOSPC || sqliteErr.SystemErrno == syscall.EDQUOT
 	if !full {
 		return err
 	}

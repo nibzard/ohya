@@ -658,7 +658,9 @@ error also wraps `ErrReDeriveSpace`: the estimate of step 1 was too low, or
 another process took the space during the chunk. SQLite reports a full disk
 as `SQLITE_FULL` when a write fails with `ENOSPC`, and as `SQLITE_IOERR` with
 the system error `ENOSPC` when a sync fails with it. A filesystem with delayed
-allocation, such as ext4, can report the missing space only at that sync.
+allocation, such as ext4, can report the missing space only at that sync. A
+write or a sync that fails with `EDQUOT` maps to the same error: the quota of
+the user is spent.
 
 After each commit, the pass pauses for 250 ms and truncates the write-ahead log
 with `PRAGMA wal_checkpoint(TRUNCATE)` on a pinned writer connection that has a
