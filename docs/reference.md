@@ -355,8 +355,13 @@ but executes them on the hub through the joined device: `--remote` selects
 the joined hub and `--state` names the join state directory, which holds
 the device identity, pairing credential, and the saved hub address. The hub
 derives the annotation writer from the authenticated device, so a caller
-cannot choose it. A transport failure drops the connection; the next call
-reconnects and retries once.
+cannot choose it. A transport failure — a failed dial, hello, request
+write, or reply read — drops the connection, and the same call reconnects
+and repeats the exchange once. When that fails too, the tool error names
+the first attempt and how long it ran. A transport failure is not the
+hub's 5 second execution deadline: its error says `transport failed` and
+narrowing the query does not help, while the hub's deadline says
+`execution deadline exceeded`. Each exchange has a 60 s timeout.
 
 `join` and every remote MCP process dial the hub independently with their
 own transport key — there is no shared node and no owner lock, so any
@@ -687,21 +692,25 @@ the sync frame carries no client name; `ohya mcp --remote` also records
 its own client-side outcome under the join state directory's `observe/`
 tree, keeping the MCP client name and version bucket, `path` `remote`, the
 device identity, the client-observed total time in `phase_ms.total_ms`,
-the returned row count, and the outcome as the client saw it (a hub
-refusal maps to `busy` or `rejected`, a lost transport to `sql_error`,
-its own deadline to `timeout`). Hub-only facts — phase breakdown, result
-bytes, `sqlite_code`, column reads, functions, the FTS flag, and annotate
-operation counts — stay zero in the device-side record; `ohya usage
---state <join-state>` reads device-side records the same way it reads
-server records, and joining the two across machines needs the remote
-aggregates of [plan 001](../plans/001-runtime-observability.md) milestone
-5. Each record holds the tool, the MCP client name and version bucket,
-the call path (`local` or `remote`), an outcome code (`ok`, `timeout`,
-`busy`, `sql_error`, `rejected`, `truncated_rows`, `truncated_bytes`,
-`cancelled`), the primary SQLite result code, phase durations, returned
-rows and bytes, the `table.column` reads and SQL functions the authorizer
-saw — normalized against the fixed schema catalogue, everything else
-folded into `other` — an FTS flag, and for `annotate` the operation
+the returned row count, and the outcome as the client saw it. On the device
+side, the hub's execution deadline is `timeout`, a hub refusal is `busy` or
+`rejected`, a failed or stalled transport is `transport_error`, and a call
+that the client stopped waiting for is `cancelled`. Before
+`transport_error` existed, a transport stall was recorded as `timeout`, so
+an older device-side record can show a stalled call as a deadline. Hub-only
+facts — phase breakdown, result bytes, `sqlite_code`, column reads,
+functions, the FTS flag, and annotate operation counts — stay zero in the
+device-side record; `ohya usage --state <join-state>` reads device-side
+records the same way it reads server records, and joining the two across
+machines needs the remote aggregates of
+[plan 001](../plans/001-runtime-observability.md) milestone 5. Each record
+holds the tool, the MCP client name and version bucket, the call path
+(`local` or `remote`), an outcome code (`ok`, `timeout`, `busy`,
+`sql_error`, `rejected`, `truncated_rows`, `truncated_bytes`, `cancelled`,
+`transport_error`), the primary SQLite result code, phase durations,
+returned rows and bytes, the `table.column` reads and SQL functions the
+authorizer saw — normalized against the fixed schema catalogue, everything
+else folded into `other` — an FTS flag, and for `annotate` the operation
 counts. Records carry per-field export classes
 ([ADR 0010](adr/0010-usage-export-boundary.md)); they never hold SQL text,
 literals, paths, transcript content, annotation values, or error messages,

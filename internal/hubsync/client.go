@@ -21,6 +21,8 @@ const DefaultKeepaliveInterval = 3 * time.Minute
 
 var ErrKeepaliveUnsupported = errors.New("hubsync: hub does not accept keepalive capability frames")
 
+var ErrTransport = errors.New("hubsync: transport failed")
+
 type RemoteClient struct {
 	conn       net.Conn
 	br         *bufio.Reader
@@ -142,7 +144,7 @@ func (c *RemoteClient) Query(ctx context.Context, query string) (memory.Result, 
 		return memory.Result{}, fmt.Errorf("hubsync: remote query: %w", err)
 	}
 	if perr != nil {
-		return memory.Result{}, perr
+		return memory.Result{}, hubRefusal(perr)
 	}
 	return result, nil
 }
@@ -163,7 +165,7 @@ func (c *RemoteClient) Annotate(ctx context.Context, request []byte) (store.Anno
 		return store.AnnotateResult{}, fmt.Errorf("hubsync: remote annotate: %w", err)
 	}
 	if perr != nil {
-		return store.AnnotateResult{}, perr
+		return store.AnnotateResult{}, hubRefusal(perr)
 	}
 	return result, nil
 }
@@ -223,6 +225,21 @@ func IsUnsupportedDiagnostics(err error) bool {
 	return errors.Is(err, ErrRemoteStatusUnsupported)
 }
 
+type hubDeadline struct {
+	refusal *Error
+}
+
+func (d hubDeadline) Error() string { return d.refusal.Error() }
+
+func (d hubDeadline) Unwrap() []error { return []error{memory.ErrDeadline, d.refusal} }
+
+func hubRefusal(refusal *Error) error {
+	if refusal.Code == CodeDeadline {
+		return hubDeadline{refusal: refusal}
+	}
+	return refusal
+}
+
 func (c *RemoteClient) roundTrip(ctx context.Context, write func(io.Writer) error, read func(io.Reader) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -259,13 +276,13 @@ func (c *RemoteClient) roundTrip(ctx context.Context, write func(io.Writer) erro
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return err
+		return fmt.Errorf("%w: %w", ErrTransport, err)
 	}
 	if err := read(c.br); err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return err
+		return fmt.Errorf("%w: %w", ErrTransport, err)
 	}
 	return nil
 }

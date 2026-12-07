@@ -200,6 +200,7 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 | `CodeBusy` | 9 | The hub is at one of its three connection bounds, all query slots are taken, or a diagnostics limit is reached | Retry later |
 | `CodeInternal` | 10 | A hub-side failure that survived retries | Retry later |
 | `CodeNoRemote` | 11 | The endpoint serves uploads only | Stays open |
+| `CodeDeadline` | 12 | The hub stopped a query or an annotate request at its execution deadline | Stays open |
 
 ## Hub endpoint
 
@@ -291,7 +292,10 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   `CodeRejected`. For these three the connection stays open.
 - Query and annotate outcomes are always answered in band, and the connection
   stays open. Policy and input rejections map to `CodeRejected`, contention
-  to `CodeBusy`, and other failures to `CodeInternal`.
+  to `CodeBusy`, an expired execution deadline to `CodeDeadline`, and other
+  failures to `CodeInternal`. `CodeDeadline` is the only code that reports
+  the hub's execution deadline. A device built before this code prints it by
+  its number (`hubsync: code(12): …`); the message still names the deadline.
 - Cancelling `Serve` closes every connection and waits for the handlers and
   for the pending overload replies. A batch in flight either commits or
   leaves the cursor unchanged.
@@ -448,3 +452,11 @@ not retried. A refused credential is terminal (`ErrRemoteUnauthorized`). A
 reply that does not decode, and a reply above its bound (`ErrTooLarge`), make
 the session drop the connection before it returns the error, because the
 unread bytes of that reply would desync the next exchange.
+- A failed dial, hello, request write, or reply read is a transport failure:
+  the error wraps `hubsync.ErrTransport`. A transport failure is never the
+  hub's execution deadline. When the retry after a transport failure fails
+  too, the returned error names the first attempt and how long it ran.
+- An error frame with `CodeDeadline` is returned as `memory.ErrDeadline` as
+  well as `*Error`, so callers classify it with `errors.Is` and do not read
+  the message. A `CodeDeadline` frame from an older hub arrives as
+  `CodeRejected` and stays a rejection.

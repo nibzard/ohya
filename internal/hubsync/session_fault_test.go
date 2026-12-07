@@ -1,0 +1,257 @@
+package hubsync
+
+import (
+	"context"
+	"errors"
+	"net"
+	"os"
+	"regexp"
+	"testing"
+	"time"
+
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/observe/observertest"
+)
+
+const faultTimeout = 150 * time.Millisecond
+
+const unboundedQuery = `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c`
+
+const annotateProbe = `{"operations":[{"op":"upsert","event_id":1,"namespace":"usage","key":"probe","value":1}]}`
+
+const deadlineRefusal = "execution deadline exceeded (5s per call): context deadline exceeded; narrow the query"
+
+type fakeHub struct {
+	addr    string
+	replies chan func(net.Conn)
+	done    chan struct{}
+}
+
+func startFakeHub(t *testing.T) *fakeHub {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub := &fakeHub{addr: ln.Addr().String(), replies: make(chan func(net.Conn), 4), done: make(chan struct{})}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			select {
+			case reply := <-hub.replies:
+				go reply(conn)
+			default:
+				go hub.stall(conn)
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(hub.done)
+		_ = ln.Close()
+	})
+	return hub
+}
+
+func (h *fakeHub) stall(conn net.Conn) {
+	<-h.done
+	_ = conn.Close()
+}
+
+func (h *fakeHub) refusal(code ErrorCode, message string) func(net.Conn) {
+	return func(conn net.Conn) {
+		_ = WriteError(conn, code, message)
+		<-h.done
+		_ = conn.Close()
+	}
+}
+
+func (h *fakeHub) disconnect(conn net.Conn) { _ = conn.Close() }
+
+func tcpDialer(addr string) func(context.Context) (net.Conn, error) {
+	return func(ctx context.Context) (net.Conn, error) {
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}
+}
+
+func faultSession(t *testing.T, dial func(context.Context) (net.Conn, error)) (*remoteUsageSink, *observertest.Recorder, *RemoteSession) {
+	t.Helper()
+	sink := &remoteUsageSink{}
+	observer := observertest.New()
+	session := NewRemoteSession(dial, "cred-1", RemoteSessionOptions{DeviceID: deviceB, Usage: sink, Observer: observer})
+	session.timeout = faultTimeout
+	t.Cleanup(func() { session.Close() })
+	return sink, observer, session
+}
+
+func soleRecord(t *testing.T, sink *remoteUsageSink, tool, outcome string) observe.UsageRecord {
+	t.Helper()
+	records := sink.all()
+	if len(records) != 1 {
+		t.Fatalf("device-side records = %d, want 1", len(records))
+	}
+	record := records[0]
+	if err := record.Validate(); err != nil {
+		t.Fatalf("record invalid: %v", err)
+	}
+	if record.Tool != tool || record.Outcome != outcome {
+		t.Fatalf("tool and outcome = %s/%s, want %s/%s", record.Tool, record.Outcome, tool, outcome)
+	}
+	return record
+}
+
+func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
+	t.Run("a hub that never answers", func(t *testing.T) {
+		hub := startFakeHub(t)
+		sink, observer, session := faultSession(t, tcpDialer(hub.addr))
+
+		_, err := session.Query(clientContext(), `SELECT 1`)
+		if !errors.Is(err, ErrTransport) || !errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, memory.ErrDeadline) {
+			t.Fatalf("a stalled hub = %v; want ErrTransport with the expired connection deadline, and not the SQL deadline", err)
+		}
+		var perr *Error
+		if errors.As(err, &perr) {
+			t.Fatalf("a stalled hub = %v; want no error frame from the hub", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
+		if got := observer.Counter("sql_requests", "sql", observe.UsageOutcomeTimeout); got != 0 {
+			t.Fatalf("sql_requests(sql,timeout) = %d, want 0: a stalled hub is not an SQL deadline", got)
+		}
+		if got := observer.Counter("sql_requests", "sql", observe.UsageOutcomeTransport); got != 1 {
+			t.Fatalf("sql_requests(sql,transport_error) = %d, want 1", got)
+		}
+	})
+
+	t.Run("an annotate to a hub that never answers", func(t *testing.T) {
+		hub := startFakeHub(t)
+		sink, _, session := faultSession(t, tcpDialer(hub.addr))
+
+		_, err := session.AnnotateAs(clientContext(), deviceB, []byte(annotateProbe))
+		if !errors.Is(err, ErrTransport) || errors.Is(err, memory.ErrDeadline) {
+			t.Fatalf("an annotate to a stalled hub = %v; want ErrTransport and not the SQL deadline", err)
+		}
+		soleRecord(t, sink, observe.UsageToolAnnotate, observe.UsageOutcomeTransport)
+	})
+
+	t.Run("a dial that fails", func(t *testing.T) {
+		sink, _, session := faultSession(t, func(context.Context) (net.Conn, error) {
+			return nil, errors.New("no route to the hub")
+		})
+
+		_, err := session.Query(clientContext(), `SELECT 1`)
+		if !errors.Is(err, ErrTransport) || errors.Is(err, memory.ErrDeadline) {
+			t.Fatalf("a failed dial = %v; want ErrTransport and not the SQL deadline", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTransport)
+	})
+
+	t.Run("a caller that stops waiting", func(t *testing.T) {
+		hub := startFakeHub(t)
+		sink, _, session := faultSession(t, tcpDialer(hub.addr))
+		ctx, cancel := context.WithTimeout(clientContext(), 50*time.Millisecond)
+		defer cancel()
+
+		_, err := session.Query(ctx, `SELECT 1`)
+		if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTransport) || errors.Is(err, memory.ErrDeadline) {
+			t.Fatalf("a caller deadline = %v; want the caller's context error alone", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeCancelled)
+	})
+
+	t.Run("a hub that stops the query at its deadline", func(t *testing.T) {
+		sink, observer := &remoteUsageSink{}, observertest.New()
+		s := startUsageSessionHub(t, memory.Options{Deadline: 80 * time.Millisecond})
+		session := recordingSession(t, s, sink, observer)
+
+		_, err := session.Query(clientContext(), unboundedQuery)
+		if !errors.Is(err, memory.ErrDeadline) || errors.Is(err, ErrTransport) {
+			t.Fatalf("a hub deadline on the device = %v; want memory.ErrDeadline and not ErrTransport", err)
+		}
+		var perr *Error
+		if !errors.As(err, &perr) || perr.Code != CodeDeadline {
+			t.Fatalf("a hub deadline on the device = %v; want the error frame with code %v", err, CodeDeadline)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTimeout)
+		if got := observer.Counter("sql_requests", "sql", observe.UsageOutcomeTransport); got != 0 {
+			t.Fatalf("sql_requests(sql,transport_error) = %d, want 0", got)
+		}
+		if result, err := session.Query(clientContext(), `SELECT count(*) FROM events`); err != nil || result.RowCount != 1 {
+			t.Fatalf("query after the hub deadline = %+v, %v; want the connection to stay open", result, err)
+		}
+	})
+
+	t.Run("a hub that stops an annotate at its deadline", func(t *testing.T) {
+		sink, observer := &remoteUsageSink{}, observertest.New()
+		s := startUsageSessionHub(t, memory.Options{Deadline: time.Nanosecond})
+		session := recordingSession(t, s, sink, observer)
+
+		_, err := session.AnnotateAs(clientContext(), deviceB, []byte(annotateProbe))
+		if !errors.Is(err, memory.ErrDeadline) || errors.Is(err, ErrTransport) {
+			t.Fatalf("a hub deadline on the device = %v; want memory.ErrDeadline and not ErrTransport", err)
+		}
+		soleRecord(t, sink, observe.UsageToolAnnotate, observe.UsageOutcomeTimeout)
+	})
+}
+
+func TestRemoteSessionNamesTheStalledAttemptBeforeAHubDeadline(t *testing.T) {
+	hub := startFakeHub(t)
+	hub.replies <- hub.stall
+	hub.replies <- hub.refusal(CodeDeadline, deadlineRefusal)
+	sink, _, session := faultSession(t, tcpDialer(hub.addr))
+
+	_, err := session.Query(clientContext(), `SELECT 1`)
+	if !errors.Is(err, memory.ErrDeadline) || errors.Is(err, ErrTransport) {
+		t.Fatalf("a stall before a hub deadline = %v; want memory.ErrDeadline alone: the retry reached the hub", err)
+	}
+	stalled := regexp.MustCompile(`^hubsync: deadline: ` + regexp.QuoteMeta(deadlineRefusal) +
+		`; the first attempt failed after \d+ms with: hubsync: remote query: ` + regexp.QuoteMeta(ErrTransport.Error()))
+	if !stalled.MatchString(err.Error()) {
+		t.Fatalf("a stall before a hub deadline = %q; want the hub's refusal and the stalled attempt", err)
+	}
+	soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTimeout)
+}
+
+func TestRemoteSessionReportsTheDeadlineOfAnOlderHubAsARejection(t *testing.T) {
+	hub := startFakeHub(t)
+	hub.replies <- hub.refusal(CodeRejected, deadlineRefusal)
+	sink, _, session := faultSession(t, tcpDialer(hub.addr))
+
+	_, err := session.Query(clientContext(), `SELECT 1`)
+	var perr *Error
+	if !errors.As(err, &perr) || perr.Code != CodeRejected {
+		t.Fatalf("an older hub's deadline = %v; want its error frame with code %v", err, CodeRejected)
+	}
+	if errors.Is(err, memory.ErrDeadline) || errors.Is(err, ErrTransport) {
+		t.Fatalf("an older hub's deadline = %v; want no deadline and no transport class: the device does not read the message", err)
+	}
+	soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeRejected)
+}
+
+func TestRemoteSessionRetriesOnceAfterATransportFailure(t *testing.T) {
+	hub := startFakeHub(t)
+	hub.replies <- hub.disconnect
+	real := startUsageSessionHub(t, memory.Options{})
+	var route func(context.Context) (net.Conn, error)
+	sink, _, session := faultSession(t, func(ctx context.Context) (net.Conn, error) { return route(ctx) })
+	dials := 0
+	route = func(ctx context.Context) (net.Conn, error) {
+		dials++
+		if dials == 1 {
+			return tcpDialer(hub.addr)(ctx)
+		}
+		return tcpDialer(real.addr)(ctx)
+	}
+
+	result, err := session.Query(clientContext(), `SELECT count(*) FROM events`)
+	if err != nil || result.RowCount != 1 || result.Rows[0][0] != float64(5) {
+		t.Fatalf("query after a lost connection = %+v, %v; want the five events of the hub", result, err)
+	}
+	soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeOK)
+	if dials != 2 {
+		t.Fatalf("dials = %d, want 2: the lost connection and one reconnect", dials)
+	}
+}

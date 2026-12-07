@@ -39,6 +39,7 @@ const (
 	UsageOutcomeTruncatedRows  = "truncated_rows"
 	UsageOutcomeTruncatedBytes = "truncated_bytes"
 	UsageOutcomeCancelled      = "cancelled"
+	UsageOutcomeTransport      = "transport_error"
 )
 
 type UsagePhases struct {
@@ -138,6 +139,7 @@ var usageClients = stringSet(UsageClientClaudeCode, UsageClientCodex, UsageClien
 var usageOutcomes = stringSet(
 	UsageOutcomeOK, UsageOutcomeTimeout, UsageOutcomeBusy, UsageOutcomeSQLError,
 	UsageOutcomeRejected, UsageOutcomeTruncatedRows, UsageOutcomeTruncatedBytes, UsageOutcomeCancelled,
+	UsageOutcomeTransport,
 )
 
 func stringSet(values ...string) map[string]bool {

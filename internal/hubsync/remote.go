@@ -123,7 +123,7 @@ func WriteQuery(w io.Writer, sql string) error {
 			ErrTooLarge, len(sql), MaxQueryBytes)
 	}
 	if err := writePayload(w, markerQuery, []byte(sql)); err != nil {
-		return fmt.Errorf("hubsync: write query: %w", err)
+		return fmt.Errorf("%w: hubsync: write query: %w", ErrTransport, err)
 	}
 	return nil
 }
@@ -137,7 +137,7 @@ func WriteAnnotate(w io.Writer, request []byte) error {
 			ErrTooLarge, len(request), MaxAnnotateRequestBytes)
 	}
 	if err := writePayload(w, markerAnnotate, []byte(request)); err != nil {
-		return fmt.Errorf("hubsync: write annotate request: %w", err)
+		return fmt.Errorf("%w: hubsync: write annotate request: %w", ErrTransport, err)
 	}
 	return nil
 }

@@ -36,7 +36,7 @@ var labelSets = map[string]LabelValues{
 	"sqlite_outcome":  {Values: []string{"ok", "busy", "locked", "error", "other"}, Fallback: "other"},
 	"file":            {Values: []string{"db", "wal", "shm", "other"}, Fallback: "other"},
 	"query_class":     {Values: []string{"sql", "annotate", "other"}, Fallback: "other"},
-	"query_outcome":   {Values: []string{"ok", "timeout", "busy", "sql_error", "rejected", "truncated_rows", "truncated_bytes", "cancelled", "other"}, Fallback: "other"},
+	"query_outcome":   {Values: []string{"ok", "timeout", "busy", "sql_error", "rejected", "truncated_rows", "truncated_bytes", "cancelled", "transport_error", "other"}, Fallback: "other"},
 	"truncation_kind": {Values: []string{"row_limit", "byte_limit", "other"}, Fallback: "other"},
 	"op":              {Values: []string{"upsert", "delete", "other"}, Fallback: "other"},
 	"op_result":       {Values: []string{"applied", "unchanged", "invalid", "other"}, Fallback: "other"},

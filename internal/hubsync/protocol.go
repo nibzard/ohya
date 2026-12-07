@@ -90,6 +90,7 @@ const (
 	CodeBusy
 	CodeInternal
 	CodeNoRemote
+	CodeDeadline
 )
 
 func (c ErrorCode) String() string {
@@ -116,6 +117,8 @@ func (c ErrorCode) String() string {
 		return "internal"
 	case CodeNoRemote:
 		return "no-remote"
+	case CodeDeadline:
+		return "deadline"
 	default:
 		return fmt.Sprintf("code(%d)", uint8(c))
 	}

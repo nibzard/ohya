@@ -178,6 +178,7 @@ func (s *RemoteSession) call(ctx context.Context, exchange func(*RemoteClient) e
 			return err
 		}
 	}
+	began := time.Now()
 	err := exchange(s.client)
 	if err == nil {
 		s.lastUsed = time.Now()
@@ -187,9 +188,10 @@ func (s *RemoteSession) call(ctx context.Context, exchange func(*RemoteClient) e
 	if !retry {
 		return mapped
 	}
+	first, stalled := mapped, time.Since(began)
 	_ = s.dropLocked()
 	if err := s.connectLocked(ctx); err != nil {
-		return err
+		return afterTheStalledAttempt(ctx, err, first, stalled)
 	}
 	err = exchange(s.client)
 	if err == nil {
@@ -200,7 +202,14 @@ func (s *RemoteSession) call(ctx context.Context, exchange func(*RemoteClient) e
 	if retry {
 		_ = s.dropLocked()
 	}
-	return mapped
+	return afterTheStalledAttempt(ctx, mapped, first, stalled)
+}
+
+func afterTheStalledAttempt(ctx context.Context, err, first error, stalled time.Duration) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("%w; the first attempt failed after %s with: %v", err, stalled.Round(time.Millisecond), first)
 }
 
 const probeAfterIdle = time.Minute
@@ -243,7 +252,7 @@ func (s *RemoteSession) connectLocked(ctx context.Context) error {
 	defer cancel()
 	conn, err := s.dial(dctx)
 	if err != nil {
-		return fmt.Errorf("hubsync: remote session dial: %w", err)
+		return fmt.Errorf("hubsync: remote session dial: %w", transportFailure(ctx, err))
 	}
 	deadline := time.Now().Add(s.timeout)
 	if d, ok := dctx.Deadline(); ok && d.Before(deadline) {
@@ -252,13 +261,20 @@ func (s *RemoteSession) connectLocked(ctx context.Context) error {
 	_ = conn.SetWriteDeadline(deadline)
 	if err := WriteHello(conn, s.credential); err != nil {
 		conn.Close()
-		return fmt.Errorf("hubsync: remote session hello: %w", err)
+		return fmt.Errorf("hubsync: remote session hello: %w", transportFailure(ctx, err))
 	}
 	_ = conn.SetWriteDeadline(time.Time{})
 	s.client = NewRemoteClient(conn)
 	s.client.Timeout = s.timeout
 	s.lastUsed = time.Now()
 	return nil
+}
+
+func transportFailure(ctx context.Context, err error) error {
+	if ctx.Err() != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrTransport, err)
 }
 
 func (s *RemoteSession) dropLocked() error {
@@ -330,10 +346,10 @@ func remoteUsageOutcome(err error, result memory.Result) string {
 		default:
 			return observe.UsageOutcomeOK
 		}
-	case errors.Is(err, context.Canceled):
+	case errors.Is(err, ErrTransport), errors.Is(err, os.ErrDeadlineExceeded):
+		return observe.UsageOutcomeTransport
+	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return observe.UsageOutcomeCancelled
-	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
-		return observe.UsageOutcomeTimeout
 	case errors.Is(err, ErrRemoteUnauthorized), errors.Is(err, ErrTooLarge):
 		return observe.UsageOutcomeRejected
 	}
@@ -342,6 +358,8 @@ func remoteUsageOutcome(err error, result memory.Result) string {
 		switch perr.Code {
 		case CodeBusy:
 			return observe.UsageOutcomeBusy
+		case CodeDeadline:
+			return observe.UsageOutcomeTimeout
 		case CodeRejected, CodeTooLarge:
 			return observe.UsageOutcomeRejected
 		}

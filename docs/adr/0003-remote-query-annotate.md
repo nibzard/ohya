@@ -88,3 +88,21 @@ server, the tool and guide descriptions, the `Backend` interface, and
 `Opening`. Both `hubsync` and `mcpserver` import `memory`, so the engine
 stays the one authority on bounds and policy. Neither imports the other, and
 only `mcpserver` and the commands that serve or verify MCP import the SDK.
+
+## Amendment (2026-12-07): the hub's deadline has its own code
+
+The endpoint folded `memory.ErrDeadline` into `CodeRejected`, so a device
+could not tell the hub's execution deadline from a policy rejection. The
+hub now answers an expired execution deadline with `CodeDeadline` (12).
+`hubsync.RemoteClient` returns that frame as an error that is both
+`memory.ErrDeadline` and `*hubsync.Error`, so a caller classifies it with
+`errors.Is` and `errors.As` and never reads the message.
+
+The device side got its own class at the same time. A failed dial, hello,
+request write, or reply read wraps `hubsync.ErrTransport`, and the
+device-side usage record counts it as `transport_error`. Before, a stalled
+connection was recorded as `timeout`, so a call that waited on the
+transport read as a 5 s SQL deadline in the usage records. The two
+classes share no error: an `os.ErrDeadlineExceeded` from the connection
+socket is a transport failure, and `memory.ErrDeadline` comes only from
+the hub's error frame.

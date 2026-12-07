@@ -152,7 +152,10 @@ func TestRemoteQueryBoundsSurviveTheWire(t *testing.T) {
 	remoteError(t, err, CodeRejected, "empty")
 
 	_, err = b.Query(ctx, `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c`)
-	remoteError(t, err, CodeRejected, "deadline")
+	refusal := remoteError(t, err, CodeDeadline, "deadline")
+	if !errors.Is(err, memory.ErrDeadline) || errors.Is(err, ErrTransport) {
+		t.Fatalf("hub deadline = %v (%s); want memory.ErrDeadline and not ErrTransport", err, refusal.Message)
+	}
 
 	res, err = b.Query(ctx, `SELECT count(*) FROM events`)
 	if err != nil || res.RowCount != 1 {

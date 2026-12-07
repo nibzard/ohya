@@ -9,7 +9,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
@@ -243,64 +242,6 @@ func TestRemoteSessionRecordsHubRejection(t *testing.T) {
 	}
 }
 
-func TestRemoteSessionRecordsTransportOutcomes(t *testing.T) {
-	sink := &remoteUsageSink{}
-	observer := observertest.New()
-	session := NewRemoteSession(
-		func(ctx context.Context) (net.Conn, error) { return nil, errors.New("no route to the hub") },
-		"cred-1", RemoteSessionOptions{DeviceID: deviceB, Usage: sink, Observer: observer})
-	t.Cleanup(func() { session.Close() })
-
-	_, err := session.Query(clientContext(), `SELECT 1`)
-	if err == nil {
-		t.Fatal("query without a hub succeeded")
-	}
-	records := sink.all()
-	if len(records) != 1 || records[0].Outcome != observe.UsageOutcomeSQLError {
-		t.Fatalf("records = %+v, want one sql_error outcome", records)
-	}
-	if err := records[0].Validate(); err != nil {
-		t.Fatalf("record invalid: %v", err)
-	}
-	if observer.Counter("sql_requests", "sql", "sql_error") != 1 {
-		t.Fatalf("sql_requests(sql,sql_error) = %d", observer.Counter("sql_requests", "sql", "sql_error"))
-	}
-
-	silent, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	go func() {
-		for {
-			conn, err := silent.Accept()
-			if err != nil {
-				return
-			}
-			time.Sleep(5 * time.Second)
-			conn.Close()
-		}
-	}()
-	t.Cleanup(func() { silent.Close() })
-	timed := NewRemoteSession(
-		func(ctx context.Context) (net.Conn, error) {
-			var d net.Dialer
-			return d.DialContext(ctx, "tcp", silent.Addr().String())
-		}, "cred-1", RemoteSessionOptions{DeviceID: deviceB, Usage: sink, Observer: observer})
-	t.Cleanup(func() { timed.Close() })
-	ctx, cancel := context.WithTimeout(clientContext(), 300*time.Millisecond)
-	defer cancel()
-	if _, err := timed.Query(ctx, `SELECT 1`); err == nil {
-		t.Fatal("query against a silent hub succeeded")
-	}
-	records = sink.all()
-	if len(records) != 2 || records[1].Outcome != observe.UsageOutcomeTimeout {
-		t.Fatalf("records = %+v, want a timeout outcome for the silent hub", records)
-	}
-	if observer.Counter("sql_requests", "sql", "timeout") != 1 {
-		t.Fatalf("sql_requests(sql,timeout) = %d", observer.Counter("sql_requests", "sql", "timeout"))
-	}
-}
-
 func TestRemoteSessionRecordsUnauthorized(t *testing.T) {
 	sink := &remoteUsageSink{}
 	db := newTestDB(t)
@@ -362,15 +303,18 @@ func TestRemoteUsageOutcomeClassification(t *testing.T) {
 	}{
 		{"nil", nil, observe.UsageOutcomeOK},
 		{"canceled", context.Canceled, observe.UsageOutcomeCancelled},
-		{"deadline", context.DeadlineExceeded, observe.UsageOutcomeTimeout},
-		{"conn deadline", fmt.Errorf("read tcp: %w", os.ErrDeadlineExceeded), observe.UsageOutcomeTimeout},
+		{"caller deadline", context.DeadlineExceeded, observe.UsageOutcomeCancelled},
+		{"stalled read", fmt.Errorf("%w: hubsync: remote query: read tcp: %w", ErrTransport, os.ErrDeadlineExceeded), observe.UsageOutcomeTransport},
+		{"failed dial", fmt.Errorf("hubsync: remote session dial: %w: no route", ErrTransport), observe.UsageOutcomeTransport},
+		{"conn deadline without a tag", fmt.Errorf("read tcp: %w", os.ErrDeadlineExceeded), observe.UsageOutcomeTransport},
 		{"unauthorized", fmt.Errorf("%w: hubsync: auth: no", ErrRemoteUnauthorized), observe.UsageOutcomeRejected},
 		{"too large", fmt.Errorf("%w: query holds 99999 bytes", ErrTooLarge), observe.UsageOutcomeRejected},
 		{"busy", &Error{Code: CodeBusy, Message: "busy"}, observe.UsageOutcomeBusy},
+		{"hub deadline", hubRefusal(&Error{Code: CodeDeadline, Message: "execution deadline exceeded"}), observe.UsageOutcomeTimeout},
+		{"older hub deadline", &Error{Code: CodeRejected, Message: "execution deadline exceeded"}, observe.UsageOutcomeRejected},
 		{"rejected", &Error{Code: CodeRejected, Message: "not authorized"}, observe.UsageOutcomeRejected},
 		{"wire too large", &Error{Code: CodeTooLarge, Message: "result"}, observe.UsageOutcomeRejected},
 		{"internal", &Error{Code: CodeInternal, Message: "query failed"}, observe.UsageOutcomeSQLError},
-		{"transport", errors.New("hubsync: remote query: connection reset"), observe.UsageOutcomeSQLError},
 	}
 	for _, c := range cases {
 		if got := remoteUsageOutcome(c.err, memory.Result{}); got != c.want {

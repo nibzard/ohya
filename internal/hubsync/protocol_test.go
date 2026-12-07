@@ -1159,14 +1159,15 @@ func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func TestPayloadFramesWireFormatAndWriteErrors(t *testing.T) {
 	cases := []struct {
-		name    string
-		write   func(io.Writer) error
-		marker  byte
-		payload string
+		name      string
+		write     func(io.Writer) error
+		marker    byte
+		payload   string
+		transport bool
 	}{
-		{"query", func(w io.Writer) error { return WriteQuery(w, "SELECT 1") }, 'Q', "SELECT 1"},
-		{"annotate", func(w io.Writer) error { return WriteAnnotate(w, []byte("{}")) }, 'N', "{}"},
-		{"result", func(w io.Writer) error { return WriteQueryResult(w, memory.Result{}) }, 'S', `{"columns":null,"rows":null,"row_count":0,"truncated":false,"elapsed_ms":0,"output_bytes":0}`},
+		{"query", func(w io.Writer) error { return WriteQuery(w, "SELECT 1") }, 'Q', "SELECT 1", true},
+		{"annotate", func(w io.Writer) error { return WriteAnnotate(w, []byte("{}")) }, 'N', "{}", true},
+		{"result", func(w io.Writer) error { return WriteQueryResult(w, memory.Result{}) }, 'S', `{"columns":null,"rows":null,"row_count":0,"truncated":false,"elapsed_ms":0,"output_bytes":0}`, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1179,10 +1180,20 @@ func TestPayloadFramesWireFormatAndWriteErrors(t *testing.T) {
 			if !bytes.Equal(b.Bytes(), want) {
 				t.Fatalf("frame = %x, want %x", b.Bytes(), want)
 			}
-			if err := tc.write(failingWriter{}); !errors.Is(err, io.ErrClosedPipe) {
-				t.Fatalf("write error = %v", err)
+			err := tc.write(failingWriter{})
+			if !errors.Is(err, io.ErrClosedPipe) || errors.Is(err, ErrTransport) != tc.transport {
+				t.Fatalf("write error = %v; want the closed pipe, a transport failure only for a device request (want %t)", err, tc.transport)
 			}
 		})
+	}
+	oversized := map[string]error{
+		"query":    WriteQuery(failingWriter{}, strings.Repeat("x", MaxQueryBytes+1)),
+		"annotate": WriteAnnotate(failingWriter{}, make([]byte, MaxAnnotateRequestBytes+1)),
+	}
+	for name, err := range oversized {
+		if !errors.Is(err, ErrTooLarge) || errors.Is(err, ErrTransport) {
+			t.Fatalf("oversized %s = %v; want ErrTooLarge alone: the request never reached the transport", name, err)
+		}
 	}
 }
 
