@@ -79,7 +79,7 @@ Bounds: %d rows, %d B JSON, %s deadline, %d concurrent ("truncated": true, trunc
 
 Tables/views (sqlite_master, PRAGMA table_info/index_list, EXPLAIN QUERY PLAN):
 - sessions(id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, metadata)
-- events(id, session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of)
+- events(id, session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of, parser_version)
 - events_settled (idle >=10m); events_fts (FTS5 on text, rowid=events.id); events_cjk_fts (CJK via cjk_bigrams())
 - workspaces, sources, session_token_usage, event_annotations, schema_migrations
 
