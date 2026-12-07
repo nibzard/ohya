@@ -3737,10 +3737,17 @@ How to use this file:
     copy.
     Unverified: one source in the first chunk may shorten that stretch.
     The change needs a new rehearsal.
-  - W1, disk (2026-12-07, 15:35). The host has 30.4 GB free, and the
-    hub is 26.8 GB. The recovery point of the next release needs about
-    36.4 GB free, so `ohya setup` refuses until about 6 GB more is
-    free. The Go build cache under `~/.cache/go-build` holds 27.2 GB.
+  - W1, disk (2026-12-07, 19:44). The host has 20.4 GB free, and the
+    hub is 27.06 GB. The recovery point of the next release needs about
+    36.7 GB free, so `ohya setup` refuses until about 16.3 GB more is
+    free. The Go build cache under `~/.cache/go-build` holds 36.6 GB,
+    and `go clean -cache` gives it back. The cache grew by about 9 GB
+    during the reviews of this plan, because each review built its own
+    export. GB in this entry is 1,000,000,000 bytes. `ohya setup`
+    prints the same quantities in binary gigabytes with the label GB
+    (about 19.0 GB free for a recovery point of about 34.2 GB).
+    Decision: print GiB, MiB, and KiB in `store.FormatBytes`, as
+    `ohya status` does, or keep the label GB.
   - W1, test gap. A second read of the plan before the first chunk
     passes every test. One scan took 2.2 s on the full copy. Fix form:
     a counter `rederive_plan_scans` in `observe.Catalog`, and a test
@@ -3777,22 +3784,59 @@ How to use this file:
   - W2, security review pages. DB.md requires `analysis_version` "v1"
     and `status` "reviewed" from the writer. The analytics guide
     requires `status` "reviewed" only. Decision: one rule for both, or
-    keep the difference.
+    keep the difference. The skill embeds the page of the guide with
+    the placeholder `<your-writer-id>` without quotes since `2c1f3f9`.
+    The statement fails with a syntax error until the reader binds the
+    writer. Before, the placeholder stood in quotes, the statement
+    ran, and the page listed every event after id 100, reviewed or
+    not. An installed skill keeps the old page until `ohya setup`
+    writes it again.
   - Tool text budgets (2026-12-07). The full upfront MCP prompt is
     7,995 of 8,000 bytes (instructions 736, `sql` 6,266, `annotate`
     993). The slim prompt is 3,284 of 3,300 (`sql` 1,555). A sentence
     more in the `sql` tool description exceeds the budget. The inspect
     recipe of the tool description returns the whole `text`. A piece
-    of 40000 characters in its place needs 23 bytes more. Decision:
-    drop `utc_time` from that recipe, or raise the budgets.
+    of 40000 characters in its place, `substr(text,1,40000) AS text`,
+    needs 19 bytes more than the budget of 8,000. The spaced form of
+    the guides, `substr(text, 1, 40000) AS text`, needs 21. Decision:
+    drop `utc_time` from that recipe (48 bytes), or raise the budgets.
   - Recipe test gaps (2026-12-07). The tests pass when a statement
     without `MATCH` loses its `LIMIT` and the seed holds fewer rows
     than the limit: the sessions with no repository, the empty
-    sessions, the largest sources, and the sessions of one model,
-    device, or project. They also pass when the one-hit-per-session
-    CTE lists `sessions_settled` in place of `sessions`, and when the
-    handoff takes its event id range from `events_settled`. The
-    changed statements return the same rows over the seed.
+    sessions, the largest sources, and the sessions of one model or
+    device. The project sessions lose their `LIMIT` only in the skill.
+    The copies in the `sql` tool description, the recipes guide, and
+    `DB.md` fail on the marker text of the test, which includes
+    `LIMIT 10`, not on the rows. The tests also pass when the
+    one-hit-per-session CTE lists `sessions_settled` in place of
+    `sessions`, and when the handoff takes its event id range from
+    `events_settled`. The changed statements return the same rows over
+    the seed. The seed also holds no case for resume step 2 without
+    `ev.duplicate_of IS NULL` (`s1` holds no replay copy), the digest
+    without `e.tool_name IS NULL` (event 61 is not the last assistant
+    record of its exchange) or with `turn <= 5` alone (two exchanges),
+    the model distribution without its `ORDER BY` (the stale model
+    sorts first by name too), the agent window at 8 days, or the stale
+    sources at 39 days. Each mutant passes every test of
+    `internal/mcpserver` and `internal/setup`.
+  - Settled cutoff edge (2026-12-07). A cutoff of 540 seconds in
+    `016_sessions_settled_view.sql` passes
+    `TestSettledViewsPutTheCutoffAtTenMinutesOfIdle` by the clock
+    phase (65 of 65 runs in the review): the nine-minute sample then
+    sits on the cutoff, and the integer-second clock of the view
+    decides. Cutoffs of 539 and 610 seconds fail. The message of
+    `b68347c` names the edge.
+  - Busy hub at its bound of authenticating connections (2026-12-07).
+    The hub writes its busy frame and closes the connection without
+    reading the hello. The write of the device is then reset, and a
+    recall command reports `server_busy` or `hub_unreachable`
+    (`annotate_unreachable`) at random, about one half each. At the
+    other two bounds the commands report `server_busy` always. ADR
+    0005 names the exception. The uploader reads the frame for 100 ms
+    after a refused write ("Device uploader choices", 2026-11-13).
+    `RemoteClient.roundTrip` and `connectLocked` do not.
+    Decision: mirror the recovery read in the remote session, with a
+    model of the retry rule. The change is in the sync transport.
   - W3 Step 1 is not run. It spends API budget, so the owner must
     approve it. The estimate for `glm-5.4` is about $34 and 2 h for each
     arm with 6 repeats. The baseline binaries are pinned at `2ec951d` in
@@ -3824,8 +3868,40 @@ How to use this file:
     old recipe returned the JSON of 100 records; the seed holds 21 and
     the query returned none. `b52917e` lists no test for the mapping
     at the checkpoint; `c998e92` added it. Commit `5ded527` landed
-    with a failing test that `21afbdc` fixed. Rewording needs a
-    rewrite of unpushed commits, so it waits for the owner.
+    with a failing test that `21afbdc` fixed.
+    - `422ac0d` describes as its own the change of order that
+      `20bf210` made. It adds the test and the documents only.
+    - `fdbeaca` says that `DB.md` was not a source of the old rule and
+      that the mutants of both limits survived. The old rule ran over
+      every block of `DB.md`. The mutant of the `events_fts` rank
+      recipe died at its parent on the marker of `4d0ec04`.
+    - `b68347c` gives one cutoff range for two views. Before it, the
+      store tests held `sessions_settled` from 300 to 610 seconds and
+      `events_settled` with no upper bound.
+      `TestPublishedRecipesRunVerbatim` held `events_settled` below
+      1800 seconds.
+    - `923ea92` says "four inputs". The round-trip test sends four
+      inputs above the bound, and the statement check refuses three.
+      The sql command test adds two and refuses both.
+    - `ff41d7c` says that this list names seven more commits. It names
+      eight.
+    - `55f9378` says "23 more bytes". The inspect recipe needs 19 or
+      21 ("Tool text budgets").
+    Rewording needs a rewrite of unpushed commits, so it waits for the
+    owner. A note in `refs/notes/context` corrects a message without
+    a rewrite.
+  - Error code of `secrets scan` (2026-12-07). `ohya secrets scan`
+    returns the raw error of `store.OpenReadOnly`, so `--json` reports
+    `internal_error` for a hub that it cannot open. The recall
+    commands and `usage` share `openReadOnlyHub` and report
+    `database_open_failed` (`640cc4c`). Decision: classify the
+    failure of `secrets scan` in the same way.
+  - Engine without a reader pool (2026-12-07). `memory.New(nil, hub,
+    …)` accepts a nil reader pool for an engine that only annotates,
+    as `openAnnotateBackend` builds one. `Query` on that engine
+    panics at `e.readers.Conn` (`internal/memory/query.go:181`). No
+    production path queries such an engine. Decision: return an error
+    from `Query` when the engine has no reader pool, or keep it.
   - `go test -race ./cmd/ohya` reports 11 data races. All are in
     end-to-end tests that share one `bytes.Buffer` between child
     processes (`serve_e2e_test.go`, `setup_hub_e2e_test.go`,
