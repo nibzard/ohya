@@ -585,21 +585,31 @@ continuation:
     class: the six scored runs have exit code 0 or reached the time
     limit.
 
-2026-12-07 16:20 UTC, after the owner stopped the ablation and before any
+2026-12-07 16:19 UTC, after the owner stopped the ablation and before any
 continuation:
 
 38. Correction of the units of memory. No scoring rule changes. The
     harness and its checks measured bytes and divided them by 1,024
     three times. That unit is GiB, not GB. The caps of systemd are
     binary too: `MemoryMax=6G` is 6 GiB. The limit of the Java heap is
-    `-Xmx1500m`, which is 1,500 MiB. Section 4 (rows 8, 9 and 10) and
+    `-Xmx1500m`, which is 1,500 MiB. Section 2 (rows 8, 9 and 10) and
     step 2 of Section 5 now say GiB and MiB. Amendments 22 and 23 keep
     their text: read GB and MB there as GiB and MiB. Amendment 8 keeps
     its 1.3 GB: that value is an estimate without a recorded unit. The
     two sizes of the caches stay in MB. The protocol divided the bytes
     of the caches by one million. It divided the two peaks of `make
     check` by one billion. These peaks were 4,431,839,232 bytes and
-    965,201,920 bytes. Section 4 now says 4.13 GiB and 0.90 GiB.
+    965,201,920 bytes. Section 2 now says 4.13 GiB and 0.90 GiB.
     `harness.py` prints "GiB" in its four lines with a peak. The prompt of
     Task B says "6 GB" for the same cap. It does not change: the scored
     runs used that text.
+
+2026-12-07 19:52 UTC, after the owner stopped the ablation and before any
+continuation:
+
+39. Correction of amendment 38. No rule changes. Amendment 38 named
+    Section 4 by error in two lines. Rows 8, 9 and 10 are in Section 2,
+    so the two lines name Section 2 now. Its date was also one minute
+    late: commit `f7fd9ec` is of 16:19:31 UTC. The message of that commit
+    repeats the error. It stays, because a correction of a message
+    rewrites history. The fifth review of the report found the error.
