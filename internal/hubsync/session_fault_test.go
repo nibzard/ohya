@@ -414,6 +414,7 @@ func TestRemoteSessionTellsATransportStallFromAHubDeadline(t *testing.T) {
 		if *dials != 1 {
 			t.Fatalf("dials = %d, want 1: the deadline of the hub is its answer and does not run the query again", *dials)
 		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeTimeout)
 		if result, err := session.Query(clientContext(), `SELECT count(*) FROM events`); err != nil || result.RowCount != 1 {
 			t.Fatalf("query after the hub deadline = %+v, %v; want the connection to stay open", result, err)
 		}
