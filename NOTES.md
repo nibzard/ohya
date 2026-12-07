@@ -3737,15 +3737,16 @@ How to use this file:
     copy.
     Unverified: one source in the first chunk may shorten that stretch.
     The change needs a new rehearsal.
-  - W1, disk (2026-12-07, 19:44). The host has 20.4 GB free, and the
-    hub is 27.06 GB. The recovery point of the next release needs about
-    36.7 GB free, so `ohya setup` refuses until about 16.3 GB more is
-    free. The Go build cache under `~/.cache/go-build` holds 36.6 GB,
-    and `go clean -cache` gives it back. The cache grew by about 9 GB
+  - W1, disk (2026-12-07, 22:24). The host has 16.1 GB free, and the
+    hub is 27.26 GB. The recovery point of the next release needs about
+    37.0 GB free, so `ohya setup` refuses until about 20.8 GB more is
+    free. The Go build cache under `~/.cache/go-build` holds 40.6 GB,
+    and `go clean -cache` gives it back. The cache grew by about 13 GB
     during the reviews of this plan, because each review built its own
-    export. GB in this entry is 1,000,000,000 bytes. `ohya setup`
+    export. At 19:44 the host had 20.4 GB free and the cache held
+    36.6 GB. GB in this entry is 1,000,000,000 bytes. `ohya setup`
     prints the same quantities in binary gigabytes with the label GB
-    (about 19.0 GB free for a recovery point of about 34.2 GB).
+    (about 15.0 GB free for a recovery point of about 34.4 GB).
     Decision: print GiB, MiB, and KiB in `store.FormatBytes`, as
     `ohya status` does, or keep the label GB.
   - W1, test gap. A second read of the plan before the first chunk
