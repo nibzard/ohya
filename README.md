@@ -57,7 +57,7 @@ Open a new terminal and check the installation:
 ohya doctor
 ```
 
-Then start a new Claude Code, Codex, Pi, Antigravity, or OpenCode session and ask:
+Then start a new Claude Code, Codex, Pi, or Antigravity session and ask:
 
 > Use ohya to find the last work on this repository. What did the previous
 > agent decide, what did it try, and what remains unfinished? Cite event IDs
