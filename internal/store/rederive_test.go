@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -996,6 +997,60 @@ func TestReDeriveSucceedsWhenTheWALCheckpointIsBusy(t *testing.T) {
 	}
 	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE parser_version = ?`, next); n != 1 {
 		t.Fatalf("version-%d rows = %d, want 1: the pass is committed although the WAL stayed", next, n)
+	}
+}
+
+func TestReDeriveNamesACheckpointThatAWriterBlocks(t *testing.T) {
+	ctx := context.Background()
+	hub, events := ingestFixtureHub(t)
+	next := claudecode.OutputVersion + 1
+	hub.chunking.pause = 300 * time.Millisecond
+
+	other, err := sql.Open("sqlite3", hub.path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	var hold sync.Once
+	holder := make(chan error, 1)
+	var notes []string
+	res, err := hub.ReDeriveWithProgress(ctx, []ParserDeriver{claudeDeriver(next, nil)}, func(stage string, done, total int) {
+		if !strings.HasPrefix(stage, "re-deriving") {
+			notes = append(notes, stage)
+			return
+		}
+		if done == 0 {
+			return
+		}
+		hold.Do(func() {
+			go func() {
+				conn, err := other.Conn(ctx)
+				if err != nil {
+					holder <- err
+					return
+				}
+				defer conn.Close()
+				for {
+					if _, err := conn.ExecContext(ctx, `BEGIN IMMEDIATE`); err == nil {
+						break
+					}
+					time.Sleep(2 * time.Millisecond)
+				}
+				time.Sleep(900 * time.Millisecond)
+				_, err = conn.ExecContext(ctx, `ROLLBACK`)
+				holder <- err
+			}()
+		})
+	})
+	if err != nil || res.Events != len(events) {
+		t.Fatalf("re-derive with a writer on the lock = %+v, %v; want the fixture re-derived and no error", res, err)
+	}
+	if err := <-holder; err != nil {
+		t.Fatalf("the writer that holds the lock: %v", err)
+	}
+	if len(notes) != 1 || !strings.Contains(notes[0], "another connection still holds the database, which keeps") ||
+		!strings.Contains(notes[0], " of the write-ahead log until a later checkpoint") {
+		t.Fatalf("notes = %q; want one note that names the other connection and the size of the log: no reader was open, so the writer blocked the checkpoint", notes)
 	}
 }
 

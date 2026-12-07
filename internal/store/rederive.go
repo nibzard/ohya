@@ -216,7 +216,7 @@ func (d *DB) rederiveAgent(ctx context.Context, p ParserDeriver, queue []staleSo
 		}
 		if busy {
 			size := walSize(d.path)
-			report.note(fmt.Sprintf("a reader still uses the write-ahead log, which keeps %s until a later checkpoint", FormatBytes(size)))
+			report.note(fmt.Sprintf("another connection still holds the database, which keeps %s of the write-ahead log until a later checkpoint", FormatBytes(size)))
 			if size >= d.chunking.walCap {
 				return fmt.Errorf("store: re-derive: %w at %s; rerun when that reader is gone", ErrReDeriveWALBlocked, FormatBytes(size))
 			}

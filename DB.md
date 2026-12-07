@@ -662,10 +662,13 @@ with `PRAGMA wal_checkpoint(TRUNCATE)` on a pinned writer connection that has a
 250 ms busy timeout. Hub writers get the write lock between chunks. A chunk
 that starts while another process holds the write lock waits until the lock
 is free, and it logs the wait at most once per busy timeout. A
-checkpoint that finds a reader on an old snapshot reports `busy`: the pass
-counts it, prints a note, and continues. When the log is then 2 GiB or larger,
-the pass stops with `ErrReDeriveWALBlocked`, because a long reader also
-prevents the later truncations. Rerun the command when that reader is gone.
+checkpoint reports `busy` when a reader is on an old snapshot or when another
+connection holds the write lock, as the ingest service does in each pause.
+The pass counts it, prints a note that names the size of the log, and
+continues. Only a long reader lets the log grow. When the log is then 2 GiB
+or larger, the pass stops with `ErrReDeriveWALBlocked`, because that reader
+also prevents the later truncations. Rerun the command when that reader is
+gone.
 Any other checkpoint failure returns an error whose text says that the chunk
 is committed.
 
