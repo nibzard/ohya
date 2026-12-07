@@ -267,22 +267,32 @@ func (c *RemoteClient) roundTrip(ctx context.Context, write func(io.Writer) erro
 
 	c.bw.Reset(c.conn)
 	if err := write(c.bw); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if cerr := ended(ctx); cerr != nil {
+			return cerr
 		}
 		return err
 	}
 	if err := c.bw.Flush(); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if cerr := ended(ctx); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("%w: %w", ErrTransport, err)
 	}
 	if err := read(c.br); err != nil {
-		if ctx.Err() != nil {
-			return ctx.Err()
+		if cerr := ended(ctx); cerr != nil {
+			return cerr
 		}
 		return fmt.Errorf("%w: %w", ErrTransport, err)
+	}
+	return nil
+}
+
+func ended(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
 	}
 	return nil
 }

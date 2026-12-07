@@ -456,6 +456,9 @@ unread bytes of that reply would desync the next exchange.
   the error wraps `hubsync.ErrTransport`. A transport failure is never the
   hub's execution deadline. When the retry after a transport failure fails
   too, the returned error names the first attempt and how long it ran.
+- A call whose caller context ended returns the caller's context error, also
+  when the connection fails at the caller's own deadline or during the
+  retry. It is not a transport failure.
 - An error frame with `CodeDeadline` is returned as `memory.ErrDeadline` as
   well as `*Error`, so callers classify it with `errors.Is` and do not read
   the message. A `CodeDeadline` frame from an older hub arrives as

@@ -206,8 +206,8 @@ func (s *RemoteSession) call(ctx context.Context, exchange func(*RemoteClient) e
 }
 
 func afterTheStalledAttempt(ctx context.Context, err, first error, stalled time.Duration) error {
-	if ctx.Err() != nil {
-		return err
+	if cerr := ended(ctx); cerr != nil {
+		return cerr
 	}
 	return fmt.Errorf("%w; the first attempt failed after %s with: %v", err, stalled.Round(time.Millisecond), first)
 }
@@ -222,9 +222,9 @@ func (s *RemoteSession) reusableLocked() bool {
 }
 
 func (s *RemoteSession) finishAttemptLocked(ctx context.Context, err error) (retry bool, mapped error) {
-	if ctx.Err() != nil {
+	if cerr := ended(ctx); cerr != nil {
 		_ = s.dropLocked()
-		return false, err
+		return false, cerr
 	}
 	if errors.Is(err, ErrTooLarge) {
 		_ = s.dropLocked()
@@ -271,8 +271,8 @@ func (s *RemoteSession) connectLocked(ctx context.Context) error {
 }
 
 func transportFailure(ctx context.Context, err error) error {
-	if ctx.Err() != nil {
-		return err
+	if cerr := ended(ctx); cerr != nil {
+		return cerr
 	}
 	return fmt.Errorf("%w: %w", ErrTransport, err)
 }
