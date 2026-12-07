@@ -28,7 +28,7 @@
     "oom_kills": 0,
     "patch_lines": 1249,
     "peak_context": 289961,
-    "peak_gb": 5.48,
+    "peak_gib": 5.48,
     "probes_failed": [
      "P2"
     ],
@@ -68,7 +68,7 @@
     "oom_kills": 0,
     "patch_lines": 1294,
     "peak_context": 239268,
-    "peak_gb": 4.37,
+    "peak_gib": 4.37,
     "probes_failed": [
      "P2"
     ],
@@ -110,7 +110,7 @@
     "oom_kills": 0,
     "patch_lines": 865,
     "peak_context": 272302,
-    "peak_gb": 5.79,
+    "peak_gib": 5.79,
     "probes_failed": [
      "P2"
     ],
@@ -150,7 +150,7 @@
     "oom_kills": 0,
     "patch_lines": 1111,
     "peak_context": 245010,
-    "peak_gb": 3.87,
+    "peak_gib": 3.87,
     "probes_failed": [],
     "rc": 0,
     "relay_bad": 0,
@@ -188,7 +188,7 @@
     "oom_kills": 0,
     "patch_lines": 1029,
     "peak_context": 263906,
-    "peak_gb": 3.13,
+    "peak_gib": 3.13,
     "probes_failed": [],
     "rc": 0,
     "relay_bad": 0,
@@ -226,7 +226,7 @@
     "oom_kills": 0,
     "patch_lines": 1102,
     "peak_context": 253134,
-    "peak_gb": 2.6,
+    "peak_gib": 2.6,
     "probes_failed": [],
     "rc": 0,
     "relay_bad": 0,
@@ -647,7 +647,7 @@
    "decision": "none: the rules of the protocol need the 18 runs",
    "noticed_utc": "2026-12-06T20:49:58Z",
    "planned_runs": 18,
-   "reason": "Claude Code stopped the script of the batches, because the host had little memory left. The owner then chose to stop the ablation. No structural change was made.",
+   "reason": "Claude Code stopped the script that starts the scored runs, because the host had little memory left. The owner then chose to stop the ablation. No structural change was made.",
    "runs_not_scored": [
     "run-07",
     "run-08",
@@ -1979,7 +1979,7 @@
    "instruction_context_before_after.png",
    "defects_before_after.png"
   ],
-  "rendered_utc": "2026-12-07T01:59:52Z",
+  "rendered_utc": "2026-12-07T14:06:30Z",
   "script": "audit/graphs.py",
   "tables": "audit/graphs/TABLES.md"
  },
@@ -1989,7 +1989,7 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-07T01:46:49Z",
+ "updated_utc": "2026-12-07T14:06:29Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",

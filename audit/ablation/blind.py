@@ -18,8 +18,9 @@ HERE = Path(__file__).resolve().parent
 RUNS = Path('/home/agent/ohya-ablation-runs/runs')
 METRICS = HERE.parent / 'metrics.json'
 NOTICED_UTC = '2026-12-06T20:49:58Z'
-REASON = ('Claude Code stopped the script of the batches, because the host had little memory '
-          'left. The owner then chose to stop the ablation. No structural change was made.')
+REASON = ('Claude Code stopped the script that starts the scored runs, because the host had '
+          'little memory left. The owner then chose to stop the ablation. No structural change '
+          'was made.')
 
 
 def load(path):
@@ -53,7 +54,7 @@ def record(run_id):
         'rc': agent.get('rc'),
         'killed': bool(agent.get('killed')),
         'oom_kills': agent.get('oom_kills') or 0,
-        'peak_gb': round(agent.get('peak_bytes', 0) / 2**30, 2),
+        'peak_gib': round(agent.get('peak_bytes', 0) / 2**30, 2),
         'peak_context': tr.get('peak_context'),
         'num_turns': tr.get('num_turns'),
         'requests': tr.get('requests'),
