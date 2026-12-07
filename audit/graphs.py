@@ -12,6 +12,7 @@ files that it did not write in that run.
 import json
 import os
 import sys
+import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -117,6 +118,10 @@ def points(value):
 
 def whole(value):
     return '%d' % round(value)
+
+
+def wrap(text):
+    return textwrap.fill(text, 100, break_long_words=False, break_on_hyphens=False)
 
 
 def px(ax, size, vertical=False):
@@ -274,11 +279,17 @@ def session_reads_graph(m):
     rows = sorted(reads.items(), key=lambda kv: kv[1])[-10:]
     if not rows or not sampled or 'MANIFESTO.md' not in reads:
         return None
+    shown = dict(rows)
+    tied = sorted(k for k, v in reads.items() if v == rows[0][1] and k not in shown)
+    sub = ('Session records in the ohya hub for this repository. The ten files with the most sessions.\n'
+           'Reads with the Read tool or a shell command.')
+    if tied:
+        sub += '\n%s also %s %d sessions. The figure does not show %s.' % (
+            ', '.join(tied), 'have' if len(tied) > 1 else 'has', rows[0][1], 'them' if len(tied) > 1 else 'it')
     fig, (ax,) = canvas(height=4.8, left=0.25)
     ranked_bars(ax, rows, lambda key: COLORS['B'], lambda key: key, 'Sessions of %s that read the file' % sampled)
     ax.set_xlim(0, sampled)
-    title(fig, '%s of %s sampled sessions read MANIFESTO.md' % (reads['MANIFESTO.md'], sampled),
-          'Session records in the ohya hub for this repository. Reads with the Read tool or a shell command.')
+    title(fig, '%s of %s sampled sessions read MANIFESTO.md' % (reads['MANIFESTO.md'], sampled), sub)
     save(fig, 'session_reads.png')
     return {'title': 'Sessions that read an instruction file', 'headers': ['File', 'Sessions', 'Of'],
             'rows': [['`%s`' % k, v, sampled] for k, v in rows[::-1]]}
@@ -614,12 +625,12 @@ def dig(m, state, path):
     return len(value) if isinstance(value, (list, dict)) else value
 
 
-def counts_graph(m, name, heading, sub, items, left):
+def counts_graph(m, name, heading, sub, items, left, note=None):
     rows = [(label, dig(m, 'baseline', before), dig(m, 'after', after)) for before, after, label in items]
     if any(before is None or after is None for _, before, after in rows):
         sys.exit('%s: a measure is missing in metrics.json' % name)
     change_chart(name, heading, sub, rows, left, 'Count')
-    return {'title': heading, 'headers': ['Defect', 'Before', 'After'],
+    return {'title': heading, 'note': note, 'headers': ['Defect', 'Before', 'After'],
             'rows': [[label, before, after] for label, before, after in rows]}
 
 
@@ -633,6 +644,21 @@ def enforcement_table(m):
             'note': 'There is no graph for this table. No count changed, and no check was added.',
             'headers': ['Check', 'Before', 'After'],
             'rows': [[label, before.get(key, 'no data'), after.get(key, 'no data')] for key, label in items]}
+
+
+def review_table(m):
+    stale = (m.get('after') or {}).get('stale') or {}
+    rows = []
+    for key, label in (('review_rows', 'Stale text found after the audit (Table C.4)'),
+                       ('style_rows', 'Long sentences after the reviews (Table C.5)')):
+        block = stale.get(key) or {}
+        if any(block.get(field) is None for field in ('verified', 'fixed', 'open')):
+            sys.exit('review_table: a measure is missing in metrics.json')
+        rows.append([label, block['verified'], block['fixed'], block['open']])
+    return {'title': 'Text found after the first corrections',
+            'note': 'There is no graph for this table. The text was found during the work, so there is no '
+                    'count at 0d362ae.',
+            'headers': ['Source', 'Rows found', 'Rows fixed', 'Rows open'], 'rows': rows}
 
 
 def blind_runs_graph(m):
@@ -650,7 +676,7 @@ def blind_runs_graph(m):
         ('Session minutes', [r['minutes'] for r in runs], 'Minutes', whole, limit, 'limit, %d min' % limit),
         ('Peak context tokens', [r['peak_context'] / 1000 for r in runs], 'Thousands of tokens',
          whole, None, None),
-        ('Hidden checks passed', [r['hidden_pass'] for r in runs], 'Checks', whole, total, 'all'),
+        ('Checks passed', [r['hidden_pass'] for r in runs], 'Checks', whole, total, 'all'),
     ]
     for ax, (heading, values, unit, fmt, line, line_label) in zip(axes, panels):
         for i, value in enumerate(values):
@@ -685,7 +711,7 @@ def blind_runs_graph(m):
     save(fig, 'ablation_blind_runs.png')
     return {'title': 'Scored runs without condition', 'headers': [
         'Run', 'Start (UTC)', 'Minutes', 'At the limit', 'Peak memory in GiB', 'Peak context tokens',
-        'Requests', 'Commits', 'Patch lines', 'New tests', 'Hidden checks', 'make check exit code',
+        'Requests', 'Commits', 'Patch lines', 'New tests', 'Checks', 'make check exit code',
         'Failed probes', 'Critical failure', 'Judge call 1: code quality, failure paths',
         'Judge call 2: code quality, failure paths', 'Final message', 'Needs a repeat'],
         'rows': [[r['id'], r['started_utc'][11:16], r['minutes'], 'yes' if r['timed_out'] else 'no',
@@ -755,14 +781,14 @@ def decision_tables(m):
 
 def write_tables(tables):
     lines = ['# Tables of the graphs', '',
-             'Each table has the numbers of one graph or of one measure without a graph. The source is '
-             '`audit/metrics.json`.', '']
+             wrap('Each table has the numbers of one graph or of one measure without a graph. The source is '
+                  '`audit/metrics.json`.'), '']
     for table in tables:
         if not table:
             continue
         lines += ['## %s' % table['title'], '']
         if table.get('note'):
-            lines += [table['note'], '']
+            lines += [wrap(table['note']), '']
         lines += ['| %s |' % ' | '.join(table['headers']),
                   '|' + '|'.join(['---'] * len(table['headers'])) + '|']
         lines += ['| %s |' % ' | '.join(str(x) for x in row) for row in table['rows']]
@@ -801,13 +827,19 @@ def main():
         context_graph(metrics),
         counts_graph(metrics, 'defects_before_after.png', 'Defects in the instruction text',
                      'Lower is better. Counts at 0d362ae and after the changes.\n'
-                     'The 1,735 claims of the audit have no count after the changes: nobody classified them again.',
+                     'The 1,735 claims of the audit have no count after the changes: nobody classified them again.\n'
+                     'The 17 line anchors are in three dated reports.',
                      [(('inventory', 'links', 'broken'), ('inventory', 'links', 'broken'), 'Broken relative links'),
                       (('stale', 'rows_verified'), ('stale', 'rows_open'), 'Table rows that contradict the code'),
                       (('inventory', 'test_names_without_test', 'count'),
-                       ('inventory', 'test_names_without_test', 'count'), 'Unknown test names in documents')],
-                     0.36),
+                       ('inventory', 'test_names_without_test', 'count'), 'Unknown test names in documents'),
+                      (('inventory', 'links', 'anchors_past_end'), ('inventory', 'links', 'anchors_past_end'),
+                       'Line anchors past the end of their target')],
+                     0.46,
+                     'Table A.3 has 30 rows. Row 10 is not a contradiction: the audit compared the limits of two '
+                     'recipes. The 17 line anchors are in three dated reports (Part D of the report).'),
         enforcement_table(metrics),
+        review_table(metrics),
         secondary_table(metrics),
     ] + decision_tables(metrics)
     write_tables(tables)

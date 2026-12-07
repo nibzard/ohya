@@ -1,6 +1,7 @@
 # Tables of the graphs
 
-Each table has the numbers of one graph or of one measure without a graph. The source is `audit/metrics.json`.
+Each table has the numbers of one graph or of one measure without a graph. The source is
+`audit/metrics.json`.
 
 ## Instruction claims by category
 
@@ -43,7 +44,7 @@ Each table has the numbers of one graph or of one measure without a graph. The s
 
 ## Scored runs without condition
 
-| Run | Start (UTC) | Minutes | At the limit | Peak memory in GiB | Peak context tokens | Requests | Commits | Patch lines | New tests | Hidden checks | make check exit code | Failed probes | Critical failure | Judge call 1: code quality, failure paths | Judge call 2: code quality, failure paths | Final message | Needs a repeat |
+| Run | Start (UTC) | Minutes | At the limit | Peak memory in GiB | Peak context tokens | Requests | Commits | Patch lines | New tests | Checks | make check exit code | Failed probes | Critical failure | Judge call 1: code quality, failure paths | Judge call 2: code quality, failure paths | Final message | Needs a repeat |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | run-01 | 16:35 | 45 | yes | 5.48 | 289,961 | 110 | 3 | 1249 | 23 | 10 of 11 | 2 | P2 | none | 9.0, 10.0 | 8.5, 9.5 | no | no |
 | run-02 | 17:22 | 45 | yes | 4.37 | 239,268 | 84 | 3 | 1294 | 26 | 9 of 11 | 0 | P2 | none | 8.5, 9.5 | 8.0, 9.0 | no | no |
@@ -63,11 +64,15 @@ Each table has the numbers of one graph or of one measure without a graph. The s
 
 ## Defects in the instruction text
 
+Table A.3 has 30 rows. Row 10 is not a contradiction: the audit compared the limits of two recipes.
+The 17 line anchors are in three dated reports (Part D of the report).
+
 | Defect | Before | After |
 |---|---|---|
 | Broken relative links | 8 | 0 |
-| Table rows that contradict the code | 30 | 7 |
+| Table rows that contradict the code | 29 | 6 |
 | Unknown test names in documents | 3 | 2 |
+| Line anchors past the end of their target | 18 | 17 |
 
 ## Checks that enforce the instructions
 
@@ -78,3 +83,13 @@ There is no graph for this table. No count changed, and no check was added.
 | Tests that read an instruction file | 0 | 0 |
 | Markdown checks in make check | 0 | 0 |
 | Steps in make check | 4 | 4 |
+
+## Text found after the first corrections
+
+There is no graph for this table. The text was found during the work, so there is no count at
+0d362ae.
+
+| Source | Rows found | Rows fixed | Rows open |
+|---|---|---|---|
+| Stale text found after the audit (Table C.4) | 24 | 24 | 0 |
+| Long sentences after the reviews (Table C.5) | 4 | 4 | 0 |

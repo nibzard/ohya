@@ -903,7 +903,7 @@
    "unchanged": true
   },
   "inventory": {
-   "commit": "e3591327a79c4d714f6c88119a24fabce5e38e3e",
+   "commit": "fd0a7c5f3e9d3f1e2d5db0e5104339b181fdf38d",
    "context": {
     "always_injected_bytes": 2938,
     "always_injected_tokens_est": 734,
@@ -972,6 +972,7 @@
     "500-row": 4
    },
    "links": {
+    "anchors_past_end": 17,
     "broken": 0,
     "line_anchors": 364,
     "relative_links": 637
@@ -994,11 +995,11 @@
     "tracked_hook_files": []
    },
    "markdown": {
-    "bytes": 1308978,
+    "bytes": 1309868,
     "files": 67,
     "groups": {
      "(root)": {
-      "bytes": 466666,
+      "bytes": 466665,
       "files": 13,
       "lines": 7554
      },
@@ -1013,9 +1014,9 @@
       "lines": 85
      },
      "docs": {
-      "bytes": 626239,
+      "bytes": 626964,
       "files": 34,
-      "lines": 9204
+      "lines": 9217
      },
      "macos": {
       "bytes": 3548,
@@ -1023,19 +1024,19 @@
       "lines": 84
      },
      "perf": {
-      "bytes": 7392,
+      "bytes": 7389,
       "files": 1,
       "lines": 159
      },
      "plans": {
-      "bytes": 102452,
+      "bytes": 102612,
       "files": 8,
-      "lines": 1619
+      "lines": 1622
      },
      "testdata": {
-      "bytes": 62222,
+      "bytes": 62231,
       "files": 6,
-      "lines": 1127
+      "lines": 1128
      },
      "tla": {
       "bytes": 33436,
@@ -1043,8 +1044,8 @@
       "lines": 572
      }
     },
-    "lines": 20484,
-    "tokens_est": 327244
+    "lines": 20501,
+    "tokens_est": 327467
    },
    "mcp_text_templates": {
     "internal/mcpserver/annotate.go": {
@@ -1068,9 +1069,9 @@
      "total_bytes": 5408
     }
    },
-   "measured_utc": "2026-12-07T01:46:20Z",
+   "measured_utc": "2026-12-07T13:44:21Z",
    "method": {
-    "links": "relative Markdown link targets that do not resolve to a tracked path",
+    "links": "relative Markdown link targets that do not resolve to a tracked path; anchors_past_end counts line anchors whose last line is beyond the end of the target",
     "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
     "scope": "tracked Markdown and Go files outside audit/",
     "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown; a name followed by * is a pattern and is not counted",
@@ -1101,15 +1102,24 @@
    }
   },
   "stale": {
+   "note": "Table A.3 of audit/REPORT.md. Row 10 is not a contradiction: the audit compared two recipes.",
    "review_rows": {
-    "fixed": 14,
-    "note": "Stale text that the reviews of the corrections found. Table C.4 of audit/REPORT.md.",
+    "fixed": 24,
+    "note": "Stale text found after the audit: 23 rows by the second and the third review, 1 row by the author of the report. Table C.4 of audit/REPORT.md.",
     "open": 0,
-    "verified": 14
+    "verified": 24
    },
    "rows_fixed": 23,
-   "rows_open": 7,
-   "rows_verified": 30
+   "rows_in_table": 30,
+   "rows_not_defect": 1,
+   "rows_open": 6,
+   "rows_verified": 29,
+   "style_rows": {
+    "fixed": 4,
+    "note": "Sentences of more than 25 words that the third review found in the product tree. Table C.5 of audit/REPORT.md.",
+    "open": 0,
+    "verified": 4
+   }
   }
  },
  "baseline": {
@@ -1771,6 +1781,7 @@
     "500-row": 4
    },
    "links": {
+    "anchors_past_end": 18,
     "broken": 8,
     "line_anchors": 363,
     "relative_links": 634
@@ -1867,9 +1878,9 @@
      "total_bytes": 5397
     }
    },
-   "measured_utc": "2026-12-07T01:46:19Z",
+   "measured_utc": "2026-12-07T07:38:34Z",
    "method": {
-    "links": "relative Markdown link targets that do not resolve to a tracked path",
+    "links": "relative Markdown link targets that do not resolve to a tracked path; anchors_past_end counts line anchors whose last line is beyond the end of the target",
     "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
     "scope": "tracked Markdown and Go files outside audit/",
     "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown; a name followed by * is a pattern and is not counted",
@@ -1922,8 +1933,12 @@
    }
   },
   "stale": {
-   "rows_open": 30,
-   "rows_verified": 30
+   "note": "Table A.3 of audit/REPORT.md. Row 10 is not a contradiction: the audit compared two recipes.",
+   "rows_fixed": 0,
+   "rows_in_table": 30,
+   "rows_not_defect": 1,
+   "rows_open": 29,
+   "rows_verified": 29
   },
   "trace": {
    "notes_edits": {
@@ -1979,7 +1994,7 @@
    "instruction_context_before_after.png",
    "defects_before_after.png"
   ],
-  "rendered_utc": "2026-12-07T14:06:30Z",
+  "rendered_utc": "2026-12-07T14:07:59Z",
   "script": "audit/graphs.py",
   "tables": "audit/graphs/TABLES.md"
  },
@@ -1989,11 +2004,11 @@
   "tokens": "bytes / 4; no tokenizer was run"
  },
  "schema": 1,
- "updated_utc": "2026-12-07T14:06:29Z",
+ "updated_utc": "2026-12-07T14:07:58Z",
  "work": {
   "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
   "branch": "audit/agent-instructions",
-  "head_commit": "e3591327a79c4d714f6c88119a24fabce5e38e3e",
+  "head_commit": "fd0a7c5f3e9d3f1e2d5db0e5104339b181fdf38d",
   "raw_runs_dir": "/home/agent/ohya-ablation-runs",
   "worktree": "/home/agent/ohya-wt/instruction-audit"
  }

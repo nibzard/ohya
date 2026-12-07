@@ -135,7 +135,7 @@ def main():
         test_names.update(re.findall(rb"\bfunc (Test[A-Z][A-Za-z0-9_]*)\(", blob(p)))
     test_names = {n.decode() for n in test_names}
     unknown = []
-    link_total = link_broken = line_anchors = 0
+    link_total = link_broken = line_anchors = anchors_past_end = 0
     for p in markdown:
         text = blob(p).decode("utf-8", "replace")
         in_fence = False
@@ -184,10 +184,15 @@ def main():
                     if "broken_links" not in out:
                         out["broken_links"] = []
                     out["broken_links"].append(unknown_link)
+                elif resolved in paths:
+                    span = re.search(r"#L(\d+)(?:-L(\d+))?$", target)
+                    if span and int(span.group(2) or span.group(1)) > blob(resolved).count(b"\n"):
+                        anchors_past_end += 1
     out["links"] = {
         "relative_links": link_total,
         "broken": link_broken,
         "line_anchors": line_anchors,
+        "anchors_past_end": anchors_past_end,
     }
     per_file = {}
     for u in unknown:
@@ -242,7 +247,8 @@ def main():
         "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
         "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown; "
                       "a name followed by * is a pattern and is not counted",
-        "links": "relative Markdown link targets that do not resolve to a tracked path",
+        "links": "relative Markdown link targets that do not resolve to a tracked path; "
+                 "anchors_past_end counts line anchors whose last line is beyond the end of the target",
         "scope": "tracked Markdown and Go files outside " + NOT_SCANNED,
     }
     out["path_set"] = sorted(paths)
