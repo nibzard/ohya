@@ -116,7 +116,7 @@ func ReadAnnotateReply(r io.Reader) (store.AnnotateResult, *Error, error) {
 
 func WriteQuery(w io.Writer, sql string) error {
 	if sql == "" {
-		return fmt.Errorf("hubsync: query has no SQL text")
+		return fmt.Errorf("%w: hubsync: query has no SQL text", memory.ErrEmptyQuery)
 	}
 	if len(sql) > MaxQueryBytes {
 		return fmt.Errorf("%w: query holds %d bytes, want at most %d",
@@ -130,7 +130,7 @@ func WriteQuery(w io.Writer, sql string) error {
 
 func WriteAnnotate(w io.Writer, request []byte) error {
 	if len(request) == 0 {
-		return fmt.Errorf("hubsync: annotate request has no JSON")
+		return fmt.Errorf("%w: hubsync: annotate request has no JSON", memory.ErrAnnotateRejected)
 	}
 	if len(request) > MaxAnnotateRequestBytes {
 		return fmt.Errorf("%w: annotate request holds %d bytes, want at most %d",

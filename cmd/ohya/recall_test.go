@@ -681,10 +681,10 @@ func hubThatDropsConnections(t *testing.T) string {
 
 func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 	const unbounded = `WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM c) SELECT count(*) FROM c`
-	runRemote := func(t *testing.T, state string) *jsonError {
+	runRemote := func(t *testing.T, state, query string) *jsonError {
 		t.Helper()
 		var stdout, stderr bytes.Buffer
-		args := []string{"--remote", "--state", state, "--json", unbounded}
+		args := []string{"--remote", "--state", state, "--json", query}
 		if err := runSQLWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpRecallBackendOpener); err == nil {
 			t.Fatalf("the query through a failing hub succeeded (stdout %q)", stdout.String())
 		}
@@ -696,7 +696,7 @@ func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 	}
 
 	t.Run("a hub that drops every connection", func(t *testing.T) {
-		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t)))
+		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t)), unbounded)
 		if failure.Code != "hub_unreachable" || failure.Hint != "check the connection to the hub, then retry" {
 			t.Fatalf("error = %+v; want hub_unreachable with the connection hint", failure)
 		}
@@ -713,7 +713,7 @@ func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 		}
 		defer hub.Close()
 		sink := &memorytest.UsageRecorder{}
-		failure := runRemote(t, serveRecallHub(t, hub, sink, memory.Options{Deadline: 80 * time.Millisecond}))
+		failure := runRemote(t, serveRecallHub(t, hub, sink, memory.Options{Deadline: 80 * time.Millisecond}), unbounded)
 		if failure.Code != "query_deadline" || failure.Hint != "" {
 			t.Fatalf("error = %+v; want query_deadline without a hint: the engine error names the cause", failure)
 		}
@@ -723,6 +723,16 @@ func TestRemoteSQLNamesATransportFailureAndAHubDeadline(t *testing.T) {
 		records := sink.Records()
 		if len(records) != 1 || records[0].Outcome != observe.UsageOutcomeTimeout {
 			t.Fatalf("hub outcomes = %+v; want one timeout", records)
+		}
+	})
+
+	t.Run("an empty query", func(t *testing.T) {
+		failure := runRemote(t, pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", hubThatDropsConnections(t)), "")
+		if failure.Code != "empty_query" || failure.Hint != "pass a SELECT or allow-listed read-only PRAGMA statement" {
+			t.Fatalf("error = %+v; want empty_query with the hint of the local path", failure)
+		}
+		if strings.Contains(failure.Message, "the first attempt failed") {
+			t.Fatalf("message = %q; want no retry of a request that the device refused to send", failure.Message)
 		}
 	})
 }

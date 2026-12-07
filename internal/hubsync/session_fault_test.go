@@ -364,3 +364,50 @@ func TestRemoteSessionRetriesOnceAfterATransportFailure(t *testing.T) {
 		t.Fatalf("dials = %d, want 2: the lost connection and one reconnect", dials)
 	}
 }
+
+func countedSession(t *testing.T, s *server) (*remoteUsageSink, *RemoteSession, *int) {
+	t.Helper()
+	sink := &remoteUsageSink{}
+	dials := 0
+	session := NewRemoteSession(func(ctx context.Context) (net.Conn, error) {
+		dials++
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", s.addr)
+	}, "cred-1", RemoteSessionOptions{DeviceID: deviceB, Usage: sink})
+	t.Cleanup(func() { session.Close() })
+	return sink, session, &dials
+}
+
+func TestRemoteSessionDoesNotRetryARequestItRefuses(t *testing.T) {
+	t.Run("an empty query", func(t *testing.T) {
+		s := startUsageSessionHub(t, memory.Options{})
+		sink, session, dials := countedSession(t, s)
+
+		_, err := session.Query(clientContext(), "")
+		if !errors.Is(err, memory.ErrEmptyQuery) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
+			t.Fatalf("an empty query = %v; want ErrEmptyQuery alone: no byte reached the hub", err)
+		}
+		soleRecord(t, sink, observe.UsageToolSQL, observe.UsageOutcomeRejected)
+		result, err := session.Query(clientContext(), `SELECT count(*) FROM events`)
+		if err != nil || result.RowCount != 1 || result.Rows[0][0] != float64(5) {
+			t.Fatalf("query after a refused request = %+v, %v; want the five events of the hub on the same connection", result, err)
+		}
+		if *dials != 1 {
+			t.Fatalf("dials = %d, want 1", *dials)
+		}
+	})
+
+	t.Run("an empty annotate request", func(t *testing.T) {
+		s := startUsageSessionHub(t, memory.Options{})
+		sink, session, dials := countedSession(t, s)
+
+		_, err := session.AnnotateAs(clientContext(), deviceB, nil)
+		if !errors.Is(err, memory.ErrAnnotateRejected) || errors.Is(err, ErrTransport) || strings.Contains(err.Error(), "the first attempt failed") {
+			t.Fatalf("an empty annotate request = %v; want ErrAnnotateRejected alone: no byte reached the hub", err)
+		}
+		soleRecord(t, sink, observe.UsageToolAnnotate, observe.UsageOutcomeRejected)
+		if *dials != 1 {
+			t.Fatalf("dials = %d, want 1", *dials)
+		}
+	})
+}

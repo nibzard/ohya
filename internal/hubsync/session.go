@@ -226,11 +226,13 @@ func (s *RemoteSession) finishAttemptLocked(ctx context.Context, err error) (ret
 		_ = s.dropLocked()
 		return false, cerr
 	}
-	if errors.Is(err, ErrTooLarge) {
+	switch {
+	case errors.Is(err, ErrTooLarge):
 		_ = s.dropLocked()
 		return false, err
-	}
-	if errors.Is(err, ErrRemoteStatusUnsupported) {
+	case errors.Is(err, memory.ErrEmptyQuery), errors.Is(err, memory.ErrAnnotateRejected):
+		return false, err
+	case errors.Is(err, ErrRemoteStatusUnsupported):
 		return false, err
 	}
 	var perr *Error
@@ -344,7 +346,8 @@ func remoteUsageOutcome(err error, result memory.Result) string {
 		return observe.UsageOutcomeTransport
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return observe.UsageOutcomeCancelled
-	case errors.Is(err, ErrRemoteUnauthorized), errors.Is(err, ErrTooLarge):
+	case errors.Is(err, ErrRemoteUnauthorized), errors.Is(err, ErrTooLarge),
+		errors.Is(err, memory.ErrEmptyQuery), errors.Is(err, memory.ErrAnnotateRejected):
 		return observe.UsageOutcomeRejected
 	}
 	var perr *Error
