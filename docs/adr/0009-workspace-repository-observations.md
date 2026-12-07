@@ -139,10 +139,11 @@ agents reported that no history existed.
   example of `ohya sql` help, and 5 of the 31 statements of DB.md.
   `ohya sessions` sends the query of the view first, so it gets
   the same error there, and then evaluates the 10-minute cutoff itself,
-  so it keeps working with an older hub. Over `--remote`, the hub and
-  the device each store one usage record with the outcome `sql_error`
-  for the failed query. `ohya doctor` on the device does not check the
-  schema of the hub. Upgrade the hub first.
+  so it keeps working with an older hub. Over `--remote`, the hub stores
+  one usage record with the outcome `sql_error` for the failed query.
+  `ohya mcp --remote` stores one on the device too; `ohya sql --remote`
+  and `ohya sessions --remote` store none. `ohya doctor` on the device
+  does not check the schema of the hub. Upgrade the hub first.
 
 ## Rejected alternatives
 

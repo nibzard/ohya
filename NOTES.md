@@ -3758,8 +3758,9 @@ How to use this file:
     description and again in the recipes guide), 2 of the 9 statements
     of the analytics guide, 2 of the 8 fenced blocks of the skill, one
     example of `ohya sql` help, and 5 of the 30 statements of DB.md.
-    Each failed call over `--remote` stores
-    one `sql_error` usage record on the hub and one on the device.
+    Each failed call over `--remote` stores one `sql_error` usage
+    record on the hub. `ohya mcp --remote` stores one on the device
+    too; `ohya sql --remote` and `ohya sessions --remote` store none.
     `ohya doctor` on the device does not check the hub schema. Only
     `ohya sessions --remote` falls back. Decision: a hub schema check
     in `ohya doctor`, or a rule that says to upgrade the hub before
