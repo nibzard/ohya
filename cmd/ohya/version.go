@@ -17,7 +17,8 @@ var versionSpec = commandSpec{
 	name:      "ohya version",
 	synopsis:  "print the build, parser, and schema versions",
 	usageLine: "ohya version [flags]",
-	description: "Prints one line of space-separated key=value pairs: the build identity (version, revision, dirty, go), the schema version this build migrates a database to, and the output version of the Claude Code, Codex, Pi, and Antigravity parsers. " +
+	description: "Prints one line of space-separated key=value pairs: the build identity (version, revision, dirty, go) and the schema version this build migrates a database to. " +
+		"The keys parser.claude, parser.codex, parser.pi, and parser.antigravity give the output version of the Claude Code, Codex, Pi, and Antigravity parsers. " +
 		"The command opens no database and needs no state.\n" +
 		"Compare a hub's line with the local one before rederiving: a build refuses rows derived by a newer parser, and the parser keys tell the two binaries apart.",
 	examples: []string{"ohya version", "ohya --version"},
