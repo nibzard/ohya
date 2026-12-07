@@ -98,7 +98,7 @@ func rederiveOpenFailure(err error) error {
 	if errors.Is(err, context.Canceled) {
 		return rederiveFailure(err)
 	}
-	return classify(err, "database_open_failed", "check the --db path and its permissions; another ohya process may hold the database")
+	return classify(err, "database_open_failed", "check the --db path and its permissions")
 }
 
 type rederiveJSONData struct {

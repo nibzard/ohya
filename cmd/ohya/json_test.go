@@ -228,7 +228,7 @@ func TestRederiveJSONGolden(t *testing.T) {
 			t.Fatalf("exit code %d; want 1", code)
 		}
 		goldenCompare(t, scrubJSONKeys(t, out, "message"),
-			`{"schema_version":1,"command":"ohya rederive","data":null,"error":{"code":"database_open_failed","message":"<message>","hint":"check the --db path and its permissions; another ohya process may hold the database"}}`+"\n")
+			`{"schema_version":1,"command":"ohya rederive","data":null,"error":{"code":"database_open_failed","message":"<message>","hint":"check the --db path and its permissions"}}`+"\n")
 	})
 }
 
