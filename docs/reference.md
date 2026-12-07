@@ -652,8 +652,10 @@ settled state (`settled` when idle at least 10 minutes, `active` otherwise,
 matching `events_settled`), and excerpted first prompt. `--limit` defaults to
 20 (1–500); `--repo` and `--agent` filter as in `ohya search`. The command
 reads the settled state from the `sessions_settled` view (schema 16). A
-database or a hub below schema 16 has no view, so the command evaluates the
-same 10-minute cutoff itself and lists the same sessions.
+database or a hub below schema 16 has no view: the first query fails there,
+and the command then evaluates the same 10-minute cutoff itself and lists
+the same sessions. With `--remote`, the hub stores one usage record with
+the outcome `sql_error` for that failed query.
 
 All five commands follow one target rule: the local hub database (`ohya sql`,
 `ohya search`, `ohya show`, and `ohya sessions` open it read-only and never

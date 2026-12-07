@@ -184,11 +184,17 @@ identity. No other code changed.
 Migration 016 adds `sessions_settled`, the sessions idle at least 10
 minutes without the synthetic companion sessions. The `settled` field of
 each `ohya sessions` row now comes from that view, so the 10-minute cutoff
-is defined in the database and no longer copied into the command. The
-output does not change: the command still lists active sessions and marks
-them. A database or a hub below schema 16 has no view, and there the
-command evaluates the cutoff itself, so `--remote` keeps working with an
-older hub.
+of that command is defined in the database. The output does not change:
+the command still lists active sessions and marks them. A database or a
+hub below schema 16 has no view, and there the command evaluates the
+cutoff itself, so `--remote` keeps working with an older hub. The command
+sends the query of the view first. Against an older hub that query fails
+with `no such table: sessions_settled`, and over `--remote` the hub
+stores one usage record with the outcome `sql_error` for it.
+
+`ohya show` computes the `settled` field of its `session` shape from the
+same cutoff in the command. The view has no row for a companion session,
+so it cannot answer for every session that `ohya show` names.
 
 ## Amendment (2026-12-07): a failed transport is not a deadline
 

@@ -96,8 +96,10 @@ the other is NULL, and a NULL sorts last in a descending order.
 [016_sessions_settled_view.sql](internal/store/migrations/016_sessions_settled_view.sql)
 creates `sessions_settled`, the view over sessions idle at least 10 minutes
 without the synthetic companion sessions (see "Settled events"). Do not
-duplicate the DDL here. Every recipe that lists sessions reads it, and
-`ohya sessions` reads the settled state of each listed session from it.
+duplicate the DDL here. Every recall recipe that lists sessions reads it,
+and `ohya sessions` reads the settled state of each listed session from
+it. The audit recipes and the token totals of the analytics guide read
+`sessions`, as before.
 The migration runs one `CREATE VIEW` and reads no table, so its cost
 does not depend on the size of the hub. Measured on a full-size copy of
 the deployed hub (2026-12-07; 8,286 sessions: 7,395 settled and 891
@@ -363,24 +365,38 @@ queries that deliberately want the live tail.
 
 `sessions_settled` applies the same cutoff to sessions and also hides the
 `ohya-synthetic:` companion sessions. A companion session holds the records
-of a source that belong to no real session. It has no prompt, working
-directory, or repository, and its records have no text. Every recipe that
-lists sessions reads `sessions_settled`, so a listing shows neither the
-session that reads it nor companion sessions. `ohya sessions` reads the
-`settled` state of each listed session from the view and still lists active
-sessions, marked active. Read `sessions` itself for totals, for audits, and
-for one session that you name by id.
+of a source that belong to no real session. The parsers do not limit what
+such a record carries: a record without a session identity can bring a
+working directory or text, and a source workspace fills the directory of
+every session of a source. On the deployed hub on 2026-12-06 the companion
+sessions had no prompt, working directory, or repository, and on its full
+copy of 2026-12-07 none of their records had text. Every recall recipe
+that lists sessions reads `sessions_settled`, so a listing shows neither
+the session that reads it nor companion sessions. `ohya sessions` reads
+the `settled` state of each listed session from the view and still lists
+active sessions, marked active. `ohya show` computes the `settled` field
+of the one session it names from the cutoff in the command, because the
+view has no row for a companion session. Read `sessions` itself for
+totals, for audits, and for one session that you name by id.
 
-`events_settled` keeps the records of companion sessions. On the deployed
-hub on 2026-12-07 they were 19,005 of 3,461,702 records (0.55%), and none
-had text, so no full-text search, digest, or count of matching records
-shows them. A filter in `events_settled` would cost every event query a
-join with `sessions` or a `LIKE` on `session_id`.
+`events_settled` keeps the records of companion sessions. On the full copy
+of the deployed hub on 2026-12-07 they were 19,005 of 3,461,702 records
+(0.55%), and none had text, so no full-text search shows them. A filter
+costs no measurable time: the view already reads the session row of each
+record for the cutoff. On a hub of about 500,000 records on 2026-12-07,
+four event recipes with results ran in 0.98 to 1.03 of their time with
+`s.native_id NOT LIKE 'ohya-synthetic:%'` added to the view. The filter was
+not added, because the view is defined by time alone and the text of every
+recipe and guide relies on that definition. If companion records with text
+appear on a hub, a migration can add the filter.
 
 A hub below schema 16 has no `sessions_settled`. Against such a hub,
-`ohya sessions` evaluates the cutoff itself, as it did before the view
-existed, and the recipes that read the view fail with `no such table:
-sessions_settled`. Upgrade the hub before you use them.
+`ohya sessions` first sends the query that reads the view, which fails
+with `no such table: sessions_settled`. It then evaluates the cutoff
+itself, as it did before the view existed. With `--remote`, the hub
+stores one usage record with the outcome `sql_error` for the failed
+query. The recipes that read the view fail with the same error.
+Upgrade the hub before you use them.
 
 ## Invariants
 
@@ -879,13 +895,14 @@ cause.
 
 **Sessions by agent and time window.** Scope `sessions_settled` by `agent`
 and `last_event_at_ms` first, then inspect the chosen `session_id` through
-`events`. Replace `'claude'` with `'codex'`, `'pi'`, or `'antigravity'`,
-or bound one UTC day with `CAST(strftime('%s','2026-11-20') AS INTEGER) * 1000`:
+`events`. Replace `'claude-code'` with `'codex'`, `'pi'`, or
+`'antigravity'`, or bound one UTC day with
+`CAST(strftime('%s','2026-11-20') AS INTEGER) * 1000`:
 
 ```sql
 SELECT s.id, s.device_id, s.repo, substr(s.first_prompt, 1, 160) AS first_prompt, s.last_event_at_ms
 FROM sessions_settled s
-WHERE s.agent = 'claude'
+WHERE s.agent = 'claude-code'
   AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 7*86400) * 1000
 ORDER BY s.last_event_at_ms DESC LIMIT 20;
 ```

@@ -122,17 +122,21 @@ agents reported that no history existed.
   time window. The MCP instructions, the recipes of the `sql` tool, and
   the installed skill say so.
 - Migration 016 adds `sessions_settled`, the sessions idle at least 10
-  minutes without the synthetic companion sessions. Every recipe that
-  lists sessions reads it, so a listing shows no companion session. The
-  hub still derives `sessions.repo` by the one rule above.
+  minutes without the synthetic companion sessions. Every recall recipe
+  that lists sessions reads it, so a listing shows no companion session.
+  The audit recipes and the token totals of the analytics guide keep
+  `sessions`. The hub still derives `sessions.repo` by the one rule
+  above.
 - The hub does not infer a repository from a stored input, such as the
   last path segment of `cwd`. Heuristic inference stays deferred until a
   rule is provably pure from stored inputs.
 - The recipes that read `sessions_settled` need hub schema 16. A device
   that runs a newer CLI or skill against a hub below schema 16 gets `no
-  such table: sessions_settled` from them. `ohya sessions` evaluates the
-  10-minute cutoff itself there, so it keeps working with an older hub.
-  Upgrade the hub first.
+  such table: sessions_settled` from them. `ohya sessions` sends the
+  query of the view first, so it gets the same error there, and then
+  evaluates the 10-minute cutoff itself, so it keeps working with an
+  older hub. Over `--remote`, the hub stores one usage record with the
+  outcome `sql_error` for the failed query. Upgrade the hub first.
 
 ## Rejected alternatives
 
