@@ -3916,6 +3916,16 @@ How to use this file:
       sentence that it adds to "Recipe test gaps" names six. The
       seventh survivor is the cutoff of 540 seconds, which the message
       gives its own bullet.
+    - `5b3f796` puts `d6d0678` with the commits whose message states
+      what their diff does not show. The defect of `d6d0678` is the
+      inverse: its diff holds three changes that its message does not
+      name.
+    - `120c1c6` says that the new test runs the three commands against
+      a file that is not a database and against a missing directory.
+      It runs `ingest --once` against the file only, and `purge` and
+      `sources reallow` against the directory only.
+    - `98bd48d` calls `rederive` the one command of the row that waits
+      for the lock. The polling `ingest` waits too.
     Rewording needs a rewrite of unpushed commits, so it waits for the
     owner. A note in `refs/notes/context` corrects a message without
     a rewrite.
@@ -3925,6 +3935,20 @@ How to use this file:
     commands and `usage` share `openReadOnlyHub` and report
     `database_open_failed` (`640cc4c`). Decision: classify the
     failure of `secrets scan` in the same way.
+  - A hub in a write transaction (2026-12-07). When another connection
+    holds the write lock of the hub and the schema is current, the open
+    of a command passes, because reads still pass. The command fails
+    at its first write: `ingest --once` reports `internal_error` ("store:
+    record local ingest device: database is locked; the database
+    stayed locked for 5s, so another process may be migrating the
+    database or may hold a long write"), `purge --apply` reports
+    `internal_error` ("store: purge: begin: database is locked"), both
+    with no hint, and `sources reallow` reports `reallow_failed` with
+    its hint. With `locking_mode=EXCLUSIVE` on the other connection,
+    the open fails, and the commands report `database_open_failed`
+    with the clause on a process that may hold the database.
+    Decision: one code and a hint for a hub that another writer holds,
+    or keep the raw errors.
   - Engine without a reader pool (2026-12-07). `memory.New(nil, hub,
     …)` accepts a nil reader pool for an engine that only annotates,
     as `openAnnotateBackend` builds one. `Query` on that engine
