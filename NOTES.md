@@ -3801,7 +3801,15 @@ How to use this file:
     configured on this host. Step 2 waits for Step 1.
   - W4. A device at v0.8.6 records the execution deadline of a newer hub
     as `sql_error`. The device-side usage record stays at version 1. The
-    rule to retry a remote call has no TLA+ model.
+    rule to retry a remote call has no TLA+ model. A hub engine with
+    input bounds below the defaults answers a query it refuses for its
+    size with `CodeInternal` (the CLI reports `query_failed`, the device
+    record is `sql_error`) and an annotate request with `CodeRejected`
+    ([ADR 0003](docs/adr/0003-remote-query-annotate.md), amendment of
+    2026-12-07). Only a build that sets other bounds does this; `serve`
+    uses the defaults. Decision: add `memory.ErrQueryTooLarge` to the
+    `CodeRejected` case of `queryErrorCode`, so that the device record
+    counts `rejected`, or keep it.
   - Commit hygiene (2026-12-07). Commit `76adeaa` holds the change of
     the crash-test kill point in addition to the tests of the final
     scan that its subject names. Its message also names two tests that
