@@ -226,6 +226,11 @@ How to use this file:
   offline reads before selecting a local replica implementation. See
   /notes/2026-12-08-ohya-hosted-hub-research.md.
 
+- Hosted hub economics (2026-12-08). The $5 plan depends on paid accounts per
+  shared host and direct support cost. Verify usable account density and
+  replacement-host recovery before setting the included storage.
+  See /notes/2026-12-08-ohya-five-dollar-cloud-economics.md.
+
 - Hub backup 2026-11-30 (an operator run on the live hub; the first copy of
   the hub database outside the VM): a hot copy, because the hub stays on.
   - Contents: consistent snapshots of `hub.db` (21,330,243,584 bytes,

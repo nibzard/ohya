@@ -27,3 +27,13 @@
   including annotations, purges and search updates.
   [Sync protocol](docs/sync-protocol.md)
   [Litestream architecture](https://litestream.io/how-it-works/)
+
+## 2026-12-08 · Hosted hub costs
+
+- A provider's shared local disk can cost less than a separate block volume
+  for each hub. A $5 monthly plan with a 100% markup permits $2.50 in direct
+  costs. Price the plan from measured accounts per host, backup bytes, payment
+  fees and support time. Verify recovery from an off-site copy because the
+  local disk stays with the host.
+  [Local disk pricing](https://www.netcup.com/en/server/local-block-storage)
+  [Local disk behavior](https://www.netcup.com/en/helpcenter/documentation/server/local-block-storage)
