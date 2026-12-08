@@ -1,0 +1,183 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/nibzard/ohya/internal/replica"
+)
+
+var replicaSpec = commandSpec{
+	name:      "ohya replica",
+	synopsis:  "enroll, sync, and inspect an optional local read-only hub replica",
+	usageLine: "ohya replica <enroll|sync|status> [flags]",
+	description: "Manages a local read-only SQLite replica of an Ohya Cloud hub. " +
+		"Queries stay fast and offline-capable against the local replica while writes continue routing to the hosted primary.",
+	examples: []string{
+		"ohya replica enroll --endpoint https://cloud.ohya.sh --hub-id hub_123 --token ohya_rep_...",
+		"ohya replica sync --json",
+		"ohya replica status --json",
+	},
+}
+
+func defaultReplicaDir(home, state string) string {
+	if state != "" {
+		return state
+	}
+	return filepath.Join(home, ".ohya", "replica")
+}
+
+func runReplicaCommand(args []string, stdout, stderr io.Writer) error {
+	if len(args) == 0 || isHelpArg(args[0]) {
+		writeUsage(stdout, replicaSpec, nil)
+		return nil
+	}
+	switch args[0] {
+	case "enroll":
+		return runReplicaEnroll(args[1:], stdout)
+	case "sync":
+		return runReplicaSync(args[1:], stdout)
+	case "status":
+		return runReplicaStatus(args[1:], stdout)
+	default:
+		return usageError{cmd: replicaSpec.name, msg: fmt.Sprintf("unknown subcommand %q", args[0])}
+	}
+}
+
+func runReplicaEnroll(args []string, stdout io.Writer) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	spec := commandSpec{
+		name:        "ohya replica enroll",
+		synopsis:    "save replica credentials and hub endpoint",
+		usageLine:   "ohya replica enroll --endpoint URL --hub-id ID --token TOKEN [flags]",
+		description: "Saves an Ohya Cloud replica endpoint URL, hub ID, and scoped read-only replica token with 0600 permissions.",
+	}
+	c := newCommandFlags(spec)
+	state := c.fs.String("state", "", "replica state `directory` (defaults to ~/.ohya/replica)")
+	endpoint := c.fs.String("endpoint", "", "Ohya Cloud replica API base `URL`")
+	hubID := c.fs.String("hub-id", "", "target `hub-id`")
+	token := c.fs.String("token", "", "scoped read-only replica `token`")
+	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
+	if err := c.parse(args, stdout); err != nil {
+		return err
+	}
+	if *endpoint == "" || *hubID == "" || *token == "" {
+		return c.usageErrorf("--endpoint, --hub-id, and --token are required")
+	}
+	dir := defaultReplicaDir(home, *state)
+	if err := replica.Enroll(dir, *endpoint, *hubID, *token); err != nil {
+		return jsonFailurePrint(*asJSON, stdout, spec.name, err)
+	}
+	if *asJSON {
+		return printJSON(stdout, spec.name, map[string]any{
+			"hub_id":      *hubID,
+			"endpoint":    *endpoint,
+			"replica_dir": dir,
+			"enrolled":    true,
+		})
+	}
+	fmt.Fprintf(stdout, "enrolled replica for hub %s in %s\n", *hubID, dir)
+	return nil
+}
+
+func runReplicaSync(args []string, stdout io.Writer) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	spec := commandSpec{
+		name:        "ohya replica sync",
+		synopsis:    "pull seed or incremental page deltas into the local replica",
+		usageLine:   "ohya replica sync [flags]",
+		description: "Pulls committed snapshots or page deltas from Ohya Cloud and applies them atomically onto replica.db.",
+	}
+	c := newCommandFlags(spec)
+	state := c.fs.String("state", "", "replica state `directory` (defaults to ~/.ohya/replica)")
+	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
+	if err := c.parse(args, stdout); err != nil {
+		return err
+	}
+	dir := defaultReplicaDir(home, *state)
+	res, err := replica.Sync(context.Background(), replica.SyncOptions{Dir: dir})
+	if err != nil {
+		return jsonFailurePrint(*asJSON, stdout, spec.name, err)
+	}
+	if *asJSON {
+		return printJSON(stdout, spec.name, res)
+	}
+	fmt.Fprintf(stdout, "action=%s hub=%s generation=%d position=%d deltas=%d age=%ds\n",
+		res.Action, res.State.HubID, res.State.Generation, res.State.AppliedPosition,
+		res.DeltasApplied, replica.AgeSeconds(res.State, time.Now()))
+	return nil
+}
+
+func runReplicaStatus(args []string, stdout io.Writer) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	spec := commandSpec{
+		name:        "ohya replica status",
+		synopsis:    "show local replica sync state and freshness",
+		usageLine:   "ohya replica status [flags]",
+		description: "Reports local replica generation, applied position, schema version, and staleness age.",
+	}
+	c := newCommandFlags(spec)
+	state := c.fs.String("state", "", "replica state `directory` (defaults to ~/.ohya/replica)")
+	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
+	if err := c.parse(args, stdout); err != nil {
+		return err
+	}
+	dir := defaultReplicaDir(home, *state)
+	st, err := replica.LoadState(dir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return jsonFailurePrint(*asJSON, stdout, spec.name,
+				classify(fmt.Errorf("no local replica state in %s; run ohya replica enroll and ohya replica sync", dir),
+					"replica_not_ready", "run ohya replica enroll and ohya replica sync"))
+		}
+		return jsonFailurePrint(*asJSON, stdout, spec.name, err)
+	}
+	_, dbErr := os.Stat(replica.DBPath(dir))
+	ready := dbErr == nil
+	now := time.Now()
+	age := replica.AgeSeconds(st, now)
+	appliedAt := ""
+	if st.AppliedAtMS > 0 {
+		appliedAt = time.UnixMilli(st.AppliedAtMS).UTC().Format(time.RFC3339)
+	}
+	committedAt := ""
+	if st.CommittedAtMS > 0 {
+		committedAt = time.UnixMilli(st.CommittedAtMS).UTC().Format(time.RFC3339)
+	}
+	if *asJSON {
+		return printJSON(stdout, spec.name, map[string]any{
+			"hub_id":           st.HubID,
+			"endpoint_url":     st.EndpointURL,
+			"generation":       st.Generation,
+			"format_version":   st.FormatVersion,
+			"schema_version":   st.SchemaVersion,
+			"applied_position": st.AppliedPosition,
+			"applied_at":       appliedAt,
+			"applied_at_ms":    st.AppliedAtMS,
+			"committed_at":     committedAt,
+			"committed_at_ms":  st.CommittedAtMS,
+			"age_seconds":      age,
+			"db_path":          replica.DBPath(dir),
+			"ready":            ready,
+		})
+	}
+	fmt.Fprintf(stdout, "hub=%s generation=%d position=%d schema=%d ready=%v applied=%s committed=%s age=%ds db=%s\n",
+		st.HubID, st.Generation, st.AppliedPosition, st.SchemaVersion, ready,
+		appliedAt, committedAt, age, replica.DBPath(dir))
+	return nil
+}

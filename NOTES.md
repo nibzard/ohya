@@ -4104,3 +4104,15 @@ How to use this file:
   Scoping to a known session returned the cited event in nine cases.
   The published guidance includes both steps.
   See [Plan 007](plans/007-sql-tool-error-reduction.md#follow-up-query-replay).
+
+- Plan 009 hosted hub (2026-12-08). Milestones 1–6 implemented in two-repo
+  split (`feat/hosted-hub` worktree + sibling `ohya-cloud` repo using local
+  fakes for Polar billing and S3/B2 off-site storage): TLA+ safety specs
+  (`tla/HostedHub.tla`), quota/read-only enforcement (`CodeQuotaExceeded`),
+  decision reconciliation CLIs (`devices reconcile-revocation`,
+  `sources reconcile-purge`), `ohya cloud` (`estimate|enroll|poll|status|export|migrate`),
+  `ohya replica` (`enroll|sync|status`), and `--replica` recall/MCP offline
+  fallback. `store.OpenReadOnly` requires WAL journal mode whereas SQLite
+  online-backup snapshots use rollback journal (`delete`), so `replica.OpenReader`
+  opens single-file `replica.db` snapshots with `mode=ro&_query_only=on`.
+  Milestone 7 (live Netcup/B2/Polar launch gates) remains operator-owned.

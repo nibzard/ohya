@@ -1,0 +1,398 @@
+package replica
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/klauspost/compress/zstd"
+	_ "github.com/mattn/go-sqlite3"
+	"github.com/nibzard/ohya/internal/store"
+)
+
+type fakeDelta struct {
+	BasePos       uint64
+	Pos           uint64
+	CommittedAtMS int64
+	PayloadSHA256 string
+	DBSHA256      string
+	Compressed    []byte
+}
+
+type fakeReplicaServer struct {
+	mu          sync.Mutex
+	hubID       string
+	token       string
+	generation  uint64
+	position    uint64
+	committedMS int64
+	pageSize    int
+	prevHashes  [][32]byte
+	prevCount   int64
+	seedComp    []byte
+	seedSHA     string
+	dbSHA       string
+	deltas      []fakeDelta
+	minRetained int
+	onSeedHook  func()
+}
+
+func newFakeReplicaServer(t *testing.T, hubID, token string, minRetained int) (*fakeReplicaServer, *httptest.Server) {
+	t.Helper()
+	f := &fakeReplicaServer{
+		hubID:       hubID,
+		token:       token,
+		generation:  1,
+		minRetained: minRetained,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	t.Cleanup(srv.Close)
+	return f, srv
+}
+
+func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer "+f.token {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, "/v1/replica/")
+	parts := strings.Split(rest, "/")
+	if len(parts) != 2 || parts[0] != f.hubID {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch parts[1] {
+	case "status":
+		oldest := f.position
+		if len(f.deltas) > 0 {
+			oldest = f.deltas[0].Pos
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"hub_id":                f.hubID,
+			"generation":            f.generation,
+			"format_version":        1,
+			"schema_version":        1,
+			"latest_position":       f.position,
+			"oldest_delta_position": oldest,
+			"committed_at_ms":       f.committedMS,
+		})
+	case "seed":
+		if f.onSeedHook != nil {
+			hook := f.onSeedHook
+			f.mu.Unlock()
+			hook()
+			f.mu.Lock()
+		}
+		w.Header().Set("X-Hub-ID", f.hubID)
+		w.Header().Set("X-Generation", strconv.FormatUint(f.generation, 10))
+		w.Header().Set("X-Format-Version", "1")
+		w.Header().Set("X-Schema-Version", "1")
+		w.Header().Set("X-Position", strconv.FormatUint(f.position, 10))
+		w.Header().Set("X-Committed-At-MS", strconv.FormatInt(f.committedMS, 10))
+		w.Header().Set("X-Payload-SHA256", f.seedSHA)
+		w.Header().Set("X-DB-SHA256", f.dbSHA)
+		_, _ = w.Write(f.seedComp)
+	case "deltas":
+		after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
+		gen, _ := strconv.ParseUint(r.URL.Query().Get("generation"), 10, 64)
+		if gen != f.generation {
+			w.WriteHeader(http.StatusConflict)
+			return
+		}
+		if after == f.position {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"hub_id": f.hubID, "generation": f.generation, "format_version": 1, "schema_version": 1,
+				"from_position": after, "to_position": f.position, "deltas": []any{},
+			})
+			return
+		}
+		oldestBase := f.position
+		if len(f.deltas) > 0 {
+			oldestBase = f.deltas[0].BasePos
+		}
+		if after < oldestBase || after > f.position {
+			w.WriteHeader(http.StatusGone)
+			return
+		}
+		var out []map[string]any
+		for _, d := range f.deltas {
+			if d.BasePos < after {
+				continue
+			}
+			out = append(out, map[string]any{
+				"base_position":   d.BasePos,
+				"position":        d.Pos,
+				"committed_at_ms": d.CommittedAtMS,
+				"payload_sha256":  d.PayloadSHA256,
+				"db_sha256":       d.DBSHA256,
+				"delta_b64":       base64.StdEncoding.EncodeToString(d.Compressed),
+			})
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"hub_id": f.hubID, "generation": f.generation, "format_version": 1, "schema_version": 1,
+			"from_position": after, "to_position": f.position, "deltas": out,
+		})
+	}
+}
+
+func (f *fakeReplicaServer) publish(ctx context.Context, dbPath string, bumpGen bool, committedMS int64) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	snap := dbPath + ".snap"
+	_ = os.Remove(snap)
+	defer os.Remove(snap)
+	if err := store.Backup(ctx, dbPath, snap, nil); err != nil {
+		return err
+	}
+	raw, err := os.ReadFile(snap)
+	if err != nil {
+		return err
+	}
+	dbSum := sha256.Sum256(raw)
+	dbSHA := hex.EncodeToString(dbSum[:])
+	enc, _ := zstd.NewWriter(nil)
+	comp := enc.EncodeAll(raw, nil)
+	enc.Close()
+	seedSum := sha256.Sum256(comp)
+
+	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(snap)+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	var ps int
+	_ = db.QueryRow(`PRAGMA page_size`).Scan(&ps)
+	db.Close()
+
+	count := int64(len(raw) / ps)
+	hashes := make([][32]byte, count)
+	for i := int64(0); i < count; i++ {
+		off := int(i) * ps
+		hashes[i] = sha256.Sum256(raw[off : off+ps])
+	}
+
+	if f.position == 0 || bumpGen {
+		if bumpGen {
+			f.generation++
+		}
+		f.position = 1
+		f.deltas = nil
+	} else {
+		type ch struct {
+			no   int64
+			data []byte
+		}
+		var diffs []ch
+		for i := int64(0); i < count; i++ {
+			if i >= f.prevCount || hashes[i] != f.prevHashes[i] {
+				off := int(i) * ps
+				diffs = append(diffs, ch{no: i, data: raw[off : off+ps]})
+			}
+		}
+		nextPos := f.position + 1
+		var buf bytes.Buffer
+		buf.WriteString(deltaMagic)
+		buf.Write(binary.BigEndian.AppendUint64(nil, f.generation))
+		buf.Write(binary.BigEndian.AppendUint64(nil, f.position))
+		buf.Write(binary.BigEndian.AppendUint64(nil, nextPos))
+		buf.Write(binary.BigEndian.AppendUint32(nil, uint32(ps)))
+		buf.Write(binary.BigEndian.AppendUint64(nil, uint64(count)))
+		buf.Write(binary.BigEndian.AppendUint64(nil, uint64(len(diffs))))
+		for _, d := range diffs {
+			buf.Write(binary.BigEndian.AppendUint64(nil, uint64(d.no)))
+			buf.Write(d.data)
+		}
+		dEnc, _ := zstd.NewWriter(nil)
+		dComp := dEnc.EncodeAll(buf.Bytes(), nil)
+		dEnc.Close()
+		dSum := sha256.Sum256(dComp)
+		f.deltas = append(f.deltas, fakeDelta{
+			BasePos:       f.position,
+			Pos:           nextPos,
+			CommittedAtMS: committedMS,
+			PayloadSHA256: hex.EncodeToString(dSum[:]),
+			DBSHA256:      dbSHA,
+			Compressed:    dComp,
+		})
+		f.position = nextPos
+		if f.minRetained > 0 && len(f.deltas) > f.minRetained {
+			f.deltas = f.deltas[len(f.deltas)-f.minRetained:]
+		}
+	}
+
+	f.committedMS = committedMS
+	f.pageSize = ps
+	f.prevHashes = hashes
+	f.prevCount = count
+	f.seedComp = comp
+	f.seedSHA = hex.EncodeToString(seedSum[:])
+	f.dbSHA = dbSHA
+	return nil
+}
+
+func createTestPrimaryDB(t *testing.T, dir string) (*sql.DB, string) {
+	t.Helper()
+	p := filepath.Join(dir, "primary.db")
+	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(p)+"?_journal_mode=WAL&_synchronous=FULL")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if _, err := db.Exec(`
+		CREATE TABLE events (id TEXT PRIMARY KEY, body TEXT);
+		CREATE VIRTUAL TABLE events_fts USING fts5(body, content='events', content_rowid='rowid');
+		CREATE TRIGGER events_ai AFTER INSERT ON events BEGIN
+			INSERT INTO events_fts(rowid, body) VALUES (new.rowid, new.body);
+		END;
+		INSERT INTO events VALUES ('e1', 'alpha initial memory');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	return db, p
+}
+
+func queryReplicaCount(t *testing.T, replicaDir, match string) int {
+	t.Helper()
+	r, err := OpenReader(replicaDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	var cnt int
+	if err := r.QueryRow(`SELECT count(*) FROM events_fts WHERE events_fts MATCH ?`, match).Scan(&cnt); err != nil {
+		t.Fatal(err)
+	}
+	return cnt
+}
+
+func TestReplicaSeedDeltaOfflineReseed410Conflict409AndCrashRecovery(t *testing.T) {
+	ctx := context.Background()
+	primaryDB, primaryPath := createTestPrimaryDB(t, t.TempDir())
+	fakeSrv, ts := newFakeReplicaServer(t, "hub-rep-1", "ohya_rep_tok", 2)
+
+	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	if err := fakeSrv.publish(ctx, primaryPath, false, t0.UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	repDir := t.TempDir()
+	if err := Enroll(repDir, ts.URL, "hub-rep-1", "ohya_rep_tok"); err != nil {
+		t.Fatal(err)
+	}
+
+	res1, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(5 * time.Second) }})
+	if err != nil || res1.Action != "seeded" || res1.State.AppliedPosition != 1 {
+		t.Fatalf("seed sync = (%+v, %v)", res1, err)
+	}
+	if cnt := queryReplicaCount(t, repDir, "alpha"); cnt != 1 {
+		t.Fatalf("expected alpha count 1, got %d", cnt)
+	}
+
+	_, _ = primaryDB.Exec(`INSERT INTO events VALUES ('e2', 'beta incremental delta')`)
+	if err := fakeSrv.publish(ctx, primaryPath, false, t0.Add(10*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+
+	res2, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(12 * time.Second) }})
+	if err != nil || res2.Action != "updated" || res2.DeltasApplied != 1 || res2.State.AppliedPosition != 2 {
+		t.Fatalf("delta sync = (%+v, %v)", res2, err)
+	}
+	if cnt := queryReplicaCount(t, repDir, "beta"); cnt != 1 {
+		t.Fatalf("expected beta count 1, got %d", cnt)
+	}
+
+	resUp, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(15 * time.Second) }})
+	if err != nil || resUp.Action != "up_to_date" {
+		t.Fatalf("up-to-date sync = (%+v, %v)", resUp, err)
+	}
+
+	_, _ = primaryDB.Exec(`INSERT INTO events VALUES ('e3', 'gamma crash test')`)
+	if err := fakeSrv.publish(ctx, primaryPath, false, t0.Add(20*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Sync(ctx, SyncOptions{
+		Dir: repDir,
+		Now: func() time.Time { return t0.Add(22 * time.Second) },
+		HookBeforeStatePublish: func() error {
+			return errors.New("simulated crash before state publish")
+		},
+	})
+	if err == nil {
+		t.Fatalf("expected simulated crash error")
+	}
+	if cnt := queryReplicaCount(t, repDir, "gamma"); cnt != 1 {
+		t.Fatalf("expected consistent committed replica db after atomic rename, got %d", cnt)
+	}
+	stCrash, err := LoadState(repDir)
+	if err != nil || stCrash.AppliedPosition != 2 {
+		t.Fatalf("expected state file to still point to pos 2 before publish, got %+v err=%v", stCrash, err)
+	}
+	resRec, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(25 * time.Second) }})
+	if err != nil || resRec.State.AppliedPosition != 3 {
+		t.Fatalf("crash recovery sync failed = (%+v, %v)", resRec, err)
+	}
+
+	for _, id := range []string{"e4", "e5", "e6"} {
+		_, _ = primaryDB.Exec(fmt.Sprintf(`INSERT INTO events VALUES ('%s', 'gone %s')`, id, id))
+		if err := fakeSrv.publish(ctx, primaryPath, false, t0.Add(30*time.Second).UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	readableDuringDownload := false
+	fakeSrv.onSeedHook = func() {
+		if cnt := queryReplicaCount(t, repDir, "gamma"); cnt == 1 {
+			readableDuringDownload = true
+		}
+	}
+	res410, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(35 * time.Second) }})
+	fakeSrv.onSeedHook = nil
+	if err != nil || res410.Action != "reseeded" || !readableDuringDownload {
+		t.Fatalf("expected staged reseed after 410 Gone with readable prior db, got (%+v, readable=%v, err=%v)", res410, readableDuringDownload, err)
+	}
+	if cnt := queryReplicaCount(t, repDir, "e6"); cnt != 1 {
+		t.Fatalf("expected reseeded record e6, got %d", cnt)
+	}
+
+	_, _ = primaryDB.Exec(`INSERT INTO events VALUES ('e7', 'restored gen two')`)
+	if err := fakeSrv.publish(ctx, primaryPath, true, t0.Add(40*time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	res409, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(45 * time.Second) }})
+	if err != nil || res409.Action != "reseeded" || res409.State.Generation != 2 {
+		t.Fatalf("expected reseed to generation 2 on 409 Conflict, got (%+v, %v)", res409, err)
+	}
+
+	ts.Close()
+	if _, err := Sync(ctx, SyncOptions{Dir: repDir}); err == nil {
+		t.Fatalf("expected sync error when offline")
+	}
+	offlineState, err := LoadState(repDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if age := AgeSeconds(offlineState, t0.Add(100*time.Second)); age != 60 {
+		t.Fatalf("expected age=60s while offline, got %ds", age)
+	}
+	if cnt := queryReplicaCount(t, repDir, "restored"); cnt != 1 {
+		t.Fatalf("expected offline replica query to succeed, got %d", cnt)
+	}
+	_ = io.Discard
+}

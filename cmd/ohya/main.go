@@ -48,6 +48,7 @@ logs       read structured application logs from local instances
 diagnose   export one private, sanitized diagnostics artifact
 usage      report how agents use the sql and annotate tools
 cloud      manage Ohya Cloud enrollment, status, migration, and export
+replica    enroll, sync, and inspect a local read-only hub replica
 version    print the build, parser, and schema versions`,
 	examples: []string{"ohya ingest --once", "ohya mcp"},
 }
@@ -120,6 +121,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runUsageCommand(rest, stdout, stderr)
 	case "cloud":
 		return runCloudCommand(rest, stdout, stderr)
+	case "replica":
+		return runReplicaCommand(rest, stdout, stderr)
 	case "version":
 		return runVersionCommand(rest, stdout, stderr)
 	default:

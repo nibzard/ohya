@@ -16,6 +16,7 @@ make build
 ./bin/ohya ingest --once       # one pass, then exit
 ./bin/ohya mcp                 # serve the sql and annotate MCP tools on stdio
 ./bin/ohya mcp --remote        # same tools, through the joined device
+./bin/ohya mcp --replica       # read-only sql from local replica; annotate routes to primary
 ./bin/ohya sql "SELECT count(*) FROM sessions"   # run one bounded read-only SQL query
 ./bin/ohya annotate '{"operations":[...]}'       # upsert or delete event annotations
 ./bin/ohya search "auth AND refresh"   # find sessions by keyword, print excerpts
@@ -32,6 +33,8 @@ make build
 ./bin/ohya metrics             # counter rates and durations over a time window
 ./bin/ohya usage               # report how agents use the sql and annotate tools
 ./bin/ohya secrets scan        # count secret-shaped values in stored records
+./bin/ohya cloud estimate      # estimate transfer bytes and plan pricing for Ohya Cloud
+./bin/ohya replica status      # report local read-only replica sync state and age
 ./bin/ohya version             # print the build, parser, and schema versions
 ```
 
@@ -311,6 +314,8 @@ directory).
 ohya serve --db /srv/ohya/hub.db --state /srv/ohya
 ```
 
+Hosted primary deployments also accept `--max-db-bytes` (quota enforcement returning sync `quota-exceeded` while pausing uploader checkpoints without advancing them), `--read-only` (serving reads while refusing ingest/annotations), `--hub-id`, `--generation`, and `--derp-region-file` (self-hosted or pilot DERP maps).
+
 `ohya join --join-code-env NAME` pairs a device and uploads its sessions.
 Set the environment variable named by `NAME` to the code before you run
 the command. For interactive setup, use the installer's `--join` prompt.
@@ -356,7 +361,25 @@ but executes them on the hub through the joined device: `--remote` selects
 the joined hub and `--state` names the join state directory, which holds
 the device identity, pairing credential, and the saved hub address. The hub
 derives the annotation writer from the authenticated device, so a caller
-cannot choose it. An exchange that fails on the connection — a failed
+cannot choose it.
+
+`ohya mcp --replica` serves read-only `sql` queries against the local
+`~/.ohya/replica/replica.db` while routing `annotate` writes to the joined
+primary hub (failing explicitly when offline or unpaired).
+
+`ohya cloud` manages hosted hubs via subcommands `estimate` (local size and
+plan summary), `enroll` (create Polar checkout and poll token), `poll`
+(retrieve one-time `ohya1` join code), `status`, `export` (download verified
+`.tar.zst` archive), and `migrate` (chunked seed upload, live page-delta
+catch-up, and handoff, with `--resume` and `--abort`).
+
+`ohya replica` manages optional local read-only replicas via `enroll` (writes
+`replica_config.json` with `0600` permissions), `sync` (atomic staged seed or
+ordered `OHYAD1` page deltas with automatic staged reseed on `409`/`410`), and
+`status` (generation, schema version, position, and staleness `age_seconds`).
+`ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` accept `--replica`
+to query `replica.db` directly, and `--remote` automatically falls back to a
+local read-only replica with a stderr warning when the primary is unreachable. An exchange that fails on the connection — a failed
 request write or reply read — makes the same call drop the connection,
 reconnect, and repeat the exchange once. When that fails too, the tool
 error names the first attempt and how long it ran. A failed first dial or
