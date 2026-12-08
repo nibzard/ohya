@@ -255,7 +255,7 @@ func TestDevicesListJSONGolden(t *testing.T) {
 			t.Fatalf("code %d, stderr %q", code, stderr)
 		}
 		got := scrubJSONKeys(t, out, "id", "paired_at", "created_at", "expires_at")
-		goldenCompare(t, got, `{"schema_version":1,"command":"ohya devices list","data":{"devices":[{"id":"<id>","state":"active","paired_at":"<paired_at>","last_path":null,"last_sync_at":null}],"invitations":[{"id":"<id>","state":"used","used_by":"`+deviceID+`","created_at":"<created_at>","expires_at":"<expires_at>","expired":false}]},"error":null}`+"\n")
+		goldenCompare(t, got, `{"schema_version":1,"command":"ohya devices list","data":{"devices":[{"id":"<id>","state":"active","paired_at":"<paired_at>","last_path":null,"last_sync_at":null,"can_invite":false}],"invitations":[{"id":"<id>","state":"used","used_by":"`+deviceID+`","created_at":"<created_at>","expires_at":"<expires_at>","expired":false}]},"error":null}`+"\n")
 		env := decodeEnvelope(t, out)
 		var data listJSONData
 		if err := json.Unmarshal(env.Data, &data); err != nil {
@@ -278,7 +278,7 @@ func TestDevicesListJSONGolden(t *testing.T) {
 			t.Fatalf("code %d, stderr %q", code, stderr)
 		}
 		goldenCompare(t, scrubJSONKeys(t, out, "id", "paired_at", "created_at", "expires_at", "revoked_at"),
-			`{"schema_version":1,"command":"ohya devices list","data":{"devices":[{"id":"<id>","state":"revoked","paired_at":"<paired_at>","revoked_at":"<revoked_at>","last_path":null,"last_sync_at":null}],"invitations":[{"id":"<id>","state":"used","used_by":"`+deviceID+`","created_at":"<created_at>","expires_at":"<expires_at>","expired":false}]},"error":null}`+"\n")
+			`{"schema_version":1,"command":"ohya devices list","data":{"devices":[{"id":"<id>","state":"revoked","paired_at":"<paired_at>","revoked_at":"<revoked_at>","last_path":null,"last_sync_at":null,"can_invite":false}],"invitations":[{"id":"<id>","state":"used","used_by":"`+deviceID+`","created_at":"<created_at>","expires_at":"<expires_at>","expired":false}]},"error":null}`+"\n")
 	})
 
 	t.Run("failure", func(t *testing.T) {

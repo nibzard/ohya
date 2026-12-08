@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"github.com/nibzard/ohya/internal/mcpserver"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
 )
@@ -29,7 +31,7 @@ var mcpSpec = commandSpec{
 	description: "Serves the read-only sql(query) and bounded annotate(operations) MCP tools to any MCP client over stdio. " +
 		"Without --remote the tools run against the local hub database; with --remote they run on the joined hub through the authenticated sync connection, and the hub derives the annotation writer from the device identity. " +
 		"Register the command with the client, for example args [\"mcp\"] for Claude Code.",
-	examples: []string{"ohya mcp", "ohya mcp --remote", "ohya mcp --slim-schema"},
+	examples: []string{"ohya mcp", "ohya mcp --remote", "ohya mcp --replica", "ohya mcp --slim-schema"},
 }
 
 func runMcpCommand(args []string, stdout, stderr io.Writer) error {
@@ -44,6 +46,8 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 		"state `directory` for the device identity; defaults to the database directory, with --remote to the join state directory")
 	remote := c.fs.Bool("remote", false,
 		"serve the tools from the joined hub over the tailcat transport instead of a local database")
+	useReplica := c.fs.Bool("replica", false,
+		"serve sql queries from the local read-only replica and route annotate writes to the joined primary hub")
 	observeFlag := c.fs.String("observe", "on",
 		"publish local snapshots and metrics under the state directory's observe/ tree: on or off")
 	slimSchema := c.fs.Bool("slim-schema", false,
@@ -54,11 +58,27 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 	if c.fs.NArg() > 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
+	if *remote && *useReplica {
+		return c.usageErrorf("--remote and --replica cannot be combined")
+	}
 	observeOn, err := parseObserveFlag(*observeFlag)
 	if err != nil {
 		return c.usageErrorf("%s", err.Error())
 	}
 	stateDir := *state
+	if *useReplica {
+		replicaDir := defaultReplicaDir(home, stateDir)
+		joinDir := filepath.Join(home, ".ohya", "join")
+		if stateDir != "" {
+			altJoin := filepath.Join(filepath.Dir(replicaDir), "join")
+			if _, err := os.Stat(filepath.Join(altJoin, "credential.json")); err == nil {
+				joinDir = altJoin
+			}
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return runMcpReplica(ctx, replicaDir, joinDir, observeOn, *slimSchema)
+	}
 	if *remote {
 		if stateDir == "" {
 			stateDir = filepath.Join(home, ".ohya", "join")
@@ -158,4 +178,78 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 		err = cerr
 	}
 	return err
+}
+
+type replicaMCPBackend struct {
+	reader   recallBackend
+	writerID string
+	joinDir  string
+	remote   annotateBackend
+	closeRem func()
+}
+
+func openReplicaMCPBackend(replicaDir, joinDir string, opts memory.Options) (*replicaMCPBackend, func(), error) {
+	readerDB, err := replica.OpenReader(replicaDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	writerID := "replica-readonly"
+	if cred, cerr := device.LoadCredential(joinDir); cerr == nil && cred.DeviceID != "" {
+		writerID = cred.DeviceID
+	}
+	opts.WriterID = writerID
+	eng := memory.New(readerDB, nil, opts)
+
+	var rem annotateBackend
+	var closeRem func()
+	if r, cr, rerr := openRemoteAnnotateBackend(joinDir, nil); rerr == nil {
+		rem = r
+		closeRem = cr
+	}
+
+	b := &replicaMCPBackend{
+		reader:   eng,
+		writerID: writerID,
+		joinDir:  joinDir,
+		remote:   rem,
+		closeRem: closeRem,
+	}
+	closeAll := func() {
+		if b.closeRem != nil {
+			b.closeRem()
+		}
+		_ = readerDB.Close()
+	}
+	return b, closeAll, nil
+}
+
+func (b *replicaMCPBackend) Query(ctx context.Context, query string) (memory.Result, error) {
+	return b.reader.Query(ctx, query)
+}
+
+func (b *replicaMCPBackend) AnnotateAs(ctx context.Context, writerID string, raw json.RawMessage) (store.AnnotateResult, error) {
+	if b.remote == nil {
+		return store.AnnotateResult{}, errors.New("local replica is read-only; pair with the primary hub via ohya join to annotate")
+	}
+	if writerID == "" {
+		writerID = b.writerID
+	}
+	res, err := b.remote.AnnotateAs(ctx, writerID, raw)
+	if err != nil {
+		return store.AnnotateResult{}, fmt.Errorf("primary hub unreachable for annotate while serving from local replica: %w", err)
+	}
+	return res, nil
+}
+
+func runMcpReplica(ctx context.Context, replicaDir, joinDir string, observeOn, slimSchema bool) error {
+	telem := startTelemetry(replicaDir, observeOn, nil, observe.RoleMCP)
+	defer telem.close()
+	opts := memory.Options{Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()}
+	backend, closeBackend, err := openReplicaMCPBackend(replicaDir, joinDir, opts)
+	if err != nil {
+		return err
+	}
+	defer closeBackend()
+	server := mcpserver.New(backend, memory.Options{WriterID: backend.writerID}, slimSchema)
+	return mcpserver.Run(ctx, server)
 }

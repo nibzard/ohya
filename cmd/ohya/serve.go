@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -36,11 +37,16 @@ var serveSpec = commandSpec{
 }
 
 type serveFlagSet struct {
-	c        *commandFlagSet
-	db       *string
-	state    *string
-	observe  *string
-	maxConns *positiveInt
+	c              *commandFlagSet
+	db             *string
+	state          *string
+	observe        *string
+	maxConns       *positiveInt
+	maxDBBytes     *int64
+	readOnly       *bool
+	hubID          *string
+	generation     *uint64
+	derpRegionFile *string
 }
 
 func newServeFlagSet(home string) *serveFlagSet {
@@ -54,6 +60,16 @@ func newServeFlagSet(home string) *serveFlagSet {
 		"publish local snapshots and metrics under the state directory's observe/ tree: on or off")
 	s.maxConns = newPositiveIntFlag(c.fs, "max-conns", hubsync.DefaultMaxConns,
 		"`connections` the hub serves at once; a device above the limit gets a busy error")
+	s.maxDBBytes = c.fs.Int64("max-db-bytes", 0,
+		"maximum database `bytes` (0 = unlimited); mutations fail with quota-exceeded once reached")
+	s.readOnly = c.fs.Bool("read-only", false,
+		"refuse all upload and annotation mutations while continuing to serve read-only queries")
+	s.hubID = c.fs.String("hub-id", "",
+		"logical hub `id` reported in remote diagnostics")
+	s.generation = c.fs.Uint64("generation", 0,
+		"monotone hub `generation` reported in remote diagnostics")
+	s.derpRegionFile = c.fs.String("derp-region-file", "",
+		"JSON `path` describing a custom Tailcat DERP region")
 	return s
 }
 
@@ -99,6 +115,20 @@ func runServeCommand(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return s.c.usageErrorf("%s", err.Error())
 	}
+	if *s.maxDBBytes < 0 {
+		return s.c.usageErrorf("--max-db-bytes must be non-negative")
+	}
+	var region *tailcfg.DERPRegion
+	if *s.derpRegionFile != "" {
+		raw, err := os.ReadFile(*s.derpRegionFile)
+		if err != nil {
+			return fmt.Errorf("read --derp-region-file: %w", err)
+		}
+		region = &tailcfg.DERPRegion{}
+		if err := json.Unmarshal(raw, region); err != nil {
+			return fmt.Errorf("decode --derp-region-file: %w", err)
+		}
+	}
 	stateDir := *s.state
 	if stateDir == "" {
 		stateDir = filepath.Dir(*s.db)
@@ -106,20 +136,29 @@ func runServeCommand(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return runServe(ctx, serveOptions{
-		dbPath:   *s.db,
-		stateDir: stateDir,
-		stdout:   stdout,
-		observe:  observeOn,
-		maxConns: s.maxConns.value,
+		dbPath:     *s.db,
+		stateDir:   stateDir,
+		stdout:     stdout,
+		observe:    observeOn,
+		maxConns:   s.maxConns.value,
+		maxDBBytes: *s.maxDBBytes,
+		readOnly:   *s.readOnly,
+		hubID:      *s.hubID,
+		generation: *s.generation,
+		region:     region,
 	})
 }
 
 type serveOptions struct {
-	dbPath   string
-	stateDir string
-	stdout   io.Writer
-	observe  bool
-	maxConns int
+	dbPath     string
+	stateDir   string
+	stdout     io.Writer
+	observe    bool
+	maxConns   int
+	maxDBBytes int64
+	readOnly   bool
+	hubID      string
+	generation uint64
 
 	region *tailcfg.DERPRegion
 }
@@ -178,11 +217,29 @@ func runServe(ctx context.Context, o serveOptions) error {
 	}, node, reg, func(format string, args ...any) {
 		fmt.Fprintf(o.stdout, "ohya: "+format+"\n", args...)
 	})
+	var invHandler hubsync.InvitationHandler
+	if !o.readOnly {
+		invHandler = hubInvitations{reg: reg, hubAddr: node.Addr()}.handle
+	}
 	endpoint, err := hubsync.NewEndpoint(hub, auth, hubsync.Options{
-		Remote:      engine,
-		Diagnostics: hubDiagnosticsProvider{db: hub, dbPath: o.dbPath, deviceID: deviceID, telem: telem, maxConns: o.maxConns},
-		Observer:    telem.observer(),
-		MaxConns:    o.maxConns,
+		Remote:     engine,
+		Invitation: invHandler,
+		Diagnostics: hubDiagnosticsProvider{
+			db:         hub,
+			dbPath:     o.dbPath,
+			deviceID:   deviceID,
+			telem:      telem,
+			maxConns:   o.maxConns,
+			maxDBBytes: o.maxDBBytes,
+			readOnly:   o.readOnly,
+			hubID:      o.hubID,
+			generation: o.generation,
+		},
+		Observer:   telem.observer(),
+		MaxConns:   o.maxConns,
+		DBPath:     o.dbPath,
+		MaxDBBytes: o.maxDBBytes,
+		ReadOnly:   o.readOnly,
 	})
 	if err != nil {
 		return err
@@ -217,11 +274,15 @@ func reservedDeviceIDs(hub *store.DB, hubDeviceID string) registry.DeviceReserve
 }
 
 type hubDiagnosticsProvider struct {
-	db       *store.DB
-	dbPath   string
-	deviceID string
-	telem    *telemetry
-	maxConns int
+	db         *store.DB
+	dbPath     string
+	deviceID   string
+	telem      *telemetry
+	maxConns   int
+	maxDBBytes int64
+	readOnly   bool
+	hubID      string
+	generation uint64
 }
 
 const maxDiagnosticsLocalIngestDevices = 4096
@@ -242,6 +303,9 @@ func (p hubDiagnosticsProvider) RemoteStatus(ctx context.Context) (hubsync.Remot
 	id := statusCLIIdentity()
 	out := hubsync.RemoteStatus{
 		FormatVersion: hubsync.DiagnosticsFormatVersion,
+		HubID:         p.hubID,
+		Generation:    p.generation,
+		ReadOnly:      p.readOnly,
 		Hub: hubsync.RemoteIdentity{
 			DeviceID:             p.deviceID,
 			LocalIngestDeviceIDs: ingestDevices,
@@ -263,6 +327,7 @@ func (p hubDiagnosticsProvider) RemoteStatus(ctx context.Context) (hubsync.Remot
 			QueryTimeoutMS: memory.DefaultDeadline.Milliseconds(),
 			QueryMaxRows:   memory.DefaultMaxRows,
 			QueryMaxBytes:  memory.DefaultMaxOutputBytes,
+			QuotaBytes:     p.maxDBBytes,
 		},
 	}
 	if p.telem != nil && p.telem.recorder != nil {

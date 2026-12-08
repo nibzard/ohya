@@ -310,12 +310,32 @@ public struct PairedDevice: Decodable, Sendable, Equatable, Identifiable {
 }
 
 public struct DeviceInviteData: Decodable, Sendable, Equatable {
+    public let id: String?
     public let code: String
     public let expiresAt: String
 
     enum CodingKeys: String, CodingKey {
+        case id
         case code
         case expiresAt = "expires_at"
+    }
+}
+
+public struct DeviceInviteStatus: Decodable, Sendable, Equatable {
+    public enum State: String, Decodable, Sendable {
+        case open
+        case used
+        case expired
+    }
+
+    public let id: String
+    public let state: State
+    public let usedBy: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case state
+        case usedBy = "used_by"
     }
 }
 

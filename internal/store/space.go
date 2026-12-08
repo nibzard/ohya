@@ -10,6 +10,28 @@ import (
 
 var ErrReDeriveSpace = errors.New("insufficient free space for the re-derive pass")
 
+var ErrQuotaExceeded = errors.New("store: hub storage quota exceeded")
+
+func DatabaseBytes(dbPath string) (int64, error) {
+	if dbPath == "" {
+		return 0, errors.New("store: database path is empty")
+	}
+	var total int64
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		info, err := os.Stat(dbPath + suffix)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return 0, err
+		}
+		if info.Mode().IsRegular() {
+			total += info.Size()
+		}
+	}
+	return total, nil
+}
+
 const reDeriveSpaceMarginBytes = 64 << 20
 
 const reDeriveChunkFactor = 4

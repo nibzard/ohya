@@ -111,6 +111,9 @@ final class AppModel {
 
     private(set) var devicesData: DevicesListData?
     private(set) var activeInvite: DeviceInviteData?
+    private(set) var inviteStatus: DeviceInviteStatus?
+    private(set) var inviteStatusCheckFailed = false
+    private(set) var isCreatingInvite = false
     private(set) var isLoadingDevices = false
     private(set) var devicesError: String?
 
@@ -598,16 +601,23 @@ final class AppModel {
     }
 
     func createDeviceInvite() async {
-        guard let binary = resolvedBinaryPath else { return }
+        guard let binary = resolvedBinaryPath, status != nil, !isCreatingInvite else { return }
+        let remote = summary.isRemote
+        var arguments = ["devices", "invite", "--json"]
+        if remote { arguments.append("--remote") }
+        isCreatingInvite = true
         devicesError = nil
+        defer { isCreatingInvite = false }
         do {
             let resp: CLIResponse<DeviceInviteData> = try await runner.runJSON(
                 binaryPath: binary,
-                arguments: ["devices", "invite", "--json"],
-                timeout: 10
+                arguments: arguments,
+                timeout: remote ? 25 : 10
             )
+            inviteStatus = nil
+            inviteStatusCheckFailed = false
             activeInvite = resp.data
-            await refreshDevices()
+            if !remote { await refreshDevices() }
         } catch let err as OhyaRunnerError {
             devicesError = err.copyableText
         } catch {
@@ -615,8 +625,36 @@ final class AppModel {
         }
     }
 
+    func watchInviteStatus() async {
+        guard let invite = activeInvite, let id = invite.id, let binary = resolvedBinaryPath else { return }
+        while !Task.isCancelled, isPopoverVisible, activeInvite?.id == id, inviteStatus?.state != .used {
+            do {
+                let resp: CLIResponse<DeviceInviteStatus> = try await runner.runJSON(
+                    binaryPath: binary,
+                    arguments: ["devices", "invite-status", id, "--json"],
+                    timeout: 25
+                )
+                guard !Task.isCancelled, activeInvite?.id == id else { return }
+                inviteStatus = resp.data
+                inviteStatusCheckFailed = false
+                if resp.data.state != .open { return }
+            } catch {
+                guard !Task.isCancelled, activeInvite?.id == id else { return }
+                inviteStatusCheckFailed = true
+                if let runnerError = error as? OhyaRunnerError,
+                   case .commandFailed(let code, _, _, _) = runnerError,
+                   code == "invite_unavailable" || code == "unauthorized" { return }
+                if DisplayFormat.countdown(untilRFC3339: invite.expiresAt) == "Expired" { return }
+            }
+            try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
     func copyInviteCode() {
-        guard let invite = activeInvite else { return }
+        guard let invite = activeInvite,
+              inviteStatus?.state != .used,
+              inviteStatus?.state != .expired,
+              DisplayFormat.countdown(untilRFC3339: invite.expiresAt) != "Expired" else { return }
         clipboard.copySecret(invite.code)
         showTransientMessage("Join code copied (auto-clears in 60s)")
     }

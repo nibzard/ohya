@@ -528,3 +528,102 @@ func (d *DB) ReallowSource(ctx context.Context, id string) (info PurgedSourceInf
 	}
 	return p, nil
 }
+
+func (d *DB) ListPurgedSources(ctx context.Context) ([]PurgedSourceInfo, error) {
+	rows, err := d.readerPool().QueryContext(ctx,
+		`SELECT source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id, workspace_path,
+		        scope, purged_at_ms
+		 FROM purged_sources ORDER BY purged_at_ms ASC, source_id ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("store: list purged sources: %w", err)
+	}
+	defer rows.Close()
+	var out []PurgedSourceInfo
+	for rows.Next() {
+		var p PurgedSourceInfo
+		var native, firstNative, workspace sql.NullString
+		if err := rows.Scan(&p.SourceID, &p.DeviceID, &p.Agent, &p.Path, &p.Cursor, &native, &firstNative, &workspace, &p.Scope, &p.PurgedAtMS); err != nil {
+			return nil, fmt.Errorf("store: list purged sources: %w", err)
+		}
+		p.NativeID = native.String
+		p.FirstNativeID = firstNative.String
+		p.Workspace = workspace.String
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (err error) {
+	if info.SourceID == "" || info.DeviceID == "" || info.Agent == "" {
+		return fmt.Errorf("store: reconcile purged source: source_id, device_id, and agent are required: %w", ErrBatchRejected)
+	}
+	if info.Path == "" {
+		info.Path = "/reconciled/" + info.SourceID
+	}
+	if info.Scope == "" {
+		info.Scope = "reconciled"
+	}
+	if info.PurgedAtMS <= 0 {
+		info.PurgedAtMS = time.Now().UnixMilli()
+	}
+	txStart := time.Now()
+	defer func() {
+		d.observer.Observe("sqlite_transaction_duration", time.Since(txStart))
+		if outcome, count := sqliteOutcome(err); count {
+			d.observer.Add("sqlite_outcomes", 1, outcome)
+		}
+	}()
+	tx, err := d.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("store: reconcile purged source %s: begin: %w", info.SourceID, err)
+	}
+	defer tx.Rollback()
+
+	var liveCursor int64
+	err = tx.QueryRowContext(ctx, `SELECT cursor_bytes FROM sources WHERE id = ?`, info.SourceID).Scan(&liveCursor)
+	switch {
+	case err == nil:
+		if liveCursor > info.Cursor {
+			info.Cursor = liveCursor
+		}
+		if err := purgeOneSourceTx(ctx, tx, PurgeSource{
+			ID:       info.SourceID,
+			DeviceID: info.DeviceID,
+			Agent:    info.Agent,
+			Path:     info.Path,
+			Cursor:   info.Cursor,
+			NativeID: info.NativeID,
+		}, info.Scope, info.PurgedAtMS); err != nil {
+			return err
+		}
+	case errors.Is(err, sql.ErrNoRows):
+		existing, rerr := readPurged(ctx, tx, info.SourceID)
+		if rerr != nil {
+			return rerr
+		}
+		if existing.SourceID != "" {
+			newCursor := max(existing.Cursor, info.Cursor)
+			if newCursor > existing.Cursor {
+				if _, err := tx.ExecContext(ctx,
+					`UPDATE purged_sources SET cursor_bytes = ?, purged_at_ms = ? WHERE source_id = ?`,
+					newCursor, max(existing.PurgedAtMS, info.PurgedAtMS), info.SourceID); err != nil {
+					return fmt.Errorf("store: reconcile purged source %s: update tombstone: %w", info.SourceID, err)
+				}
+			}
+		} else {
+			if _, err := tx.ExecContext(ctx,
+				`INSERT INTO purged_sources
+				   (source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id, workspace_path,
+				    scope, purged_at_ms)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				info.SourceID, info.DeviceID, info.Agent, info.Path, info.Cursor,
+				nullString(info.NativeID), nullString(info.FirstNativeID), nullString(info.Workspace),
+				info.Scope, info.PurgedAtMS); err != nil {
+				return fmt.Errorf("store: reconcile purged source %s: insert tombstone: %w", info.SourceID, err)
+			}
+		}
+	default:
+		return fmt.Errorf("store: reconcile purged source %s: %w", info.SourceID, err)
+	}
+	return tx.Commit()
+}

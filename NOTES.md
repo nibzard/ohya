@@ -18,6 +18,11 @@ How to use this file:
 -->
 
 
+- Remote invites (2026-12-08). The Linux end-to-end test covers the
+  grant, remote invite, new device pairing, status, and withdrawal.
+  Verify the menu bar on macOS with `make check-macos`, then pair a
+  test device from the app. See [ADR 0024](docs/adr/0024-remote-device-invitations.md).
+
 - Agent session storage, verified against installed versions on this machine (2026-11-13); these findings shape ingestion:
   - Claude Code: verified 2026-11-13 against installed 2.1.280 (895 main sessions, 2,646 JSONL files). Format, record kinds, identity fields, compound records and usage semantics are documented in `testdata/claude-code/README.md`, with synthetic fixtures. Points that shape ingestion: `sessionId` is the main file name and never spans files; subagent files under `<session-uuid>/subagents/` reuse the parent `sessionId` with `isSidechain: true` plus `agentId`; one API response is several records sharing `message.id` and repeating the same per-request `usage` (not cumulative — dedupe by `message.id` before summing); `cwd`/`gitBranch` live on message records; the project directory name encodes `cwd` lossily (`/ . _` → `-`), so never decode it; timestamps are ISO-8601 UTC ms but not strictly monotonic; malformed complete lines do occur in real files, with valid lines after them. Watched Claude Code files also disappear from disk without ohya (2026-11-30, MacBook, Claude Code 2.1.332): between 12:08 and 12:28 that day the count of missing sources in `ohya status` went from 35 to 57, and 23 parent folders of absent files have a modification time of 12:18. 21 of the 57 absent sources have their last event on 2026-10-30, 31 days before. A retention of 30 days in Claude Code explains the dates (unverified: the deletion was not observed, and `~/.claude/settings.json` names no cleanup setting). The hub keeps the events of all 57.
   - Codex: verified 2026-11-13 against installed codex-cli 0.166.0 (2,488 files, 3.0 GB under `~/.codex/sessions/`, written by versions 0.104–0.167; envelope unchanged). Format, record kinds, identity fields and fixtures are documented in `testdata/codex/README.md`. Points that shape ingestion: the native session id is `session_meta.payload.id` (equals the first file-name UUID) and **one thread spans several rollout files** — resumed/paginated pages are named `rollout-…-<thread-id>_<resume-id>.jsonl` (second UUID never appears in content), set `history_mode: "paginated"`, and re-enumerate prior records after a rollback — 4 of the 7 corpus pairs carry `history_base {thread_id, end_ordinal_exclusive, end_byte_offset}` and overlap the original's ordinal tail (pair: original ordinals 1–984, page 979–1019, but with different content at every shared ordinal); the other 3 re-enumerate from ordinal 1 with no `history_base` — so grouping must key on the thread id across files, never byte offsets, and ordinal collisions need care (see the T044 finding below); `ordinal` exists only from 0.147.0. `event_msg` mirrors `response_item` text (`user_message`/`agent_message`) — parse `response_item` as the transcript or dedupe. Usage: each `token_usage_record.usage` is per `response_id` (not cumulative); `turn_token_usage`/`thread_token_usage` are running totals — sum `usage` only. `session_meta.git` (`branch`, `commit_hash`, `repository_url`) is a direct input for the sessions.repo derivation (T029). Subagent rollouts open with their own meta (`source.subagent.thread_spawn.parent_thread_id`) and then embed the parent's `session_meta` as line 2. `CODEX_HOME` redirects everything (verified: 0.166.0 created `<dir>/tmp` and read `auth.json` there); no compressed session files exist (all plain JSONL). The old `~/.codex/sqlite/codex-dev.db` (`local_thread_catalog`) layout is gone in 0.166.0: schema-numbered DBs sit directly under the Codex home, and the earlier "metadata only" claim fails for `thread_history_1.sqlite`, whose `thread_items.item_json` holds full message/command bodies (projection cache over 511 of 2,488 threads, with byte offsets back into the rollouts) — ingest rollout files only. `session_index.jsonl` is thread-name metadata; `history.jsonl` duplicates user prompts. Wild files occasionally lack the trailing newline or contain malformed complete lines (both covered by fixtures).
@@ -4033,9 +4038,10 @@ How to use this file:
       `sources reallow` against the directory only.
     - `98bd48d` calls `rederive` the one command of the row that waits
       for the lock. The polling `ingest` waits too.
-    Rewording needs a rewrite of unpushed commits, so it waits for the
-    owner. A note in `refs/notes/context` corrects a message without
-    a rewrite.
+    The push of 2026-12-08 (`0d362ae..4c5da9c`) put these commits on
+    `origin`. A rewording now needs a rewrite of the published history,
+    so it waits for the owner. A note in `refs/notes/context` corrects
+    a message without a rewrite.
   - Error code of `secrets scan` (2026-12-07). `ohya secrets scan`
     returns the raw error of `store.OpenReadOnly`, so `--json` reports
     `internal_error` for a hub that it cannot open. The recall
@@ -4110,3 +4116,15 @@ How to use this file:
   a package leaves the old name in prose, so search for the old name
   after a move. A line anchor into this file drifts when the file
   grows, so cite a heading and not a line.
+
+- Plan 009 hosted hub (2026-12-08). Milestones 1–6 implemented in two-repo
+  split (`feat/hosted-hub` worktree + sibling `ohya-cloud` repo using local
+  fakes for Polar billing and S3/B2 off-site storage): TLA+ safety specs
+  (`tla/HostedHub.tla`), quota/read-only enforcement (`CodeQuotaExceeded`),
+  decision reconciliation CLIs (`devices reconcile-revocation`,
+  `sources reconcile-purge`), `ohya cloud` (`estimate|enroll|poll|status|export|migrate`),
+  `ohya replica` (`enroll|sync|status`), and `--replica` recall/MCP offline
+  fallback. `store.OpenReadOnly` requires WAL journal mode whereas SQLite
+  online-backup snapshots use rollback journal (`delete`), so `replica.OpenReader`
+  opens single-file `replica.db` snapshots with `mode=ro&_query_only=on`.
+  Milestone 7 (live Netcup/B2/Polar launch gates) remains operator-owned.

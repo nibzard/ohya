@@ -5,6 +5,28 @@ import XCTest
 final class OhyaMenuBarCoreTests: XCTestCase {
     private let decoder = JSONDecoder()
 
+    func testDecodeLocalAndRemoteDeviceInvites() throws {
+        let local = #"{"code":"local-code","expires_at":"2026-12-08T10:15:00Z"}"#
+        let remote = #"{"id":"invite-id","code":"remote-code","expires_at":"2026-12-08T10:15:00Z"}"#
+        let localInvite = try decoder.decode(DeviceInviteData.self, from: Data(local.utf8))
+        let remoteInvite = try decoder.decode(DeviceInviteData.self, from: Data(remote.utf8))
+        XCTAssertNil(localInvite.id)
+        XCTAssertEqual(remoteInvite.id, "invite-id")
+        XCTAssertEqual(remoteInvite.code, "remote-code")
+        XCTAssertEqual(localInvite.expiresAt, remoteInvite.expiresAt)
+    }
+
+    func testDecodeRemoteInviteStatus() throws {
+        let open = #"{"id":"invite-id","state":"open","expires_at":"2026-12-08T10:15:00Z"}"#
+        let used = #"{"id":"invite-id","state":"used","used_by":"vm-id","expires_at":"2026-12-08T10:15:00Z"}"#
+        let openStatus = try decoder.decode(DeviceInviteStatus.self, from: Data(open.utf8))
+        let usedStatus = try decoder.decode(DeviceInviteStatus.self, from: Data(used.utf8))
+        XCTAssertEqual(openStatus.state, .open)
+        XCTAssertNil(openStatus.usedBy)
+        XCTAssertEqual(usedStatus.state, .used)
+        XCTAssertEqual(usedStatus.usedBy, "vm-id")
+    }
+
     func testDecodeStatusEnvelope() throws {
         let json = """
         {

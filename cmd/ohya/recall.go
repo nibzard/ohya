@@ -22,6 +22,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
@@ -183,6 +184,8 @@ func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 		"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote")
 	remote := c.fs.Bool("remote", false,
 		"query the joined hub through the tailcat transport instead of a local database")
+	useReplica := c.fs.Bool("replica", false,
+		"query the local read-only replica database instead of the hub")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
 	if err := c.parse(args, stdout); err != nil {
 		return err
@@ -205,7 +208,7 @@ func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 		}
 		query = string(raw)
 	}
-	target, err := resolveRecallTarget(home, *state, *db, *remote, dbFlagExplicit(c))
+	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
 	}
@@ -216,7 +219,10 @@ func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
 	}
 	defer closeBackend()
-	res, err := recallQuery(ctx, backend, query)
+	if target.replica && !*asJSON {
+		printReplicaBanner(stderr, target.replicaDir)
+	}
+	res, err := recallQueryWithFallback(ctx, backend, target, query, stderr, *asJSON)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
 	}
@@ -239,6 +245,8 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 		"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote")
 	remote := c.fs.Bool("remote", false,
 		"query the joined hub through the tailcat transport instead of a local database")
+	useReplica := c.fs.Bool("replica", false,
+		"query the local read-only replica database instead of the hub")
 	repo := c.fs.String("repo", "",
 		"only sessions of this `repo` (host/path, as stored in sessions.repo)")
 	agent := c.fs.String("agent", "",
@@ -250,7 +258,7 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 	if c.fs.NArg() != 1 {
 		return c.usageErrorf("search needs exactly one FTS query argument")
 	}
-	target, err := resolveRecallTarget(home, *state, *db, *remote, dbFlagExplicit(c))
+	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, err)
 	}
@@ -261,6 +269,9 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, err)
 	}
 	defer closeBackend()
+	if target.replica && !*asJSON {
+		printReplicaBanner(stderr, target.replicaDir)
+	}
 	ftsQuery := c.fs.Arg(0)
 	term := strings.TrimSpace(ftsQuery)
 	if strings.HasPrefix(term, `"`) && strings.HasSuffix(term, `"`) && len(term) > 2 {
@@ -271,9 +282,9 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 	if useCJK {
 		query = searchQuery(ftsQuery, *repo, *agent, term)
 	}
-	res, err := recallQuery(ctx, backend, query)
+	res, err := recallQueryWithFallback(ctx, backend, target, query, stderr, *asJSON)
 	if useCJK && err != nil && strings.Contains(err.Error(), "no such table: events_cjk_fts") {
-		res, err = recallQuery(ctx, backend, searchQuery(ftsQuery, *repo, *agent, ""))
+		res, err = recallQueryWithFallback(ctx, backend, target, searchQuery(ftsQuery, *repo, *agent, ""), stderr, *asJSON)
 	}
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, ftsQuotingHint(err, ftsQuery))
@@ -297,6 +308,8 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 		"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote")
 	remote := c.fs.Bool("remote", false,
 		"read the session from the joined hub through the tailcat transport instead of a local database")
+	useReplica := c.fs.Bool("replica", false,
+		"read the session from the local read-only replica database instead of the hub")
 	last := c.fs.Int("last", showDefaultLast,
 		"number of newest `events` to print")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
@@ -309,7 +322,7 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 	if *last < 1 {
 		return c.usageErrorf("--last must be a positive integer")
 	}
-	target, err := resolveRecallTarget(home, *state, *db, *remote, dbFlagExplicit(c))
+	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
@@ -320,8 +333,11 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
 	defer closeBackend()
+	if target.replica && !*asJSON {
+		printReplicaBanner(stderr, target.replicaDir)
+	}
 	sessionID := c.fs.Arg(0)
-	header, err := recallQuery(ctx, backend, showSessionQuery(sessionID))
+	header, err := recallQueryWithFallback(ctx, backend, target, showSessionQuery(sessionID), stderr, *asJSON)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
@@ -333,7 +349,7 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 		)
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
-	events, err := recallQuery(ctx, backend, showEventsQuery(sessionID, *last))
+	events, err := recallQueryWithFallback(ctx, backend, target, showEventsQuery(sessionID, *last), stderr, *asJSON)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
@@ -362,6 +378,8 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 		"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote")
 	remote := c.fs.Bool("remote", false,
 		"query the joined hub through the tailcat transport instead of a local database")
+	useReplica := c.fs.Bool("replica", false,
+		"query the local read-only replica database instead of the hub")
 	repo := c.fs.String("repo", "",
 		"only sessions of this `repo` (host/path, as stored in sessions.repo)")
 	agent := c.fs.String("agent", "",
@@ -378,7 +396,7 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 	if *limit < 1 || *limit > sessionsMaxLimit {
 		return c.usageErrorf("--limit must be between 1 and %d", sessionsMaxLimit)
 	}
-	target, err := resolveRecallTarget(home, *state, *db, *remote, dbFlagExplicit(c))
+	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
 	}
@@ -389,7 +407,10 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
 	}
 	defer closeBackend()
-	res, err := listSessions(ctx, backend, *repo, *agent, *limit)
+	if target.replica && !*asJSON {
+		printReplicaBanner(stderr, target.replicaDir)
+	}
+	res, err := listSessionsWithFallback(ctx, backend, target, *repo, *agent, *limit, stderr, *asJSON)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
 	}
@@ -400,18 +421,43 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 	return nil
 }
 
-func listSessions(ctx context.Context, backend recallBackend, repo, agent string, limit int) (memory.Result, error) {
-	res, err := recallQuery(ctx, backend, sessionsQuery(repo, agent, limit))
+func listSessionsWithFallback(ctx context.Context, backend recallBackend, target recallTarget, repo, agent string, limit int, stderr io.Writer, asJSON bool) (memory.Result, error) {
+	res, err := recallQueryWithFallback(ctx, backend, target, sessionsQuery(repo, agent, limit), stderr, asJSON)
 	if err != nil && strings.Contains(err.Error(), "no such table: sessions_settled") {
-		res, err = recallQuery(ctx, backend, sessionsQueryOnHubWithoutSettledView(repo, agent, limit))
+		res, err = recallQueryWithFallback(ctx, backend, target, sessionsQueryOnHubWithoutSettledView(repo, agent, limit), stderr, asJSON)
 	}
 	return res, err
 }
 
 type recallTarget struct {
-	remote   bool
-	dbPath   string
-	stateDir string
+	remote     bool
+	replica    bool
+	dbPath     string
+	stateDir   string
+	replicaDir string
+}
+
+func resolveRecallTargetWithReplica(home, state, dbPath string, remoteFlag, replicaFlag, dbExplicit bool) (recallTarget, error) {
+	if remoteFlag && replicaFlag {
+		return recallTarget{}, classify(
+			errors.New("--remote and --replica cannot be combined"),
+			"conflicting_flags",
+			"pass either --remote or --replica",
+		)
+	}
+	if replicaFlag {
+		return recallTarget{
+			replica:    true,
+			dbPath:     dbPath,
+			replicaDir: defaultReplicaDir(home, state),
+		}, nil
+	}
+	t, err := resolveRecallTarget(home, state, dbPath, remoteFlag, dbExplicit)
+	if err != nil {
+		return recallTarget{}, err
+	}
+	t.replicaDir = defaultReplicaDir(home, "")
+	return t, nil
 }
 
 func resolveRecallTarget(home, state, dbPath string, remoteFlag, dbExplicit bool) (recallTarget, error) {
@@ -458,6 +504,9 @@ func missingHubDatabase(path string) error {
 }
 
 func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
+	if target.replica {
+		return openLocalReplicaBackend(target.replicaDir)
+	}
 	if target.remote {
 		return openRemoteRecallBackend(target.stateDir, nil)
 	}
@@ -500,6 +549,14 @@ func openReadOnlyHub(path string, missing func(string) error) (*store.DB, *sql.D
 }
 
 func openRemoteRecallBackend(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (recallBackend, func(), error) {
+	session, closeSession, err := openJoinedSession(stateDir, dialOverride)
+	if err != nil {
+		return nil, nil, err
+	}
+	return session, closeSession, nil
+}
+
+func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (*hubsync.RemoteSession, func(), error) {
 	cred, err := device.LoadCredential(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, classify(
@@ -543,6 +600,76 @@ func openRemoteRecallBackend(stateDir string, dialOverride func(hubAddr string) 
 		_ = node.Close()
 	}
 	return session, closeBackend, nil
+}
+
+func openLocalReplicaBackend(replicaDir string) (recallBackend, func(), error) {
+	reader, err := replica.OpenReader(replicaDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil, classify(
+				fmt.Errorf("local replica %s does not exist; run ohya replica enroll and ohya replica sync first", replica.DBPath(replicaDir)),
+				"replica_not_ready",
+				"run ohya replica enroll and ohya replica sync",
+			)
+		}
+		return nil, nil, classify(fmt.Errorf("open local replica %s: %w", replicaDir, err), "replica_open_failed", "run ohya replica sync")
+	}
+	return memory.New(reader, nil, memory.Options{}), func() { _ = reader.Close() }, nil
+}
+
+func hasLocalReplica(replicaDir string) bool {
+	if replicaDir == "" {
+		return false
+	}
+	if _, err := os.Stat(replica.DBPath(replicaDir)); err != nil {
+		return false
+	}
+	if _, err := os.Stat(replica.StatePath(replicaDir)); err != nil {
+		return false
+	}
+	return true
+}
+
+func printReplicaBanner(w io.Writer, replicaDir string) {
+	if w == nil {
+		return
+	}
+	st, err := replica.LoadState(replicaDir)
+	if err != nil {
+		return
+	}
+	appliedAt := "-"
+	if st.AppliedAtMS > 0 {
+		appliedAt = time.UnixMilli(st.AppliedAtMS).UTC().Format(time.RFC3339)
+	}
+	fmt.Fprintf(w, "serving from local replica (hub=%s gen=%d pos=%d applied=%s age=%ds)\n",
+		st.HubID, st.Generation, st.AppliedPosition, appliedAt, replica.AgeSeconds(st, time.Now()))
+}
+
+func recallQueryWithFallback(ctx context.Context, backend recallBackend, target recallTarget, query string, stderr io.Writer, asJSON bool) (memory.Result, error) {
+	res, err := recallQuery(ctx, backend, query)
+	if err == nil {
+		return res, nil
+	}
+	var cErr *classifiedError
+	isUnreachable := errors.Is(err, hubsync.ErrTransport) || (errors.As(err, &cErr) && cErr.code == "hub_unreachable")
+	if isUnreachable && target.remote && !target.replica && hasLocalReplica(target.replicaDir) {
+		repBackend, closeRep, rerr := openLocalReplicaBackend(target.replicaDir)
+		if rerr == nil {
+			defer closeRep()
+			if stderr != nil && !asJSON {
+				st, stErr := replica.LoadState(target.replicaDir)
+				if stErr == nil {
+					fmt.Fprintf(stderr, "warning: hub unreachable; falling back to local read-only replica (hub=%s pos=%d age=%ds)\n",
+						st.HubID, st.AppliedPosition, replica.AgeSeconds(st, time.Now()))
+				} else {
+					fmt.Fprintln(stderr, "warning: hub unreachable; falling back to local read-only replica")
+				}
+			}
+			return recallQuery(ctx, repBackend, query)
+		}
+	}
+	return res, err
 }
 
 func recallQuery(ctx context.Context, backend recallBackend, query string) (memory.Result, error) {

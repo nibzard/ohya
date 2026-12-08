@@ -592,7 +592,7 @@ func TestSchemaVersionRefusesUnknownDatabase(t *testing.T) {
 	}
 }
 
-func TestMigrateV1ToAddsLastSyncColumns(t *testing.T) {
+func TestMigrateV1PreservesDevicesWithoutGrantingInvitePermission(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, FileName)
 	legacy, err := sql.Open("sqlite3", "file:"+path+"?_journal_mode=WAL&_foreign_keys=on&_txlock=immediate")
@@ -640,8 +640,8 @@ func TestMigrateV1ToAddsLastSyncColumns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(devices) != 1 || devices[0].DeviceID != "dev1" || devices[0].LastPath != "" || devices[0].LastSyncAtMS != 0 {
-		t.Fatalf("migrated list = %+v; want dev1 with no last sync", devices)
+	if len(devices) != 1 || devices[0].DeviceID != "dev1" || devices[0].LastPath != "" || devices[0].LastSyncAtMS != 0 || devices[0].CanInvite {
+		t.Fatalf("migrated list = %+v; want dev1 with no last sync or invite permission", devices)
 	}
 	if err := reg.RecordSync(ctx, "dev1", "relay", 1765400000000); err != nil {
 		t.Fatal(err)

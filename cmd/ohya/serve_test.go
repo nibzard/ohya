@@ -254,3 +254,24 @@ func TestServeMaxConnsLimitsTheDevicesTheHubServes(t *testing.T) {
 		t.Fatalf("reply to the second device = %v, %v; want CodeBusy for a limit of 1 connection", perr, err)
 	}
 }
+
+func TestServeHostedFlagsParseAndValidate(t *testing.T) {
+	s := newServeFlagSet("")
+	if err := s.c.parse([]string{
+		"--max-db-bytes", "1048576",
+		"--read-only",
+		"--hub-id", "abcdef0123456789abcdef0123456789",
+		"--generation", "3",
+		"--derp-region-file", "/tmp/derp.json",
+	}, io.Discard); err != nil {
+		t.Fatalf("parse hosted flags: %v", err)
+	}
+	if *s.maxDBBytes != 1048576 || !*s.readOnly || *s.hubID != "abcdef0123456789abcdef0123456789" || *s.generation != 3 || *s.derpRegionFile != "/tmp/derp.json" {
+		t.Fatalf("unexpected parsed flags: maxDB=%d ro=%v hubID=%q gen=%d derp=%q",
+			*s.maxDBBytes, *s.readOnly, *s.hubID, *s.generation, *s.derpRegionFile)
+	}
+	err := runServeCommand([]string{"--max-db-bytes", "-1"}, io.Discard, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "non-negative") {
+		t.Fatalf("expected non-negative error for negative --max-db-bytes, got %v", err)
+	}
+}

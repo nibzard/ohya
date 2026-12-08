@@ -16,6 +16,7 @@ make build
 ./bin/ohya ingest --once       # one pass, then exit
 ./bin/ohya mcp                 # serve the sql and annotate MCP tools on stdio
 ./bin/ohya mcp --remote        # same tools, through the joined device
+./bin/ohya mcp --replica       # read-only sql from local replica; annotate routes to primary
 ./bin/ohya sql "SELECT count(*) FROM sessions"   # run one bounded read-only SQL query
 ./bin/ohya annotate '{"operations":[...]}'       # upsert or delete event annotations
 ./bin/ohya search "auth AND refresh"   # find sessions by keyword, print excerpts
@@ -32,6 +33,8 @@ make build
 ./bin/ohya metrics             # counter rates and durations over a time window
 ./bin/ohya usage               # report how agents use the sql and annotate tools
 ./bin/ohya secrets scan        # count secret-shaped values in stored records
+./bin/ohya cloud estimate      # estimate transfer bytes and plan pricing for Ohya Cloud
+./bin/ohya replica status      # report local read-only replica sync state and age
 ./bin/ohya version             # print the build, parser, and schema versions
 ```
 
@@ -71,7 +74,8 @@ command prompts for input: ohya is non-interactive by design.
 
 The commands that report facts also print machine-readable output:
 `ingest --once`, `sql`, `annotate`, `search`, `show`, `sessions`,
-`devices list`, `devices invite`, `devices revoke`,
+`devices list`, `devices invite`, `devices invite-status`, `devices grant-invite`,
+`devices revoke-invite`, `devices revoke`,
 `purge`, `sources reallow`, `rederive`, `doctor`, `usage`,
 `secrets scan`, and `version`
 take `--json` (text stays the default)
@@ -312,6 +316,8 @@ directory).
 ohya serve --db /srv/ohya/hub.db --state /srv/ohya
 ```
 
+Hosted primary deployments also accept `--max-db-bytes` (quota enforcement returning sync `quota-exceeded` while pausing uploader checkpoints without advancing them), `--read-only` (serving reads while refusing ingest/annotations), `--hub-id`, `--generation`, and `--derp-region-file` (self-hosted or pilot DERP maps).
+
 `ohya join --join-code-env NAME` pairs a device and uploads its sessions.
 Set the environment variable named by `NAME` to the code before you run
 the command. For interactive setup, use the installer's `--join` prompt.
@@ -352,12 +358,58 @@ its sources stay bound to the revoked identity. Hub-side commands (`serve`,
 `--db`: the device registry and the hub identity live in the state
 directory, beside the hub database.
 
+### Remote invitations
+
+Run `ohya devices grant-invite <device-id>` on the hub to allow a paired
+device to issue invitations. Get the ID from `ohya devices list`, which
+shows each device's invite permission. Run `ohya devices revoke-invite
+<device-id>` on the hub to withdraw the permission. Both commands take the
+hub state directory in `--state`. Withdrawing the permission leaves the
+device paired. Previously issued codes remain usable until used or expired.
+Newly paired devices start without invite permission.
+
+On the authorized device, run `ohya devices invite --remote`. The hub
+issues a one-time code with a fixed 15-minute lifetime. The command prints
+the code on stdout and the invitation ID on stderr. With `--json`, read
+`data.code`, `data.id`, and `data.expires_at` on stdout. Treat the entire
+code as a secret. The device can check its own invitation with
+`ohya devices invite-status <id>`. The JSON report has `id`, `state`
+(`open`, `used`, or `expired`), `expires_at`, and `used_by` when a device
+used the code. Both remote commands use `~/.ohya/join` by default. Pass
+`--state` for a custom join state directory.
+
+Update the hub if you see `remote_invites_unsupported`. If you see
+`invite_permission_required`, use the grant command on the hub.
+`invite_unavailable` means the current device cannot read that invitation.
+The app uses these commands for **Invite Device** and **Joined**.
+See [ADR 0024](adr/0024-remote-device-invitations.md).
+
+### Remote recall
+
 `ohya mcp --remote` serves the same `sql` and `annotate` tools over stdio,
 but executes them on the hub through the joined device: `--remote` selects
 the joined hub and `--state` names the join state directory, which holds
 the device identity, pairing credential, and the saved hub address. The hub
 derives the annotation writer from the authenticated device, so a caller
-cannot choose it. An exchange that fails on the connection — a failed
+cannot choose it.
+
+`ohya mcp --replica` serves read-only `sql` queries against the local
+`~/.ohya/replica/replica.db` while routing `annotate` writes to the joined
+primary hub (failing explicitly when offline or unpaired).
+
+`ohya cloud` manages hosted hubs via subcommands `estimate` (local size and
+plan summary), `enroll` (create Polar checkout and poll token), `poll`
+(retrieve one-time `ohya1` join code), `status`, `export` (download verified
+`.tar.zst` archive), and `migrate` (chunked seed upload, live page-delta
+catch-up, and handoff, with `--resume` and `--abort`).
+
+`ohya replica` manages optional local read-only replicas via `enroll` (writes
+`replica_config.json` with `0600` permissions), `sync` (atomic staged seed or
+ordered `OHYAD1` page deltas with automatic staged reseed on `409`/`410`), and
+`status` (generation, schema version, position, and staleness `age_seconds`).
+`ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` accept `--replica`
+to query `replica.db` directly, and `--remote` automatically falls back to a
+local read-only replica with a stderr warning when the primary is unreachable. An exchange that fails on the connection — a failed
 request write or reply read — makes the same call drop the connection,
 reconnect, and repeat the exchange once. When that fails too, the tool
 error names the first attempt and how long it ran. A failed first dial or

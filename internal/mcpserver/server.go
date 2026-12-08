@@ -100,15 +100,15 @@ Tables:
 - sessions(id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, metadata): id = agent:device_id:native_id; repo = host/path across devices
 - sessions_settled: sessions idle >= 10 min, no ohya-synthetic rows (list sessions from it)
 - workspaces(device_id, path, repo, observed_at_ms): device-observed repo for cwd (NULL = none)
-- sources(id, device_id, agent, path, cursor_bytes, updated_at_ms): watched file cursor
-- events(id, session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of): filter duplicate_of IS NULL to skip replays
+- sources(id, device_id, agent, path, cursor_bytes, updated_at_ms, first_native_id, workspace_path): watched file cursor
+- events(id, session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of, parser_version): filter duplicate_of IS NULL to skip replays
 - session_token_usage(session_id, message_id, input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens)
 - event_annotations(event_id, namespace, key, writer_id, value, created_at_ms, updated_at_ms)
 - events_fts: FTS5 over events.text (rowid = events.id)
 - events_settled: events of sessions idle >= 10 min (default recall surface; omits active sessions)
 - schema_migrations(version, name, checksum, applied_at_ms)
 
-Schema inspection: SELECT sql FROM sqlite_master WHERE type='table'; read-only PRAGMAs (table_info, index_list, foreign_key_list, pragma_list, etc.); EXPLAIN QUERY PLAN.
+Schema inspection: sqlite_master; read-only PRAGMAs (table_info, index_list, pragma_list); EXPLAIN QUERY PLAN.
 
 `, o.MaxRows, o.MaxOutputBytes, o.Deadline, o.MaxConcurrency, o.WriterID)
 	b.WriteString(coreRecallRecipes)
@@ -116,7 +116,7 @@ Schema inspection: SELECT sql FROM sqlite_master WHERE type='table'; read-only P
 
 More guides (MCP resources; also in DB.md):
 - %s — 3-step audit, mark (annotate tags.garbage), and hand over ohya purge --marked tags.garbage
-- %s — one-hit-per-session FTS, filter by model or device, session token totals, and paginated security review
+- %s — one-hit/session FTS, model/device filters, token totals, paginated security review
 `, GuideGarbageAuditURI, GuideAnalyticsReviewURI)
 	return b.String()
 }
