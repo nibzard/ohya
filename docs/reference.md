@@ -144,11 +144,12 @@ one-line remedy; `--json` prints the same findings in the
 opens the database read-only — never migrates, repairs, or re-derives —
 creates no device identity, and prints no transcript content or secrets.
 The `--deep` FTS5 check copies the database to a temporary file under
-TMPDIR, so it needs free disk a little more than the database size, and
-its time grows with the database size. The hub keeps running during the
-check. Doctor reports the check as an error when it cannot run, and
-names the free space it needs. Without `--deep`, doctor reports the
-check as skipped.
+TMPDIR, so it needs free disk of the size of the database and the
+write-ahead log, plus 10 percent and 64 MiB, and its time grows with the
+database size. The hub keeps running during the check. Doctor reports
+the check as an error when it cannot run, and names the free space it
+needs. It prints that space in binary units, as GB, MB, or KB. Without
+`--deep`, doctor reports the check as skipped.
 Exit code 0 means no finding is an error; warnings alone do not fail. It
 takes the same `--db` and `--state` flags as `ingest`, and
 `--max-record-bytes` for the stop check — pass the bound ingestion last

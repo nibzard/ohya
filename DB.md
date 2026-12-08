@@ -724,10 +724,10 @@ index with the external content. SQLite refuses that command on a `mode=ro` conn
 is a write statement. The check therefore copies the database to a private temporary file under
 TMPDIR with the backup API, which writes nothing to the hub. The copy holds one read transaction on
 the source from the first step to the last, so commits from the hub do not restart it, and the hub
-keeps its writers. The check needs free disk a little more than the size of the database, and its
-time grows with the database size. The `rank` comparison expects an index entry for every content
-row, and this schema leaves text-less events unindexed, so the check first drops the delete trigger
-on the copy and removes the text-less rows.
+keeps its writers. The check needs free disk of the size of the database and the write-ahead log,
+plus 10 percent and 64 MiB, and its time grows with the database size. The `rank` comparison
+expects an index entry for every content row, and this schema leaves text-less events unindexed,
+so the check first drops the delete trigger on the copy and removes the text-less rows.
 
 The check has three outcomes. `ok`: the index agrees with `events`. An index that disagrees
 returns `store.ErrFTSIndexInconsistent`, and the finding says to restore a backup. Free space
