@@ -1,0 +1,1 @@
+Research only. The existing local snapshot path supports a backup pilot, while writable recovery still needs a replacement-host rehearsal and measured limits. Validation: make check passed.
