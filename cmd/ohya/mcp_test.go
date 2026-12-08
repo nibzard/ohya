@@ -21,6 +21,7 @@ import (
 	"github.com/nibzard/ohya/internal/buildinfo"
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -52,7 +53,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if db := os.Getenv("OHYA_MCP_TEST_DB"); db != "" {
-		if err := runMcp(context.Background(), db, os.Getenv("OHYA_MCP_TEST_STATE"), true, false); err != nil {
+		if err := runMcp(context.Background(), db, os.Getenv("OHYA_MCP_TEST_STATE"), true, false, mcpserver.DefaultMaxOutputBytes); err != nil {
 			fmt.Fprintln(os.Stderr, "ohya mcp test server:", err)
 			os.Exit(1)
 		}
@@ -326,7 +327,7 @@ func TestMCPStdioAnnotateEndToEnd(t *testing.T) {
 
 func TestMcpRemoteUnpairedLeavesNoDeviceFile(t *testing.T) {
 	stateDir := t.TempDir()
-	err := runMcpRemote(context.Background(), stateDir, false, false)
+	err := runMcpRemote(context.Background(), stateDir, false, false, mcpserver.DefaultMaxOutputBytes)
 	if err == nil || !strings.Contains(err.Error(), "no pairing credential") {
 		t.Fatalf("runMcpRemote err = %v, want no pairing credential", err)
 	}
@@ -398,5 +399,74 @@ func TestMcpRemoteSessionSendsNoKeepalive(t *testing.T) {
 	}
 	if opts.DeviceID != cred.DeviceID || opts.Usage == nil || opts.Observer == nil {
 		t.Fatalf("remote MCP session options = %+v; want the device identity, the usage sink, and the observer", opts)
+	}
+}
+
+func TestMCPStdioDefaultMaxBytes(t *testing.T) {
+	dbPath, stateDir := seedMcpDatabase(t)
+	cmd := exec.Command(os.Args[0], "child-mcp", "--db", dbPath, "--state", stateDir, "--observe", "off")
+	session := connectMcpProcess(t, cmd)
+
+	tools, err := session.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sqlDesc string
+	for _, tl := range tools.Tools {
+		if tl.Name == "sql" {
+			sqlDesc = tl.Description
+		}
+	}
+	wantLimit := fmt.Sprintf("%d B JSON", mcpserver.DefaultMaxOutputBytes)
+	if !strings.Contains(sqlDesc, wantLimit) {
+		t.Fatalf("sql description misses %q", wantLimit)
+	}
+
+	result := callSql(t, session, `SELECT printf('%.*c', 50000, 'a') AS wide`)
+	if result.IsError {
+		t.Fatalf("large query returned tool error: %+v", result)
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payload memory.Result
+	if err := json.Unmarshal(raw, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.Truncated || payload.TruncationReason != memory.TruncationReasonBytes || payload.Hint == "" {
+		t.Fatalf("large result = %+v, want byte_limit truncation with hint", payload)
+	}
+
+	overrideCmd := exec.Command(os.Args[0], "child-mcp", "--db", dbPath, "--state", stateDir, "--observe", "off", "--max-bytes", "200")
+	overrideSession := connectMcpProcess(t, overrideCmd)
+	overrideTools, err := overrideSession.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var overrideDesc string
+	for _, tl := range overrideTools.Tools {
+		if tl.Name == "sql" {
+			overrideDesc = tl.Description
+		}
+	}
+	if !strings.Contains(overrideDesc, "200 B JSON") {
+		t.Fatalf("overridden sql description misses 200 B JSON: %s", overrideDesc)
+	}
+	overrideRes := callSql(t, overrideSession, `SELECT printf('%.*c', 300, 'b') AS wide`)
+	if overrideRes.IsError {
+		t.Fatalf("overridden query returned tool error: %+v", overrideRes)
+	}
+	overrideRaw, _ := json.Marshal(overrideRes.StructuredContent)
+	var overridePayload memory.Result
+	if err := json.Unmarshal(overrideRaw, &overridePayload); err != nil {
+		t.Fatal(err)
+	}
+	if !overridePayload.Truncated || overridePayload.TruncationReason != memory.TruncationReasonBytes || overridePayload.RowCount != 0 {
+		t.Fatalf("overridden result = %+v, want byte_limit truncation with 0 rows", overridePayload)
+	}
+
+	if err := runMcpCommand([]string{"--max-bytes", "0", "--state", t.TempDir()}, io.Discard, io.Discard); err == nil || !strings.Contains(err.Error(), "--max-bytes must be positive") {
+		t.Fatalf("--max-bytes 0 err = %v, want usage error", err)
 	}
 }

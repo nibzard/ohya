@@ -87,6 +87,7 @@ Invariants:
 - List sessions from sessions_settled; query events_settled by default; filter duplicate_of IS NULL.
 - id = agent:device_id:native_id; repo = host/path (NULL for worktrees, home, /tmp, no origin: try cwd/time window); *_ms = epoch ms via datetime(col/1000,'unixepoch').
 - Quote punctuation in MATCH (e.g. '"auth-refresh"'). Limit FTS ids before joins, sorts, or LIKE. For substrings, scope to a session and time range. For totals, use sum(event_count) in place of count(*) on events.
+- Keep results compact (<44 KiB): project substr() on text, first_prompt, and raw_json, and use small LIMIT.
 
 Guides: %s, %s, %s.
 `, o.MaxRows, o.MaxOutputBytes, o.Deadline, o.MaxConcurrency, o.WriterID, GuideRecipesURI, GuideGarbageAuditURI, GuideAnalyticsReviewURI)

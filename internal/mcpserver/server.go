@@ -15,6 +15,8 @@ import (
 
 const ToolName = "sql"
 
+const DefaultMaxOutputBytes = 44 << 10
+
 const MemoryInstructions = `ohya provides shared local-first memory from coding-agent sessions across paired devices.
 Use memory when a task depends on prior decisions, previous work, or facts missing from this conversation.
 Query with bounded read-only SQL via events_settled by default; scope project history by sessions.repo (host/path), else by cwd or a time window when few rows return; search narrowly, cite event IDs and devices, and check current files before acting on historical statements.
@@ -46,6 +48,7 @@ func New(backend Backend, o memory.Options, slimSchema bool) *mcp.Server {
 		if err != nil {
 			return nil, memory.Result{}, fmt.Errorf("sql tool: %w", err)
 		}
+		result = memory.TruncateResultBytes(result, o.MaxOutputBytes)
 		return nil, result, nil
 	})
 	mcp.AddTool(server, &mcp.Tool{

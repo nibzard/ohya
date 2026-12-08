@@ -15,6 +15,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nibzard/ohya/internal/buildinfo"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func connect(t *testing.T, o memory.Options) *mcp.ClientSession {
@@ -409,4 +410,53 @@ func onlyUsageRecord(t *testing.T, sink *memorytest.UsageRecorder, want int) obs
 		t.Fatalf("usage records = %d, want %d: %+v", len(records), want, records)
 	}
 	return records[want-1]
+}
+
+type oversizedResultBackend struct {
+	result memory.Result
+}
+
+func (b oversizedResultBackend) Query(_ context.Context, _ string) (memory.Result, error) {
+	return b.result, nil
+}
+
+func (b oversizedResultBackend) AnnotateAs(_ context.Context, _ string, _ json.RawMessage) (store.AnnotateResult, error) {
+	return store.AnnotateResult{}, nil
+}
+
+func TestServerCapsOversizedBackendResult(t *testing.T) {
+	backend := oversizedResultBackend{
+		result: memory.Result{
+			Columns:     []string{"text"},
+			Rows:        [][]any{{strings.Repeat("a", 30)}, {strings.Repeat("b", 30)}, {strings.Repeat("c", 30)}},
+			RowCount:    3,
+			OutputBytes: 102,
+		},
+	}
+	opts := memory.Options{WriterID: "dev1", MaxOutputBytes: 70}
+	server := New(backend, opts, false)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { serverSession.Close() })
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "v0"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+
+	result := call(t, session, "SELECT text FROM events")
+	var payload memory.Result
+	if err := redecode(result, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !payload.Truncated || payload.TruncationReason != memory.TruncationReasonBytes {
+		t.Fatalf("payload = %+v, want byte_limit truncation", payload)
+	}
+	if payload.RowCount != 2 || payload.OutputBytes > opts.MaxOutputBytes || payload.Hint == "" {
+		t.Fatalf("payload = %+v, want 2 rows <= %d bytes with hint", payload, opts.MaxOutputBytes)
+	}
 }

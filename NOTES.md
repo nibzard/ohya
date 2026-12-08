@@ -4137,3 +4137,15 @@ How to use this file:
   `annotateExampleHint` on errors, added MCP prompts (`resume-project`,
   `recall-topic`, `garbage-audit`), and surfaced `source`/`replica_age_seconds`
   on `ohya mcp --replica` queries.
+  - Follow-up A/B (`recall-runs/20261208T-progressive-ab`, `glm-5.4`, 16 runs):
+    `ohya-slim` tied `ohya` on accuracy (7/8, 1 timeout each) with -28% wall
+    time (712s vs 984s), -45% input tokens, -74% cache read tokens, -44% cost
+    ($2.17* vs $3.85*), and -50% SQL errors, even though `recall-bench`'s
+    `--tools ""` stripped `ReadMcpResourceTool`/`ListMcpResourcesTool`.
+  - Traces showed zero queries hit 256 KiB (`DefaultMaxOutputBytes`), while 11
+    (`ohya` 2, `ohya-slim` 9) spilled/errored at Claude Code's ~50 KB inline MCP
+    ceiling. Added `memory.TruncateResultBytes`, set `ohya mcp --max-bytes` to
+    default `44 KiB` (`45056` B; engine/`ohya sql` remain `256 KiB`), added
+    compact-projection guidance (`substr()`, small `LIMIT`) to
+    `SlimToolDescription`, and enabled `ReadMcpResourceTool,ListMcpResourcesTool`
+    in `cmd/recall-bench` for `ohya-slim`.

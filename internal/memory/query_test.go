@@ -624,3 +624,56 @@ func TestProgressiveSQLHintsAndDeadlineClassification(t *testing.T) {
 		}
 	})
 }
+
+func TestTruncateResultBytes(t *testing.T) {
+	t.Run("unchanged when within limit", func(t *testing.T) {
+		in := Result{
+			Columns:     []string{"v"},
+			Rows:        [][]any{{"aa"}, {"bb"}},
+			RowCount:    2,
+			OutputBytes: 12,
+		}
+		got := TruncateResultBytes(in, 20)
+		if got.Truncated || got.RowCount != 2 || got.OutputBytes != 12 || got.Hint != "" {
+			t.Fatalf("got = %+v, want unchanged result", got)
+		}
+	})
+
+	t.Run("truncates to fitting prefix rows", func(t *testing.T) {
+		in := Result{
+			Columns:     []string{"v"},
+			Rows:        [][]any{{"aaaa"}, {"bbbb"}, {"cccc"}},
+			RowCount:    3,
+			OutputBytes: 24,
+		}
+		got := TruncateResultBytes(in, 16)
+		if !got.Truncated || got.TruncationReason != TruncationReasonBytes {
+			t.Fatalf("got = %+v, want byte_limit truncation", got)
+		}
+		if got.RowCount != 2 || len(got.Rows) != 2 || got.OutputBytes != 16 {
+			t.Fatalf("rows/bytes = %d/%d, want 2/16 (%+v)", got.RowCount, got.OutputBytes, got)
+		}
+		if got.Hint != hintTruncatedBytes {
+			t.Fatalf("hint = %q, want %q", got.Hint, hintTruncatedBytes)
+		}
+	})
+
+	t.Run("single oversized row yields non-nil empty rows", func(t *testing.T) {
+		in := Result{
+			Columns:     []string{"v"},
+			Rows:        [][]any{{"aaaaaaaaaaaaaaaaaaaa"}},
+			RowCount:    1,
+			OutputBytes: 24,
+		}
+		got := TruncateResultBytes(in, 10)
+		if !got.Truncated || got.TruncationReason != TruncationReasonBytes {
+			t.Fatalf("got = %+v, want byte_limit truncation", got)
+		}
+		if got.Rows == nil || len(got.Rows) != 0 || got.RowCount != 0 || got.OutputBytes != 0 {
+			t.Fatalf("rows = %#v count=%d bytes=%d, want non-nil empty slice", got.Rows, got.RowCount, got.OutputBytes)
+		}
+		if got.Hint != hintTruncatedBytes {
+			t.Fatalf("hint = %q, want %q", got.Hint, hintTruncatedBytes)
+		}
+	})
+}

@@ -265,6 +265,34 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	return result, nil
 }
 
+func TruncateResultBytes(res Result, maxBytes int) Result {
+	if maxBytes <= 0 || res.OutputBytes <= maxBytes {
+		return res
+	}
+	kept := [][]any{}
+	total := 0
+	for _, row := range res.Rows {
+		encoded, err := json.Marshal(row)
+		if err != nil {
+			break
+		}
+		if total+len(encoded) > maxBytes {
+			break
+		}
+		kept = append(kept, row)
+		total += len(encoded)
+	}
+	res.Rows = kept
+	res.RowCount = len(kept)
+	res.OutputBytes = total
+	res.Truncated = true
+	res.TruncationReason = TruncationReasonBytes
+	if res.Hint == "" {
+		res.Hint = hintTruncatedBytes
+	}
+	return res
+}
+
 func encodedRowsBytes(rows [][]any) (int, error) {
 	total := 0
 	for _, row := range rows {

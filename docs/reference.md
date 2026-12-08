@@ -563,7 +563,10 @@ per call — `SELECT` and read-only `PRAGMA` only — on a restricted
 read-only connection guarded by a SQLite authorizer. Writes, schema
 changes, `ATTACH`, extension loading, and state-changing pragmas are
 denied; queries run under a 5 second deadline, return at most 500 rows
-and 256 KiB of row JSON, and report truncation explicitly instead of
+and 44 KiB (45,056 bytes) of row JSON by default on `ohya mcp` (configurable
+via `--max-bytes` to stay below Claude Code's ~50 KB inline MCP spill
+ceiling, while the underlying engine and `ohya sql` keep 256 KiB), and
+report truncation explicitly instead of
 silently. SQLite also limits values and encoded rows to 4 MiB by default.
 A value above this limit returns an error. Use `octet_length(raw_json)`
 to inspect stored byte counts without reading the full record. When a query
@@ -596,8 +599,11 @@ every session listing. Lower-frequency playbooks
 (`ohya://guides/garbage-audit` and `ohya://guides/analytics-and-review`) are
 served on demand as MCP resources instead of being loaded upfront on every
 session. Passing `--slim-schema` to `ohya mcp` (opt-in, off by default) shrinks
-the upfront `sql` tool description to schema, invariants, and guide pointers and
+the upfront `sql` tool description to schema, invariants, and guide pointers,
+instructs compact projections (`substr()`, small `LIMIT`) under 44 KiB, and
 serves the core recall SQL recipes on demand through `ohya://guides/recipes`.
+Passing `--max-bytes` overrides the default 44 KiB (45,056 B) MCP `sql`
+row-JSON cap.
 Results also report `elapsed_ms` and `output_bytes` as a runtime query meter
 alongside `injection_flags`, the count of instruction-like
 phrases in served text; the text stays unchanged

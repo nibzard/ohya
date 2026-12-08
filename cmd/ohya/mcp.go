@@ -52,11 +52,16 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 		"publish local snapshots and metrics under the state directory's observe/ tree: on or off")
 	slimSchema := c.fs.Bool("slim-schema", false,
 		"serve a concise schema-and-invariants sql tool description and expose core recall recipes at ohya://guides/recipes")
+	maxBytes := c.fs.Int("max-bytes", mcpserver.DefaultMaxOutputBytes,
+		"maximum row JSON bytes returned per sql call")
 	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
 	if c.fs.NArg() > 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	}
+	if *maxBytes <= 0 {
+		return c.usageErrorf("--max-bytes must be positive")
 	}
 	if *remote && *useReplica {
 		return c.usageErrorf("--remote and --replica cannot be combined")
@@ -77,7 +82,7 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return runMcpReplica(ctx, replicaDir, joinDir, observeOn, *slimSchema)
+		return runMcpReplica(ctx, replicaDir, joinDir, observeOn, *slimSchema, *maxBytes)
 	}
 	if *remote {
 		if stateDir == "" {
@@ -89,12 +94,15 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *remote {
-		return runMcpRemote(ctx, stateDir, observeOn, *slimSchema)
+		return runMcpRemote(ctx, stateDir, observeOn, *slimSchema, *maxBytes)
 	}
-	return runMcp(ctx, *db, stateDir, observeOn, *slimSchema)
+	return runMcp(ctx, *db, stateDir, observeOn, *slimSchema, *maxBytes)
 }
 
-func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema bool) error {
+func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema bool, maxBytes int) error {
+	if maxBytes <= 0 {
+		maxBytes = mcpserver.DefaultMaxOutputBytes
+	}
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
 		return fmt.Errorf("create database directory: %w", err)
 	}
@@ -107,7 +115,13 @@ func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema 
 	if err != nil {
 		return err
 	}
-	engineOptions := memory.Options{WriterID: deviceID, Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()}
+	engineOptions := memory.Options{
+		WriterID:       deviceID,
+		MaxOutputBytes: maxBytes,
+		Usage:          telem.usageSink(),
+		Observer:       telem.observer(),
+		Events:         telem.eventsSink(),
+	}
 	opening := mcpserver.OpenInBackground(ctx, engineOptions, func(ctx context.Context) (mcpserver.Backend, func(), error) {
 		return openMcpEngine(ctx, dbPath, engineOptions)
 	})
@@ -118,7 +132,7 @@ func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema 
 			stopServer()
 		}
 	}()
-	runErr := mcpserver.Run(serverCtx, mcpserver.New(opening, memory.Options{WriterID: deviceID}, slimSchema))
+	runErr := mcpserver.Run(serverCtx, mcpserver.New(opening, memory.Options{WriterID: deviceID, MaxOutputBytes: maxBytes}, slimSchema))
 	openErr := opening.Close()
 	if openErr != nil && !errors.Is(openErr, context.Canceled) {
 		return openErr
@@ -147,7 +161,10 @@ func remoteMCPSessionOptions(cred device.Credential, telem *telemetry) hubsync.R
 	}
 }
 
-func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bool) error {
+func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bool, maxBytes int) error {
+	if maxBytes <= 0 {
+		maxBytes = mcpserver.DefaultMaxOutputBytes
+	}
 	cred, err := device.LoadCredential(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("this state directory holds no pairing credential; run ohya join first")
@@ -169,7 +186,7 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 		func(ctx context.Context) (net.Conn, error) { return node.Dial(ctx, hubAddr) },
 		cred.Secret, remoteMCPSessionOptions(cred, telem))
 	defer session.Close()
-	server := mcpserver.New(session, memory.Options{WriterID: cred.DeviceID}, slimSchema)
+	server := mcpserver.New(session, memory.Options{WriterID: cred.DeviceID, MaxOutputBytes: maxBytes}, slimSchema)
 	err = mcpserver.Run(ctx, server)
 	drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	_ = node.Drain(drainCtx)
@@ -252,15 +269,23 @@ func (b *replicaMCPBackend) AnnotateAs(ctx context.Context, writerID string, raw
 	return res, nil
 }
 
-func runMcpReplica(ctx context.Context, replicaDir, joinDir string, observeOn, slimSchema bool) error {
+func runMcpReplica(ctx context.Context, replicaDir, joinDir string, observeOn, slimSchema bool, maxBytes int) error {
+	if maxBytes <= 0 {
+		maxBytes = mcpserver.DefaultMaxOutputBytes
+	}
 	telem := startTelemetry(replicaDir, observeOn, nil, observe.RoleMCP)
 	defer telem.close()
-	opts := memory.Options{Usage: telem.usageSink(), Observer: telem.observer(), Events: telem.eventsSink()}
+	opts := memory.Options{
+		MaxOutputBytes: maxBytes,
+		Usage:          telem.usageSink(),
+		Observer:       telem.observer(),
+		Events:         telem.eventsSink(),
+	}
 	backend, closeBackend, err := openReplicaMCPBackend(replicaDir, joinDir, opts)
 	if err != nil {
 		return err
 	}
 	defer closeBackend()
-	server := mcpserver.New(backend, memory.Options{WriterID: backend.writerID}, slimSchema)
+	server := mcpserver.New(backend, memory.Options{WriterID: backend.writerID, MaxOutputBytes: maxBytes}, slimSchema)
 	return mcpserver.Run(ctx, server)
 }
