@@ -1,5 +1,16 @@
 # Project learnings
 
+## 2026-12-08 · macOS distribution
+
+- The public tap formula for v0.9.0 matches the archived formula qualified
+  on Apple Silicon and under Rosetta. Homebrew owns the executable.
+  [Formula](https://github.com/nibzard/homebrew-tap/blob/main/Formula/ohya.rb)
+- Homebrew casks retain quarantine. Keep the ad-hoc app as an optional
+  download and document Apple's **Open Anyway** flow. Revisit notarization
+  if an eligible publisher joins.
+  [Homebrew security](https://docs.brew.sh/Homebrew-Security-and-Supply-Chain)
+  [Apple launch instructions](https://support.apple.com/en-us/102445)
+
 ## 2026-12-08 · Off-site hub backup
 
 - A measured 21.3 GB hub snapshot compressed to 3.81 GiB. The paced copy took

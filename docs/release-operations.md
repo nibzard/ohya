@@ -38,15 +38,15 @@ development environment and the Apple Silicon Mac.
    the image read-only to check both binaries, the signatures, the
    deployment targets, and the release identity. Test both first-run
    choices in a separate Mac test account. Use a test hub for **Join a hub**.
-5. Assemble the checksums, draft formula, and draft cask. Run the Homebrew
+5. Assemble the checksums, formula, and draft cask. Run the Homebrew
    command in both Mac shells before running verify. The test uses a
    temporary tap and local archives. It refuses to modify an existing
    ohya formula or test tap. Check each library report for system
    libraries and record the environments and any limits in the release notes.
 6. Publish only after qualification and explicit approval. Tag the exact
    qualified source. Publish the three archives, the disk image,
-   `SHA256SUMS`, and `install.sh`. Keep the draft formula and cask local
-   until the Homebrew tap exists. Follow the
+   `SHA256SUMS`, and `install.sh`. Update the public tap with the verified
+   formula. Keep the draft cask local. Follow the
    [release skill](../.agents/skills/ohya-release/SKILL.md) for publication
    and post-release verification.
 
@@ -121,8 +121,9 @@ notes until the app is notarized.
 The formula installs only the executable. Run `ohya setup` after installing or
 upgrading it. The setup engine preserves a stable Homebrew link in service and
 agent entries. It never replaces package manager files through the standalone
-installer. A future one-command Homebrew entry point can combine package
-installation and setup, once the tap and release URLs exist.
+installer. Install with `brew install nibzard/tap/ohya` and upgrade with
+`brew upgrade nibzard/tap/ohya`. The app uses the formula’s executable
+when it resolves to the Homebrew path.
 
 Test formula installation, `brew test`, upgrade, and removal in both Mac
 architecture shells. `ohya uninstall` disconnects integrations but keeps the Homebrew
@@ -779,8 +780,8 @@ space before you upgrade. Beyond that:
   refusal. Restore the receipted executable, then rerun the installer.
 - The published macOS archives are unsigned and not notarized
   (`signing=unverified`); Developer ID credentials are still required.
-- No Homebrew tap is published; the qualified formula from the candidate run
-  is ready for a future tap.
+- The public tap serves the exact v0.9.0 formula qualified on Apple Silicon
+  and under Rosetta. [Homebrew tap](https://github.com/nibzard/homebrew-tap)
 - Pi 0.84.2 automatically discovered the compatibility extension and completed
   SQL and Unicode annotation round trips without model access.
 

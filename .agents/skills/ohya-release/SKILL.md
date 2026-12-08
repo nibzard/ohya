@@ -66,7 +66,9 @@ gh release create "$version" --repo nibzard/ohya --verify-tag --latest \
 
 The six release assets exclude the draft formula and cask. Download the
 published files and compare their hashes with the qualified files.
-Confirm that the latest release resolves to the new tag.
+Confirm that the latest release resolves to the new tag. Update
+`Formula/ohya.rb` in `nibzard/homebrew-tap` with the exact qualified
+formula and verify the published file. Keep the draft cask local.
 
 ## 4. Install and record
 
