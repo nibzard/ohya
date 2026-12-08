@@ -590,18 +590,16 @@ assignments become kind-labeled markers such as
 `redactions`. Each token pattern needs a separator before its prefix, so
 an identifier such as `task-add-…` and encoded data stay unchanged.
 This is best-effort risk reduction, never a guarantee;
-stored records are never modified. The tool
-description publishes the schema, core recall recipes, the limits, and this
-device's writer ID, and steers agents to the `events_settled` view —
-`events` without sessions active in the last 10 minutes — so a querying
-agent does not read its own live session, and to `sessions_settled` for
-every session listing. Lower-frequency playbooks
-(`ohya://guides/garbage-audit` and `ohya://guides/analytics-and-review`) are
-served on demand as MCP resources instead of being loaded upfront on every
-session. Passing `--slim-schema` to `ohya mcp` (opt-in, off by default) shrinks
-the upfront `sql` tool description to schema, invariants, and guide pointers,
-instructs compact projections (`substr()`, small `LIMIT`) under 44 KiB, and
-serves the core recall SQL recipes on demand through `ohya://guides/recipes`.
+stored records are never modified. By default (`--slim-schema`, on by
+default), the `sql` tool description publishes the concise schema,
+invariants, limits, compact-projection guidance (`substr()`, small
+`LIMIT`), this device's writer ID, and pointers to the on-demand MCP guide
+resources (`ohya://guides/recipes`, `ohya://guides/garbage-audit`, and
+`ohya://guides/analytics-and-review`), steering agents to the
+`events_settled` view — `events` without sessions active in the last 10
+minutes — so a querying agent does not read its own live session, and to
+`sessions_settled` for every session listing. Pass `--slim-schema=false`
+to inline the core recall recipes in the `sql` tool description instead.
 Passing `--max-bytes` overrides the default 44 KiB (45,056 B) MCP `sql`
 row-JSON cap.
 Results also report `elapsed_ms` and `output_bytes` as a runtime query meter

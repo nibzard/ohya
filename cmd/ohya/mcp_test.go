@@ -53,7 +53,7 @@ func TestMain(m *testing.M) {
 		os.Exit(0)
 	}
 	if db := os.Getenv("OHYA_MCP_TEST_DB"); db != "" {
-		if err := runMcp(context.Background(), db, os.Getenv("OHYA_MCP_TEST_STATE"), true, false, mcpserver.DefaultMaxOutputBytes); err != nil {
+		if err := runMcp(context.Background(), db, os.Getenv("OHYA_MCP_TEST_STATE"), true, true, mcpserver.DefaultMaxOutputBytes); err != nil {
 			fmt.Fprintln(os.Stderr, "ohya mcp test server:", err)
 			os.Exit(1)
 		}
@@ -176,7 +176,7 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(descriptions["sql"], "Current writer ID (for event_annotations.writer_id): "+deviceID) {
+	if !strings.Contains(descriptions["sql"], "Writer ID: "+deviceID) {
 		t.Fatalf("sql description misses the writer ID %q", deviceID)
 	}
 	if !strings.Contains(descriptions["annotate"], "writer_id is hub-assigned as "+deviceID) {
@@ -187,8 +187,8 @@ func TestMCPStdioEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(resources.Resources) != 2 {
-		t.Fatalf("resources = %+v, want the two guide resources", resources.Resources)
+	if len(resources.Resources) != 3 {
+		t.Fatalf("resources = %+v, want the three guide resources", resources.Resources)
 	}
 
 	result := callSql(t, session,
@@ -338,7 +338,7 @@ func TestMcpRemoteUnpairedLeavesNoDeviceFile(t *testing.T) {
 
 func TestMCPStdioSlimSchemaFlag(t *testing.T) {
 	dbPath, stateDir := seedMcpDatabase(t)
-	cmd := exec.Command(os.Args[0], "child-mcp", "--db", dbPath, "--state", stateDir, "--observe", "off", "--slim-schema")
+	cmd := exec.Command(os.Args[0], "child-mcp", "--db", dbPath, "--state", stateDir, "--observe", "off")
 	session := connectMcpProcess(t, cmd)
 
 	tools, err := session.ListTools(context.Background(), nil)
@@ -350,14 +350,14 @@ func TestMCPStdioSlimSchemaFlag(t *testing.T) {
 		descriptions[tl.Name] = tl.Description
 	}
 	if len(descriptions["sql"]) > 2200 {
-		t.Fatalf("slim sql description over stdio = %d bytes, want <= 2200", len(descriptions["sql"]))
+		t.Fatalf("default slim sql description over stdio = %d bytes, want <= 2200", len(descriptions["sql"]))
 	}
 	upfront := len(mcpserver.MemoryInstructions) + len(descriptions["sql"]) + len(descriptions["annotate"])
 	if upfront > 3300 {
-		t.Fatalf("slim upfront prompt over stdio = %d bytes, want <= 3300", upfront)
+		t.Fatalf("default slim upfront prompt over stdio = %d bytes, want <= 3300", upfront)
 	}
 	if !strings.Contains(descriptions["sql"], mcpserver.GuideRecipesURI) {
-		t.Fatalf("slim sql description over stdio misses %s", mcpserver.GuideRecipesURI)
+		t.Fatalf("default slim sql description over stdio misses %s", mcpserver.GuideRecipesURI)
 	}
 
 	resources, err := session.ListResources(context.Background(), nil)
@@ -365,7 +365,7 @@ func TestMCPStdioSlimSchemaFlag(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(resources.Resources) != 3 {
-		t.Fatalf("slim resources = %+v, want 3 guide resources", resources.Resources)
+		t.Fatalf("default slim resources = %+v, want 3 guide resources", resources.Resources)
 	}
 	recipes, err := session.ReadResource(context.Background(), &mcp.ReadResourceParams{URI: mcpserver.GuideRecipesURI})
 	if err != nil {
@@ -378,6 +378,29 @@ func TestMCPStdioSlimSchemaFlag(t *testing.T) {
 	result := callSql(t, session, `SELECT id FROM events WHERE id = 7`)
 	if result.IsError {
 		t.Fatalf("slim stdio query failed: %+v", result)
+	}
+
+	fullCmd := exec.Command(os.Args[0], "child-mcp", "--db", dbPath, "--state", stateDir, "--observe", "off", "--slim-schema=false")
+	fullSession := connectMcpProcess(t, fullCmd)
+	fullTools, err := fullSession.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fullDesc string
+	for _, tl := range fullTools.Tools {
+		if tl.Name == "sql" {
+			fullDesc = tl.Description
+		}
+	}
+	if len(fullDesc) <= 2200 || !strings.Contains(fullDesc, "Current writer ID (for event_annotations.writer_id): ") {
+		t.Fatalf("opt-out full sql description unexpected: len=%d", len(fullDesc))
+	}
+	fullResources, err := fullSession.ListResources(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(fullResources.Resources) != 2 {
+		t.Fatalf("opt-out full resources = %+v, want 2 guide resources", fullResources.Resources)
 	}
 }
 

@@ -368,7 +368,7 @@ func writeMCPConfigs(opts benchOptions, ohya string) error {
 		"mcpServers": map[string]any{
 			"ohya": map[string]any{
 				"command": ohya,
-				"args":    []string{"mcp", "--db", opts.hubDB, "--state", opts.state},
+				"args":    []string{"mcp", "--slim-schema=false", "--db", opts.hubDB, "--state", opts.state},
 			},
 		},
 	}
@@ -407,7 +407,10 @@ func writeRunMCPConfig(dir, arm, ohya, hubDB string) (cfgPath, stateDir string, 
 		return "", "", err
 	}
 	mcpArgs := []string{"mcp"}
-	if arm == armOhyaSlim {
+	switch arm {
+	case armOhya:
+		mcpArgs = append(mcpArgs, "--slim-schema=false")
+	case armOhyaSlim:
 		mcpArgs = append(mcpArgs, "--slim-schema")
 	}
 	mcpArgs = append(mcpArgs, "--db", hubDB, "--state", stateDir)

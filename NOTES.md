@@ -4149,3 +4149,5 @@ How to use this file:
     compact-projection guidance (`substr()`, small `LIMIT`) to
     `SlimToolDescription`, and enabled `ReadMcpResourceTool,ListMcpResourcesTool`
     in `cmd/recall-bench` for `ohya-slim`.
+  - Flipped `--slim-schema` to default `true` on `ohya mcp` (`--slim-schema=false`
+    opts into inline recipes).

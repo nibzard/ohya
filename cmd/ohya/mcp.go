@@ -31,7 +31,7 @@ var mcpSpec = commandSpec{
 	description: "Serves the read-only sql(query) and bounded annotate(operations) MCP tools to any MCP client over stdio. " +
 		"Without --remote the tools run against the local hub database; with --remote they run on the joined hub through the authenticated sync connection, and the hub derives the annotation writer from the device identity. " +
 		"Register the command with the client, for example args [\"mcp\"] for Claude Code.",
-	examples: []string{"ohya mcp", "ohya mcp --remote", "ohya mcp --replica", "ohya mcp --slim-schema"},
+	examples: []string{"ohya mcp", "ohya mcp --remote", "ohya mcp --replica", "ohya mcp --slim-schema=false"},
 }
 
 func runMcpCommand(args []string, stdout, stderr io.Writer) error {
@@ -50,8 +50,8 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 		"serve sql queries from the local read-only replica and route annotate writes to the joined primary hub")
 	observeFlag := c.fs.String("observe", "on",
 		"publish local snapshots and metrics under the state directory's observe/ tree: on or off")
-	slimSchema := c.fs.Bool("slim-schema", false,
-		"serve a concise schema-and-invariants sql tool description and expose core recall recipes at ohya://guides/recipes")
+	slimSchema := c.fs.Bool("slim-schema", true,
+		"serve a concise schema-and-invariants sql tool description and expose core recall recipes at ohya://guides/recipes (pass --slim-schema=false for inline recipes)")
 	maxBytes := c.fs.Int("max-bytes", mcpserver.DefaultMaxOutputBytes,
 		"maximum row JSON bytes returned per sql call")
 	if err := c.parse(args, stdout); err != nil {

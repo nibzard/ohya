@@ -282,14 +282,14 @@ func TestWriteMCPConfigsUsesAbsolutePathsForChildDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(fullCfg), "--slim-schema") {
-		t.Fatalf("mcp-ohya.json must not pass --slim-schema: %s", fullCfg)
+	if !strings.Contains(string(fullCfg), "--slim-schema=false") {
+		t.Fatalf("mcp-ohya.json must pass --slim-schema=false: %s", fullCfg)
 	}
 	slimCfg, err := os.ReadFile(filepath.Join(absOut, "mcp-ohya-slim.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(slimCfg), "--slim-schema") {
+	if !strings.Contains(string(slimCfg), "--slim-schema") || strings.Contains(string(slimCfg), "--slim-schema=false") {
 		t.Fatalf("mcp-ohya-slim.json must pass --slim-schema: %s", slimCfg)
 	}
 	skillPath, err := writeBashSkill(absOut)
@@ -477,7 +477,7 @@ func TestPerRunMCPConfigAndUsageCapture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(cfgBytes), stateDir) || strings.Contains(string(cfgBytes), "--slim-schema") {
+	if !strings.Contains(string(cfgBytes), stateDir) || !strings.Contains(string(cfgBytes), "--slim-schema=false") {
 		t.Fatalf("unexpected ohya per-run mcp config: %s", cfgBytes)
 	}
 
@@ -490,7 +490,7 @@ func TestPerRunMCPConfigAndUsageCapture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(slimBytes), slimStateDir) || !strings.Contains(string(slimBytes), "--slim-schema") {
+	if !strings.Contains(string(slimBytes), slimStateDir) || !strings.Contains(string(slimBytes), "--slim-schema") || strings.Contains(string(slimBytes), "--slim-schema=false") {
 		t.Fatalf("unexpected slim per-run mcp config: %s", slimBytes)
 	}
 
