@@ -42,3 +42,28 @@
   on the full checkout amount. Use net revenue after tax for the margin.
   [Polar tax coverage](https://polar.sh/features/merchant-of-record)
   [Polar fees](https://polar.sh/docs/merchant-of-record/fees)
+- A permanent 50% founders discount at $30 per year saves eleven fixed
+  checkout fees compared with charging $2.50 every month. At 25% tax, the
+  estimated costs miss the per-founder margin target on both schedules.
+  Cap the offer and measure the cost.
+  [Polar discounts](https://polar.sh/features/discounts)
+
+## 2026-12-08 · Live re-derive pass
+
+- A chunk commits all the sources that it joins in one transaction, with
+  no bound. On the live hub, the pass held the write lock for at least 50
+  of 63 seconds. The ingest service failed 11 times, and the hub service
+  gave up 2 batches. The decision on a bound is open.
+  [Release operations](docs/release-operations.md#live-pass-of-the-re-derive)
+- The hub service writes no log line for a batch that it gives up.
+  `ohya metrics` does not show the first failure of a kind. Compare the
+  samples of `history.jsonl` from before and after a pass, and keep a
+  copy: they stay for 24 hours.
+  [Open items, plan 008 state](NOTES.md#ohya--notes)
+- A store step of the hub that takes over 60 seconds costs a device its
+  acknowledgment: the request timeout of the uploader is 60 seconds. One
+  call of `normalize` took 81.6 seconds in the pass. Its cause is not
+  known.
+- The deep check of `ohya doctor` needs the database and the write-ahead
+  log, plus 10 percent and 64 MiB, as free disk. For the live hub, that
+  was about 30.3 GB. [Doctor](docs/reference.md#commands)
