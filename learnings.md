@@ -37,3 +37,8 @@
   local disk stays with the host.
   [Local disk pricing](https://www.netcup.com/en/server/local-block-storage)
   [Local disk behavior](https://www.netcup.com/en/helpcenter/documentation/server/local-block-storage)
+- Polar is the preferred checkout model for EU tax handling. Model the
+  customer price with tax included under a hard $5 cap. Polar charges its fee
+  on the full checkout amount. Use net revenue after tax for the margin.
+  [Polar tax coverage](https://polar.sh/features/merchant-of-record)
+  [Polar fees](https://polar.sh/docs/merchant-of-record/fees)
