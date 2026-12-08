@@ -43,6 +43,7 @@ check() {
 check Sync SyncConcurrent SyncFailures SyncLiveness
 check Auth Auth AuthWide
 check Registration Registration
+check Invitations Invitations
 check HostedHub HostedHub HostedHubWide
 
 echo ""

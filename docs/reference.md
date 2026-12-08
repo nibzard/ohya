@@ -74,7 +74,8 @@ command prompts for input: ohya is non-interactive by design.
 
 The commands that report facts also print machine-readable output:
 `ingest --once`, `sql`, `annotate`, `search`, `show`, `sessions`,
-`devices list`, `devices invite`, `devices revoke`,
+`devices list`, `devices invite`, `devices invite-status`, `devices grant-invite`,
+`devices revoke-invite`, `devices revoke`,
 `purge`, `sources reallow`, `rederive`, `doctor`, `usage`,
 `secrets scan`, and `version`
 take `--json` (text stays the default)
@@ -355,6 +356,34 @@ its sources stay bound to the revoked identity. Hub-side commands (`serve`,
 `devices invite`, `devices list`, `devices revoke`) take `--state` and not
 `--db`: the device registry and the hub identity live in the state
 directory, beside the hub database.
+
+### Remote invitations
+
+Run `ohya devices grant-invite <device-id>` on the hub to allow a paired
+device to issue invitations. Get the ID from `ohya devices list`, which
+shows each device's invite permission. Run `ohya devices revoke-invite
+<device-id>` on the hub to withdraw the permission. Both commands take the
+hub state directory in `--state`. Withdrawing the permission leaves the
+device paired. Previously issued codes remain usable until used or expired.
+Newly paired devices start without invite permission.
+
+On the authorized device, run `ohya devices invite --remote`. The hub
+issues a one-time code with a fixed 15-minute lifetime. The command prints
+the code on stdout and the invitation ID on stderr. With `--json`, read
+`data.code`, `data.id`, and `data.expires_at` on stdout. Treat the entire
+code as a secret. The device can check its own invitation with
+`ohya devices invite-status <id>`. The JSON report has `id`, `state`
+(`open`, `used`, or `expired`), `expires_at`, and `used_by` when a device
+used the code. Both remote commands use `~/.ohya/join` by default. Pass
+`--state` for a custom join state directory.
+
+Update the hub if you see `remote_invites_unsupported`. If you see
+`invite_permission_required`, use the grant command on the hub.
+`invite_unavailable` means the current device cannot read that invitation.
+The app uses these commands for **Invite Device** and **Joined**.
+See [ADR 0024](adr/0024-remote-device-invitations.md).
+
+### Remote recall
 
 `ohya mcp --remote` serves the same `sql` and `annotate` tools over stdio,
 but executes them on the hub through the joined device: `--remote` selects

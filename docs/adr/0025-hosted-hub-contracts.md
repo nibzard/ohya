@@ -1,4 +1,4 @@
-# 0024: Hosted hub contracts and two-repository boundary
+# 0025: Hosted hub contracts and two-repository boundary
 
 Status: accepted, 2026-12-08.
 
@@ -23,7 +23,7 @@ the open-source `ohya` core and the private `ohya-cloud` control plane.
 - `ohya` (public, MIT) owns general-purpose hub and client primitives:
   - `ohya serve` flags (`--max-db-bytes`, `--read-only`, `--hub-id`,
     `--generation`, `--derp-region-file`),
-  - wire protocol quota rejection (`CodeQuotaExceeded = 13`),
+  - wire protocol quota rejection (`CodeQuotaExceeded = 15`),
   - paced backup (`store.BackupWithOptions`) and restore reconciliation
     (`store.ReconcilePurgedSource`, `registry.ReconcileRevocation`),
   - cloud client enrollment, seeded migration, verified export, and optional
@@ -85,7 +85,7 @@ the replacement writer.
 
 - When a hub's database bytes (`hub.db` + `-wal` + `-shm`) reach `--max-db-bytes`,
   new non-empty upload batches and annotation writes return `CodeQuotaExceeded`
-  (`13`).
+  (`15`).
 - The connection remains open, no rows commit, and device checkpoints do not
   advance. Reads (`query`), cursor probes (`probes`), and diagnostics remain
   available so the owner can search, export, or purge history.

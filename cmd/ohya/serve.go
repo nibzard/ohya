@@ -217,8 +217,13 @@ func runServe(ctx context.Context, o serveOptions) error {
 	}, node, reg, func(format string, args ...any) {
 		fmt.Fprintf(o.stdout, "ohya: "+format+"\n", args...)
 	})
+	var invHandler hubsync.InvitationHandler
+	if !o.readOnly {
+		invHandler = hubInvitations{reg: reg, hubAddr: node.Addr()}.handle
+	}
 	endpoint, err := hubsync.NewEndpoint(hub, auth, hubsync.Options{
-		Remote: engine,
+		Remote:     engine,
+		Invitation: invHandler,
 		Diagnostics: hubDiagnosticsProvider{
 			db:         hub,
 			dbPath:     o.dbPath,

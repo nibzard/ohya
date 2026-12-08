@@ -201,7 +201,9 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 | `CodeInternal` | 10 | A hub-side failure that survived retries | Retry later |
 | `CodeNoRemote` | 11 | The endpoint serves uploads only | Stays open |
 | `CodeDeadline` | 12 | The hub stopped a query or an annotate request at its execution deadline | Stays open |
-| `CodeQuotaExceeded` | 13 | The hub database reached its storage quota; mutation rejected without advancing checkpoints | Stays open |
+| `CodeInvitePermission` | 13 | The device is not permitted to issue or check remote invitations | Stays open |
+| `CodeInviteNotFound` | 14 | The requested remote invitation was not found | Stays open |
+| `CodeQuotaExceeded` | 15 | The hub database reached its storage quota; mutation rejected without advancing checkpoints | Stays open |
 
 ## Hub endpoint
 

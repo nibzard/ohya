@@ -18,13 +18,16 @@ var devicesSpec = commandSpec{
 	name:      "ohya devices",
 	synopsis:  "manage device pairing and revocation",
 	usageLine: "ohya devices <command> [flags]",
-	description: "The hub operator's surface for pairing: issue one-time expiring invitations, list the device registry, and revoke devices. " +
+	description: "Issue one-time expiring invitations, list the device registry, and manage device access. " +
 		"The registry lives in its own protected database in the state directory, never inside the queryable transcript tables.",
 	argsTitle: "Commands",
-	args: `invite              issue a one-time join code
-list                list devices and invitations
-revoke <device-id>  revoke a device, final for its identity
-reconcile-revocation <device-id>  reconcile a device revocation on a restored registry`,
+	args: `invite                     issue a one-time join code
+invite-status <id>          check your remote invitation
+list                       list devices and invitations
+grant-invite <device-id>   permit a device to issue invitations
+revoke-invite <device-id>   withdraw a device's invite permission
+revoke <device-id>         revoke a device, final for its identity
+reconcile-revocation <id>  reconcile a device revocation on a restored registry`,
 	examples: []string{"ohya devices invite --ttl 15m", "ohya devices revoke <device-id>"},
 }
 
@@ -37,6 +40,10 @@ func runDevicesCommand(args []string, stdout, stderr io.Writer) error {
 	switch cmd {
 	case "invite":
 		return runDevicesInvite(rest, stdout, stderr)
+	case "invite-status":
+		return runInviteStatus(rest, stdout)
+	case "grant-invite", "revoke-invite":
+		return runSetInvitePermission(rest, cmd == "grant-invite", stdout)
 	case "list":
 		return runDevicesList(rest, stdout, stderr)
 	case "revoke":
@@ -61,7 +68,7 @@ func newRegistryFlags(spec commandSpec) (*registryFlags, error) {
 	}
 	f := &registryFlags{c: newCommandFlags(spec)}
 	f.state = f.c.fs.String("state", filepath.Join(home, ".ohya"),
-		"state `directory` holding the device registry")
+		"state `directory` holding the hub registry or remote pairing credential")
 	f.json = f.c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
 	return f, nil
 }
@@ -101,8 +108,8 @@ var devicesInviteSpec = commandSpec{
 	usageLine: "ohya devices invite [flags]",
 	description: "Issues one join code and prints it on the first stdout line, so it can be piped to the joining device. " +
 		"The code is ohya1.<invitation>.<tailcat-address>: the invitation admits exactly one device within the code's lifetime, and the address holds the hub's pre-shared key, so the code is a secret. " +
-		"Run it on the hub; the device joins with ohya join <code>.",
-	examples: []string{"ohya devices invite --ttl 15m"},
+		"Run on the hub, or use --remote on a paired device with invite permission.",
+	examples: []string{"ohya devices invite --ttl 15m", "ohya devices invite --remote"},
 }
 
 func runDevicesInvite(args []string, stdout, stderr io.Writer) error {
@@ -110,8 +117,9 @@ func runDevicesInvite(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	remote := flags.c.fs.Bool("remote", false, "issue the invitation on the joined hub")
 	ttl := flags.c.fs.Duration("ttl", registry.DefaultInvitationTTL,
-		"how long the invitation in the join code stays consumable")
+		"how long the invitation stays consumable (remote invitations use 15m)")
 	if err := flags.c.parse(args, stdout); err != nil {
 		return err
 	}
@@ -122,28 +130,39 @@ func runDevicesInvite(args []string, stdout, stderr io.Writer) error {
 		return flags.c.usageErrorf("--ttl must be positive")
 	}
 
-	code, expiresAtMS, err := flags.issueJoinCode(*ttl)
+	var data inviteJSONData
+	var expiresAtMS int64
+	if *remote {
+		if *ttl != registry.DefaultInvitationTTL {
+			return flags.c.usageErrorf("remote invitations use a fixed lifetime of 15m")
+		}
+		reply, remoteErr := remoteInvitation(flags, "")
+		err = remoteErr
+		data.ID, data.Code, expiresAtMS = reply.ID, reply.Code, reply.ExpiresAtMS
+	} else {
+		data.Code, expiresAtMS, err = issueJoinCode(*flags.state, *ttl)
+	}
 	if err != nil {
 		return jsonFailurePrint(*flags.json, stdout, devicesInviteSpec.name, err)
 	}
+	data.ExpiresAt = msTime(expiresAtMS)
 	es := styleFor(stderr)
-	fmt.Fprintf(stderr, "%s %s\n", es.bold("Join code"), es.dim(fmt.Sprintf("one device, one use, expires %s; the hub address does not expire", msTime(expiresAtMS))))
-	fmt.Fprintf(stderr, "%s\n", es.dim("on the device, run: ohya join <code>"))
-	if *flags.json {
-		return printJSON(stdout, devicesInviteSpec.name,
-			inviteJSONData{Code: code, ExpiresAt: msTime(expiresAtMS)})
+	fmt.Fprintf(stderr, "%s %s\n", es.bold("Join code"), es.dim(fmt.Sprintf("one device, one use, expires %s; the hub address does not expire", data.ExpiresAt)))
+	if data.ID != "" {
+		fmt.Fprintf(stderr, "%s\n", es.dim("check pairing: ohya devices invite-status "+data.ID))
 	}
-	fmt.Fprintln(stdout, code)
+	fmt.Fprintf(stderr, "%s\n", es.dim("on the device, run the installer with --join"))
+	if *flags.json {
+		return printJSON(stdout, devicesInviteSpec.name, data)
+	}
+	fmt.Fprintln(stdout, data.Code)
 	return nil
 }
 
 type inviteJSONData struct {
+	ID        string `json:"id,omitempty"`
 	Code      string `json:"code"`
 	ExpiresAt string `json:"expires_at"`
-}
-
-func (f *registryFlags) issueJoinCode(ttl time.Duration) (code string, expiresAtMS int64, err error) {
-	return issueJoinCode(*f.state, ttl)
 }
 
 func issueJoinCode(state string, ttl time.Duration) (code string, expiresAtMS int64, err error) {
@@ -214,6 +233,9 @@ func runDevicesList(args []string, stdout, stderr io.Writer) error {
 			} else {
 				details += ", never synced"
 			}
+			if d.CanInvite {
+				details += ", can invite"
+			}
 			if d.RevokedAtMS != 0 {
 				details += fmt.Sprintf(", revoked %s", msTime(d.RevokedAtMS))
 			}
@@ -254,6 +276,7 @@ type deviceJSON struct {
 	RevokedAt  string  `json:"revoked_at,omitempty"`
 	LastPath   *string `json:"last_path"`
 	LastSyncAt *string `json:"last_sync_at"`
+	CanInvite  bool    `json:"can_invite"`
 }
 
 type invitationJSON struct {
@@ -269,9 +292,10 @@ func deviceJSONList(devices []registry.DeviceInfo) []deviceJSON {
 	out := make([]deviceJSON, 0, len(devices))
 	for _, d := range devices {
 		j := deviceJSON{
-			ID:       d.DeviceID,
-			State:    d.State,
-			PairedAt: msTime(d.PairedAtMS),
+			ID:        d.DeviceID,
+			State:     d.State,
+			PairedAt:  msTime(d.PairedAtMS),
+			CanInvite: d.CanInvite,
 		}
 		if d.LastSyncAtMS != 0 {
 			at := msTime(d.LastSyncAtMS)

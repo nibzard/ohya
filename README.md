@@ -105,6 +105,17 @@ tab offers **Update**, which installs it and restarts capture. The app waits
 for setup to finish. A large database can take several minutes to back up
 and migrate.
 
+**Invite a device from a Mac joined to your hub.** On the hub, use
+`ohya devices list` to find the Mac's device ID. Run
+`ohya devices grant-invite <mac-device-id>` once on the hub. If the hub uses
+a custom state directory, pass `--state` to both commands.
+
+On the Mac, open **Devices → Invite Device**. Copy the install command to
+the new device and run it. Paste the join code at its hidden prompt. The
+code expires after 15 minutes. Keep **Devices** open to see **Joined** when
+the new device uses the code. Update the hub and the Mac's ohya binary to
+versions that support remote invites. See the [device commands](docs/reference.md#remote-invitations).
+
 Until the app is signed with a Developer ID, macOS blocks its first launch.
 Open **System Settings → Privacy & Security** and click **Open Anyway** for
 ohya, once. To build the app from source, see
@@ -468,6 +479,7 @@ To disable the reminder, remove the Ohya hook from the workspace file.
 | `ohya serve` | Run the hub: Tailcat transport and sync endpoint, no open port |
 | `ohya join --join-code-env NAME` | Pair this device with a hub and upload its sessions |
 | `ohya devices invite\|list\|revoke` | Manage paired devices |
+| `ohya devices invite --remote` | Issue an invite from an authorized paired device |
 | `ohya purge` | Plan or apply an owner-decided purge of stored sessions (dry run by default) |
 | `ohya sources reallow` | Re-admit a purged source so its device syncs again |
 | `ohya rederive` | Rebuild normalized rows after a parser upgrade |

@@ -19,7 +19,7 @@ import (
 
 const FileName = "registry.db"
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 const DefaultInvitationTTL = 15 * time.Minute
 
@@ -59,6 +59,7 @@ type DeviceInfo struct {
 	RevokedAtMS  int64
 	LastPath     string
 	LastSyncAtMS int64
+	CanInvite    bool
 }
 
 type InvitationInfo struct {
@@ -167,6 +168,16 @@ func (d *DB) ensureSchema(ctx context.Context) error {
 			}
 		}
 	}
+	if version < 3 {
+		for _, stmt := range []string{
+			`ALTER TABLE devices ADD COLUMN can_invite INTEGER NOT NULL DEFAULT 0 CHECK (can_invite IN (0,1))`,
+			`ALTER TABLE invitations ADD COLUMN issued_by TEXT REFERENCES devices(device_id)`,
+		} {
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("registry: migrate to schema 3: %w", err)
+			}
+		}
+	}
 	if _, err := tx.ExecContext(ctx, `PRAGMA user_version = `+strconv.Itoa(schemaVersion)); err != nil {
 		return fmt.Errorf("registry: set schema version: %w", err)
 	}
@@ -180,29 +191,42 @@ func (d *DB) Issue(ctx context.Context, ttl time.Duration) (Invitation, error) {
 	if ttl <= 0 {
 		return Invitation{}, fmt.Errorf("registry: issue invitation: ttl %s is not positive", ttl)
 	}
-	id, err := newSecret()
-	if err != nil {
-		return Invitation{}, err
-	}
 	secret, err := newSecret()
 	if err != nil {
 		return Invitation{}, err
 	}
-	now := time.Now().UnixMilli()
-	inv := Invitation{
-		ID:          id,
-		Secret:      secret,
-		CreatedAtMS: now,
-		ExpiresAtMS: now + ttl.Milliseconds(),
-	}
-	_, err = d.writer.ExecContext(ctx,
-		`INSERT INTO invitations (id, secret_digest, state, expires_at_ms, created_at_ms)
-		 VALUES (?, ?, 'open', ?, ?)`,
-		inv.ID, digest(inv.Secret), inv.ExpiresAtMS, inv.CreatedAtMS)
+	inv, err := newInvitation(secret, ttl)
 	if err != nil {
-		return Invitation{}, fmt.Errorf("registry: issue invitation: %w", err)
+		return Invitation{}, err
+	}
+	if err := insertInvitation(ctx, d.writer, inv, nil); err != nil {
+		return Invitation{}, err
 	}
 	return inv, nil
+}
+
+func newInvitation(secret string, ttl time.Duration) (Invitation, error) {
+	id, err := newSecret()
+	if err != nil {
+		return Invitation{}, err
+	}
+	now := time.Now().UnixMilli()
+	return Invitation{ID: id, Secret: secret, CreatedAtMS: now, ExpiresAtMS: now + ttl.Milliseconds()}, nil
+}
+
+type statementExecutor interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}
+
+func insertInvitation(ctx context.Context, exec statementExecutor, inv Invitation, issuer *string) error {
+	_, err := exec.ExecContext(ctx,
+		`INSERT INTO invitations (id, secret_digest, state, expires_at_ms, created_at_ms, issued_by)
+		 VALUES (?, ?, 'open', ?, ?, ?)`,
+		inv.ID, digest(inv.Secret), inv.ExpiresAtMS, inv.CreatedAtMS, issuer)
+	if err != nil {
+		return fmt.Errorf("registry: issue invitation: %w", err)
+	}
+	return nil
 }
 
 type rowReader interface {
@@ -336,7 +360,7 @@ func (d *DB) Authorize(ctx context.Context, deviceID string) error {
 
 func (d *DB) Revoke(ctx context.Context, deviceID string) error {
 	res, err := d.writer.ExecContext(ctx,
-		`UPDATE devices SET state = 'revoked', revoked_at_ms = ? WHERE device_id = ? AND state = 'active'`,
+		`UPDATE devices SET state = 'revoked', revoked_at_ms = ?, can_invite = 0 WHERE device_id = ? AND state = 'active'`,
 		time.Now().UnixMilli(), deviceID)
 	if err != nil {
 		return fmt.Errorf("registry: revoke %s: %w", deviceID, err)
@@ -379,7 +403,7 @@ func (d *DB) ReconcileRevocation(ctx context.Context, deviceID string, revokedAt
 		return nil
 	case err == nil && state == "active":
 		if _, err := tx.ExecContext(ctx,
-			`UPDATE devices SET state = 'revoked', revoked_at_ms = ? WHERE device_id = ?`,
+			`UPDATE devices SET state = 'revoked', revoked_at_ms = ?, can_invite = 0 WHERE device_id = ?`,
 			revokedAtMS, deviceID); err != nil {
 			return fmt.Errorf("registry: reconcile revocation %s: update: %w", deviceID, err)
 		}
@@ -418,7 +442,7 @@ func (d *DB) ReconcileRevocation(ctx context.Context, deviceID string, revokedAt
 
 func (d *DB) List(ctx context.Context) ([]DeviceInfo, error) {
 	rows, err := d.writer.QueryContext(ctx,
-		`SELECT device_id, state, paired_via, paired_at_ms, revoked_at_ms, last_path, last_sync_at_ms
+		`SELECT device_id, state, paired_via, paired_at_ms, revoked_at_ms, last_path, last_sync_at_ms, can_invite
 		 FROM devices ORDER BY paired_at_ms DESC, device_id`)
 	if err != nil {
 		return nil, fmt.Errorf("registry: list devices: %w", err)
@@ -430,7 +454,7 @@ func (d *DB) List(ctx context.Context) ([]DeviceInfo, error) {
 		var revoked sql.NullInt64
 		var lastPath sql.NullString
 		var lastSync sql.NullInt64
-		if err := rows.Scan(&info.DeviceID, &info.State, &info.PairedVia, &info.PairedAtMS, &revoked, &lastPath, &lastSync); err != nil {
+		if err := rows.Scan(&info.DeviceID, &info.State, &info.PairedVia, &info.PairedAtMS, &revoked, &lastPath, &lastSync, &info.CanInvite); err != nil {
 			return nil, fmt.Errorf("registry: list devices: %w", err)
 		}
 		if revoked.Valid {

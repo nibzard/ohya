@@ -10,13 +10,20 @@ struct DevicesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let status = model.status {
+                    currentDeviceSection(status.topology)
+                }
                 if model.summary.isRemote {
                     joinedDeviceCard
+                    invitationContent
                 } else {
                     hubDevicesContent
                 }
             }
             .padding(14)
+        }
+        .task(id: model.isPopoverVisible ? model.activeInvite?.id : nil) {
+            await model.watchInviteStatus()
         }
         .confirmationDialog(
             "Revoke device \(revokingDevice.map { DisplayFormat.shortID($0.id) } ?? "")?",
@@ -40,10 +47,40 @@ struct DevicesView: View {
         }
     }
 
+    private func currentDeviceSection(_ topology: StatusTopology) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("This Device")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            Label {
+                deviceIdentity(topology.deviceID, detail: model.summary.topologyLabel)
+            } icon: {
+                Image(systemName: "desktopcomputer")
+            }
+            .padding(.vertical, 6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            if let deviceID = topology.deviceID {
+                copyDeviceIDButton(deviceID)
+            }
+        }
+    }
+
     private var joinedDeviceCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Label("Joined to a remote hub", systemImage: "network")
-                .font(.subheadline.weight(.medium))
+            HStack {
+                Label("Remote Hub", systemImage: "network")
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                inviteButton
+            }
+
+            if let hubID = model.status?.remoteHub?.hub?.deviceID {
+                row("Device ID", value: DisplayFormat.shortID(hubID))
+                    .contextMenu { copyDeviceIDButton(hubID) }
+            }
 
             if let transport = model.doctor?.transport {
                 VStack(spacing: 5) {
@@ -79,34 +116,10 @@ struct DevicesView: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
             Spacer()
-            Button {
-                Task { await model.createDeviceInvite() }
-            } label: {
-                Label("Invite Device", systemImage: "plus")
-                    .font(.caption.weight(.medium))
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
-            .disabled(model.resolvedBinaryPath == nil)
+            inviteButton
         }
 
-        if let invite = model.activeInvite {
-            inviteCard(invite)
-        }
-
-        if let err = model.devicesError {
-            HStack(alignment: .top, spacing: 6) {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                Spacer(minLength: 4)
-                CopyFeedbackButton("Copy") {
-                    model.copyText(err)
-                }
-            }
-        }
+        invitationContent
 
         if model.isLoadingDevices && model.devicesData == nil {
             ProgressView()
@@ -130,35 +143,87 @@ struct DevicesView: View {
         }
     }
 
+    private var inviteButton: some View {
+        Button {
+            Task { await model.createDeviceInvite() }
+        } label: {
+            Label(model.isCreatingInvite ? "Creating Invite…" : "Invite Device", systemImage: "plus")
+                .font(.caption.weight(.medium))
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.small)
+        .disabled(model.resolvedBinaryPath == nil || model.status == nil || model.isCreatingInvite)
+    }
+
+    @ViewBuilder
+    private var invitationContent: some View {
+        if let invite = model.activeInvite {
+            inviteCard(invite)
+        }
+
+        if let err = model.devicesError {
+            HStack(alignment: .top, spacing: 6) {
+                Text(err)
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                Spacer(minLength: 4)
+                CopyFeedbackButton("Copy") {
+                    model.copyText(err)
+                }
+            }
+        }
+    }
+
     private func inviteCard(_ invite: DeviceInviteData) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Label("One-time invitation", systemImage: "key.fill")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(OhyaTheme.brandPurple)
-                Spacer()
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    if let remaining = DisplayFormat.countdown(untilRFC3339: invite.expiresAt, now: context.date) {
-                        Text(remaining)
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = DisplayFormat.countdown(untilRFC3339: invite.expiresAt, now: context.date)
+                let joined = model.inviteStatus?.state == .used
+                let expired = model.inviteStatus?.state == .expired || remaining == "Expired"
+
+                HStack {
+                    Label("One-time invitation", systemImage: "key.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(OhyaTheme.brandPurple)
+                    Spacer()
+                    if joined {
+                        Label("Joined", systemImage: "checkmark.circle.fill")
+                            .font(.caption.weight(.medium))
+                    } else if let remaining {
+                        Text(expired ? "Expired" : remaining)
                             .font(.caption.monospacedDigit().weight(.medium))
-                            .foregroundStyle(remaining == "Expired" ? .red : .secondary)
+                            .foregroundStyle(expired ? .red : .secondary)
                             .contentTransition(reduceMotion ? .identity : .numericText())
+                    }
+                }
+
+                if joined, let deviceID = model.inviteStatus?.usedBy {
+                    Text("Device \(DisplayFormat.shortID(deviceID)) joined the hub.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                } else if !joined && !expired {
+                    Text("The join code clears from your clipboard after 60 seconds.")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+
+                    HStack(spacing: 8) {
+                        CopyFeedbackButton("Copy Code", copiedLabel: "Copied", systemImage: "lock.doc") {
+                            model.copyInviteCode()
+                        }
+                        CopyFeedbackButton("Copy Install Cmd", copiedLabel: "Copied", systemImage: "terminal") {
+                            model.copyJoinCommand()
+                        }
+                        Spacer()
                     }
                 }
             }
 
-            Text("Code stays in memory only. Copying tags it concealed and clears your clipboard after 60s.")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-            HStack(spacing: 8) {
-                CopyFeedbackButton("Copy Code", copiedLabel: "Copied", systemImage: "lock.doc") {
-                    model.copyInviteCode()
-                }
-                CopyFeedbackButton("Copy Install Cmd", copiedLabel: "Copied", systemImage: "terminal") {
-                    model.copyJoinCommand()
-                }
-                Spacer()
+            if model.inviteStatusCheckFailed {
+                Text("Could not check whether the device joined.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
         .padding(10)
@@ -168,20 +233,10 @@ struct DevicesView: View {
     private func deviceRow(_ device: PairedDevice) -> some View {
         HStack(spacing: 8) {
             StatusDot(device.state == "paired" ? .good : .inactive)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(DisplayFormat.shortID(device.id))
-                    .font(.subheadline.monospaced())
-                HStack(spacing: 4) {
-                    Text(device.state)
-                    if let path = device.lastPath, !path.isEmpty {
-                        Text("·")
-                        Text(path)
-                    }
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            }
-            .textSelection(.enabled)
+            deviceIdentity(device.id, detail: [device.state, device.lastPath]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · "))
             Spacer()
             if device.state == "paired" {
                 Button("Revoke") {
@@ -194,10 +249,28 @@ struct DevicesView: View {
             }
         }
         .padding(.vertical, 6)
-        .contextMenu {
-            Button("Copy Device ID") {
-                model.copyText(device.id, notice: "Device ID copied")
+        .contextMenu { copyDeviceIDButton(device.id) }
+    }
+
+    private func deviceIdentity(_ id: String?, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let id {
+                Text(DisplayFormat.shortID(id))
+                    .font(.subheadline.monospaced())
+            } else {
+                Text("This Mac")
+                    .font(.subheadline)
             }
+            Text(detail)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .textSelection(.enabled)
+    }
+
+    private func copyDeviceIDButton(_ id: String) -> some View {
+        Button("Copy Device ID") {
+            model.copyText(id, notice: "Device ID copied")
         }
     }
 
