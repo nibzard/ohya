@@ -94,6 +94,8 @@ for configuration details.
 capture, search memory, or manage devices. Capture continues when you
 close the app.
 
+![Ohya menu bar status showing agent capture and hub health](docs/assets/macos-menu-bar.webp)
+
 1. Download `Ohya_VERSION_macos.dmg` from the
    [latest release](https://github.com/nibzard/ohya/releases/latest).
    Open the disk image and drag `Ohya.app` to **Applications**.
