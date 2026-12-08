@@ -1,0 +1,4 @@
+Merged the tested remote-invites branch into local main. The merged
+tree passed make check with Go package parallelism limited to one
+and GOMAXPROCS set to two. The focused Invitations model passed.
+The Swift build and tests require Xcode, which is absent here.
