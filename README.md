@@ -7,11 +7,10 @@
   </picture>
 </h1>
 
-**One memory for all your coding agents. Everywhere.**
+**Search past coding sessions from your terminal or your next agent session.**
 
-Claude Code, Codex, Pi, Antigravity (`agy`), and OpenCode sessions from every machine in
-one searchable SQLite database, served back to any agent over MCP.
-One Go binary. No cloud account. No embeddings.
+Ohya imports local session history into SQLite. Start on one machine and
+pair more devices when you want to share that history.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Go 1.27.3+](https://img.shields.io/badge/go-1.27.3%2B-00ADD8.svg)](go.mod)
@@ -27,109 +26,88 @@ One Go binary. No cloud account. No embeddings.
 
 </div>
 
-Your agents make decisions, debug failures, and leave work unfinished every
-day. That context stays in one tool on one machine, until it is lost. ohya
-captures it and gives it back to the next agent:
-
-- **Hand off across agents and machines.** Start in Claude Code, continue in
-  Codex on another laptop, and recover what the first agent decided and tried.
-- **Keep your data on your hardware.** Devices sync over an encrypted tailnet
-  to a hub that you run. There is no third-party server.
-- **Query with plain SQL.** Agents use `SELECT` and FTS5 full-text search
-  through the `sql` MCP tool. There are no embeddings and no AI pipeline.
-
 ## Quick start
 
-On macOS, install the command-line interface with Homebrew:
+### 1. Install and set up
+
+Choose one method. Both use a prebuilt binary and set up local memory on
+this machine.
+
+**macOS with Homebrew** (Apple Silicon or Intel)
 
 ```sh
-brew install nibzard/tap/ohya
-ohya setup
+brew install nibzard/tap/ohya && ohya setup
 ```
 
-Run `brew upgrade nibzard/tap/ohya` and then `ohya setup` to update.
-
-For a standalone install on macOS (arm64 or amd64) or Linux (amd64):
+**Linux x86-64 or macOS without Homebrew**
 
 ```sh
 curl -fsSL https://github.com/nibzard/ohya/releases/latest/download/install.sh | sh
 ```
 
-The installer downloads the matching binary, verifies its checksum, installs
-it in `~/.local/bin`, and runs `ohya setup`. Setup registers ohya with each
-detected agent (MCP entry and an `ohya` skill) and starts a user service that
-imports existing history and follows new records. You do not need Go.
+The standalone installer verifies the release archive, puts `ohya` in
+`~/.local/bin`, and runs setup. Setup starts a background service that
+imports existing sessions and follows new ones. It also registers the
+Model Context Protocol (MCP) tools with supported agents it detects.
 
-Open a new terminal and check the installation:
+### 2. Check capture
+
+Open a new terminal so it picks up any changes to your shell profile.
 
 ```sh
 ohya doctor
+ohya status
 ```
 
-Then start a new Claude Code, Codex, Pi, or Antigravity session and ask:
+If the terminal cannot find `ohya` after a standalone install, run
+`~/.local/bin/ohya doctor`. A large history can take time to import.
+Check `ohya status` for the backlog.
 
-> Use ohya to find the last work on this repository. What did the previous
-> agent decide, what did it try, and what remains unfinished? Cite event IDs
-> and check the current files before continuing.
+### 3. Recall your first session
 
-The first import of a large history can take some time. To share memory
-between machines, see [Share memory across machines](#share-memory-across-machines).
-On a Mac, the [menu bar app](#macos-menu-bar-app) can do this setup for you.
+Open your project and start a new Claude Code, Codex, Pi, or Antigravity
+session so it loads the new tools. Ask:
 
-> [!NOTE]
-> ohya is pre-release. Ingestion, MCP tools, and device sync run end to end.
-> The macOS archives and the app are not signed with an Apple Developer ID
-> or notarized yet.
+> Use ohya to find the last work on this repository. What changed, what
+> remains unfinished, and which events support your answer?
+
+You can also search from the terminal. Replace `migration` with a word
+from a previous session:
+
+```sh
+ohya search migration
+```
+
+Ohya imports OpenCode 2.x history as well. See the
+[agent support and setup reference](docs/reference.md#setup-and-installer)
+for configuration details.
+
+### Update or add a device
+
+- **Homebrew:** Run `brew upgrade nibzard/tap/ohya && ohya setup`.
+- **Standalone:** Run the same installer command again.
+- **Another machine:** Follow [Share memory across machines](#share-memory-across-machines).
 
 ## macOS menu bar app
 
-`Ohya.app` is an optional native menu bar app for macOS 15 or later. It shows
-whether capture runs and is caught up, searches memory, copies a handoff
-prompt for the next agent, and manages paired devices. It controls ohya only
-through the `ohya` command, and the launchd service keeps capture running
-when the app is closed.
-
-**New Mac:** the app holds its own `ohya`, so you do not need a terminal.
+`Ohya.app` is optional and requires macOS 15 or later. Use it to check
+capture, search memory, or manage devices. Capture continues when you
+close the app.
 
 1. Download `Ohya_VERSION_macos.dmg` from the
-   [latest release](https://github.com/nibzard/ohya/releases/latest), open it,
-   and drag `Ohya.app` to Applications. Releases from v0.7.0 on include the
-   app.
-2. Open `Ohya.app`. macOS can block the first launch of the ad-hoc-signed
-   app. Dismiss the alert, then open **System Settings → Privacy &
-   Security**. Click **Open Anyway** and confirm. The ohya mark appears in
-   the menu bar.
-   [Apple’s launch instructions](https://support.apple.com/en-us/102445)
-3. Click the mark and choose one:
-   - **Use this Mac** keeps the memory on this Mac.
-   - **Join a hub** uploads this Mac's sessions to a hub that another
-     machine runs. On the hub, run `ohya devices invite`, then paste the code
-     into the secure field. The app passes the code to setup without a shell,
-     so it stays out of shell history and process listings.
+   [latest release](https://github.com/nibzard/ohya/releases/latest).
+   Open the disk image and drag `Ohya.app` to **Applications**.
+2. Open the app. If macOS blocks the ad-hoc-signed download, dismiss the
+   alert and open **System Settings → Privacy & Security**. Click
+   **Open Anyway** and confirm. [Apple’s launch instructions](https://support.apple.com/en-us/102445)
+3. Click the Ohya menu bar icon. If you already ran setup, the app uses
+   the installed binary. Otherwise, choose **Use this Mac** for local
+   capture or **Join a hub** and enter a code from `ohya devices invite`
+   on the hub.
 
-   The app installs `ohya` in `~/.local/bin`, runs setup, and shows the result
-   of each step. Then start a new agent session, as in the
-   [Quick start](#quick-start).
-
-**Mac with ohya already installed:** open the app. It uses the installed
-`ohya` (`~/.local/bin`, Homebrew, or `/usr/local/bin`) and needs no setup.
-For the standalone CLI, the **Status** tab offers **Update** when the app
-bundles a newer release. If the local database needs a migration, choose
-**Back Up and Update** to confirm. Capture pauses during backup and migration.
-Use Homebrew to update a formula install.
-
-**Invite a device from a Mac joined to your hub.** On the hub, use
-`ohya devices list` to find the Mac's device ID. Run
-`ohya devices grant-invite <mac-device-id>` once on the hub. If the hub uses
-a custom state directory, pass `--state` to both commands.
-
-On the Mac, open **Devices → Invite Device**. Copy the install command to
-the new device and run it. Paste the join code at its hidden prompt. The
-code expires after 15 minutes. Keep **Devices** open to see **Joined** when
-the new device uses the code. Update the hub and the Mac's ohya binary to
-versions that support remote invites. See the [device commands](docs/reference.md#remote-invitations).
-
-To build the app from source, see [macos/OhyaMenuBar](macos/OhyaMenuBar/README.md).
+For app updates, binary selection, and development builds, see the
+[menu bar app guide](macos/OhyaMenuBar/README.md). To invite a device from a
+joined Mac, see [remote device invitations](docs/reference.md#remote-invitations).
 
 ## How it works
 
@@ -533,8 +511,9 @@ exit codes, and failure behavior.
   owned `ohya` agent skill); owner-scoped purge with source tombstones.
 - **Works now on macOS:** the menu bar app with first-run setup and join,
   packaged as a universal DMG with its own `ohya`.
-- **Open:** Developer ID signing and notarization for the macOS archives and
-  app; a Homebrew tap for the formula and the app cask.
+- **Available:** The [Homebrew formula](https://github.com/nibzard/homebrew-tap)
+  and the optional ad-hoc-signed macOS app. See [Plan 010](plans/010-macos-unified-install-and-updates.md)
+  for deferred notarization and app updates.
 - **Not planned:** embeddings, vector search, built-in AI classification,
   third-party AI processing.
 
