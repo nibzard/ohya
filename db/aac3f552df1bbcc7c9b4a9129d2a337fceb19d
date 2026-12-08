@@ -8,3 +8,8 @@ Native Swift verification requires macOS and Xcode.
 
 See docs/adr/0024-remote-device-invitations.md for the persistence,
 retry, compatibility, and authorization decisions.
+
+Validation: make build and make check passed on Linux with the Go
+checks run with GOFLAGS=-p=1 and GOMAXPROCS=2. The invitation model
+passed its focused TLC check. The full TLC run stopped during
+SyncLiveness. The macOS check requires Xcode.
