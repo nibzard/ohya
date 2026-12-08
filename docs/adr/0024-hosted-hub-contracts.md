@@ -1,0 +1,123 @@
+# 0024: Hosted hub contracts and two-repository boundary
+
+Status: accepted, 2026-12-08.
+
+## Context
+
+`plans/009-hosted-hub.md` defines a managed ohya hub service ("Ohya Cloud")
+built on top of the single-binary `ohya` hub (`serve`, `hubsync`, `store`,
+`registry`, `memory`). Self-hosted ohya remains MIT-licensed, local-first, and
+free of cloud dependencies (`MANIFESTO.md`, `go.mod`). Operating a multi-tenant
+paid service introduces billing webhooks, host placement, tenant sandboxing,
+off-site encrypted backups, and fleet operations that do not belong in the
+open-source binary.
+
+Before writing implementation code across Milestones 1–6, we fix the identity,
+fencing, acknowledgment, quota, reconciliation, and isolation contracts between
+the open-source `ohya` core and the private `ohya-cloud` control plane.
+
+## Decision
+
+### 1. Two-repository split
+
+- `ohya` (public, MIT) owns general-purpose hub and client primitives:
+  - `ohya serve` flags (`--max-db-bytes`, `--read-only`, `--hub-id`,
+    `--generation`, `--derp-region-file`),
+  - wire protocol quota rejection (`CodeQuotaExceeded = 13`),
+  - paced backup (`store.BackupWithOptions`) and restore reconciliation
+    (`store.ReconcilePurgedSource`, `registry.ReconcileRevocation`),
+  - cloud client enrollment, seeded migration, verified export, and optional
+    local read-only replica (`internal/cloudclient`, `internal/migrate`,
+    `internal/replica`, `ohya cloud`, `ohya replica`).
+- `ohya-cloud` (private) owns commercial control-plane state and operations:
+  - account, subscription, entitlement, placement, generation, and provisioning
+    job orchestration (`internal/controlplane`),
+  - per-tenant process/directory isolation and systemd units (`internal/hostrunner`),
+  - Polar checkout, tax-inclusive pricing, webhook verification, and grace/export
+    lifecycle (`internal/billing`),
+  - envelope-encrypted page-delta off-site backup, retention GC, and
+    replacement-host restore (`internal/backup`, `internal/objstore`),
+  - HTTP enrollment/migration/replica API (`internal/api`, `internal/migration`,
+    `internal/replicaapi`), fleet load harness (`internal/bench`), and
+    economics modeling (`internal/economics`).
+
+The control plane never sits on transcript upload or MCP query traffic. Paired
+devices dial their assigned hub directly over Tailcat (`ADR 0011`).
+
+### 2. Distinct identities and monotonic generation
+
+Keep four identities separate:
+
+- `account_id`: billing and ownership principal in the control plane.
+- `hub_id`: 32-lowercase-hex logical hub identifier.
+- `generation`: monotonically increasing `uint64` persisted durably by the
+  control plane before issuing any new host assignment or starting a restored or
+  moved hub.
+- `device_id`: 32-lowercase-hex per-device identity in `registry.db`.
+- `host_id`: physical or virtual host assignment in the control plane.
+
+Each hub has at most one active writer at the current `generation`.
+
+### 3. Fencing before handoff or restore
+
+A host assignment change alone does not fence a partitioned writer. Before
+starting a hub on a replacement host (during host migration or disaster
+recovery), the control plane must verify through infrastructure fencing that
+the previous writer is stopped or isolated from storage and client traffic. If
+fencing is uncertain, the hub remains `unavailable` until operator verification.
+Once fenced, the control plane durably increments `generation` before starting
+the replacement writer.
+
+### 4. Acknowledgment scope and loss window
+
+- An `ack` frame (`internal/hubsync`) means the batch committed durably in the
+  primary hub's SQLite WAL (`synchronous = FULL`) on the active writer of the
+  current `generation`.
+- Off-site backup publication is asynchronous and tracked separately via
+  `last_backup_at_ms` and `backup_lag_seconds`.
+- After a host-loss restore to an earlier off-site recovery point, device
+  uploaders detect cursor regression on `probes`/`batch` and replay retained
+  source files automatically. Annotations created after the restore point and
+  events from expired/deleted source files have no automatic replay path and
+  define the published recovery point objective (RPO).
+
+### 5. Quota and read-only enforcement
+
+- When a hub's database bytes (`hub.db` + `-wal` + `-shm`) reach `--max-db-bytes`,
+  new non-empty upload batches and annotation writes return `CodeQuotaExceeded`
+  (`13`).
+- The connection remains open, no rows commit, and device checkpoints do not
+  advance. Reads (`query`), cursor probes (`probes`), and diagnostics remain
+  available so the owner can search, export, or purge history.
+- When `--read-only` is set (for example during billing grace expiry / export
+  window or pre-cutover migration verification), all mutating frames
+  (`registration`, `batch`, `annotate`, `workspaces`, `sourceWorkspace`) fail
+  deterministically with `CodeRejected` while read-only queries continue.
+
+### 6. Post-backup decision reconciliation
+
+Device revocations and owner purge decisions recorded after the latest off-site
+backup are persisted in `controlplane.decision_log` independently of the host.
+Before a restored hub serves traffic on a replacement host, the restore workflow
+replays every post-backup revocation (`registry.ReconcileRevocation`) and purge
+(`store.ReconcilePurgedSource`) against the restored databases. A revoked device
+never regains access, even if it was paired after the backup snapshot was taken,
+and purged source data is deleted and tombstoned before serving.
+
+### 7. Tenant isolation
+
+Each tenant hub runs as an isolated OS process with its own `hub.db`,
+`registry.db`, and `tailcat-hub/` identity under owner-only (`0700`/`0600`)
+directories, bounded memory/CPU/disk/connections, and per-frame registry
+checks. Shared operational logs never record transcript text, SQL statements,
+raw filesystem paths, join codes, device credentials, encryption keys, or
+replica tokens.
+
+## Consequences
+
+- `hub.db` requires zero SQLite schema migrations for Ohya Cloud.
+- `tla/HostedHub.tla` formally verifies single active writer, stale-generation
+  fencing, cross-tenant isolation, acknowledgment durability, and post-backup
+  decision reconciliation under crashes, partitions, and host-loss restores.
+- Existing self-hosted installations continue to operate unchanged without any
+  account service or cloud connectivity.

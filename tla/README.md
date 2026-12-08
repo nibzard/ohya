@@ -570,3 +570,37 @@ starvation bug.
 - Hub-side rate limiting, connection bounds, request quotas: operational
   limits, not protocol states.
 - Finite bounds only: TLC checks the models listed above, not all sizes.
+
+# Hosted hub model
+
+`HostedHub.tla` specifies the single-writer, fencing, tenant isolation,
+acknowledgment, and post-backup decision reconciliation invariants of
+[ADR 0024](../docs/adr/0024-hosted-hub-contracts.md).
+
+## Safety invariants
+
+- `AtMostOneAuthorizedWriter`: at most one host runs a writer at the current
+  `generation`, and while serving on `assignedHost[h]`, every other running
+  writer for `h` is fenced.
+- `NoCrossTenantAccess`: every committed write on `h` originates from a device
+  whose `ownerHub` is `h`.
+- `NoAckBeyondDurableCommit`: without an unrecovered host-loss rollback
+  (`~restoredFromLag[h]`), `ackCursor[h] <= durableCursor[h]`.
+- `RestorePreservesDecisions`: whenever `serving[h]` is true, every revocation
+  in `decisionRevoked[h]` and purge in `decisionPurged[h]` is active on `h`.
+- Action property `GenerationNeverRegresses`: `generation'[h] >= generation[h]`.
+
+## Models
+
+| Configuration | Bounds | States and duration |
+|---|---|---|
+| `HostedHub.cfg` | 1 hub, 3 hosts, 2 devices, `MaxGen=3`, `MaxLen=2`, symmetry | 584,597 states (102,761 distinct), 7 s (2026-12-08) |
+| `HostedHubWide.cfg` | 2 hubs, 2 hosts, 2 devices, `MaxGen=2`, `MaxLen=1`, symmetry | 7,090,479 states (903,529 distinct), 44 s (2026-12-08) |
+
+## Non-vacuousness
+
+Three one-line mutations tested against `HostedHub.cfg` on 2026-12-08:
+
+- Drop `hostState[oldHost] = "fenced"` from `FenceAndHandoff`: `AtMostOneAuthorizedWriter` violated.
+- Drop `ownerHub[d] = h` from `WriteCommit`: `NoCrossTenantAccess` violated.
+- Drop `decisionRevoked[h]` from `RestoreToReplacementHost`: `RestorePreservesDecisions` violated.
