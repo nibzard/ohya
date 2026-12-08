@@ -216,6 +216,11 @@ How to use this file:
     changed.
   - Leftovers: the perf-capture cron `livehub` still runs every 15 min
     (`captures.jsonl`, 82 MB).
+- Cloud backup research (2026-12-08). Before choosing a recurring copy
+  schedule, measure live hub load and write-ahead log growth. Rehearse a
+  restore on a replacement host, including cursor replay, device revocation,
+  and source purge. See /notes/2026-12-08-ohya-cloud-backup-research.md.
+
 - Hub backup 2026-11-30 (an operator run on the live hub; the first copy of
   the hub database outside the VM): a hot copy, because the hub stays on.
   - Contents: consistent snapshots of `hub.db` (21,330,243,584 bytes,

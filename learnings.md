@@ -1,0 +1,18 @@
+# Project learnings
+
+## 2026-12-08 · Off-site hub backup
+
+- A measured 21.3 GB hub snapshot compressed to 3.81 GiB. The paced copy took
+  24 minutes. An unthrottled attempt stalled hub queries. Measure disk load
+  and write-ahead log growth before choosing a recurring copy schedule.
+  [Hub backup notes](NOTES.md#ohya--notes)
+- A database recovery point preserves committed data. A writable restore also
+  needs compatible hub state and cursor reconciliation. Replay depends on
+  retained source files. Test purges and device revocations across a restore.
+  [Recovery guide](docs/release-operations.md#backup-and-restore)
+  [Sync protocol](docs/sync-protocol.md)
+- The provider choice can stay independent of hub synchronization. Cloudflare
+  R2 offers S3-compatible object storage and free direct egress. Backblaze B2
+  has a lower storage list rate. Compare retained bytes and restore traffic.
+  [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
+  [B2 pricing](https://www.backblaze.com/cloud-storage/pricing/)
