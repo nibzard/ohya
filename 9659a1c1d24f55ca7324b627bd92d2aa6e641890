@@ -1,0 +1,1 @@
+Keep update ownership with the existing install method. An explicit bundled update checks migration history in Go before stopping services and asks for a second click when a compatible migration is pending.
