@@ -1,0 +1,10 @@
+# Context
+
+A Mac joined to a hub VM can issue invitations from the Devices tab
+after the hub operator grants permission to that paired identity.
+Pairing the new VM still uses the existing installer and join code.
+Linux end-to-end coverage exercises grant, join, and withdrawal.
+Native Swift verification requires macOS and Xcode.
+
+See docs/adr/0024-remote-device-invitations.md for the persistence,
+retry, compatibility, and authorization decisions.
