@@ -418,7 +418,7 @@ func TestBuiltinToolsAndAtuinArm(t *testing.T) {
 	}
 	wantTools := map[string]string{
 		armOhya:     "",
-		armOhyaSlim: "",
+		armOhyaSlim: "ReadMcpResourceTool,ListMcpResourcesTool",
 		armOhyaBash: "Bash,Read",
 		armAtuin:    "Bash",
 		armRaw:      "Bash,Grep,Read,Glob,LS",

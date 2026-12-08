@@ -593,8 +593,10 @@ func absPath(p string) string {
 
 func builtinToolsFor(arm string) string {
 	switch arm {
-	case armOhya, armOhyaSlim:
+	case armOhya:
 		return ""
+	case armOhyaSlim:
+		return "ReadMcpResourceTool,ListMcpResourcesTool"
 	case armOhyaBash:
 		return "Bash,Read"
 	case armAtuin:
