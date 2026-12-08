@@ -1,9 +1,9 @@
 # Release and recovery operations
 
-The newest release is v0.8.6, published on 2026-12-02 from commit `7c27a6d`.
-It ships schema 15. The macOS archives are unsigned and the menu bar app
+The newest release is v0.9.0, published on 2026-12-08 from commit `d09daf6`.
+It ships schema 16. The macOS archives are unsigned and the menu bar app
 disk image uses ad-hoc signing.
-[Release](https://github.com/nibzard/ohya/releases/tag/v0.8.6)
+[Release](https://github.com/nibzard/ohya/releases/tag/v0.9.0)
 
 ## Qualify a local release
 
@@ -752,6 +752,27 @@ space before you upgrade. Beyond that:
   processes. The menu bar app was updated from the verified disk image
   and relaunched. The previous app bundle was retained for rollback.
   [Release](https://github.com/nibzard/ohya/releases/tag/v0.8.6)
+- v0.9.0 (commit `d09daf6`, schema 16) qualified locally. The Linux
+  archive passed the Go checks, HTTPS bootstrap, and user-service smoke
+  in a clean Ubuntu 22.04 KVM virtual machine (`ohya doctor` verified
+  schema 16 after ingesting 16 fixture events). Linux race and packaging
+  checks passed on the Ubuntu 24.04.5 development host (`d09daf6`).
+  Both Mac archives passed the Go checks, HTTPS bootstrap, Homebrew
+  smoke (with a private prefix clone outside `/tmp` for Intel under
+  Rosetta on macOS 27.2.1), and temporary-label `launchd` capture
+  fixture tests while preserving the existing Mac service PID. All 21
+  Swift tests passed and the universal disk image passed
+  `verify_disk_image`. Fresh installation under the normal Mac
+  `com.nibzard.ohya` label and first launch in a clean account remain
+  open. All six published GitHub assets matched the qualified builds
+  byte for byte.
+  The published installer (`install.sh --hub --json`) upgraded the live
+  Linux hub in 9 s (the 30 GB database was already at schema 16, so
+  backup was not needed) and restarted both `ohya.service` and
+  `ohya-serve.service` on `v0.9.0` (`d09daf6`). `ohya doctor` exited 0
+  with 20 passed checks and one `mcp_build` warning for 8 open agent
+  sessions running older `ohya mcp` processes.
+  [Release](https://github.com/nibzard/ohya/releases/tag/v0.9.0)
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;
   preserve it"). A copy installed by hand outside `install.sh` triggers this

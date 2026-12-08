@@ -4151,3 +4151,16 @@ How to use this file:
     in `cmd/recall-bench` for `ohya-slim`.
   - Flipped `--slim-schema` to default `true` on `ohya mcp` (`--slim-schema=false`
     opts into inline recipes).
+
+- v0.9.0 published and installed on the Linux hub on 2026-12-08 (commit
+  `d09daf6`, schema 16). Qualified in a clean Ubuntu 22.04 KVM VM
+  (`linux-amd64`) and on `macbook-pro` (`darwin-arm64` native,
+  `darwin-amd64` under Rosetta on macOS 27.2.1, 21 Swift tests, universal DMG,
+  and native/Rosetta Homebrew smoke with the Intel prefix placed outside
+  `/tmp`; temporary `launchd` label used instead of a clean Mac account).
+  All six published assets matched qualified SHA-256 digests. Published
+  `install.sh --hub --json` upgraded `/home/agent/.local/bin/ohya` in 9 s
+  (`backup: not needed`, hub already at schema 16), restarted
+  `ohya.service` and `ohya-serve.service`, and `ohya doctor` passed 20 checks
+  with 1 `mcp_build` warning for 8 open older MCP sessions. Joined Mac
+  devices (`macbook-pro`) have not been upgraded to `v0.9.0` yet.
