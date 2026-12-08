@@ -41,6 +41,7 @@ var releasedSchemas = []releasedSchema{
 	{"v0.8.4", 11},
 	{"v0.8.5", 14},
 	{"v0.8.6", 15},
+	{"v0.9.0", 16},
 }
 
 const releasedSeedMs = 1731800000000
