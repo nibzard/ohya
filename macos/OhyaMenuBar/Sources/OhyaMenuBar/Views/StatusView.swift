@@ -11,6 +11,19 @@ struct StatusView: View {
                 if let update = model.bundledUpdate {
                     updateCard(update)
                 }
+                if let error = model.updateError {
+                    HStack(alignment: .top, spacing: 6) {
+                        Text(error)
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .textSelection(.enabled)
+                        Spacer(minLength: 4)
+                        CopyFeedbackButton("Copy") {
+                            model.copyText(error)
+                        }
+                    }
+                }
                 if let error = model.lastError {
                     unavailableCard(error)
                 }
@@ -48,22 +61,9 @@ struct StatusView: View {
                 }
                 Spacer()
             }
-            if let error = model.updateError {
-                HStack(alignment: .top, spacing: 6) {
-                    Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 4)
-                    CopyFeedbackButton("Copy") {
-                        model.copyText(error)
-                    }
-                }
-            }
             HStack {
                 Spacer()
-                Button(model.isUpdating ? "Updating…" : "Update") {
+                Button(model.isUpdating ? "Updating…" : model.updateRequiresMigration ? "Back Up and Update" : "Update") {
                     Task { await model.installBundledUpdate() }
                 }
                 .disabled(model.isUpdating)

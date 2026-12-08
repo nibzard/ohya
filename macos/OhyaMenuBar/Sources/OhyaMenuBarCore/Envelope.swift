@@ -153,6 +153,10 @@ public struct ServiceStatusData: Decodable, Sendable, Equatable {
 public struct SetupReport: Decodable, Sendable, Equatable {
     public let results: [SetupResult]
 
+    public var migrationRequired: SetupResult? {
+        results.first { $0.component == "schema" && $0.status == "migration-required" }
+    }
+
     public var isComplete: Bool {
         !results.contains(where: \.isFailure)
     }
@@ -173,7 +177,7 @@ public struct SetupResult: Decodable, Sendable, Equatable, Identifiable {
 
     public var outcome: Outcome {
         switch status {
-        case "failed", "unsupported", "blocked":
+        case "failed", "unsupported", "blocked", "migration-required":
             return .failure
         case "configured", "created", "started", "restarted", "removed", "updated", "running", "ready", "saved":
             return .success

@@ -42,7 +42,7 @@ type HubJoin struct {
 func (r Report) Complete() bool {
 	for _, item := range r.Results {
 		switch item.Status {
-		case "failed", "unsupported", "blocked":
+		case "failed", "unsupported", "blocked", "migration-required":
 			return false
 		}
 	}
@@ -60,6 +60,7 @@ type Options struct {
 	NoService        bool
 	NoAgents         bool
 	DryRun           bool
+	NoMigrate        bool
 	RunService       func(context.Context, []string) error
 	LoadedService    func(context.Context, []string) error
 	Verify           func(context.Context, Command) error
@@ -133,6 +134,13 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		}
 	}
 	if o.DryRun {
+		if o.NoMigrate {
+			result := checkMigration(ctx, o.Database)
+			if result.Component != "" {
+				report.add(o, result)
+				return report, nil
+			}
+		}
 		for _, p := range profiles {
 			report.add(o, Result{Component: "path", Status: "planned", Detail: p.Path})
 		}
@@ -168,6 +176,13 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		return report, err
 	}
 	defer unlock()
+	if o.NoMigrate {
+		result := checkMigration(ctx, o.Database)
+		if result.Component != "" {
+			report.add(o, result)
+			return report, nil
+		}
+	}
 	if o.Prepare != nil {
 		if err := o.Prepare(ctx); err != nil {
 			return report, err
@@ -419,6 +434,30 @@ func MeasureCopySpace(database, targetDir string) (CopySpace, error) {
 		return CopySpace{}, err
 	}
 	return CopySpace{Size: size, Required: size + size/10 + recoverySpaceMarginBytes, Free: free}, nil
+}
+
+func checkMigration(ctx context.Context, database string) Result {
+	if database == "" {
+		return Result{}
+	}
+	info, err := os.Lstat(database)
+	if os.IsNotExist(err) {
+		return Result{}
+	}
+	if err != nil {
+		return Result{Component: "schema", Status: "failed", Detail: err.Error()}
+	}
+	if !info.Mode().IsRegular() {
+		return Result{Component: "schema", Status: "failed", Detail: "memory database is not a regular file"}
+	}
+	needed, err := store.NeedsMigration(ctx, database)
+	if err != nil {
+		return Result{Component: "schema", Status: "failed", Detail: err.Error()}
+	}
+	if needed {
+		return Result{Component: "schema", Status: "migration-required", Detail: "Setup saves a compressed recovery point before migrating the database. Capture stops during this work."}
+	}
+	return Result{}
 }
 
 func recoveryPoint(ctx context.Context, o Options) (Result, error) {

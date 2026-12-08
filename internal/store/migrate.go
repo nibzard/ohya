@@ -114,6 +114,40 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	if err != nil {
 		return err
 	}
+	pending, err := pendingMigrations(ms, applied)
+	if err != nil {
+		return err
+	}
+	for _, m := range pending {
+		if err := applyMigration(ctx, db, m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func NeedsMigration(ctx context.Context, path string) (bool, error) {
+	db, err := OpenReadOnly(path)
+	if err != nil {
+		return false, err
+	}
+	defer db.Close()
+	if _, _, err := db.AppliedSchemaVersion(ctx); err != nil {
+		return false, err
+	}
+	applied, err := appliedMigrations(ctx, db.readers)
+	if err != nil {
+		return false, err
+	}
+	ms, err := loadMigrations(migrationsFS)
+	if err != nil {
+		return false, err
+	}
+	pending, err := pendingMigrations(ms, applied)
+	return len(pending) > 0, err
+}
+
+func pendingMigrations(ms []migration, applied map[int]string) ([]migration, error) {
 	byVersion := make(map[int]migration, len(ms))
 	for _, m := range ms {
 		byVersion[m.version] = m
@@ -122,27 +156,26 @@ func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	for version, checksum := range applied {
 		m, ok := byVersion[version]
 		if !ok {
-			return fmt.Errorf("store: migration %03d is applied but missing from the binary; applied migrations must not be deleted", version)
+			return nil, fmt.Errorf("store: migration %03d is applied but missing from the binary; applied migrations must not be deleted", version)
 		}
 		if checksum != m.checksum {
-			return errMigrationChanged(m)
+			return nil, errMigrationChanged(m)
 		}
 		if version > newest {
 			newest = version
 		}
 	}
+	var pending []migration
 	for _, m := range ms {
 		if _, ok := applied[m.version]; ok {
 			continue
 		}
 		if m.version < newest {
-			return fmt.Errorf("store: migration %03d_%s is new but numbered below applied migration %03d; migrations are append-only", m.version, m.name, newest)
+			return nil, fmt.Errorf("store: migration %03d_%s is new but numbered below applied migration %03d; migrations are append-only", m.version, m.name, newest)
 		}
-		if err := applyMigration(ctx, db, m); err != nil {
-			return err
-		}
+		pending = append(pending, m)
 	}
-	return nil
+	return pending, nil
 }
 
 func appliedMigrations(ctx context.Context, db *sql.DB) (map[int]string, error) {

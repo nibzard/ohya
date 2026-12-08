@@ -84,6 +84,10 @@ final class AppModel {
 
     private(set) var setupNeeded = false
     private(set) var bundledUpdate: VersionData?
+    private var migrationUpdate: String?
+    var updateRequiresMigration: Bool {
+        migrationUpdate != nil && migrationUpdate == bundledUpdate?.version
+    }
     private(set) var isUpdating = false
     private(set) var updateError: String?
     private(set) var isRunningSetup = false
@@ -222,7 +226,7 @@ final class AppModel {
         bundledUpdate = nil
         guard let bundled = BinaryLocator.bundledBinary(),
               let installed = version,
-              resolvedBinaryPath != bundled,
+              resolvedBinaryPath == BinaryLocator.defaultCandidates().first,
               let response: CLIResponse<VersionData> = try? await runner.runJSON(
                   binaryPath: bundled,
                   arguments: ["version", "--json"],
@@ -234,26 +238,36 @@ final class AppModel {
     }
 
     func installBundledUpdate() async {
-        guard let bundled = BinaryLocator.bundledBinary(), !isUpdating else { return }
+        guard let bundled = BinaryLocator.bundledBinary(),
+              let update = bundledUpdate,
+              resolvedBinaryPath == BinaryLocator.defaultCandidates().first,
+              !isUpdating else { return }
+        var arguments = SetupCommand.arguments(
+            binaryPath: bundled,
+            bundleExecutableDir: (bundled as NSString).deletingLastPathComponent,
+            joinCodeVariable: nil
+        )
+        if !updateRequiresMigration {
+            arguments.append("--no-migrate")
+        }
+        migrationUpdate = nil
         isUpdating = true
         defer { isUpdating = false }
         updateError = nil
         do {
             let response: CLIResponse<SetupReport> = try await runner.runJSON(
                 binaryPath: bundled,
-                arguments: SetupCommand.arguments(
-                    binaryPath: bundled,
-                    bundleExecutableDir: (bundled as NSString).deletingLastPathComponent,
-                    joinCodeVariable: nil
-                ),
+                arguments: arguments,
                 timeout: nil,
                 acceptReportOnFailure: true
             )
             if response.data.isComplete {
                 showTransientMessage("ohya is updated")
+            } else if let migration = response.data.migrationRequired {
+                migrationUpdate = update.version
+                updateError = migration.detail
             } else {
-                let failed = response.data.results.filter(\.isFailure).map(\.component).joined(separator: ", ")
-                updateError = "The update is incomplete (\(failed)); run ohya setup in a terminal to see the details."
+                updateError = CopyFormatter.setupReport(response.data)
             }
         } catch let err as OhyaRunnerError {
             updateError = err.copyableText

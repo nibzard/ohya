@@ -4164,3 +4164,8 @@ How to use this file:
   `ohya.service` and `ohya-serve.service`, and `ohya doctor` passed 20 checks
   with 1 `mcp_build` warning for 8 open older MCP sessions. Joined Mac
   devices (`macbook-pro`) have not been upgraded to `v0.9.0` yet.
+
+- CLI-first macOS distribution (2026-12-08). The public tap serves the
+  qualified v0.9.0 formula. The browser download still uses the ad-hoc
+  app. The new migration prompt needs an app test on macOS, including
+  service recovery after a failed restart. See [Plan 010](plans/010-macos-unified-install-and-updates.md).

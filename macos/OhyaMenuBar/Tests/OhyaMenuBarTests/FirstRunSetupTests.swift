@@ -30,6 +30,15 @@ final class FirstRunSetupTests: XCTestCase {
         XCTAssertEqual(partial.results.filter(\.isFailure).map(\.component), ["codex", "pi"])
     }
 
+    func testMigrationRequiredReportRequestsConfirmation() throws {
+        let json = """
+        {"results":[{"component":"schema","status":"migration-required","detail":"Backup required"}]}
+        """
+        let report = try JSONDecoder().decode(SetupReport.self, from: Data(json.utf8))
+        XCTAssertFalse(report.isComplete)
+        XCTAssertEqual(report.migrationRequired?.detail, "Backup required")
+    }
+
     func testSetupResultOutcomesMatchTheCLIMarks() throws {
         let json = """
         {"results":[{"component":"path","status":"configured"},{"component":"claude","status":"unchanged"},{"component":"path-command","status":"warning"},{"component":"pi","status":"blocked"},{"component":"codex","status":"failed"}]}

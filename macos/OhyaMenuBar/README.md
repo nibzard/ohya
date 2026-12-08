@@ -51,7 +51,11 @@ launchd service run the same binary.
   app runs `ohya install` with the same flags, which copies it to
   `~/.local/bin` first.
 - When the bundled copy is a newer release than the installed one, the
-  Status tab offers **Update**, which runs the bundled `ohya install`.
+  Status tab offers **Update** for the standalone location at
+  `~/.local/bin/ohya`. The bundled installer checks its receipt and checks
+  the local database before it stops capture. If the schema needs to
+  change, click **Back Up and Update** to confirm. Upgrade a Homebrew
+  install with `brew upgrade nibzard/tap/ohya` and `ohya setup`.
 
 ## Invite another device
 

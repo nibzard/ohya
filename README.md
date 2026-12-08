@@ -40,7 +40,16 @@ captures it and gives it back to the next agent:
 
 ## Quick start
 
-Install the latest release (macOS arm64/amd64, Linux amd64):
+On macOS, install the command-line interface with Homebrew:
+
+```sh
+brew install nibzard/tap/ohya
+ohya setup
+```
+
+Run `brew upgrade nibzard/tap/ohya` and then `ohya setup` to update.
+
+For a standalone install on macOS (arm64 or amd64) or Linux (amd64):
 
 ```sh
 curl -fsSL https://github.com/nibzard/ohya/releases/latest/download/install.sh | sh
@@ -70,7 +79,7 @@ On a Mac, the [menu bar app](#macos-menu-bar-app) can do this setup for you.
 > [!NOTE]
 > ohya is pre-release. Ingestion, MCP tools, and device sync run end to end.
 > The macOS archives and the app are not signed with an Apple Developer ID
-> or notarized yet, and there is no Homebrew tap yet.
+> or notarized yet.
 
 ## macOS menu bar app
 
@@ -86,7 +95,11 @@ when the app is closed.
    [latest release](https://github.com/nibzard/ohya/releases/latest), open it,
    and drag `Ohya.app` to Applications. Releases from v0.7.0 on include the
    app.
-2. Open `Ohya.app`. The ohya mark appears in the menu bar.
+2. Open `Ohya.app`. macOS can block the first launch of the ad-hoc-signed
+   app. Dismiss the alert, then open **System Settings → Privacy &
+   Security**. Click **Open Anyway** and confirm. The ohya mark appears in
+   the menu bar.
+   [Apple’s launch instructions](https://support.apple.com/en-us/102445)
 3. Click the mark and choose one:
    - **Use this Mac** keeps the memory on this Mac.
    - **Join a hub** uploads this Mac's sessions to a hub that another
@@ -100,10 +113,10 @@ when the app is closed.
 
 **Mac with ohya already installed:** open the app. It uses the installed
 `ohya` (`~/.local/bin`, Homebrew, or `/usr/local/bin`) and needs no setup.
-When the app holds a newer `ohya` release than the installed one, the Status
-tab offers **Update**, which installs it and restarts capture. The app waits
-for setup to finish. A large database can take several minutes to back up
-and migrate.
+For the standalone CLI, the **Status** tab offers **Update** when the app
+bundles a newer release. If the local database needs a migration, choose
+**Back Up and Update** to confirm. Capture pauses during backup and migration.
+Use Homebrew to update a formula install.
 
 **Invite a device from a Mac joined to your hub.** On the hub, use
 `ohya devices list` to find the Mac's device ID. Run
@@ -116,10 +129,7 @@ code expires after 15 minutes. Keep **Devices** open to see **Joined** when
 the new device uses the code. Update the hub and the Mac's ohya binary to
 versions that support remote invites. See the [device commands](docs/reference.md#remote-invitations).
 
-Until the app is signed with a Developer ID, macOS blocks its first launch.
-Open **System Settings → Privacy & Security** and click **Open Anyway** for
-ohya, once. To build the app from source, see
-[macos/OhyaMenuBar](macos/OhyaMenuBar/README.md).
+To build the app from source, see [macos/OhyaMenuBar](macos/OhyaMenuBar/README.md).
 
 ## How it works
 

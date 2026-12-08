@@ -1088,6 +1088,13 @@ available from source builds:
 ./bin/ohya uninstall
 ```
 
+Use `ohya setup --no-migrate` or `ohya install --no-migrate` to
+stop setup before it changes an existing local database schema. Setup
+checks before it stops services or replaces the executable. If the
+database needs a migration, the JSON report returns `migration-required`
+for the schema component and the command exits with an error. Once you
+approve the recovery point and migration, rerun without `--no-migrate`.
+
 Setup configures a user ingestion service, native MCP entries, and an owned
 `ohya` agent skill (`skills/ohya/SKILL.md` under each agent's config root) for
 installed agents. The skill carries progressive-disclosure guidance — when to

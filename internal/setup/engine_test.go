@@ -808,3 +808,39 @@ func TestInstallPublishesAfterRecoveryAndBeforeMigration(t *testing.T) {
 		t.Fatalf("setup: %+v %v, published=%v", report, err, published)
 	}
 }
+
+func TestSetupNoMigrateChecksBeforeServiceCommands(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dry  bool
+	}{
+		{name: "apply"},
+		{name: "dry run", dry: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			o := recoveryOptions(t)
+			staleSchema(t, o)
+			o.NoMigrate = true
+			o.DryRun = tc.dry
+			o.RunService = func(context.Context, []string) error {
+				t.Fatal("setup called a service command before migration approval")
+				return nil
+			}
+			o.InstallBinary = func(context.Context) error {
+				t.Fatal("setup replaced the executable before migration approval")
+				return nil
+			}
+			report, err := Run(context.Background(), o)
+			if err != nil || report.Complete() || len(report.Results) != 1 || report.Results[0].Status != "migration-required" {
+				t.Fatalf("migration preflight = %+v, %v", report, err)
+			}
+			current, err := store.SchemaCurrent(context.Background(), o.Database)
+			if err != nil || current {
+				t.Fatalf("schema current = %v, %v", current, err)
+			}
+			if points := recoveryPoints(t, o.Clients.State); len(points) != 0 {
+				t.Fatalf("recovery points = %v", points)
+			}
+		})
+	}
+}

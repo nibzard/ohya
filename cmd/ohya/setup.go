@@ -88,6 +88,7 @@ type setupFlags struct {
 	noAgents     *bool
 	noModifyPath *bool
 	noService    *bool
+	noMigrate    *bool
 	dry          *bool
 	asJSON       *bool
 	roots        agentRootFlags
@@ -108,6 +109,7 @@ func newSetupFlags(home, binary string) (*commandFlagSet, setupFlags) {
 		noAgents:     c.fs.Bool("no-agents", false, "skip agent configuration"),
 		noModifyPath: c.fs.Bool("no-modify-path", false, "leave shell profiles unchanged"),
 		noService:    c.fs.Bool("no-service", false, "skip the background service"),
+		noMigrate:    c.fs.Bool("no-migrate", false, "refuse to change an existing local database schema"),
 		dry:          c.fs.Bool("dry-run", false, "report planned changes without writing files"),
 		asJSON:       c.fs.Bool("json", false, "print one versioned JSON result"),
 		roots:        newAgentRootFlags(c.fs, home),
@@ -243,7 +245,7 @@ func runSetupCommandWith(args []string, stdout, stderr io.Writer, rt setupRuntim
 	if err != nil {
 		return err
 	}
-	options := setup.Options{WorkingDirectory: cwd, NoModifyPath: *flags.noModifyPath, Shell: getenv("SHELL"), Database: db, Clients: setup.ClientOptions{Home: home, State: absState, Binary: binary, Args: clientArgs, Agents: *flags.agents, Getenv: func(name string) string { return preferences.Homes[name] }}, ServiceArgs: serviceArgs, NoService: *flags.noService, NoAgents: *flags.noAgents, DryRun: *flags.dry}
+	options := setup.Options{WorkingDirectory: cwd, NoModifyPath: *flags.noModifyPath, Shell: getenv("SHELL"), Database: db, Clients: setup.ClientOptions{Home: home, State: absState, Binary: binary, Args: clientArgs, Agents: *flags.agents, Getenv: func(name string) string { return preferences.Homes[name] }}, ServiceArgs: serviceArgs, NoService: *flags.noService, NoAgents: *flags.noAgents, DryRun: *flags.dry, NoMigrate: *flags.noMigrate}
 	if run, loaded := runners(); run != nil {
 		options.RunService, options.LoadedService = run, loaded
 	}
