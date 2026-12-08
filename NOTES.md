@@ -4032,9 +4032,10 @@ How to use this file:
       `sources reallow` against the directory only.
     - `98bd48d` calls `rederive` the one command of the row that waits
       for the lock. The polling `ingest` waits too.
-    Rewording needs a rewrite of unpushed commits, so it waits for the
-    owner. A note in `refs/notes/context` corrects a message without
-    a rewrite.
+    The push of 2026-12-08 (`0d362ae..4c5da9c`) put these commits on
+    `origin`. A rewording now needs a rewrite of the published history,
+    so it waits for the owner. A note in `refs/notes/context` corrects
+    a message without a rewrite.
   - Error code of `secrets scan` (2026-12-07). `ohya secrets scan`
     returns the raw error of `store.OpenReadOnly`, so `--json` reports
     `internal_error` for a hub that it cannot open. The recall
