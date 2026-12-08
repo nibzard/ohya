@@ -180,6 +180,7 @@ func runServe(ctx context.Context, o serveOptions) error {
 	})
 	endpoint, err := hubsync.NewEndpoint(hub, auth, hubsync.Options{
 		Remote:      engine,
+		Invitation:  hubInvitations{reg: reg, hubAddr: node.Addr()}.handle,
 		Diagnostics: hubDiagnosticsProvider{db: hub, dbPath: o.dbPath, deviceID: deviceID, telem: telem, maxConns: o.maxConns},
 		Observer:    telem.observer(),
 		MaxConns:    o.maxConns,

@@ -558,8 +558,8 @@ Implemented (T018): `internal/registry` owns the device credential registry as
 its own SQLite database (`registry.db` in the owner-only state directory,
 WAL, synchronous FULL, schema pinned by `PRAGMA user_version`) — a protected
 store the transcript database and its `sql` tool can never read, so no
-deny-list entry is needed. Invitations are 128-bit random secrets stored as
-SHA-256 digests, one-time and expiring; consumption is one transaction that
+deny-list entry is needed. Invitations are one-time and expiring. The
+registry holds SHA-256 digests of the secrets. Consumption is one transaction that
 consumes the invitation and admits only a stranger device, so a revoked
 identity can never re-pair (re-admission means a new device identity). The
 hub mints the device credential at pairing; the device keeps it in
@@ -578,8 +578,8 @@ and revocation, and the transport only carries traffic.
 
 Registry details (`internal/registry`):
 
-- The schema version (2) lives in `PRAGMA user_version`. The registry can
-  migrate version 1. It refuses a newer version or registry tables with no
+- The schema version (3) lives in `PRAGMA user_version`. The registry can
+  migrate versions 1 and 2. It refuses a newer version or registry tables with no
   version. Concurrent openers recheck the version inside the write
   transaction before they initialize or migrate the schema.
 - The state directory is owner-only (0700) and protects the write-ahead log
@@ -587,8 +587,9 @@ Registry details (`internal/registry`):
   operations, and across processes the 5 s busy timeout serializes them.
   Transactions are immediate (`_txlock=immediate`), so two racing consumes
   serialize on the write lock instead of deadlocking on a read-lock upgrade.
-- Secrets are 16 random bytes, hex-encoded. Invitations expire after 15
-  minutes by default. The secret is shown once at issue time.
+- Credentials and local invitations use 16 random bytes, hex-encoded.
+  A remote invitation uses a keyed digest of the request nonce. Invitations
+  expire after 15 minutes by default. Status reports omit secrets.
 - `Consume` (and `ConsumeReserved`) rejects any device ID that is not 32
   lowercase hex characters (`device.ValidID`) before reading an invitation,
   checks reservation against the hub's own device ID and `store.DeviceIDKnown`
@@ -690,6 +691,13 @@ Engine details (`internal/memory`):
   Content refusals wrap `ErrAnnotateRejected` before the database is
   touched. The tool advertises `readOnlyHint: false` and a destructive hint,
   because a delete discards a value; a retried batch converges.
+
+Remote invitation issuance requires an explicit grant on the authenticated
+paired device. Only the hub operator can change the grant. The registry checks
+the grant and commits the invitation in one transaction. An authenticated
+device can read the status of an invitation it issued while its grant is active.
+See [ADR 0024](docs/adr/0024-remote-device-invitations.md) for retry behavior,
+the registry migration, and the authorization model.
 
 ## Deferred
 

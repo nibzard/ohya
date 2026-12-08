@@ -18,6 +18,7 @@ nothing about the text output changes.
 
 - Covered commands: `ingest --once`, `service status|start|stop|restart`,
   `search`, `show`, `sessions`, `devices list`, `devices invite`,
+  `devices invite-status`, `devices grant-invite`, `devices revoke-invite`,
   `devices revoke`, `purge`, `sources reallow`, `rederive`, `doctor`,
   `usage`, `version` (the observability reports `status`, `metrics`,
   `logs`, and `diagnose` also follow the envelope; see their own docs).
@@ -72,12 +73,18 @@ Timestamps are RFC 3339 UTC strings.
   `--exclude` globs at discovery; it is `{}` when no exclusion is
   configured.
 - `devices list`: `devices` and `invitations`. A device carries `id`,
-  `state`, `paired_at`, and `revoked_at` (present only on a revoked device).
+  `state`, `paired_at`, `can_invite`, and `revoked_at` (present only on a
+  revoked device).
   An invitation carries `id`, `state`, `used_by` (present only when used),
   `created_at`, `expires_at`, and the derived `expired` flag. Empty
   collections are `[]`, never `null`.
 - `devices invite`: `code` (the full join code — the output the operator
-  asked for) and `expires_at`.
+  asked for) and `expires_at`. With `--remote`, it also includes the
+  public invitation `id`.
+- `devices invite-status`: `id`, `state` (`open`, `used`, or `expired`),
+  `expires_at`, and `used_by` when the invitation was used.
+- `devices grant-invite` and `devices revoke-invite`: `device_id` and
+  `can_invite`.
 - `devices revoke`: `device_id`.
 - `purge`: `dry_run` (`true` without `--apply`), `scope` (the selector
   text), `sessions` and `sources` (empty arrays, never `null`; a session
@@ -136,7 +143,10 @@ Every failure maps to exactly one code.
 | `missing_agent_root` | A session directory passed with `--<agent>-root` does not exist (`ingest`) | pass the flag or create the directory |
 | `hub_identity_absent` | `devices invite` found no saved hub identity to compute an address from | run `ohya serve` once to create the hub identity, then retry |
 | `registry_open_failed` | The device registry could not be opened (`devices` subcommands) | check the `--state` directory |
-| `device_unknown` | `devices revoke` named a device that is not paired | run `ohya devices list` |
+| `device_unknown` | A device command named a device that is not paired | run `ohya devices list` |
+| `remote_invites_unsupported` | The hub lacks the invitation capability | upgrade ohya on the hub |
+| `invite_permission_required` | A paired device requested an invite without a grant | run `ohya devices grant-invite <device-id>` on the hub |
+| `invite_unavailable` | A device cannot read the requested invitation | check the ID and the device's permission on the hub |
 | `device_already_revoked` | `devices revoke` named an already-revoked identity | revocation is final; re-admission needs a new identity |
 | `service_not_configured` | `service start|stop|restart` found no owned setup receipt | run `ohya setup` (or `ohya setup --hub` for the hub service) first |
 | `service_unit_missing` | the setup receipt exists, but its unit file is missing on disk | run `ohya setup` to recreate the service unit |

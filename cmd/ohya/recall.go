@@ -500,6 +500,14 @@ func openReadOnlyHub(path string, missing func(string) error) (*store.DB, *sql.D
 }
 
 func openRemoteRecallBackend(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (recallBackend, func(), error) {
+	session, closeSession, err := openJoinedSession(stateDir, dialOverride)
+	if err != nil {
+		return nil, nil, err
+	}
+	return session, closeSession, nil
+}
+
+func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (*hubsync.RemoteSession, func(), error) {
 	cred, err := device.LoadCredential(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, classify(

@@ -62,6 +62,8 @@ const (
 	markerSourceWorkspace = 'F'
 	markerProbes          = 'I'
 	markerProbesReply     = 'i'
+	markerInvitation      = 'J'
+	markerInvitationReply = 'j'
 )
 
 type Capabilities uint16
@@ -71,6 +73,7 @@ const (
 	CapRemoteStatus    Capabilities = 1 << 1
 	CapSourceWorkspace Capabilities = 1 << 2
 	CapBatchProbes     Capabilities = 1 << 3
+	CapRemoteInvites   Capabilities = 1 << 4
 )
 
 var ErrTooLarge = errors.New("hubsync: frame exceeds its bounds")
@@ -92,6 +95,8 @@ const (
 	CodeInternal
 	CodeNoRemote
 	CodeDeadline
+	CodeInvitePermission
+	CodeInviteNotFound
 )
 
 func (c ErrorCode) String() string {
@@ -120,6 +125,10 @@ func (c ErrorCode) String() string {
 		return "no-remote"
 	case CodeDeadline:
 		return "deadline"
+	case CodeInvitePermission:
+		return "invite-permission"
+	case CodeInviteNotFound:
+		return "invite-not-found"
 	default:
 		return fmt.Sprintf("code(%d)", uint8(c))
 	}
@@ -144,6 +153,7 @@ type Frame struct {
 	Diagnostics     *DiagnosticsRequest
 	SourceWorkspace *SourceWorkspace
 	Probes          *Probes
+	Invitation      *InvitationRequest
 }
 
 var errReadFrame = errors.New("hubsync: read frame")
@@ -311,6 +321,12 @@ func ReadFrame(r io.Reader) (Frame, error) {
 			return Frame{}, err
 		}
 		return Frame{Probes: p}, nil
+	case markerInvitation:
+		req, err := readInvitationRequest(fr)
+		if err != nil {
+			return Frame{}, err
+		}
+		return Frame{Invitation: &req}, nil
 	default:
 		return Frame{}, fmt.Errorf("hubsync: bad frame marker %q", marker)
 	}

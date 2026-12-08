@@ -47,6 +47,21 @@ property assumes the store recovers, the hub supports the parser after an
 upgrade, and the device reconnects to a stable hub. Ownership conflicts,
 purges, and cursor reconciliation stay in the sync and authorization models.
 
+## Remote invitations
+
+`Invitations.tla` models two paired devices and two request nonces. The
+hub grants and withdraws invite permission. Full revocation removes the
+permission and prevents a later grant. An issuance and its authorization
+check are one atomic transition. A replay uses the same device and nonce and preserves the original
+invitation and expiry.
+
+TLC checks that every new invitation and status disclosure requires an active
+grant. It also checks that only the issuer can read that a device joined and
+that each invitation has one state. Consumption and expiration are separate
+transitions. The model assumes durable registry commits, distinct
+authenticated device identities, and no secret collisions. Go tests cover
+encoding, dropped replies, persistence, real pairing, and compatibility.
+
 # Sync protocol model
 
 `Sync.tla` is the executable TLA+ specification of the sync cursor and
