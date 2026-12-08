@@ -4,6 +4,9 @@ Status (2026-12-05): in delivery. The v0.8.6 qualification passed 19 Swift
 tests and verified the universal disk image. The joined Apple Silicon Mac
 runs the published app. Clean-account first launch, signing, notarization,
 and Homebrew Cask distribution remain open.
+The criteria below name the CI as it was on 2026-11-21. Commit `7c27a6d`
+(2026-12-02) removed its macOS jobs. `make check-macos` runs the Swift tests
+on a Mac.
 [Release evidence](../docs/release-operations.md#current-verification-limits)
 Planned against `74f5542`, 2026-11-21.
 Decision record: [ADR 0017](../docs/adr/0017-macos-menubar-app.md).

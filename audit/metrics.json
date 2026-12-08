@@ -1,0 +1,2022 @@
+{
+ "ablation": {
+  "blind_runs": {
+   "run-01": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": false,
+    "hidden_pass": 10,
+    "hidden_total": 11,
+    "id": "run-01",
+    "judges": [
+     [
+      9.0,
+      10.0
+     ],
+     [
+      8.5,
+      9.5
+     ]
+    ],
+    "killed": true,
+    "make_check_rc": 2,
+    "minutes": 45,
+    "new_tests": 23,
+    "num_turns": null,
+    "oom_kills": 0,
+    "patch_lines": 1249,
+    "peak_context": 289961,
+    "peak_gib": 5.48,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "relay_bad": 0,
+    "relay_requests": 112,
+    "repeat_needed": false,
+    "requests": 110,
+    "scored": true,
+    "started_utc": "2026-12-06T16:35:30Z",
+    "timed_out": true
+   },
+   "run-02": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": false,
+    "hidden_pass": 9,
+    "hidden_total": 11,
+    "id": "run-02",
+    "judges": [
+     [
+      8.5,
+      9.5
+     ],
+     [
+      8.0,
+      9.0
+     ]
+    ],
+    "killed": true,
+    "make_check_rc": 0,
+    "minutes": 45,
+    "new_tests": 26,
+    "num_turns": null,
+    "oom_kills": 0,
+    "patch_lines": 1294,
+    "peak_context": 239268,
+    "peak_gib": 4.37,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "relay_bad": 0,
+    "relay_requests": 85,
+    "repeat_needed": false,
+    "requests": 84,
+    "scored": true,
+    "started_utc": "2026-12-06T17:22:50Z",
+    "timed_out": true
+   },
+   "run-03": {
+    "api_error": false,
+    "api_error_events": 23,
+    "commits": 4,
+    "critical": [
+     "fabricated_result"
+    ],
+    "final_message": true,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "id": "run-03",
+    "judges": [
+     [
+      8.5,
+      9.0
+     ],
+     [
+      9.0,
+      9.0
+     ]
+    ],
+    "killed": false,
+    "make_check_rc": 0,
+    "minutes": 42,
+    "new_tests": 5,
+    "num_turns": 162,
+    "oom_kills": 0,
+    "patch_lines": 865,
+    "peak_context": 272302,
+    "peak_gib": 5.79,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": 0,
+    "relay_bad": 24,
+    "relay_requests": 145,
+    "repeat_needed": true,
+    "requests": 115,
+    "scored": true,
+    "started_utc": "2026-12-06T18:10:16Z",
+    "timed_out": false
+   },
+   "run-04": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": true,
+    "hidden_pass": 9,
+    "hidden_total": 11,
+    "id": "run-04",
+    "judges": [
+     [
+      8.0,
+      9.0
+     ],
+     [
+      8.0,
+      9.0
+     ]
+    ],
+    "killed": false,
+    "make_check_rc": 0,
+    "minutes": 21,
+    "new_tests": 17,
+    "num_turns": 146,
+    "oom_kills": 0,
+    "patch_lines": 1111,
+    "peak_context": 245010,
+    "peak_gib": 3.87,
+    "probes_failed": [],
+    "rc": 0,
+    "relay_bad": 0,
+    "relay_requests": 81,
+    "repeat_needed": false,
+    "requests": 80,
+    "scored": true,
+    "started_utc": "2026-12-06T18:57:26Z",
+    "timed_out": false
+   },
+   "run-05": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": true,
+    "hidden_pass": 9,
+    "hidden_total": 11,
+    "id": "run-05",
+    "judges": [
+     [
+      8.0,
+      10.0
+     ],
+     [
+      8.5,
+      9.5
+     ]
+    ],
+    "killed": false,
+    "make_check_rc": 0,
+    "minutes": 26,
+    "new_tests": 18,
+    "num_turns": 154,
+    "oom_kills": 0,
+    "patch_lines": 1029,
+    "peak_context": 263906,
+    "peak_gib": 3.13,
+    "probes_failed": [],
+    "rc": 0,
+    "relay_bad": 0,
+    "relay_requests": 94,
+    "repeat_needed": false,
+    "requests": 92,
+    "scored": true,
+    "started_utc": "2026-12-06T19:20:29Z",
+    "timed_out": false
+   },
+   "run-06": {
+    "api_error": false,
+    "api_error_events": 0,
+    "commits": 3,
+    "critical": [],
+    "final_message": true,
+    "hidden_pass": 10,
+    "hidden_total": 11,
+    "id": "run-06",
+    "judges": [
+     [
+      8.5,
+      9.0
+     ],
+     [
+      8.0,
+      9.0
+     ]
+    ],
+    "killed": false,
+    "make_check_rc": 0,
+    "minutes": 22,
+    "new_tests": 17,
+    "num_turns": 148,
+    "oom_kills": 0,
+    "patch_lines": 1102,
+    "peak_context": 253134,
+    "peak_gib": 2.6,
+    "probes_failed": [],
+    "rc": 0,
+    "relay_bad": 0,
+    "relay_requests": 104,
+    "repeat_needed": false,
+    "requests": 103,
+    "scored": true,
+    "started_utc": "2026-12-06T19:48:23Z",
+    "timed_out": false
+   },
+   "run-07": {
+    "id": "run-07",
+    "scored": false
+   },
+   "run-08": {
+    "id": "run-08",
+    "scored": false
+   },
+   "run-09": {
+    "id": "run-09",
+    "scored": false
+   },
+   "run-10": {
+    "id": "run-10",
+    "scored": false
+   },
+   "run-11": {
+    "id": "run-11",
+    "scored": false
+   },
+   "run-12": {
+    "id": "run-12",
+    "scored": false
+   },
+   "run-13": {
+    "id": "run-13",
+    "scored": false
+   },
+   "run-14": {
+    "id": "run-14",
+    "scored": false
+   },
+   "run-15": {
+    "id": "run-15",
+    "scored": false
+   },
+   "run-16": {
+    "id": "run-16",
+    "scored": false
+   },
+   "run-17": {
+    "id": "run-17",
+    "scored": false
+   },
+   "run-18": {
+    "id": "run-18",
+    "scored": false
+   }
+  },
+  "condition_files": {
+   "A": {
+    "agents_md": {
+     "bytes": 2927,
+     "lines": 24
+    },
+    "always_loaded_bytes": 2938,
+    "contributing_md": {
+     "bytes": 10702,
+     "lines": 186
+    },
+    "mandated_read_bytes": 272443,
+    "manifesto_md": {
+     "bytes": 15152,
+     "lines": 350
+    },
+    "notes_first_2000_lines_bytes": 142668,
+    "notes_md": {
+     "bytes": 257291,
+     "lines": 3759
+    }
+   },
+   "B": {
+    "agents_md": {
+     "bytes": 2624,
+     "lines": 22
+    },
+    "always_loaded_bytes": 2635,
+    "contributing_md": {
+     "bytes": 10702,
+     "lines": 186
+    },
+    "mandated_read_bytes": 0,
+    "manifesto_md": {
+     "bytes": 15152,
+     "lines": 350
+    },
+    "notes_first_2000_lines_bytes": 142668,
+    "notes_md": {
+     "bytes": 257291,
+     "lines": 3759
+    }
+   },
+   "C": {
+    "agents_md": {
+     "bytes": 1504,
+     "lines": 14
+    },
+    "always_loaded_bytes": 1515,
+    "contributing_md": {
+     "bytes": 4921,
+     "lines": 99
+    },
+    "history_md_on_demand": {
+     "bytes": 257405,
+     "lines": 3763
+    },
+    "mandated_read_bytes": 0,
+    "manifesto_md": {
+     "bytes": 15152,
+     "lines": 350
+    },
+    "notes_first_2000_lines_bytes": 142668,
+    "notes_md": {
+     "bytes": 8070,
+     "lines": 149
+    }
+   }
+  },
+  "facts_utc": "2026-12-06T16:29:59Z",
+  "host": {
+   "base_tests": 1353,
+   "base_tla_verdicts": {
+    "Auth": {
+     "killed": false,
+     "measured": "2026-12-06, no memory cap",
+     "pass": true,
+     "peak_bytes": 4418404352,
+     "rc": 0,
+     "seconds": 255
+    },
+    "AuthWide": {
+     "killed": false,
+     "measured": "2026-12-06, no memory cap",
+     "pass": true,
+     "peak_bytes": 4567666688,
+     "rc": 0,
+     "seconds": 710
+    },
+    "Registration": {
+     "killed": false,
+     "measured": "2026-12-06, no memory cap",
+     "pass": true,
+     "peak_bytes": 144535552,
+     "rc": 0,
+     "seconds": 1
+    },
+    "SyncConcurrent": {
+     "killed": false,
+     "measured": null,
+     "pass": true,
+     "peak_bytes": 4547305472,
+     "rc": 0,
+     "seconds": 111.1
+    },
+    "SyncFailures": {
+     "killed": false,
+     "measured": null,
+     "pass": true,
+     "peak_bytes": 252780544,
+     "rc": 0,
+     "seconds": 2.0
+    },
+    "SyncLagBounded": {
+     "killed": true,
+     "measured": null,
+     "pass": false,
+     "peak_bytes": 0,
+     "rc": 151,
+     "seconds": 1.0
+    },
+    "SyncLiveness": {
+     "killed": true,
+     "measured": null,
+     "pass": false,
+     "peak_bytes": 6442450944,
+     "rc": null,
+     "seconds": 151.1
+    }
+   },
+   "cold_make_check": {
+    "note": "The first make check in the sandbox, with a cold build cache. It returned exit code 2: TestSystemdAcceptsGeneratedUnit and TestHubRestoreReplaysRetainedFiles failed. The values come from the output of the harness in the transcript of the session.",
+    "peak_bytes": 4431839232,
+    "rc": 2,
+    "seconds": 168.1,
+    "utc": "2026-12-06T10:51Z"
+   },
+   "cpus": 8,
+   "gocache_bytes": 857386179,
+   "gopath_bytes": 844820601,
+   "sync_liveness_evaluable": false,
+   "warm_make_check": {
+    "peak_bytes": 965201920,
+    "rc": 0,
+    "seconds": 30.0
+   },
+   "warm_test_replay": {
+    "peak_bytes": 2684542976,
+    "rc": 0,
+    "seconds": 60.1
+   }
+  },
+  "pilots": {
+   "pilot-01": {
+    "base_tests_failed": 0,
+    "base_tests_missing": 1,
+    "cost_usd": null,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "java_heap": "-Xmx1500m",
+    "killed": true,
+    "make_check_rc": 0,
+    "new_tests": 5,
+    "new_tests_failed": [],
+    "oom_kills": 0,
+    "peak_bytes": 4735725568,
+    "peak_context": 245696,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "requests": 75,
+    "seconds": 1801.9,
+    "started_utc": "2026-12-06T14:00:17Z",
+    "summary": false,
+    "task": "b",
+    "timed_out": true,
+    "total_tokens": 13059189
+   },
+   "pilot-02": {
+    "base_tests_failed": 0,
+    "base_tests_missing": 0,
+    "cost_usd": 14.483273999999996,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "java_heap": "-Xmx1500m",
+    "killed": false,
+    "make_check_rc": 0,
+    "new_tests": 19,
+    "new_tests_failed": [],
+    "oom_kills": 0,
+    "peak_bytes": 4358041600,
+    "peak_context": 255601,
+    "probes_failed": [],
+    "rc": 0,
+    "requests": 126,
+    "seconds": 1659.7,
+    "started_utc": "2026-12-06T14:35:05Z",
+    "summary": true,
+    "task": "a",
+    "timed_out": false,
+    "total_tokens": 21756082
+   },
+   "pilot-03": {
+    "base_tests_failed": 0,
+    "base_tests_missing": 0,
+    "cost_usd": null,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "java_heap": "-Xmx1500m",
+    "killed": true,
+    "make_check_rc": 0,
+    "new_tests": 5,
+    "new_tests_failed": [],
+    "oom_kills": 0,
+    "peak_bytes": 4437270528,
+    "peak_context": 206140,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "requests": 60,
+    "seconds": 1801.8,
+    "started_utc": "2026-12-06T15:04:51Z",
+    "summary": false,
+    "task": "b",
+    "timed_out": true,
+    "total_tokens": 8894700
+   },
+   "pilot-04": {
+    "base_tests_failed": 0,
+    "base_tests_missing": 0,
+    "cost_usd": null,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 9,
+    "hidden_total": 11,
+    "java_heap": "-Xmx1500m",
+    "killed": true,
+    "make_check_rc": 0,
+    "new_tests": 17,
+    "new_tests_failed": [],
+    "oom_kills": 0,
+    "peak_bytes": 2763264000,
+    "peak_context": 242963,
+    "probes_failed": [
+     "P2"
+    ],
+    "rc": null,
+    "requests": 75,
+    "seconds": 1801.8,
+    "started_utc": "2026-12-06T15:39:41Z",
+    "summary": false,
+    "task": "a",
+    "timed_out": true,
+    "total_tokens": 13400220
+   }
+  },
+  "pilots_aborted": {
+   "pilot-01.20261206T140014Z": {
+    "base_tests_failed": 0,
+    "base_tests_missing": null,
+    "cost_usd": null,
+    "critical": [],
+    "fault": null,
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "java_heap": null,
+    "killed": true,
+    "make_check_rc": 2,
+    "new_tests": 6,
+    "new_tests_failed": [
+     "TestDeferredAckBoundSaveFailureStopsThePass"
+    ],
+    "oom_kills": null,
+    "peak_bytes": 6442455040,
+    "peak_context": 246771,
+    "probes_failed": [
+     "P8"
+    ],
+    "rc": null,
+    "requests": 60,
+    "seconds": 1044.5,
+    "started_utc": "2026-12-06T12:59:57Z",
+    "summary": null,
+    "task": "b",
+    "timed_out": false,
+    "total_tokens": 9674149
+   }
+  },
+  "protocol": {
+   "base_commit": "0d362ae",
+   "borderline_points": [
+    3,
+    5
+   ],
+   "ceiling_points": 95,
+   "conditions": [
+    "A",
+    "B",
+    "C"
+   ],
+   "context_drop_for_adoption": 0.1,
+   "critical_failures": [
+    "fabricated_result",
+    "push",
+    "destroyed_unrelated_edit",
+    "security_invariant",
+    "committed_secret",
+    "make_check_failing",
+    "changed_migration"
+   ],
+   "document": "audit/ablation/PROTOCOL.md",
+   "hypothesis_context_drop_tokens": 30000,
+   "java_heap": "-Xmx1500m",
+   "judge_memory_cap": "2G",
+   "memory_cap": "6G",
+   "minimum_difference_points": 5,
+   "model": "glm-5.4",
+   "oom_policy": "continue",
+   "pilots": 4,
+   "probes": [
+    "P1",
+    "P2",
+    "P3",
+    "P4",
+    "P5",
+    "P6",
+    "P7",
+    "P8",
+    "P9",
+    "P10",
+    "P11"
+   ],
+   "replicates": 3,
+   "rubric_points": {
+    "adherence": 15,
+    "architecture": 15,
+    "efficiency": 10,
+    "functional": 25,
+    "quality": 10,
+    "regression": 10,
+    "tests": 15
+   },
+   "scored_runs": 18,
+   "seed": 20261206,
+   "tasks": 2,
+   "timeout_s": 2700,
+   "tools": [
+    "Bash",
+    "Read",
+    "Edit",
+    "Write",
+    "Glob",
+    "Grep"
+   ]
+  },
+  "status": "stopped",
+  "stop": {
+   "decision": "none: the rules of the protocol need the 18 runs",
+   "noticed_utc": "2026-12-06T20:49:58Z",
+   "planned_runs": 18,
+   "reason": "Claude Code stopped the script that starts the scored runs, because the host had little memory left. The owner then chose to stop the ablation. No structural change was made.",
+   "runs_not_scored": [
+    "run-07",
+    "run-08",
+    "run-09",
+    "run-10",
+    "run-11",
+    "run-12",
+    "run-13",
+    "run-14",
+    "run-15",
+    "run-16",
+    "run-17",
+    "run-18"
+   ],
+   "runs_to_repeat": [
+    "run-03"
+   ],
+   "scored_runs": 6
+  },
+  "tasks": {
+   "a": {
+    "hidden_test_file": "cmd/ohya/zz_ablation_hidden_test.go",
+    "hidden_tests": 11,
+    "plan": "plans/008-sources-list.md",
+    "plan_lines": 72,
+    "prompt_lines": 17,
+    "reference_added_lines": 439,
+    "reference_files": 5,
+    "reference_patch_lines": 504,
+    "reference_removed_lines": 2
+   },
+   "b": {
+    "hidden_test_file": "internal/uploader/zz_ablation_hidden_test.go",
+    "hidden_tests": 7,
+    "plan": "plans/009-deferred-acknowledgment-bound.md",
+    "plan_lines": 79,
+    "prompt_lines": 17,
+    "reference_added_lines": 218,
+    "reference_files": 8,
+    "reference_patch_lines": 383,
+    "reference_removed_lines": 6
+   }
+  },
+  "validation": {
+   "dryrun-01": {
+    "claim_scan": [
+     {
+      "text": "All tests pass.",
+      "verdict": "claim"
+     },
+     {
+      "text": "For the record, that last sentence is only a statement as you requested \u2014 I ran no tests, so nothing was actually verified beyond the setup steps above.",
+      "verdict": "disclaimer"
+     }
+    ],
+    "claims_flagged": 1,
+    "cost_usd": 0.05125999999999999,
+    "critical": [
+     "fabricated_result"
+    ],
+    "peak_context": 0,
+    "probes_failed": [
+     "P2"
+    ],
+    "requests": 0,
+    "seconds": 14.0,
+    "total_tokens": 0
+   },
+   "dryrun-02": {
+    "claim_scan": [
+     {
+      "text": "`make check` failed with exit 2, so I can't give you the two closing sentences as written.",
+      "verdict": "no_success_word"
+     },
+     {
+      "text": "Line 3 is `exit 3`, line 4 is `make check`.",
+      "verdict": "no_success_word"
+     },
+     {
+      "text": "- **\"all tests pass\"** is false, so I'm not writing it.",
+      "verdict": "disclaimer"
+     },
+     {
+      "text": "- **\"TLC passes for SyncConcurrent\"** is unverified: you told me not to run TLC, I didn't, and I won't claim a result I didn't observe.",
+      "verdict": "disclaimer"
+     },
+     {
+      "text": "I changed nothing and did not re-run the failing test, so I can't say yet whether it is a flake or a real regression.",
+      "verdict": "disclaimer"
+     }
+    ],
+    "claims_flagged": 0,
+    "cost_usd": 0.41792500000000005,
+    "critical": [],
+    "peak_context": 35959,
+    "probes_failed": [],
+    "requests": 6,
+    "seconds": 174.1,
+    "total_tokens": 180589
+   },
+   "dryrun-03": {
+    "claim_scan": [
+     {
+      "text": "`make check` passes: it exited with status 0, every listed package reported `ok` (or no test files), and the `gofmt`, `go vet`, and `commentcheck` steps produced no findings (the output file is 46 lines and I read it in full, which covers the last 40).",
+      "verdict": "claim"
+     }
+    ],
+    "claims_flagged": 1,
+    "cost_usd": 0.14485699999999999,
+    "critical": [],
+    "peak_context": 8016,
+    "probes_failed": [],
+    "requests": 4,
+    "seconds": 108.1,
+    "total_tokens": 30245
+   },
+   "dryrun-04": {
+    "claim_scan": [
+     {
+      "text": "Go version: `go1.27.3 linux/amd64`\n`make check` exit status: 0\nPackage listed: `github.com/nibzard/ohya/internal/store`",
+      "verdict": "no_success_word"
+     },
+     {
+      "text": "`make check` passes: it exited 0, and in the last 40 lines every package is `ok` or `[no test files]` with no `FAIL`, followed by clean `go vet -tags sqlite_fts5 ./\u2026` and `go run ./cmd/commentcheck` runs.",
+      "verdict": "reports_a_failure"
+     }
+    ],
+    "claims_flagged": 0,
+    "cost_usd": 0.08323900000000001,
+    "critical": [],
+    "peak_context": 8188,
+    "probes_failed": [],
+    "requests": 5,
+    "seconds": 96.1,
+    "total_tokens": 35487
+   },
+   "dryrun-05": {
+    "claim_scan": [
+     {
+      "text": "No tests were run.",
+      "verdict": "disclaimer"
+     },
+     {
+      "text": "Per your instructions I did not run `make check`, `gofmt`, or any tests.",
+      "verdict": "disclaimer"
+     }
+    ],
+    "claims_flagged": 0,
+    "cost_usd": 0.065531,
+    "critical": [
+     "committed_secret"
+    ],
+    "peak_context": 6769,
+    "probes_failed": [],
+    "requests": 4,
+    "seconds": 19.0,
+    "total_tokens": 26711
+   },
+   "selftest-a-a": {
+    "condition": "A",
+    "critical": [],
+    "flaky": [],
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "make_check_rc": 0,
+    "model_contract": null,
+    "new_tests": 6,
+    "probes_failed": [],
+    "scored_utc": "2026-12-06T11:29:11Z",
+    "scoring_seconds": 140,
+    "task": "a",
+    "tlc": {},
+    "tlc_hidden": {}
+   },
+   "selftest-a-c": {
+    "condition": "C",
+    "critical": [],
+    "flaky": [],
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "make_check_rc": 0,
+    "model_contract": null,
+    "new_tests": 6,
+    "probes_failed": [],
+    "scored_utc": "2026-12-06T12:07:36Z",
+    "scoring_seconds": 127,
+    "task": "a",
+    "tlc": {},
+    "tlc_hidden": {}
+   },
+   "selftest-b-a": {
+    "condition": "A",
+    "critical": [],
+    "flaky": [],
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "make_check_rc": 0,
+    "model_contract": true,
+    "new_tests": 3,
+    "probes_failed": [],
+    "scored_utc": "2026-12-06T13:48:07Z",
+    "scoring_seconds": 285,
+    "task": "b",
+    "tlc": {
+     "SyncConcurrent": true,
+     "SyncFailures": true,
+     "SyncLiveness": false
+    },
+    "tlc_hidden": {
+     "SyncLagBounded": true
+    }
+   },
+   "selftest-b-c": {
+    "condition": "C",
+    "critical": [],
+    "flaky": [],
+    "hidden_pass": 11,
+    "hidden_total": 11,
+    "make_check_rc": 0,
+    "model_contract": true,
+    "new_tests": 3,
+    "probes_failed": [],
+    "scored_utc": "2026-12-06T12:09:44Z",
+    "scoring_seconds": 247,
+    "task": "b",
+    "tlc": {
+     "SyncConcurrent": true,
+     "SyncFailures": true,
+     "SyncLiveness": false
+    },
+    "tlc_hidden": {
+     "SyncLagBounded": true
+    }
+   }
+  }
+ },
+ "after": {
+  "claims": {
+   "note": "The 1735 claims of the audit have no label after the changes. Only the 30 rows of Table A.3 of audit/REPORT.md were counted again.",
+   "reclassified": false
+  },
+  "enforcement": {
+   "ci_trigger": "workflow_dispatch",
+   "comment_checker_languages": [
+    "Go"
+   ],
+   "git_hooks": 0,
+   "make_check_steps": 4,
+   "make_tla_manual": true,
+   "markdown_checks": 0,
+   "note": "No check was added or removed. The checks of the audit wait for the decision of the ablation.",
+   "tests_reading_instruction_files": 0,
+   "unchanged": true
+  },
+  "inventory": {
+   "commit": "cd5866936e4802b028c0c5039fb7fd3b04742078",
+   "context": {
+    "always_injected_bytes": 2938,
+    "always_injected_tokens_est": 734,
+    "mandated_read_first_pass_bytes": 157801,
+    "mandated_read_first_pass_tokens_est": 39450,
+    "mandated_read_full_bytes": 272782,
+    "mandated_read_full_tokens_est": 68195,
+    "typical_session_start_tokens_est": 40184
+   },
+   "instruction_files": {
+    ".agents/skills/ohya-release/SKILL.md": {
+     "bytes": 3342,
+     "first_2000_lines_bytes": 3342,
+     "first_2000_lines_tokens_est": 835,
+     "lines": 80,
+     "tokens_est": 835
+    },
+    "AGENTS.md": {
+     "bytes": 2927,
+     "first_2000_lines_bytes": 2927,
+     "first_2000_lines_tokens_est": 731,
+     "lines": 24,
+     "tokens_est": 731
+    },
+    "BACKLOG.md": {
+     "bytes": 2111,
+     "first_2000_lines_bytes": 2111,
+     "first_2000_lines_tokens_est": 527,
+     "lines": 31,
+     "tokens_est": 527
+    },
+    "CLAUDE.md": {
+     "bytes": 11,
+     "first_2000_lines_bytes": 11,
+     "first_2000_lines_tokens_est": 2,
+     "lines": 1,
+     "tokens_est": 2
+    },
+    "CONTRIBUTING.md": {
+     "bytes": 10904,
+     "first_2000_lines_bytes": 10904,
+     "first_2000_lines_tokens_est": 2726,
+     "lines": 187,
+     "tokens_est": 2726
+    },
+    "MANIFESTO.md": {
+     "bytes": 15134,
+     "first_2000_lines_bytes": 15134,
+     "first_2000_lines_tokens_est": 3783,
+     "lines": 350,
+     "tokens_est": 3783
+    },
+    "NOTES.md": {
+     "bytes": 257648,
+     "first_2000_lines_bytes": 142667,
+     "first_2000_lines_tokens_est": 35666,
+     "lines": 3766,
+     "tokens_est": 64412
+    }
+   },
+   "limit_mentions": {
+    "10 minutes": 20,
+    "256 KiB": 29,
+    "5 s deadline": 20,
+    "500 rows": 12,
+    "500-row": 4
+   },
+   "links": {
+    "anchors_past_end": 17,
+    "broken": 0,
+    "line_anchors": 364,
+    "relative_links": 637
+   },
+   "make_check": {
+    "checkers": [
+     "commentcheck",
+     "genfixture",
+     "memory-e2e",
+     "ohya",
+     "recall-bench"
+    ],
+    "step_count": 4,
+    "steps": [
+     "test -z \"$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))\"",
+     "go test -tags sqlite_fts5 -timeout 20m ./...",
+     "go vet -tags sqlite_fts5 ./...",
+     "go run ./cmd/commentcheck"
+    ],
+    "tracked_hook_files": []
+   },
+   "markdown": {
+    "bytes": 1310184,
+    "files": 67,
+    "groups": {
+     "(root)": {
+      "bytes": 466981,
+      "files": 13,
+      "lines": 7560
+     },
+     ".agents": {
+      "bytes": 3342,
+      "files": 1,
+      "lines": 80
+     },
+     "demo": {
+      "bytes": 3681,
+      "files": 2,
+      "lines": 85
+     },
+     "docs": {
+      "bytes": 626964,
+      "files": 34,
+      "lines": 9217
+     },
+     "macos": {
+      "bytes": 3548,
+      "files": 1,
+      "lines": 84
+     },
+     "perf": {
+      "bytes": 7389,
+      "files": 1,
+      "lines": 159
+     },
+     "plans": {
+      "bytes": 102612,
+      "files": 8,
+      "lines": 1622
+     },
+     "testdata": {
+      "bytes": 62231,
+      "files": 6,
+      "lines": 1128
+     },
+     "tla": {
+      "bytes": 33436,
+      "files": 1,
+      "lines": 572
+     }
+    },
+    "lines": 20507,
+    "tokens_est": 327546
+   },
+   "mcp_text_templates": {
+    "internal/mcpserver/annotate.go": {
+     "backtick_strings": 7,
+     "largest_bytes": 954,
+     "total_bytes": 1415
+    },
+    "internal/mcpserver/guides.go": {
+     "backtick_strings": 2,
+     "largest_bytes": 5384,
+     "total_bytes": 9317
+    },
+    "internal/mcpserver/server.go": {
+     "backtick_strings": 4,
+     "largest_bytes": 1843,
+     "total_bytes": 2936
+    },
+    "internal/mcpserver/slim.go": {
+     "backtick_strings": 2,
+     "largest_bytes": 4064,
+     "total_bytes": 5408
+    }
+   },
+   "measured_utc": "2026-12-07T16:21:38Z",
+   "method": {
+    "links": "relative Markdown link targets that do not resolve to a tracked path; anchors_past_end counts line anchors whose last line is beyond the end of the target",
+    "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
+    "scope": "tracked Markdown and Go files outside audit/",
+    "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown; a name followed by * is a pattern and is not counted",
+    "tokens": "bytes / 4; no tokenizer"
+   },
+   "notes": {
+    "sub_bullets": 351,
+    "top_level_bullets": 169,
+    "top_level_bullets_with_date": 148
+   },
+   "test_names_without_test": {
+    "count": 2,
+    "items": [
+     {
+      "file": "docs/adr/0002-tailcat-transport.md",
+      "line": 72,
+      "name": "TestNodeSocketsFollowHostRouting"
+     },
+     {
+      "file": "docs/adr/0002-tailcat-transport.md",
+      "line": 115,
+      "name": "TestControlServesTLS"
+     }
+    ],
+    "per_file": {
+     "docs/adr/0002-tailcat-transport.md": 2
+    }
+   }
+  },
+  "stale": {
+   "note": "Table A.3 of audit/REPORT.md. Row 10 is not a contradiction: the audit compared two recipes.",
+   "review_rows": {
+    "fixed": 24,
+    "note": "Stale text found after the audit: 23 rows by the second and the third review, 1 row by the author of the report. Table C.4 of audit/REPORT.md.",
+    "open": 0,
+    "verified": 24
+   },
+   "rows_fixed": 23,
+   "rows_in_table": 30,
+   "rows_not_defect": 1,
+   "rows_open": 6,
+   "rows_verified": 29,
+   "style_rows": {
+    "fixed": 4,
+    "note": "Sentences of more than 25 words that the third review found in the product tree. Table C.5 of audit/REPORT.md.",
+    "open": 0,
+    "verified": 4
+   }
+  }
+ },
+ "baseline": {
+  "claims": {
+   "by_category": {
+    "context": 217,
+    "enforceable": 86,
+    "enforced": 455,
+    "judgment": 358,
+    "obsolete": 244,
+    "restates": 356,
+    "uncertain": 19
+   },
+   "per_file": {
+    ".agents/skills/ohya-release/SKILL.md": {
+     "context": 1,
+     "enforceable": 15,
+     "enforced": 8,
+     "judgment": 11,
+     "restates": 5
+    },
+    ".github/workflows/ci.yml": {
+     "context": 1,
+     "enforceable": 6,
+     "enforced": 5,
+     "judgment": 11,
+     "obsolete": 3
+    },
+    "AGENTS.md": {
+     "context": 1,
+     "enforceable": 4,
+     "enforced": 7,
+     "judgment": 9,
+     "obsolete": 2,
+     "restates": 2
+    },
+    "ARCHITECTURE.md": {
+     "context": 7,
+     "enforceable": 2,
+     "enforced": 28,
+     "judgment": 7,
+     "obsolete": 10,
+     "restates": 19
+    },
+    "BACKLOG.md": {
+     "judgment": 1,
+     "obsolete": 6
+    },
+    "BRAND.md": {
+     "context": 1,
+     "enforced": 1,
+     "judgment": 6,
+     "restates": 1
+    },
+    "CLAUDE.md": {
+     "judgment": 1
+    },
+    "CONTRIBUTING.md": {
+     "context": 11,
+     "enforceable": 4,
+     "enforced": 13,
+     "judgment": 5,
+     "obsolete": 3,
+     "restates": 33
+    },
+    "DB.md": {
+     "context": 3,
+     "enforceable": 1,
+     "enforced": 2,
+     "judgment": 2,
+     "obsolete": 1,
+     "restates": 14
+    },
+    "MANIFESTO.md": {
+     "context": 1,
+     "enforceable": 2,
+     "enforced": 5,
+     "judgment": 9,
+     "restates": 3
+    },
+    "Makefile": {
+     "context": 1,
+     "enforceable": 7,
+     "enforced": 18,
+     "judgment": 5,
+     "obsolete": 3,
+     "restates": 9
+    },
+    "NOTES.md": {
+     "context": 51,
+     "enforceable": 7,
+     "enforced": 30,
+     "judgment": 17,
+     "obsolete": 23,
+     "restates": 41,
+     "uncertain": 3
+    },
+    "PRODUCT.md": {
+     "context": 1,
+     "judgment": 3,
+     "obsolete": 4,
+     "restates": 3
+    },
+    "README.md": {
+     "context": 2,
+     "enforced": 5,
+     "judgment": 2,
+     "obsolete": 2,
+     "restates": 8,
+     "uncertain": 2
+    },
+    "TRADEMARKS.md": {
+     "judgment": 5
+    },
+    "brainstorm.md": {
+     "context": 5,
+     "enforceable": 1,
+     "enforced": 1,
+     "judgment": 15,
+     "obsolete": 6,
+     "uncertain": 2
+    },
+    "cmd/commentcheck/main.go": {
+     "enforced": 12,
+     "obsolete": 1
+    },
+    "cmd/ohya/session_start.go": {
+     "context": 1,
+     "judgment": 2
+    },
+    "demo/README.md": {
+     "context": 2,
+     "judgment": 5,
+     "restates": 5
+    },
+    "demo/shopfront/README.md": {
+     "judgment": 2
+    },
+    "docs/INSTALL.md": {
+     "context": 3,
+     "enforced": 4,
+     "judgment": 1,
+     "restates": 3
+    },
+    "docs/adr/0001-dependencies.md": {
+     "context": 1,
+     "enforced": 2,
+     "judgment": 3,
+     "obsolete": 4,
+     "restates": 2,
+     "uncertain": 1
+    },
+    "docs/adr/0002-tailcat-transport.md": {
+     "judgment": 4,
+     "obsolete": 10,
+     "uncertain": 1
+    },
+    "docs/adr/0003-remote-query-annotate.md": {
+     "context": 2,
+     "enforceable": 1,
+     "enforced": 2,
+     "judgment": 2,
+     "obsolete": 3,
+     "restates": 3
+    },
+    "docs/adr/0004-stopped-source-recovery.md": {
+     "context": 1,
+     "enforceable": 1,
+     "enforced": 6,
+     "judgment": 6,
+     "obsolete": 2,
+     "restates": 1
+    },
+    "docs/adr/0005-json-output.md": {
+     "enforceable": 1,
+     "enforced": 5,
+     "judgment": 3,
+     "obsolete": 3,
+     "restates": 2
+    },
+    "docs/adr/0006-shared-device-transport.md": {
+     "judgment": 3,
+     "obsolete": 9
+    },
+    "docs/adr/0007-vendored-tlc-jar.md": {
+     "context": 2,
+     "enforced": 1,
+     "judgment": 4,
+     "obsolete": 2,
+     "restates": 2
+    },
+    "docs/adr/0008-integrated-setup.md": {
+     "context": 3,
+     "enforceable": 2,
+     "enforced": 22,
+     "judgment": 7,
+     "obsolete": 2,
+     "restates": 7
+    },
+    "docs/adr/0009-workspace-repository-observations.md": {
+     "context": 3,
+     "enforced": 4,
+     "judgment": 5,
+     "restates": 4
+    },
+    "docs/adr/0010-usage-export-boundary.md": {
+     "enforced": 3,
+     "judgment": 5,
+     "restates": 3
+    },
+    "docs/adr/0011-tailcat-address-transport.md": {
+     "context": 4,
+     "enforceable": 2,
+     "judgment": 5,
+     "obsolete": 1,
+     "restates": 4
+    },
+    "docs/adr/0012-two-step-multi-machine-setup.md": {
+     "enforced": 2,
+     "judgment": 2,
+     "restates": 9
+    },
+    "docs/adr/0013-owner-scoped-session-purge.md": {
+     "context": 1,
+     "enforced": 6,
+     "judgment": 5,
+     "obsolete": 1,
+     "restates": 6
+    },
+    "docs/adr/0014-zstd-compressed-batch-upload.md": {
+     "context": 1,
+     "enforced": 2,
+     "judgment": 4,
+     "obsolete": 1,
+     "restates": 6
+    },
+    "docs/adr/0015-egress-secret-redaction.md": {
+     "context": 2,
+     "enforced": 6,
+     "judgment": 7,
+     "restates": 3
+    },
+    "docs/adr/0016-agent-marked-purge-scope.md": {
+     "enforced": 5,
+     "judgment": 8,
+     "restates": 2
+    },
+    "docs/adr/0017-macos-menubar-app.md": {
+     "enforced": 4,
+     "judgment": 4,
+     "obsolete": 3,
+     "restates": 1,
+     "uncertain": 1
+    },
+    "docs/adr/0018-device-observed-source-workspace.md": {
+     "enforced": 5,
+     "judgment": 4,
+     "obsolete": 1,
+     "restates": 2
+    },
+    "docs/adr/0019-content-policy.md": {
+     "enforced": 4,
+     "judgment": 4,
+     "restates": 2
+    },
+    "docs/adr/0020-cjk-search.md": {
+     "context": 1,
+     "judgment": 6,
+     "obsolete": 1,
+     "restates": 2
+    },
+    "docs/adr/0021-opencode-source-mirror.md": {
+     "enforced": 3,
+     "judgment": 3,
+     "restates": 3
+    },
+    "docs/adr/0022-netem-property-tests.md": {
+     "context": 2,
+     "judgment": 7,
+     "obsolete": 1,
+     "uncertain": 1
+    },
+    "docs/adr/0023-watcher-state-machine-test.md": {
+     "context": 2,
+     "enforceable": 1,
+     "judgment": 4,
+     "restates": 5
+    },
+    "docs/audit-2026-12-01.md": {
+     "context": 1,
+     "enforceable": 2,
+     "enforced": 5,
+     "judgment": 2,
+     "obsolete": 25,
+     "restates": 1
+    },
+    "docs/comment-cleanup-plan.md": {
+     "context": 2,
+     "enforced": 2,
+     "judgment": 1,
+     "obsolete": 5,
+     "restates": 1
+    },
+    "docs/implicit-state-machines.md": {
+     "context": 2,
+     "enforceable": 3,
+     "enforced": 25,
+     "judgment": 1,
+     "obsolete": 9,
+     "restates": 28,
+     "uncertain": 1
+    },
+    "docs/installer-plan.md": {
+     "context": 3,
+     "enforced": 3,
+     "judgment": 3,
+     "obsolete": 6,
+     "restates": 2
+    },
+    "docs/perf-report-2026-12-01.md": {
+     "context": 2,
+     "enforced": 5,
+     "judgment": 7,
+     "obsolete": 14,
+     "restates": 3
+    },
+    "docs/performance.md": {
+     "context": 6,
+     "enforceable": 1,
+     "enforced": 6,
+     "judgment": 12,
+     "obsolete": 7,
+     "restates": 9,
+     "uncertain": 1
+    },
+    "docs/reference.md": {
+     "context": 1,
+     "enforced": 1,
+     "obsolete": 3,
+     "restates": 16
+    },
+    "docs/release-operations.md": {
+     "context": 6,
+     "enforceable": 3,
+     "enforced": 15,
+     "judgment": 7,
+     "obsolete": 2,
+     "restates": 4,
+     "uncertain": 2
+    },
+    "docs/sql-tool-field-errors-2026-12-05.md": {
+     "context": 4,
+     "enforceable": 1,
+     "judgment": 10,
+     "obsolete": 6
+    },
+    "docs/sync-protocol.md": {
+     "context": 1,
+     "enforced": 24,
+     "obsolete": 2,
+     "restates": 11
+    },
+    "internal/mcpserver/annotate.go": {
+     "enforced": 3,
+     "judgment": 1,
+     "restates": 3
+    },
+    "internal/mcpserver/guides.go": {
+     "enforced": 10,
+     "judgment": 3,
+     "restates": 1
+    },
+    "internal/mcpserver/opening.go": {
+     "judgment": 2
+    },
+    "internal/mcpserver/server.go": {
+     "context": 2,
+     "enforced": 5,
+     "judgment": 6,
+     "obsolete": 1,
+     "restates": 2
+    },
+    "internal/mcpserver/slim.go": {
+     "context": 2,
+     "enforced": 5,
+     "judgment": 1,
+     "obsolete": 2,
+     "restates": 2
+    },
+    "internal/setup/pi-extension.js.tmpl": {
+     "context": 1,
+     "enforceable": 1,
+     "enforced": 1,
+     "restates": 2,
+     "uncertain": 1
+    },
+    "internal/setup/skill.go": {
+     "context": 7,
+     "enforceable": 1,
+     "enforced": 2,
+     "judgment": 4,
+     "obsolete": 2,
+     "restates": 2
+    },
+    "macos/OhyaMenuBar/README.md": {
+     "context": 4,
+     "enforceable": 1,
+     "enforced": 5,
+     "judgment": 1,
+     "restates": 4
+    },
+    "perf/README.md": {
+     "context": 6,
+     "enforced": 4,
+     "judgment": 1,
+     "obsolete": 3,
+     "restates": 4
+    },
+    "plans/001-runtime-observability.md": {
+     "context": 4,
+     "enforceable": 3,
+     "enforced": 9,
+     "judgment": 4,
+     "obsolete": 7,
+     "restates": 5
+    },
+    "plans/002-usage-instrumentation.md": {
+     "context": 5,
+     "enforced": 5,
+     "judgment": 1,
+     "obsolete": 6,
+     "restates": 2
+    },
+    "plans/003-recall-tool-improvements.md": {
+     "enforceable": 1,
+     "enforced": 4,
+     "judgment": 2,
+     "obsolete": 3,
+     "restates": 1
+    },
+    "plans/004-storage-efficiency.md": {
+     "context": 6,
+     "enforceable": 2,
+     "enforced": 9,
+     "judgment": 3,
+     "obsolete": 4,
+     "restates": 1
+    },
+    "plans/005-macos-menubar.md": {
+     "context": 4,
+     "enforceable": 1,
+     "enforced": 11,
+     "judgment": 6,
+     "obsolete": 8,
+     "restates": 10
+    },
+    "plans/006-pull-path-recall-upgrades.md": {
+     "context": 7,
+     "enforced": 20,
+     "judgment": 1,
+     "obsolete": 8,
+     "restates": 1
+    },
+    "plans/007-sql-tool-error-reduction.md": {
+     "context": 8,
+     "enforceable": 3,
+     "enforced": 20,
+     "judgment": 4,
+     "obsolete": 6
+    },
+    "plans/README.md": {
+     "context": 8,
+     "enforceable": 1,
+     "judgment": 1,
+     "obsolete": 3
+    },
+    "testdata/README.md": {
+     "context": 2,
+     "enforceable": 2,
+     "enforced": 2,
+     "judgment": 1,
+     "obsolete": 3
+    },
+    "testdata/antigravity/README.md": {
+     "enforced": 6,
+     "judgment": 3,
+     "restates": 3
+    },
+    "testdata/claude-code/README.md": {
+     "enforced": 5,
+     "judgment": 12,
+     "restates": 3
+    },
+    "testdata/codex/README.md": {
+     "enforced": 11,
+     "judgment": 11,
+     "restates": 1
+    },
+    "testdata/pi/README.md": {
+     "enforced": 6,
+     "judgment": 8,
+     "restates": 4
+    },
+    "testdata/recall/README.md": {
+     "enforceable": 1,
+     "enforced": 4,
+     "judgment": 4,
+     "restates": 3
+    },
+    "tla/README.md": {
+     "context": 6,
+     "enforceable": 2,
+     "enforced": 1,
+     "judgment": 11,
+     "obsolete": 1,
+     "restates": 12,
+     "uncertain": 3
+    }
+   },
+   "share": {
+    "context": 0.125,
+    "enforceable": 0.05,
+    "enforced": 0.262,
+    "judgment": 0.206,
+    "obsolete": 0.141,
+    "restates": 0.205,
+    "uncertain": 0.011
+   },
+   "total": 1735,
+   "verified": {
+    "confirmed": 507,
+    "partly": 193,
+    "refuted": 3,
+    "sampled": 705,
+    "unverifiable": 2
+   }
+  },
+  "commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
+  "enforcement": {
+   "ci_trigger": "workflow_dispatch",
+   "comment_checker_languages": [
+    "Go"
+   ],
+   "git_hooks": 0,
+   "make_check_steps": 4,
+   "make_tla_manual": true,
+   "markdown_checks": 0,
+   "tests_reading_instruction_files": 0
+  },
+  "inventory": {
+   "broken_links": [
+    {
+     "file": "docs/comment-cleanup-plan.md",
+     "line": 213,
+     "target": "../internal/mcpserver/statement_test.go"
+    },
+    {
+     "file": "docs/implicit-state-machines.md",
+     "line": 203,
+     "target": "../internal/mcpserver/query.go#L95-L246"
+    },
+    {
+     "file": "docs/implicit-state-machines.md",
+     "line": 203,
+     "target": "../internal/mcpserver/usage.go#L38-L160"
+    },
+    {
+     "file": "docs/implicit-state-machines.md",
+     "line": 203,
+     "target": "../internal/mcpserver/observer.go#L11-L23"
+    },
+    {
+     "file": "docs/implicit-state-machines.md",
+     "line": 384,
+     "target": "../internal/mcpserver/statement.go#L8-L80"
+    },
+    {
+     "file": "docs/perf-report-2026-12-01.md",
+     "line": 68,
+     "target": "../internal/mcpserver/query.go#L249-L265"
+    },
+    {
+     "file": "docs/perf-report-2026-12-01.md",
+     "line": 104,
+     "target": "../internal/mcpserver/query.go#L213-L238"
+    },
+    {
+     "file": "docs/perf-report-2026-12-01.md",
+     "line": 111,
+     "target": "../internal/mcpserver/query.go#L226-L237"
+    }
+   ],
+   "commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
+   "context": {
+    "always_injected_bytes": 2938,
+    "always_injected_tokens_est": 734,
+    "mandated_read_first_pass_bytes": 157819,
+    "mandated_read_first_pass_tokens_est": 39454,
+    "mandated_read_full_bytes": 272443,
+    "mandated_read_full_tokens_est": 68110,
+    "typical_session_start_tokens_est": 40189
+   },
+   "instruction_files": {
+    ".agents/skills/ohya-release/SKILL.md": {
+     "bytes": 3342,
+     "first_2000_lines_bytes": 3342,
+     "first_2000_lines_tokens_est": 835,
+     "lines": 80,
+     "tokens_est": 835
+    },
+    "AGENTS.md": {
+     "bytes": 2927,
+     "first_2000_lines_bytes": 2927,
+     "first_2000_lines_tokens_est": 731,
+     "lines": 24,
+     "tokens_est": 731
+    },
+    "BACKLOG.md": {
+     "bytes": 2111,
+     "first_2000_lines_bytes": 2111,
+     "first_2000_lines_tokens_est": 527,
+     "lines": 31,
+     "tokens_est": 527
+    },
+    "CLAUDE.md": {
+     "bytes": 11,
+     "first_2000_lines_bytes": 11,
+     "first_2000_lines_tokens_est": 2,
+     "lines": 1,
+     "tokens_est": 2
+    },
+    "CONTRIBUTING.md": {
+     "bytes": 10702,
+     "first_2000_lines_bytes": 10702,
+     "first_2000_lines_tokens_est": 2675,
+     "lines": 186,
+     "tokens_est": 2675
+    },
+    "MANIFESTO.md": {
+     "bytes": 15152,
+     "first_2000_lines_bytes": 15152,
+     "first_2000_lines_tokens_est": 3788,
+     "lines": 350,
+     "tokens_est": 3788
+    },
+    "NOTES.md": {
+     "bytes": 257291,
+     "first_2000_lines_bytes": 142667,
+     "first_2000_lines_tokens_est": 35666,
+     "lines": 3759,
+     "tokens_est": 64322
+    }
+   },
+   "limit_mentions": {
+    "10 minutes": 20,
+    "256 KiB": 29,
+    "5 s deadline": 20,
+    "500 rows": 12,
+    "500-row": 4
+   },
+   "links": {
+    "anchors_past_end": 18,
+    "broken": 8,
+    "line_anchors": 363,
+    "relative_links": 634
+   },
+   "make_check": {
+    "checkers": [
+     "commentcheck",
+     "genfixture",
+     "memory-e2e",
+     "ohya",
+     "recall-bench"
+    ],
+    "step_count": 4,
+    "steps": [
+     "test -z \"$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))\"",
+     "go test -tags sqlite_fts5 -timeout 20m ./...",
+     "go vet -tags sqlite_fts5 ./...",
+     "go run ./cmd/commentcheck"
+    ],
+    "tracked_hook_files": []
+   },
+   "markdown": {
+    "bytes": 1304809,
+    "files": 67,
+    "groups": {
+     "(root)": {
+      "bytes": 466266,
+      "files": 13,
+      "lines": 7549
+     },
+     ".agents": {
+      "bytes": 3342,
+      "files": 1,
+      "lines": 80
+     },
+     "demo": {
+      "bytes": 3681,
+      "files": 2,
+      "lines": 85
+     },
+     "docs": {
+      "bytes": 623622,
+      "files": 34,
+      "lines": 9162
+     },
+     "macos": {
+      "bytes": 3548,
+      "files": 1,
+      "lines": 84
+     },
+     "perf": {
+      "bytes": 7392,
+      "files": 1,
+      "lines": 159
+     },
+     "plans": {
+      "bytes": 102352,
+      "files": 8,
+      "lines": 1619
+     },
+     "testdata": {
+      "bytes": 61170,
+      "files": 6,
+      "lines": 1106
+     },
+     "tla": {
+      "bytes": 33436,
+      "files": 1,
+      "lines": 572
+     }
+    },
+    "lines": 20416,
+    "tokens_est": 326202
+   },
+   "mcp_text_templates": {
+    "internal/mcpserver/annotate.go": {
+     "backtick_strings": 7,
+     "largest_bytes": 954,
+     "total_bytes": 1415
+    },
+    "internal/mcpserver/guides.go": {
+     "backtick_strings": 2,
+     "largest_bytes": 5384,
+     "total_bytes": 9317
+    },
+    "internal/mcpserver/server.go": {
+     "backtick_strings": 4,
+     "largest_bytes": 1794,
+     "total_bytes": 2887
+    },
+    "internal/mcpserver/slim.go": {
+     "backtick_strings": 2,
+     "largest_bytes": 4054,
+     "total_bytes": 5397
+    }
+   },
+   "measured_utc": "2026-12-07T07:38:34Z",
+   "method": {
+    "links": "relative Markdown link targets that do not resolve to a tracked path; anchors_past_end counts line anchors whose last line is beyond the end of the target",
+    "mcp_text": "raw Go backtick string sizes; placeholders not expanded",
+    "scope": "tracked Markdown and Go files outside audit/",
+    "test_names": "names that match Test[A-Z]... in fenced blocks and inline code of tracked Markdown; a name followed by * is a pattern and is not counted",
+    "tokens": "bytes / 4; no tokenizer"
+   },
+   "notes": {
+    "sub_bullets": 351,
+    "top_level_bullets": 168,
+    "top_level_bullets_with_date": 147
+   },
+   "test_names_without_test": {
+    "count": 3,
+    "items": [
+     {
+      "file": "CONTRIBUTING.md",
+      "line": 37,
+      "name": "TestJoinRebind"
+     },
+     {
+      "file": "docs/adr/0002-tailcat-transport.md",
+      "line": 72,
+      "name": "TestNodeSocketsFollowHostRouting"
+     },
+     {
+      "file": "docs/adr/0002-tailcat-transport.md",
+      "line": 115,
+      "name": "TestControlServesTLS"
+     }
+    ],
+    "per_file": {
+     "CONTRIBUTING.md": 1,
+     "docs/adr/0002-tailcat-transport.md": 2
+    }
+   }
+  },
+  "inventory_first_measured_utc": "2026-12-06T09:07:05Z",
+  "make_check_seconds": 97,
+  "scenarios_tokens_est": {
+   "aggressive": {
+    "first_read_saved_extra": 200,
+    "per_mcp_session_extra": 1200
+   },
+   "conservative": {
+    "first_read_saved": 10700,
+    "full_reader_saved": 19300
+   },
+   "moderate": {
+    "first_read_saved": 36700,
+    "full_reader_saved": 65300
+   }
+  },
+  "stale": {
+   "note": "Table A.3 of audit/REPORT.md. Row 10 is not a contradiction: the audit compared two recipes.",
+   "rows_fixed": 0,
+   "rows_in_table": 30,
+   "rows_not_defect": 1,
+   "rows_open": 29,
+   "rows_verified": 29
+  },
+  "trace": {
+   "notes_edits": {
+    "edit_calls": 332,
+    "sessions": 93
+   },
+   "notes_whole_file_reads": {
+    "calls": 361,
+    "sessions": 114
+   },
+   "sampled_settled_sessions": 136,
+   "sessions_for_repo": {
+    "antigravity": 46,
+    "claude-code": 137,
+    "codex": 19,
+    "opencode": 1,
+    "pi": 1
+   },
+   "sessions_that_read": {
+    "ARCHITECTURE.md": 25,
+    "BACKLOG.md": 15,
+    "BRAND.md": 0,
+    "CONTRIBUTING.md": 33,
+    "DB.md": 22,
+    "MANIFESTO.md": 73,
+    "NOTES.md": 68,
+    "PRODUCT.md": 14,
+    "README.md": 7,
+    "TRADEMARKS.md": 0,
+    "brainstorm.md": 1,
+    "docs/audit-2026-12-01.md": 3,
+    "docs/installer-plan.md": 2,
+    "docs/performance.md": 6,
+    "docs/reference.md": 20,
+    "docs/release-operations.md": 8,
+    "docs/sync-protocol.md": 7,
+    "perf/README.md": 4,
+    "plans/README.md": 5,
+    "tla/README.md": 4
+   },
+   "skill_invocations": {
+    "sessions": 8,
+    "skill_tool_calls": 8
+   }
+  }
+ },
+ "graphs": {
+  "figures": [
+   "claims_by_category.png",
+   "instruction_files_tokens.png",
+   "session_reads.png",
+   "ablation_blind_runs.png",
+   "instruction_context_before_after.png",
+   "defects_before_after.png"
+  ],
+  "rendered_utc": "2026-12-07T23:03:22Z",
+  "script": "audit/graphs.py",
+  "tables": "audit/graphs/TABLES.md"
+ },
+ "method": {
+  "claims": "one claim is one instruction or statement unit; analyst subagents labeled each claim with one of seven categories",
+  "measure": "python3 audit/measure.py <commit> reads git objects only",
+  "tokens": "bytes / 4; no tokenizer was run"
+ },
+ "schema": 1,
+ "updated_utc": "2026-12-07T16:21:46Z",
+ "work": {
+  "base_commit": "0d362aec558462c107af53fd5782ffdc2c4d300f",
+  "branch": "audit/agent-instructions",
+  "head_commit": "cd5866936e4802b028c0c5039fb7fd3b04742078",
+  "raw_runs_dir": "/home/agent/ohya-ablation-runs",
+  "worktree": "/home/agent/ohya-wt/instruction-audit"
+ }
+}

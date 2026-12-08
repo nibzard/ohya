@@ -6,9 +6,9 @@ One Go executable, one hub-owned SQLite WAL transcript database, two MCP tools: 
 `sql(query)` and bounded `annotate(operations)`. Keep parsing, normalization, persistence, synchronization, transport
 and MCP at clear boundaries; introduce interfaces only where consumed.
 
-Start locally on macOS with Claude Code and polling. Codex and the Pi agent
-are next; both write append-only JSONL session logs that fit the cursor model
-(verified against installed versions 2026-11-13; see NOTES.md). Pi keeps
+Claude Code, Codex, Pi, and Antigravity write append-only JSONL session logs
+that fit the cursor model. The format notes under `testdata/<agent>/` record
+the versions that each parser was verified against. Pi keeps
 sessions globally under `~/.pi/agent/sessions/`, not in project-local `.pi/`.
 OpenCode 2.x stores sessions in SQLite. Capture mirrors the supported tables
 into append-only JSONL before the watcher reads them
@@ -530,7 +530,7 @@ Model-check cursor advancement, retries, crashes and lost acknowledgments before
 network sync implementation. State source-retention and durable-storage assumptions;
 liveness assumes eventual reconnection and retries. Test implementation separately.
 Done for this contract: `tla/Sync.tla` is the executable specification — TLC
-checks its invariants and liveness property in CI through `make tla`, and
+checks its invariants and liveness property through `make tla`, and
 tla/README.md records the assumptions, the covered failure scenarios, and what
 the model deliberately leaves to Go tests. Keep the specification in step with
 any change to this contract.
@@ -548,7 +548,7 @@ on revocation. Already returned data cannot be revoked. Model-check authorizatio
 and invitation consumption before shipping pairing; do not implement cryptography.
 Done for this contract: `tla/Auth.tla` is the executable specification — TLC checks
 its invariants (single-use invitations, no new session for a revoked device,
-immovable source ownership, session-derived annotation writers) in CI through
+immovable source ownership, session-derived annotation writers) through
 `make tla`, and tla/README.md records the assumptions, the checked scenarios, and
 the design decisions the model fixes: revocation is final for a device identity,
 and orphaned sources stay locked rather than rebindable. Pairing implementation
@@ -620,8 +620,9 @@ internal authorization state are not exposed.
 
 The bounded engine lives in `internal/memory`; the MCP adapter lives in
 `internal/mcpserver` and is served by `ohya mcp` on stdio (official MCP Go
-SDK, pinned per ADR 0001). Only the adapter imports the SDK, so the sync
-layer, the uploader, and the registry build without it. The initialize result identifies the server
+SDK, pinned per ADR 0001). The adapter, `internal/setup`, `cmd/memory-e2e`, and
+`cmd/recall-bench` import the SDK, so the sync layer, the uploader, and the
+registry build without it. The initialize result identifies the server
 as `ohya` with the build version from `internal/buildinfo` — the same source
 `ohya version` prints — so every serving path (local stdio, remote stdio, and
 the engine behind the sync frames) reports one build identity, never a

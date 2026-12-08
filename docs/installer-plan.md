@@ -1,8 +1,8 @@
 # Installer plan
 
 Status: implemented and published as v0.1.0 on 2026-11-15; macOS archives are
-unsigned. See `docs/release-operations.md` for the candidate workflow,
-evidence, and remaining release gates.
+unsigned. See `docs/release-operations.md` for the local release
+qualification, evidence, and remaining release gates.
 
 ## Recommendation
 

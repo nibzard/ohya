@@ -10,7 +10,7 @@ GOTOOLCHAIN=auto the toolchain is fetched as needed. SQLite is bundled in
 the driver. From the repository root:
 
 ```sh
-make check  # gofmt, tests and vet, with FTS5 enabled
+make check  # gofmt, tests, vet and commentcheck, with FTS5 enabled
 make build  # bin/ohya
 ./bin/ohya
 ```
@@ -36,7 +36,7 @@ run their own local DERP relay and keep synthetic state under
 
 ```sh
 go test -tags sqlite_fts5 -timeout 10m -count=1 -v ./cmd/ohya \
-  -run '^(TestServeJoinEndToEnd|TestJoinRebind|TestHubRestartReconnect)$'
+  -run '^(TestServeJoinEndToEnd|TestJoinRebindKeepsDevice|TestJoinRebindRevokedRejected|TestJoinRebindDifferentHubRejected|TestHubRestartReconnect)$'
 ```
 
 The development environment runs the full checks:
@@ -178,6 +178,7 @@ Approved exceptions:
 | Path | Comment | Reason |
 |---|---|---|
 | `internal/store/migrate.go` | `//go:embed migrations/*.sql` | Embeds the migration files in the binary |
+| `internal/setup/pi.go` | `//go:embed pi-extension.js.tmpl` | Embeds the Pi extension template in the binary |
 | `internal/store/migrations/*.sql` | SQL comments | Applied migrations are immutable, and their checksums cover the comment bytes |
 | `testdata/` | Comment text in fixtures | Fixtures are parser input |
 | `internal/memory/*_test.go` | SQL comments inside string literals | Test input for the statement scanner |

@@ -201,3 +201,8 @@ real records for 1.7–7x the encode cost, not material for a once-per-device
 join — and the shared dictionary is rejected: 0.1–5.3% additional reduction
 on real record distributions against the over-25% adoption threshold, not
 worth the hub-side versioning and pairing logistics named below.
+
+Update (2026-12-06): "The hub-first upgrade window" above says that there
+is no flag and no configuration. `OHYA_UPLOAD_COMPRESSION=off` in the
+joining process removes the zstd bit from its `caps` offer for the lifetime
+of that process ([docs/sync-protocol.md](../sync-protocol.md)).

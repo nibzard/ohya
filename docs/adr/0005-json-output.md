@@ -99,9 +99,10 @@ Timestamps are RFC 3339 UTC strings.
   when none is owed). Error findings ride in `data`, not in `error`: the
   findings are the report and the exit code is the verdict, exactly like a
   degraded ingest pass carries its stops through `data`.
-- `version`: the T061 keys unchanged — `version`, `revision`, `dirty`, `go`,
-  `schema`, `parser.claude`, `parser.codex`, `parser.pi` — so one vocabulary
-  spans the text line and the JSON object.
+- `version`: `version`, `revision`, `dirty`, `go`, `schema`, `parser.claude`,
+  `parser.codex`, `parser.pi` (the T061 keys), plus `parser.antigravity`
+  (amendment of 2026-12-07) — so one vocabulary spans the text line and the
+  JSON object.
 - `service status|start|stop|restart`: `service` (`service` or `hub-service`),
   `action`, `installed`, `edited`, `loaded`, `running`, `changed`, plus
   optional `path` and `detail`.
@@ -268,3 +269,9 @@ for every rejection of the hub. The device refuses only a query above
 byte. Over `--remote`, only the hub applies the read-only policy. The
 two codes differ for every statement that the policy denies, also when
 the device and the hub run one version.
+
+## Amendment (2026-12-07): a fourth parser key
+
+The list of the `version` keys above is updated. Since commit `7a5b237`
+(2026-11-22), `ohya version` also prints `parser.antigravity`, the output
+version of the Antigravity parser. No other key changed.

@@ -1,5 +1,7 @@
 # Plan for removing code comments
 
+Note of 2026-12-06: commit `f0661b0` moved `internal/mcpserver/statement_test.go` to `internal/memory/statement_test.go`. The link to that file points to the new path.
+
 Status: complete and merged into `main`. This document plans the cleanup; it does not authorize behavior changes.
 
 ## Objective
@@ -210,7 +212,7 @@ This plan uses local repository evidence. Recheck it before implementation.
 - [Migration failure tests](../internal/store/migrate_test.go)
 - [Sync protocol implementation](../internal/hubsync/protocol.go)
 - [Watcher implementation](../internal/watch/watch.go)
-- [SQL parser test inputs](../internal/mcpserver/statement_test.go)
+- [SQL parser test inputs](../internal/memory/statement_test.go)
 - [Formal model documentation](../tla/README.md)
 
 ## Implementation record

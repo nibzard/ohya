@@ -7,6 +7,12 @@ number below was measured on 2026-11-14 on the reference machine in the next
 section; absolute values do not transfer to other hardware, but the ratios
 and the scaling behavior do.
 
+Note of 2026-12-07: commit `f0661b0` moved the query engine from
+`internal/mcpserver/` to `internal/memory/`. Sections that were measured
+before that move name the package `internal/mcpserver`. Two places name the
+package of today: the command under "Query latency at one million events"
+and the regression guards.
+
 ## Method
 
 All measurements run on synthetic corpora from `internal/fixgen`:
@@ -258,6 +264,11 @@ treating a number as a current-transport baseline.
 | Batch limits | sync batches 8 MiB / 65,536 records; record size limit 1 MiB (ADR 0004); sql tool 5 s deadline, 500 rows, 256 KiB |
 | Cache state | OS page cache warm: same-host processes, repeated runs on the same fixtures; fsync-bound numbers still swing with tenant load |
 
+Status 2026-12-06: the row "Batch limits" describes the code at the measurement.
+Commit `25a832d` (2026-11-15) raised the record bound to 32 MiB and the sync
+batch window to 64 MiB (`internal/hubsync/protocol.go`). The limits of the
+`sql` tool did not change.
+
 ### Workload 1: steady appends on an idle hub
 
 Configuration: 1,000 marker appends at 200 ms (±10% jitter, random phase),
@@ -445,7 +456,7 @@ warmup, none timed out):
 
 ```sh
 OHYA_BENCH_FIXTURE=query go test -tags sqlite_fts5 -run TestQueryFixturePercentiles \
-    -bench BenchmarkQuery -benchtime 20x -benchmem -v ./internal/mcpserver
+    -bench BenchmarkQuery -benchtime 20x -benchmem -v ./internal/memory
 ```
 
 | Pattern | p50 | p95 | p99 | max | ns/op (bench mean, 20x) |
@@ -494,7 +505,7 @@ Decided 2026-11-15 (T072) per the performance plan's Phase 0 steps 6 and 7,
 on the T070 and T071 baselines above. This section is the standing decision
 record: which acceptance thresholds hold, which budgets any change must
 respect, which optimization Phase 1 may test, and where performance checks
-run in continuous integration (CI).
+run (`make check`; the optional GitHub workflow runs the same target).
 
 ### Threshold verdicts
 
@@ -1240,7 +1251,8 @@ still dominates the binary over ohya's own code.
 The import streams bounded batches, so memory does not grow with corpus
 size: peak resident set size of the full 138.7 MiB end-to-end import was
 27.7 MB (about 28 MB including the SQLite page cache). The in-process bound
-is one 8 MiB batch plus at most one record at the 1 MiB record limit.
+is one 8 MiB batch plus at most one record at the 1 MiB record limit
+(32 MiB since commit `25a832d`).
 Benchmark allocations through parse plus commit run about 7.3 bytes of
 garbage per input byte. Query memory per call is bounded by the row and
 byte limits (500 rows, 256 KiB); observed allocations per call are 9–320 KB
@@ -1270,7 +1282,7 @@ flake them:
   290 s) and any superlinear write path land far above it. If a loaded run
   ever exceeds the ceiling, raise it with that evidence, as with any other
   allowed variation.
-- `TestRetrievalPerformanceCeiling` (`internal/mcpserver`): wide FTS search,
+- `TestRetrievalPerformanceCeiling` (`internal/memory`): wide FTS search,
   token totals and annotation paging over a seeded hub must each answer
   inside 2 s (measured under 10 ms; the engine's 5 s deadline is the hard
   bound agents experience).

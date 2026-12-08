@@ -40,3 +40,24 @@ against installed Antigravity CLI (`agy`) 1.5.14 (40 conversations, 5,235 lines)
 - Usage: `input_tokens`, `cache_read_tokens`, and `output_tokens` are additive
   (verified across 1,425 non-zero records where `cache_read_tokens > input_tokens`
   in 1,374 cases) and keyed by `step-<step_index>`.
+
+## Fixtures
+
+Every fixture is synthetic. The table lists the byte range of each record,
+including the trailing `\n`, so tests can assert exact offsets.
+
+### main-session.jsonl
+
+One short session. It holds the system preamble, the user request, a planner
+response with one tool call, the tool result, the final planner text, and a
+checkpoint.
+`TestParseMainSessionFixture` reads it.
+
+| Line | Bytes | Type | Notes |
+|---|---|---|---|
+| 1 | [0, 209) | `SYSTEM_MESSAGE` | `cwd` `/home/dev/project`; no search text |
+| 2 | [209, 487) | `USER_INPUT` | The prompt `fix the auth bug` |
+| 3 | [487, 809) | `PLANNER_RESPONSE` | One `read_file` tool call, message id `step-2`; usage 500 input, 4,200 cache read, 120 output |
+| 4 | [809, 978) | `GENERIC` | The tool result, `package auth` |
+| 5 | [978, 1228) | `PLANNER_RESPONSE` | The final text, `Fixed the nil pointer in auth.go.` |
+| 6 | [1228, 1461) | `CHECKPOINT` | The compaction summary; usage is kept |

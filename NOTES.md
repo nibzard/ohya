@@ -3460,8 +3460,9 @@ How to use this file:
     `ohya join` creates `device.json` only to pair, and `ohya mcp --remote`
     takes its writer ID from the credential. An unusable `device.json` is
     an error in both commands.
-  - Swift, changed on 2026-11-26 and not built on this Linux VM (CI on
-    macOS runs `xcrun swift test`): the tag symbol and each `StatusDot`
+  - Swift, changed on 2026-11-26 and not built on this Linux VM
+    (`make check-macos` on a Mac runs `xcrun swift test`; no CI job builds
+    it): the tag symbol and each `StatusDot`
     are hidden from VoiceOver, `StatusDot` takes a `Health` value and owns
     its colors, and the "Hub reachable" row uses `row(_:value:dot:)`.
   - The two commit subjects have 57 and 65 characters, and their bodies
@@ -4103,3 +4104,9 @@ How to use this file:
   Scoping to a known session returned the cited event in nine cases.
   The published guidance includes both steps.
   See [Plan 007](plans/007-sql-tool-error-reduction.md#follow-up-query-replay).
+
+- Instruction audit (2026-12-07). The report is `audit/REPORT.md`.
+  Its open items wait for the owner. Two lessons: a commit that moves
+  a package leaves the old name in prose, so search for the old name
+  after a move. A line anchor into this file drifts when the file
+  grows, so cite a heading and not a line.

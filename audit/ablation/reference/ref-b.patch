@@ -1,0 +1,383 @@
+diff -ruN -x states base/docs/sync-protocol.md ref-b/docs/sync-protocol.md
+--- base/docs/sync-protocol.md	2026-12-05 20:51:35.000000000 +0100
++++ ref-b/docs/sync-protocol.md	2026-12-06 10:51:08.785887960 +0100
+@@ -307,7 +307,13 @@
+   acknowledgment leaves it, and the next pass sends the same bytes. The
+   move happens in memory immediately (`memAck` in the model). It reaches
+   disk (`ackCursor`) at the end of a `Sync` call when the checkpoint
+-  interval has passed since the last save, and when `Run` stops. A crash
++  interval has passed since the last save, and when `Run` stops. With
++  `MaxDeferredAckBytes` above zero, the uploader also saves before it
++  sends the next batch of a pass when the bytes that it acknowledged
++  since its last save reach the bound, so a crash costs at most the bound
++  plus one batch of replay. A failed save there stops the pass with the
++  error that a failed save at the end of a pass returns (`AckLagBounded`
++  in the model). A crash
+   rolls the cursor back to the last saved checkpoint. On the next
+   connection the probe returns the hub cursor, and the uploader moves its
+   checkpoint forward to it, so the rollback sends no bytes again.
+diff -ruN -x states base/internal/uploader/deferred_ack_test.go ref-b/internal/uploader/deferred_ack_test.go
+--- base/internal/uploader/deferred_ack_test.go	1970-01-01 01:00:00.000000000 +0100
++++ ref-b/internal/uploader/deferred_ack_test.go	2026-12-06 12:42:51.569218883 +0100
+@@ -0,0 +1,170 @@
++package uploader
++
++import (
++	"bytes"
++	"context"
++	"errors"
++	"net"
++	"os"
++	"path/filepath"
++	"strings"
++	"sync/atomic"
++	"syscall"
++	"testing"
++	"time"
++
++	"github.com/nibzard/ohya/internal/claudecode"
++	"github.com/nibzard/ohya/internal/hubsync"
++	"github.com/nibzard/ohya/internal/watch"
++)
++
++type cutDialer struct {
++	dial    Dialer
++	batches atomic.Int32
++	cutAt   int32
++}
++
++func (d *cutDialer) dialHub(ctx context.Context) (net.Conn, error) {
++	c, err := d.dial(ctx)
++	if err != nil {
++		return nil, err
++	}
++	return &cutConn{Conn: c, batches: &d.batches, cutAt: d.cutAt, atStart: true}, nil
++}
++
++type cutConn struct {
++	net.Conn
++	batches *atomic.Int32
++	cutAt   int32
++	n       int32
++	atStart bool
++}
++
++func (c *cutConn) SyscallConn() (syscall.RawConn, error) {
++	sc, ok := c.Conn.(syscall.Conn)
++	if !ok {
++		return nil, errors.New("underlying connection does not expose syscall.Conn")
++	}
++	return sc.SyscallConn()
++}
++
++func (c *cutConn) Write(p []byte) (int, error) {
++	if c.atStart && len(p) > 0 {
++		c.atStart = false
++		if p[0] == 'Z' || (p[0] == 'B' && bytes.IndexByte(p, '{') >= 0) {
++			c.n = c.batches.Add(1)
++			if c.n == c.cutAt {
++				c.Conn.Close()
++				return 0, errors.New("injected: connection lost before the batch reached the hub")
++			}
++		}
++	}
++	return c.Conn.Write(p)
++}
++
++func (c *cutConn) Read(p []byte) (int, error) {
++	c.atStart = true
++	return c.Conn.Read(p)
++}
++
++func deferredUploader(t *testing.T, f *fixture, dial Dialer, maxDeferred int64) *Uploader {
++	t.Helper()
++	w, err := watch.New(f.stateDir, claudecode.AgentName, watch.Options{CheckpointInterval: time.Hour, Observer: f.obs})
++	if err != nil {
++		t.Fatal(err)
++	}
++	up, err := New(w, f.cred, dial, Options{
++		Agent: claudecode.AgentName, Log: f.log, Observer: f.obs,
++		RequestTimeout: DefaultRequestTimeout, MaxDeferredAckBytes: maxDeferred,
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { up.Close() })
++	return up
++}
++
++func batchedSource(t *testing.T, f *fixture) (string, int64) {
++	t.Helper()
++	a := filepath.Join(f.dir, "a.jsonl")
++	record := line(sessA, "deferred")
++	writeFile(t, a, strings.Repeat(record, 2*hubsync.MaxRecords+1))
++	return a, int64(hubsync.MaxRecords) * int64(len(record))
++}
++
++func syncOne(t *testing.T, up *Uploader, path string) (Stats, error) {
++	t.Helper()
++	ctx, cancel := context.WithTimeout(context.Background(), 2*DefaultRequestTimeout)
++	defer cancel()
++	return up.Sync(ctx, []string{path})
++}
++
++func TestDeferredAckBoundPersistsBeforeTheNextBatch(t *testing.T) {
++	f := newFixture(t, Options{})
++	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
++	h := serve(t, db, f.reg, hubsync.Options{})
++	f.dialer.point(h.addr)
++	d := &cutDialer{dial: f.dialer.dial, cutAt: 2}
++	up := deferredUploader(t, f, d.dialHub, 1)
++	a, firstBatch := batchedSource(t, f)
++
++	if _, err := syncOne(t, up, a); !errors.Is(err, ErrDisconnected) {
++		t.Fatalf("Sync error = %v; want ErrDisconnected at the injected partition", err)
++	}
++	if got, want := f.checkpoint(a), firstBatch; got != want {
++		t.Fatalf("checkpoint after the partition = %d; want %d, the end of the last acknowledged batch", got, want)
++	}
++	if got := count(t, db, `SELECT count(*) FROM events`); got != hubsync.MaxRecords {
++		t.Fatalf("hub events = %d; want %d", got, hubsync.MaxRecords)
++	}
++}
++
++func TestDeferredAckBoundZeroKeepsTheWatcherInterval(t *testing.T) {
++	f := newFixture(t, Options{})
++	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
++	h := serve(t, db, f.reg, hubsync.Options{})
++	f.dialer.point(h.addr)
++	up := deferredUploader(t, f, f.dialer.dial, 0)
++	a, _ := batchedSource(t, f)
++
++	if _, err := syncOne(t, up, a); err != nil {
++		t.Fatalf("Sync: %v\nlog:\n%s", err, f.log)
++	}
++	if got, want := count(t, db, `SELECT count(*) FROM events`), int64(2*hubsync.MaxRecords+1); got != want {
++		t.Fatalf("hub events = %d; want %d", got, want)
++	}
++	if got := f.checkpoint(a); got != 0 {
++		t.Fatalf("checkpoint inside the save interval = %d; want 0: the bound is off", got)
++	}
++}
++
++func TestDeferredAckBoundFailedPersistStopsThePass(t *testing.T) {
++	f := newFixture(t, Options{})
++	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
++	h := serve(t, db, f.reg, hubsync.Options{})
++	f.dialer.point(h.addr)
++	a := filepath.Join(f.dir, "a.jsonl")
++	first := line(sessA, "registered first")
++	writeFile(t, a, first)
++	f.mustSync()
++	record := line(sessA, "deferred")
++	appendFile(t, a, strings.Repeat(record, 2*hubsync.MaxRecords+1))
++	up := deferredUploader(t, f, f.dialer.dial, int64(hubsync.MaxRecords)*int64(len(record))-1)
++
++	statePath := filepath.Join(f.stateDir, "sources", claudecode.AgentName+".json")
++	if err := os.Remove(statePath); err != nil {
++		t.Fatal(err)
++	}
++	if err := os.Mkdir(statePath, 0o700); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := syncOne(t, up, a); err == nil || !strings.Contains(err.Error(), "persist acknowledgments") {
++		t.Fatalf("Sync error = %v; want the failed persist of the acknowledgments\nlog:\n%s", err, f.log)
++	}
++	if got := f.obs.Counter("upload_failures", "checkpoint"); got < 1 {
++		t.Errorf("checkpoint failures = %d, want at least 1", got)
++	}
++	if got, want := count(t, db, `SELECT count(*) FROM events`), int64(hubsync.MaxRecords+1); got != want {
++		t.Fatalf("hub events = %d; want %d: no batch follows a failed persist", got, want)
++	}
++}
+diff -ruN -x states base/internal/uploader/uploader.go ref-b/internal/uploader/uploader.go
+--- base/internal/uploader/uploader.go	2026-12-05 20:51:35.000000000 +0100
++++ ref-b/internal/uploader/uploader.go	2026-12-06 10:43:25.954039824 +0100
+@@ -52,6 +52,7 @@
+ 	PurgeRecheckInterval time.Duration
+ 	Reconnect            hubsync.RetryPolicy
+ 	Interval             time.Duration
++	MaxDeferredAckBytes  int64
+ 	Log                  io.Writer
+ 	Resolve              workspace.Resolver
+ 	SourceWorkspace      func(sourcePath string) (string, bool)
+@@ -90,6 +91,7 @@
+ 	registeredPath map[string]string
+ 	offline        bool
+ 	advances       uint32
++	deferredAck    int64
+ 
+ 	hubCaps            hubsync.Capabilities
+ 	capsOff            bool
+@@ -452,6 +454,9 @@
+ 		if s, ok := u.idle[o.SourceID]; ok && s.offset == o.Cursor && s.end == o.End && s.modTime.Equal(o.ModTime) {
+ 			return nil
+ 		}
++		if err := u.persistDeferredAcks(); err != nil {
++			return err
++		}
+ 		b, stop, err := u.buildBatch(o)
+ 		if err != nil {
+ 			u.logf("%s: %v", o.Path, err)
+@@ -505,6 +510,7 @@
+ 			}
+ 			delete(u.stops, o.SourceID)
+ 			u.advances++
++			u.deferredAck += ack.Cursor - o.Cursor
+ 			u.observer.Add("upload_ack_bytes", uint64(ack.Cursor-o.Cursor))
+ 			u.advanceBacklog(ack.Cursor - o.Cursor)
+ 			u.observer.Add("upload_events_inserted", uint64(ack.Inserted))
+@@ -525,6 +531,19 @@
+ 	return nil
+ }
+ 
++func (u *Uploader) persistDeferredAcks() error {
++	if u.opts.MaxDeferredAckBytes <= 0 || u.deferredAck < u.opts.MaxDeferredAckBytes {
++		return nil
++	}
++	if err := u.watcher.Flush(); err != nil {
++		u.observer.Add("upload_failures", 1, "checkpoint")
++		u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
++		return fmt.Errorf("persist acknowledgments: %w", err)
++	}
++	u.deferredAck = 0
++	return nil
++}
++
+ func (u *Uploader) prepare(ctx context.Context, o watch.Outcome) (int64, bool, error) {
+ 	if (o.Cursor > 0 || u.isPurged(o.SourceID)) && !u.unregistered[o.SourceID] {
+ 		hub, perr, err := u.probe(ctx, o.SourceID, o.Cursor)
+@@ -752,6 +771,7 @@
+ 		delete(u.stops, o.SourceID)
+ 		delete(u.idle, o.SourceID)
+ 		u.advances++
++		u.deferredAck += hub - o.Cursor
+ 		u.observer.Add("upload_ack_bytes", uint64(hub-o.Cursor))
+ 		u.advanceBacklog(hub - o.Cursor)
+ 	case hub < o.Cursor:
+diff -ruN -x states base/tla/README.md ref-b/tla/README.md
+--- base/tla/README.md	2026-12-05 20:51:35.000000000 +0100
++++ ref-b/tla/README.md	2026-12-06 12:28:15.455782367 +0100
+@@ -85,6 +85,7 @@
+ | `Sources` | The set of sources; each source is one watched file |
+ | `ReliableNet` | `FALSE` enables message loss and crashes |
+ | `MaxPurges` | The most owner purges one source may receive; `0` disables the purge actions entirely |
++| `MaxLag` | The bound on acknowledged records that a device leaves unsaved: `SendBatch` is enabled only while fewer than `MaxLag` acknowledged records separate the in-memory cursor from the checkpoint (plan 009) |
+ 
+ `NoBatch` (the empty tuple) and `NoAck` (`MaxLen + 1`, above every real
+ cursor) mark an empty channel. They keep each channel single-typed,
+@@ -103,7 +104,7 @@
+ | Action | Scenario |
+ |---|---|
+ | `AppendRecord` | The agent appends records; appends interleave with sync arbitrarily |
+-| `SendBatch` | Batch upload from the durable checkpoint; one in-flight batch per source |
++| `SendBatch` | Batch upload from the durable checkpoint; one in-flight batch per source; disabled while `MaxLag` or more acknowledged records are unsaved, so a catch-up pass saves before its next batch |
+ | `HubCommit` | One durable transaction: insert new records, count them once, advance the hub cursor, emit the ack; a repeated batch is a no-op that returns the existing cursor; refused (no transition) while the source is tombstoned |
+ | `DeliverAck` | The device moves its in-memory cursor to the acknowledged cursor; a stale ack that arrives late changes nothing |
+ | `FlushCheckpoint` | The device saves its in-memory cursor as the durable checkpoint; it never saves while an acknowledgment is on the wire, and it may wait any number of steps (coalesced saves) |
+@@ -138,6 +139,11 @@
+ - `CheckpointLeAck` — the durable checkpoint never passes the in-memory
+   cursor. The device saves only acknowledged cursors, never the end of a
+   batch it sent, so a crash rolls the cursor back, never forward.
++- `AckLagBounded` — the acknowledged records that are not saved stay fewer
++  than `MaxLag + MaxBatch`. The `SendBatch` guard saves the checkpoint before
++  the next batch of a pass, so a crash replays at most `MaxLag` records and
++  one batch. A configuration makes the bound effective when
++  `MaxLag + MaxBatch =< MaxLen`.
+ - `AckedRecordsStored` — every record below an acknowledged cursor is
+   durably stored at the hub, or lies below a purge mark: the owner's purge
+   is the only way an acknowledged record stops being stored. Events are
+@@ -240,9 +246,9 @@
+ 
+ | Configuration | Bounds | What it exercises | Measured state count and duration |
+ |---|---|---|---|
+-| `SyncConcurrent.cfg` | 2 sources, `MaxLen` 5, `MaxBatch` 2, 1 purge per source, loss and crashes | Cross-device interleaving under every failure action, including purge and reallow against a still-syncing neighbor | 11,628,100 states, 79 s (2026-12-02, Apple silicon, all cores) |
+-| `SyncFailures.cfg` | 1 source, `MaxLen` 12, `MaxBatch` 3, 1 purge, loss and crashes | Long retry chains, many partial batches, every loss/crash window, purge between commit and acknowledgment | 102,154 states, 1 s (2026-12-02) |
+-| `SyncLiveness.cfg` | 2 sources, `MaxLen` 4, `MaxBatch` 2, 1 purge per source, reliable network | `EventualSync` under fairness through purge and reallow, plus all invariants | 1,069,156 states, 11 min 24 s (2026-12-02; 163,216 states and 68 s before the in-memory cursor) |
++| `SyncConcurrent.cfg` | 2 sources, `MaxLen` 5, `MaxBatch` 2, `MaxLag` 2, 1 purge per source, loss and crashes | Cross-device interleaving under every failure action, including purge and reallow against a still-syncing neighbor, with the acknowledgment bound in effect | 5,929,225 states, 55 s (2026-12-06, Linux, 8 cores) |
++| `SyncFailures.cfg` | 1 source, `MaxLen` 12, `MaxBatch` 3, `MaxLag` 3, 1 purge, loss and crashes | Long retry chains, many partial batches, every loss/crash window, purge between commit and acknowledgment | 52,075 states, 1 s (2026-12-06) |
++| `SyncLiveness.cfg` | 2 sources, `MaxLen` 4, `MaxBatch` 2, `MaxLag` 2, 1 purge per source, reliable network | `EventualSync` under fairness through purge and reallow, plus all invariants | 1,069,156 states, 11 min 24 s (2026-12-02; 163,216 states and 68 s before the in-memory cursor). Not measured again after the acknowledgment bound |
+ 
+ All runs use `-deadlock`: the drained system legitimately reaches a
+ quiescent fixed point where no action changes state, and that is not an
+diff -ruN -x states base/tla/Sync.tla ref-b/tla/Sync.tla
+--- base/tla/Sync.tla	2026-12-05 20:51:35.000000000 +0100
++++ ref-b/tla/Sync.tla	2026-12-06 10:50:05.872291829 +0100
+@@ -7,7 +7,8 @@
+   MaxBatch,
+   Sources,
+   ReliableNet,
+-  MaxPurges
++  MaxPurges,
++  MaxLag
+ 
+ VARIABLES
+   fileLen,
+@@ -61,6 +62,7 @@
+ 
+ SendBatch(s) ==
+   /\ inflight[s] = NoBatch
++  /\ memAck[s] - ackCursor[s] < MaxLag
+   /\ memAck[s] < fileLen[s]
+   /\ inflight' = [inflight EXCEPT ![s] =
+        <<memAck[s],
+@@ -178,6 +180,8 @@
+ 
+ AckLeCommit == \A s \in Sources : memAck[s] =< hubCursor[s]
+ 
++AckLagBounded == \A s \in Sources : memAck[s] - ackCursor[s] < MaxLag + MaxBatch
++
+ CheckpointLeAck == \A s \in Sources : ackCursor[s] =< memAck[s]
+ 
+ StoredPrefixContiguous ==
+diff -ruN -x states base/tla/SyncConcurrent.cfg ref-b/tla/SyncConcurrent.cfg
+--- base/tla/SyncConcurrent.cfg	2026-12-05 20:51:35.000000000 +0100
++++ ref-b/tla/SyncConcurrent.cfg	2026-12-06 12:26:15.048878031 +0100
+@@ -1,4 +1,5 @@
+ CONSTANTS
++  MaxLag=2
+   MaxLen=5
+   MaxBatch=2
+   Sources={"s1","s2"}
+@@ -7,6 +8,7 @@
+ SPECIFICATION Spec
+ INVARIANT TypeOK
+ INVARIANT AckLeCommit
++INVARIANT AckLagBounded
+ INVARIANT CheckpointLeAck
+ INVARIANT StoredPrefixContiguous
+ INVARIANT EventsCountedOnce
+diff -ruN -x states base/tla/SyncFailures.cfg ref-b/tla/SyncFailures.cfg
+--- base/tla/SyncFailures.cfg	2026-12-05 20:51:35.000000000 +0100
++++ ref-b/tla/SyncFailures.cfg	2026-12-06 10:50:05.873291902 +0100
+@@ -1,4 +1,5 @@
+ CONSTANTS
++  MaxLag=3
+   MaxLen=12
+   MaxBatch=3
+   Sources={"s1"}
+@@ -7,6 +8,7 @@
+ SPECIFICATION Spec
+ INVARIANT TypeOK
+ INVARIANT AckLeCommit
++INVARIANT AckLagBounded
+ INVARIANT CheckpointLeAck
+ INVARIANT StoredPrefixContiguous
+ INVARIANT EventsCountedOnce
+diff -ruN -x states base/tla/SyncLiveness.cfg ref-b/tla/SyncLiveness.cfg
+--- base/tla/SyncLiveness.cfg	2026-12-05 20:51:35.000000000 +0100
++++ ref-b/tla/SyncLiveness.cfg	2026-12-06 10:50:05.873291902 +0100
+@@ -1,4 +1,5 @@
+ CONSTANTS
++  MaxLag=2
+   MaxLen=4
+   MaxBatch=2
+   Sources={"s1","s2"}
+@@ -7,6 +8,7 @@
+ SPECIFICATION Spec
+ INVARIANT TypeOK
+ INVARIANT AckLeCommit
++INVARIANT AckLagBounded
+ INVARIANT CheckpointLeAck
+ INVARIANT StoredPrefixContiguous
+ INVARIANT EventsCountedOnce

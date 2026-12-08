@@ -229,6 +229,7 @@ later.
 | `sessions_settled` | View over `sessions` holding the sessions idle at least 10 minutes, without the synthetic companion sessions |
 | `workspaces` | Write-once repository observation for one session working directory on one device |
 | `purged_sources` | Tombstone of one owner-purged source; refuses the write path until the owner re-admits it |
+| `local_ingest_devices` | Device ID of each local `ohya ingest` host that writes into this database |
 
 `store.Backup` copies the hub to a new file through the SQLite backup API. `ohya setup` uses it for
 a recovery point ([ADR 0008](docs/adr/0008-integrated-setup.md), "Recovery points"), and the deep
@@ -265,9 +266,10 @@ registered --ohya purge --apply--> purged --ohya sources reallow--> registered (
 - **registered again**: reallow deletes the tombstone and restores the
   source row with `cursor_bytes`, `first_native_id`, and `workspace_path`
   from the tombstone (so header-first parsers such as Codex and Pi can resume and re-derive past
-  offset 0 after their offset-0 event was evicted). Because a running
-  `ohya join` caches refused sources for its process lifetime, restart
-  `ohya join` on the device after reallow; its probe finds the hub cursor at
+  offset 0 after their offset-0 event was evicted). A running
+  `ohya join` needs no restart: it checks a purged source again on its next
+  connection, every 30 seconds (`PurgeRecheckInterval`), and when the file
+  grows. Its probe finds the hub cursor at
   (or past) its checkpoint and resumes from there, while a below-cursor
   replay is refused by the existing write-path rule because no stored records
   sit below that cursor. Purged bytes never return automatically.
@@ -353,9 +355,10 @@ an observation, never inside derivation.
 
 ### Settled events
 
-`events_settled` mirrors the `events` columns but hides records whose session
-was active in the last 10 minutes (`last_event_at_ms` newer than that;
-sessions without timestamps count as settled). It is the default surface the
+`events_settled` mirrors the `events` columns, except `parser_version`. It
+hides records whose session was active in the last 10 minutes
+(`last_event_at_ms` newer than that; sessions without timestamps count as
+settled). It is the default surface the
 `sql` tool's description steers agents to: a querying agent's own session is
 the fresh one, and its transcript is untrusted text — excluding it keeps a
 running agent from reading, and acting on, its own live context. The cutoff
@@ -1164,9 +1167,8 @@ ORDER BY s.event_count, s.last_event_at_ms DESC, s.id LIMIT 50;
 
 **Replay copies inside one session.** Byte-identical re-pages (Codex
 resumed pages) hold no text of their own and add nothing to totals; 0
-means none. The count is per session on purpose: `duplicate_of` carries
-no index, so a hub-wide scan would read every stored record and can
-exceed the `sql` deadline on a large hub:
+means none. The count is per session. `duplicate_of` has a partial index
+on its non-null values (migration 011):
 
 ```sql
 SELECT count(*) AS replay_copies FROM events e

@@ -93,15 +93,16 @@ codes are the contract of [ADR 0005](adr/0005-json-output.md);
 `schema_version` changes only on breaking changes.
 
 `ohya version` (alias: `ohya --version`) prints one line of space-separated
-key=value pairs: `version`, `revision`, and `dirty` from the build metadata
-`go build` embeds, the `go` version, `schema` — the newest embedded
-migration — and each parser's output version (`parser.claude`,
-`parser.codex`, `parser.pi`). A binary built outside a version-controlled
-checkout reports `version=devel` and unknown revision and dirty state. The
-command opens no database and needs no state. Compare a hub's line with the
-local one before `ohya rederive`: a build refuses rows derived by a newer
-parser, so the line tells operators and agents which binary, parser output,
-and schema a hub runs.
+key=value pairs. `version`, `revision`, and `dirty` come from the build
+metadata `go build` embeds, and `go` is the version of Go that built the
+binary. `schema` is the newest embedded migration. The keys `parser.claude`,
+`parser.codex`, `parser.pi`, and `parser.antigravity` give the output version
+of the Claude Code, Codex, Pi, and Antigravity parsers. A binary built
+outside a version-controlled checkout reports `version=devel` and unknown
+revision and dirty state. The command opens no database and needs no state.
+Compare a hub's line with the local one before `ohya rederive`: a build
+refuses rows derived by a newer parser, so the line tells operators and
+agents which binary, parser output, and schema a hub runs.
 
 `ohya doctor` runs read-only health checks for state the `sql` tool cannot
 answer, because it sits outside the database or is tied to this binary: the
@@ -1201,9 +1202,10 @@ uploader checkpoints without claiming to reproduce the hub's parser decisions
 locally.
 
 Release preparation is documented in [release and recovery operations](release-operations.md).
-The manual candidate workflow builds native archives, tests downloaded binaries,
-and exercises a real user service. It publishes no releases. Candidate packaging
-and formula generation are available under `scripts/`; no Homebrew tap exists yet.
+Qualification runs on local hosts: `python3 scripts/release-local.py` builds the
+native archives, tests the packaged binaries, and exercises a real user service.
+It publishes no releases. Candidate packaging and formula generation are
+available under `scripts/`; no Homebrew tap exists yet.
 
 ## Code map
 

@@ -60,3 +60,12 @@ explicit, reviewable repin.
   `7e53aa636dac8a3cb0533f343115c0548e03fc0ce5edc7739becf58d3d0fb84f`, matched
   by a fresh download on the vendoring date and followed by a green run of
   every model.
+
+## Amendment (2026-12-07): no CI job runs `make tla`
+
+"Context" and "Alternatives rejected" above describe the GitHub workflow
+as it was when this ADR was written. Its check job ran `make tla` on every
+push. Commit `7c27a6d` (2026-12-02) removed the macOS jobs. Now
+`.github/workflows/ci.yml` is one optional Linux job on
+`workflow_dispatch`, and it runs `make check`. `make tla` runs locally
+(`CONTRIBUTING.md`).

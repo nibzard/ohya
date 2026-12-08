@@ -1,5 +1,7 @@
 # ohya Performance & Perceived-Performance Report (2026-12-01)
 
+Note of 2026-12-06: commit `f0661b0` moved `internal/mcpserver/query.go` to `internal/memory/query.go`. The links of this report point to the new paths.
+
 Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.md](../MANIFESTO.md) and [performance.md](../docs/performance.md).
 
 ---
@@ -44,7 +46,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 > **Status (2026-12-02): implemented.** [PR #4](https://github.com/nibzard/ohya/pull/4) added progress to setup and secrets scanning. `ohya rederive` now reports stages and cumulative event counts on stderr.
 - **Where:** [secrets.go](../cmd/ohya/secrets.go#L120-L169), [engine.go](../internal/setup/engine.go#L473-L480), [rederive.go](../internal/store/rederive.go#L276-L353)
 - **Before these changes:**
-  - `ohya secrets scan` takes 12–53 minutes on the live ~20 GiB hub ([NOTES.md](../NOTES.md#L163-L168)) and prints nothing until completion (one remote run was abandoned after 35 minutes).
+  - `ohya secrets scan` takes 12–53 minutes on the live ~20 GiB hub ([NOTES.md](../NOTES.md#L327-L329)) and prints nothing until completion (one remote run was abandoned after 35 minutes, [NOTES.md](../NOTES.md#L205-L210)).
   - `ohya setup` prints decile progress during `store.Backup`, then prints `"compressing recovery point…"` and goes completely silent during zstd compression + full decompression verification of a 20 GiB file.
   - `ohya rederive` similarly has no stderr progress reporting while rewriting millions of rows and rebuilding FTS5 + CJK indexes.
 - **Improvements:** Emit periodic progress on stderr for `secrets scan`, `rederive`, and `compressRecoveryCopy`. Keep stdout available for machine-readable output with `--json`.
@@ -65,7 +67,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 ### 5. Secret Redaction & Scanning Fast-Path (`ohya secrets scan` & MCP Egress)
 
 > **Status (2026-12-01): done in [PR #2](https://github.com/nibzard/ohya/pull/2).** Per-pattern anchors, a `0xE2` byte scan for invisible runes, and an `InjectionFlags` word prefilter. `Redact` is 3.1x and `InjectionFlags` 9.4x faster on the testdata corpus. Not done: a rewrite-free `Count` (it must count what the sequential redaction counts, and its allocations come from the result map), and scan workers (deferred until a live-hub measurement).
-- **Where:** [secrets.go](../internal/secrets/secrets.go#L42-L130), [query.go](../internal/mcpserver/query.go#L249-L265), [secrets.go](../cmd/ohya/secrets.go#L120-L169)
+- **Where:** [secrets.go](../internal/secrets/secrets.go#L42-L130), [query.go](../internal/memory/query.go#L276-L292), [secrets.go](../cmd/ohya/secrets.go#L120-L169)
 - **What happens today:**
   - `anchors` contains `"="`. Because almost every JSONL transcript record contains `=` (code, URLs, base64, markdown), `anchored(s)` returns `true` for nearly 100% of records, forcing `apply()` to run **all 9 Go `regexp` scans** (including multiline `private-key-block` and the heavy `env-assignment` pattern) over 11.5+ GiB of text.
   - `secrets.Count(s)` calls `apply()` which allocates and builds a brand-new redacted string via `strings.Builder` on every match, then throws the string away.
@@ -82,7 +84,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 > **Status (2026-12-02): done (`perf/checkpoint-coalescing`, merged 2026-12-02).** Acknowledgments are saved at most once a minute and on shutdown; registrations and rewinds are saved at once. `tla/Sync.tla` now models the in-memory cursor, the save, and the crash rollback; TLC passes all three Sync configurations, and a mutation that saves the sent cursor is caught. A rollback sends no bytes again, because ingest reconciles with the store cursor and the uploader with the probed hub cursor. On 2026-12-05 the deployed ingest process wrote 2.97 GB over 24 hours (1,735 saves), compared with 25.1 GB in the earlier observation. Ingest activity differed between windows. Cost: `SyncLiveness` takes about 11 min instead of 68 s. Not done: the per-chunk prefix re-hash in `ReadPending`/`Acknowledge`.
 - **Where:** [state.go](../internal/watch/state.go#L101-L115), [watch.go](../internal/watch/watch.go#L386-L398)
 - **What happens today:**
-  - Every poll pass (default 2 s) that advances even one active session marshals *all* sources for that agent into a ~2.2 MiB JSON file, writes a temp file, `fsync`s it, renames it, and `fsync`s the directory. [NOTES.md](../NOTES.md#L155-L158) measured **25.1 GB/day** (11,449 full saves) on the hub alone.
+  - Every poll pass (default 2 s) that advances even one active session marshals *all* sources for that agent into a ~2.2 MiB JSON file, writes a temp file, `fsync`s it, renames it, and `fsync`s the directory. [NOTES.md](../NOTES.md#L190-L193) measured **25.1 GB/day** (11,449 full saves) on the hub alone.
   - Also during multi-chunk ingestion ([ingest.go](../cmd/ohya/ingest.go#L640-L665), [watch.go](../internal/watch/watch.go#L444-L554)), `ReadPending` opens, fstats, and SHA-256 hashes the 4 KiB prefix, and then `Acknowledge` re-opens the file, re-verifies the old 4 KiB prefix, and hashes the new 4 KiB tail—even though the caller already holds the verified bytes in memory.
 - **Improvements:**
   - Use a tiny append-only checkpoint delta log (or SQLite/per-source/sharded checkpoints, or compact periodically when the delta log exceeds a threshold) so steady-state 2 s cursor advances append ~200 bytes instead of rewriting 2.2 MiB (cutting write volume by ~10,000x while preserving crash safety—remembering that the hub cursor is authoritative and losing a local ack only triggers idempotent replay).
@@ -95,20 +97,20 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
 - **What happens today:**
   - **No prepared statements in hot loops:** Both `insertEvents` (`store.Ingest`) and `rewriteEvent` (`store.ReDerive`) call `tx.ExecContext` / `tx.QueryRowContext` directly inside the per-event loop (up to 65,536 events/batch in `Ingest`, millions in `ReDerive`), triggering `sqlite3_prepare_v2` + `sqlite3_finalize` over CGO 2–4 times per event.
   - **Redundant session upserts:** Both loops execute `INSERT INTO sessions ... ON CONFLICT (id) DO NOTHING` on **every single event**, even though nearly all events in a batch share 1 (at most 2) `session_id`s. Tracking `ensuredSessions := map[string]bool{}` per batch/source eliminates >99% of those statements.
-  - **Default 2 MiB SQLite page cache on a 20 GiB DB:** Neither writer nor reader connections configure `PRAGMA cache_size` (defaults to `-2000` = 2 MiB) or `PRAGMA temp_store = MEMORY`, causing heavy B-tree page churn during FTS5/BM25 queries, `Ingest` commits, and `ReDerive`. (Needs RSS benchmarking against the 150 MiB idle / 192 MiB peak RSS budgets in [performance.md](../docs/performance.md#L536-L540); e.g. `-16000` to `-32000` for writer / `-8000` per reader.)
+  - **Default 2 MiB SQLite page cache on a 20 GiB DB:** Neither writer nor reader connections configure `PRAGMA cache_size` (defaults to `-2000` = 2 MiB) or `PRAGMA temp_store = MEMORY`, causing heavy B-tree page churn during FTS5/BM25 queries, `Ingest` commits, and `ReDerive`. (Needs RSS benchmarking against the 150 MiB idle / 192 MiB peak RSS budgets in [performance.md](../docs/performance.md#L547-L551); e.g. `-16000` to `-32000` for writer / `-8000` per reader.)
   - **`CJKBigrams` runs rune decoding on every ASCII character:** Called by the `events_cjk_insert` SQLite trigger on every inserted event with non-empty `text`, [CJKBigrams](../internal/store/cjk.go#L37-L62) decodes UTF-8 runes and invokes `flush()` on every ASCII character. Adding a tight byte scan (`for i := 0; i < len(text); i++ { if text[i] >= 0x80 { ... } }`) returns `""` immediately for >99% of English/code events, and writing bigrams directly into a single `strings.Builder` removes per-bigram slice/string allocations when CJK is present.
 
 ### 8. Query Plan Bottlenecks (`ohya sessions`, `ohya usage`, `ohya mcp` Row Sizing)
 
 > **Status (2026-12-01): partly done in [PR #5](https://github.com/nibzard/ohya/pull/5).** `ohya sessions` walks the recency indexes, and migration 015 adds `sessions(agent, last_event_at_ms DESC)` (live hub: 7 ms down to under 1 ms). Rejected with evidence: the `metadata` prefilter in `ohya usage` (no gain, because `metadata` is stored after `raw_json`; 0.46 to 0.50 s either way), and the double `json.Marshal` (below 1% of CPU in a `BenchmarkQuery` profile).
-- **Where:** [recall.go](../cmd/ohya/recall.go#L596-L608), [usage.go](../cmd/ohya/usage.go#L571-L589), [usage.go](../cmd/ohya/usage.go#L741-L753), [query.go](../internal/mcpserver/query.go#L213-L238)
+- **Where:** [recall.go](../cmd/ohya/recall.go#L596-L608), [usage.go](../cmd/ohya/usage.go#L571-L589), [usage.go](../cmd/ohya/usage.go#L741-L753), [query.go](../internal/memory/query.go#L220-L245)
 - **What happens today:**
   - **`ohya sessions` defeats its indexes:** `sessionsQuery` orders by `COALESCE(s.last_event_at_ms, s.started_at_ms, 0) DESC, s.id DESC`, which prevents SQLite from using `sessions_recent(last_event_at_ms DESC)` or `sessions_repo_recent(repo, last_event_at_ms DESC)`, forcing a full scan + temp B-tree sort of `sessions` on every call (including every Recall tab open in `Ohya.app`). Ordering by `s.last_event_at_ms DESC` (or indexing the expression / splitting null-timestamp fallback) makes it O(limit).
   - **`ohya usage` reads `raw_json` overflow pages unnecessarily:**
     - `collectCodexCalls` evaluates 5 `json_extract(e.raw_json, ...)` predicates on every `event_msg` event in every Codex session in the window, even though `e.metadata` already stores `payloadType` ([codex/parser.go](../internal/codex/parser.go#L168)). Filtering `json_extract(e.metadata, '$.payloadType') IN ('item_completed', 'mcp_tool_call_end')` first avoids touching `raw_json` overflow pages for all other `event_msg` rows.
     - `collectAvailability` evaluates `json_extract(e.raw_json, '$.attachment.type')` on every `attachment` row, even though `e.metadata` already stores `attachmentType` ([claudecode/parser.go](../internal/claudecode/parser.go#L245)).
     - `Ohya.app` runs `ohya usage --since 24h --json` every 60 s when the popover is open solely to display `max(usage.transcript.calls, usage.server.records)`.
-  - **Double JSON marshaling in `mcpserver.Engine.query`:** [query.go](../internal/mcpserver/query.go#L226-L237) calls `json.Marshal(row)` per row solely to measure `len(encoded)` and discards the bytes, then marshals the full `Result` again for MCP/wire output; `scanRawRow` also allocates fresh `values` and `targets` slices on every row instead of reusing `targets`.
+  - **Double JSON marshaling in `memory.Engine.query`:** [query.go](../internal/memory/query.go#L233-L244) calls `json.Marshal(row)` per row solely to measure `len(encoded)` and discards the bytes, then marshals the full `Result` again for MCP/wire output; `scanRawRow` also allocates fresh `values` and `targets` slices on every row instead of reusing `targets`.
 
 ### 9. Hub Sync Memory & CPU Overhead (`Endpoint.normalize`, `registry.Authorize`)
 
@@ -126,7 +128,7 @@ Code-verified findings against `HEAD` (`1493814`), evaluated against [MANIFESTO.
   - Creating one compressed recovery point for a 20 GiB `hub.db` performs **~48 GiB of disk I/O**: writes 20 GiB uncompressed `hub.db` + `fsync`, reads 20 GiB back through `io.Copy` (32 KiB default buffer -> ~655k read calls) to write 4 GiB `hub.db.zst` + `fsync`, reads 4 GiB back and decompresses all 20 GiB to `io.Discard` to verify byte count, then deletes the 20 GiB file.
   - `store.Backup` yields `1 ms` every 128 pages (`40,960` steps on 20 GiB = **≥41 s of pure sleep** plus 40,960 `time.NewTimer` allocations), without adapting step size or yield based on whether the backup hit contention.
 - **Improvements:**
-  - Use a larger copy buffer (`io.CopyBuffer` with 1 MiB) and enable zstd concurrency (`zstd.WithEncoderConcurrency`) / `SpeedFastest` or `SpeedDefault` benchmarked against compression ratio (note `hub.db` compressed 5.2x in [NOTES.md](../NOTES.md#L184)).
+  - Use a larger copy buffer (`io.CopyBuffer` with 1 MiB) and enable zstd concurrency (`zstd.WithEncoderConcurrency`) / `SpeedFastest` or `SpeedDefault` benchmarked against compression ratio (note `hub.db` compressed 5.2x in [NOTES.md](../NOTES.md#L241)).
   - Use a reusable `time.Timer` in `copyPages` and increase `backupStepPages` (e.g., 512–1024 pages, yielding primarily when busy or every few MiB).
   - Verify whether `verifyCompressed` can rely on zstd's built-in frame CRC check + streaming read buffer (or skip full re-decompression if `zstd.WithEncoderCRC(true)` is verified by reading blocks, though keeping integrity verification is good—just report progress and use a 1 MiB buffer).
 

@@ -223,3 +223,7 @@ loop. The cost is one small table and one new source lifecycle state
 carry. `ohya purge --dry-run`-style safety (dry run is the default) and the
 per-source transaction bound make the operation safe to rerun and safe to
 interrupt.
+
+Update (2026-12-06): "Model assumptions" above says that the liveness
+configuration keeps `MaxPurges = 0`. `tla/SyncLiveness.cfg` sets
+`MaxPurges = 1`, so one purge is in the state space of the liveness check.

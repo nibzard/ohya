@@ -1,12 +1,14 @@
 # Implicit State Machines Audit
 
+Note of 2026-12-06, completed on 2026-12-07: commit `f0661b0` moved the memory engine out of `internal/mcpserver/`. The files `query.go`, `usage.go`, `observer.go`, and `statement.go` are in `internal/memory/` now, and so are the functions `AnnotateAs` and `annotateAs`. The links point to the new paths. Their line numbers, the name `memory.ErrDeadline`, the field `hub *store.DB`, and the line of `e.readers.Conn(ctx)` in finding C2 are those of the current code.
+
 **Date:** 2026-11-26
 
 **Scope:** Full `ohya` Go codebase (`cmd/ohya/`, `internal/`) and macOS menu bar app (`macos/OhyaMenuBar/`), contrasted with the formal TLA+ specifications ([`Sync.tla`](../tla/Sync.tla), [`Auth.tla`](../tla/Auth.tla)).
 
 **Summary:** **53** verified per-subsystem implicit state machines (**10 high**, **29 medium**, **14 low**), **5** cross-package implicit state machines (**3 high**, **2 medium**), and **3** rejected stateless false positives.
 
-> This audit describes the code at `c5ae9c1`. The findings and line numbers refer to that revision.
+> This audit describes the code at `c5ae9c1`. The findings and line numbers refer to that revision, except the parts that the note above names.
 
 ---
 
@@ -40,7 +42,7 @@
   - *`PurgeSource` → `ReallowSource` TLA+ drift:* [`Sync.tla`](../tla/Sync.tla#L103-L109) and [`Auth.tla`](../tla/Auth.tla#L185-L192) guarantee sync resumes from the frozen cursor after owner re-admission. Across the boundary, `Uploader` ([`uploader.go`](../internal/uploader/uploader.go#L379-L746)) permanently latches `u.blocked[id] = true` on `ProbePurged`/`CodeRejected` and never clears it on reconnect, requiring a daemon restart (masked by `alice.restart(t)` in [`purge_e2e_test.go`](../internal/uploader/purge_e2e_test.go#L172)).
   - *Non-atomic pairing vs `Auth.tla` `ConsumeInvitation`:* `registry.Authenticator.Authenticate` ([`authenticator.go`](../internal/registry/authenticator.go#L29-L39)) commits `DB.Consume` before sending `CredentialReply`, and [`join.go`](../cmd/ohya/join.go#L147-L163) writes `device.json`, `credential.json`, and `hub-address.json` via 3 separate `durablefile.Write` calls — stranding `device.json` permanently paired at the hub on mid-flight failure.
   - *Revocation & `pathRecorder` divergence vs `Auth.tla` `RevokeDevice`:* `WatchRevocations` polls every 1s ([`registry.go`](../internal/registry/registry.go#L25-L425)) and `Endpoint` checks `Authorize` per frame, leaving an in-flight handler window after `DB.Revoke`; `pathRecorder` ([`hubpath.go`](../cmd/ohya/hubpath.go#L15-L87)) overwrites `remote[deviceID]` when `join` + `mcp --remote` run concurrently and throttles `RecordSync` to 30s.
-  - *Capability-skip & `RemoteSession` / `Endpoint` framing desync:* `Uploader` ([`uploader.go`](../internal/uploader/uploader.go#L850-L852)) skips `Capabilities` when compression is off and `SourceWorkspace == nil`, silently disabling `CapBatchProbes`; `Endpoint.handleQuery` ([`endpoint.go`](../internal/hubsync/endpoint.go#L586-L600)) maps `mcpserver.ErrDeadline` to `CodeRejected`, which `RemoteSession.finishAttemptLocked` ([`session.go`](../internal/hubsync/session.go#L211-L221)) does not drop, compounding `session.go#L194-L200`'s unread-buffer retention on retry failure.
+  - *Capability-skip & `RemoteSession` / `Endpoint` framing desync:* `Uploader` ([`uploader.go`](../internal/uploader/uploader.go#L850-L852)) skips `Capabilities` when compression is off and `SourceWorkspace == nil`, silently disabling `CapBatchProbes`; `Endpoint.handleQuery` ([`endpoint.go`](../internal/hubsync/endpoint.go#L586-L600)) maps `memory.ErrDeadline` to `CodeRejected`, which `RemoteSession.finishAttemptLocked` ([`session.go`](../internal/hubsync/session.go#L211-L221)) does not drop, compounding `session.go#L194-L200`'s unread-buffer retention on retry failure.
 
 ### 3. Provisioning, Backup, Migration & Service Ownership (`internal/setup` ↔ `cmd/ohya/setup*.go` / `install.go` ↔ `store.Open` / `migrate.go`) — `high`
 - **Implicit encoding:** `parseInstallArgs` `dry` vs Go `flag`, `setupPreferences` + `CLAUDE_CONFIG_DIR`, `Options.Prepare`, `service.json`/`hub-service.json`, `.recovery-*`/`recovery-*` backups, `schema_migrations` (`EmptyTable` vs `AppliedSchemaVersion`), and service-manager polling.
@@ -200,10 +202,10 @@
 - **Invariants & risks:** `Close()` waits `<-o.done` (`L67`) *before* calling `o.cancel()` (`L68`), hanging shutdown when `open(ctx)` is blocked on a hub write lock. Calling `Close()` twice invokes `o.close()` twice; calling `Query`/`AnnotateAs` after `Close()` still passes `ready()`; `open` returning `(nil, _, nil)` panics.
 
 #### C2. `Engine` concurrency, tracing & pooled-connection guard (`medium`)
-- **Location:** [`internal/mcpserver/query.go`](../internal/mcpserver/query.go#L95-L246), [`usage.go`](../internal/mcpserver/usage.go#L38-L160), [`annotate.go`](../internal/mcpserver/annotate.go#L50-L127), [`observer.go`](../internal/mcpserver/observer.go#L11-L23).
-- **How state is implicitly encoded:** `slots chan struct{}`, `active int64`, nullable `writer *sql.DB`, `traced bool`, `queryTrace.closed`, `annotateOps != nil`, and sticky `RegisterAuthorizer`/`SetLimit` on pooled `*sqlite3.SQLiteConn`s in `e.readers`.
+- **Location:** [`internal/memory/query.go`](../internal/memory/query.go#L99-L262), [`usage.go`](../internal/memory/usage.go#L65-L223), [`annotate.go`](../internal/memory/annotate.go#L34-L111), [`observer.go`](../internal/memory/observer.go#L11-L23).
+- **How state is implicitly encoded:** `slots chan struct{}`, `active int64`, nullable `hub *store.DB`, `traced bool`, `queryTrace.closed`, `annotateOps != nil`, and sticky `RegisterAuthorizer`/`SetLimit` on pooled `*sqlite3.SQLiteConn`s in `e.readers`.
 - **States & transitions:** `queryTrace`: `collecting` → `finished` (`closed=true`); pooled `SQLiteConn`: `unconfigured` → `bound_to_trace_N` → returned to pool via `defer conn.Close()` without clearing `RegisterAuthorizer(nil)`.
-- **Invariants & risks:** Pooled reader connections retain the prior query's `trace.authorizer` + `e.authorize` + `SetLimit`. `annotateAs` shares `e.slots` without updating `sql_busy_rejections` or `sql_active`, and `e.readers.Conn(ctx)` timeouts (`L176`) bypass `queryError` and `ErrDeadline`.
+- **Invariants & risks:** Pooled reader connections retain the prior query's `trace.authorizer` + `e.authorize` + `SetLimit`. `annotateAs` shares `e.slots` without updating `sql_busy_rejections` or `sql_active`, and `e.readers.Conn(ctx)` timeouts (`L184`) bypass `queryError` and `ErrDeadline`.
 
 #### C3. On-disk `observe/` instance lifecycle & stale cleanup (`medium`)
 - **Location:** [`internal/observe/instance.go`](../internal/observe/instance.go#L22-L45), [`publisher.go`](../internal/observe/publisher.go#L401-L477), [`discovery.go`](../internal/observe/discovery.go#L12-L120), [`process.go`](../internal/observe/process.go#L11-L30).
@@ -381,7 +383,7 @@
 
 ## 4. Rejected False Positives
 
-1. [`internal/mcpserver/statement.go`](../internal/mcpserver/statement.go#L8-L80) (`singleStatement` / `mark`): Pure single-call lexical scanner over a query string, not a persistent component lifecycle (edge note: `(false, true, false)` rejects `; SELECT 1` as `ErrMultipleStatements`).
+1. [`internal/memory/statement.go`](../internal/memory/statement.go#L8-L80) (`singleStatement` / `mark`): Pure single-call lexical scanner over a query string, not a persistent component lifecycle (edge note: `(false, true, false)` rejects `; SELECT 1` as `ErrMultipleStatements`).
 2. [`internal/workspace/config.go`](../internal/workspace/config.go#L10-L128) (`parseRemotes` / `parseSection` / `parseValue`): Stateless git INI config parser.
 3. [`internal/buildinfo/buildinfo.go`](../internal/buildinfo/buildinfo.go#L8-L37) (`Identity`) & [`cmd/ohya/doctor_mcp.go`](../cmd/ohya/doctor_mcp.go#L12-L90) (`buildIdentity` / `checkMCPBuilds`): Stateless sentinel string evaluation (`"unknown"`, `"devel"`).
 

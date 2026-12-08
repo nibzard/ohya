@@ -59,7 +59,7 @@ Prioritize properties that are difficult to establish through conventional tests
 
 Define safety properties, liveness properties, assumptions, and failure scenarios explicitly.
 
-Model state transitions before implementing complex synchronization behavior. Keep specifications small, reviewable, and executable in CI where practical.
+Model state transitions before implementing complex synchronization behavior. Keep specifications small, reviewable, and executable where practical.
 
 Formal verification supplements integration and fault-injection testing; it does not replace them or prove the entire implementation correct.
 
@@ -200,7 +200,7 @@ Maintain concise, accurate documentation covering:
 
 Document *why* decisions were made, not merely *what* the code does.
 
-Keep documentation close to the code and update it in the same pull request as the relevant behavior change.
+Keep documentation close to the code and update it in the same change as the relevant behavior change.
 
 **Rule:** If a behavior is important enough to implement, it is important enough to explain.
 
@@ -263,7 +263,7 @@ Prefer short feedback cycles, continuous integration, automated formatting, stat
 
 Use ADRs for significant design choices. Revisit decisions when new evidence emerges without destabilizing working foundations.
 
-**Rule:** Every pull request should leave the system simpler, safer, or more useful.
+**Rule:** Every change should leave the system simpler, safer, or more useful.
 
 ---
 
