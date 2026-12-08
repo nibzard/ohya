@@ -80,15 +80,18 @@ func (o Options) WithDefaults() Options {
 }
 
 type Result struct {
-	Columns          []string `json:"columns"`
-	Rows             [][]any  `json:"rows"`
-	RowCount         int      `json:"row_count"`
-	Truncated        bool     `json:"truncated"`
-	TruncationReason string   `json:"truncation_reason,omitempty"`
-	Redactions       int      `json:"redactions,omitempty"`
-	InjectionFlags   int      `json:"injection_flags,omitempty"`
-	ElapsedMS        int64    `json:"elapsed_ms"`
-	OutputBytes      int      `json:"output_bytes"`
+	Columns           []string `json:"columns"`
+	Rows              [][]any  `json:"rows"`
+	RowCount          int      `json:"row_count"`
+	Truncated         bool     `json:"truncated"`
+	TruncationReason  string   `json:"truncation_reason,omitempty"`
+	Redactions        int      `json:"redactions,omitempty"`
+	InjectionFlags    int      `json:"injection_flags,omitempty"`
+	Hint              string   `json:"hint,omitempty"`
+	Source            string   `json:"source,omitempty"`
+	ReplicaAgeSeconds *int64   `json:"replica_age_seconds,omitempty"`
+	ElapsedMS         int64    `json:"elapsed_ms"`
+	OutputBytes       int      `json:"output_bytes"`
 }
 
 const (
@@ -256,6 +259,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 		}
 	}
 	result.OutputBytes = bytes
+	result.Hint = reactiveResultHint(query, trace, result)
 	trace.resultBytes = int64(bytes)
 	trace.rows = int64(result.RowCount)
 	return result, nil
@@ -360,13 +364,32 @@ const hintCount = "this query used count() and read events; a count reads every 
 const hintNarrow = "narrow the query: filter on an indexed column (session_id =, or a time_ms range " +
 	"inside one session) and select ids in a covering subquery before you read text or raw_json"
 
-func (t *queryTrace) deadlineHint() string {
+const (
+	hintTruncatedRows  = "result hit the row limit; narrow with LIMIT, session_id =, or a time_ms window"
+	hintTruncatedBytes = "result hit the byte limit; use substr(text, 1, 400) or select fewer columns"
+	hintEmptyRepo      = "0 rows; sessions.repo is NULL for worktrees, home, /tmp, or repos without a git origin; try filtering by cwd or listing recent sessions_settled"
+)
+
+func reactiveResultHint(query string, trace *queryTrace, result Result) string {
+	switch {
+	case result.Truncated && result.TruncationReason == TruncationReasonRows:
+		return hintTruncatedRows
+	case result.Truncated && result.TruncationReason == TruncationReasonBytes:
+		return hintTruncatedBytes
+	case result.RowCount == 0 && queryFiltersRepo(query, trace):
+		return hintEmptyRepo
+	default:
+		return ""
+	}
+}
+
+func (t *queryTrace) deadlineHint(query string) string {
 	switch {
 	case t.readRawJSON():
 		return hintRawJSON
 	case (t.readTable("events_fts") || t.readTable("events_cjk_fts")) && t.readTable("events"):
 		return hintFTSSort
-	case t.usedFunction("like") && t.readTable("events"):
+	case t.usedFunction("like") && t.readTable("events") && likeTargetsEvents(query):
 		return hintLike
 	case t.usedFunction("count") && t.readTable("events") && !t.readTable("events_fts"):
 		return hintCount
@@ -382,7 +405,7 @@ func (e *Engine) sqliteLengthLimit() int {
 func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, err error, query string, trace *queryTrace) error {
 	var sqliteErr sqlite3.Error
 	if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrTooBig {
-		return fmt.Errorf("query failed: %w. SQLite limits values and encoded rows to %d bytes. Select fewer columns, use octet_length(raw_json) to inspect stored sizes, or reduce computed values", err, e.sqliteLengthLimit())
+		return fmt.Errorf("query failed: %w. SQLite limits values and encoded rows to %d bytes. Use substr(text, 1, 4000), select fewer columns, use octet_length(raw_json) to inspect stored sizes, or reduce computed values", err, e.sqliteLengthLimit())
 	}
 	loadSchema := func() (queryableSchema, bool) {
 		if conn == nil {
@@ -406,7 +429,7 @@ func queryError(err error, query string, deadline time.Duration, trace *queryTra
 
 func queryErrorWithSchema(err error, query string, deadline time.Duration, trace *queryTrace, loadSchema func() (queryableSchema, bool)) error {
 	if errors.Is(err, context.DeadlineExceeded) {
-		return fmt.Errorf("%w (%s per call): %w; %s", ErrDeadline, deadline, err, trace.deadlineHint())
+		return fmt.Errorf("%w (%s per call): %w; %s", ErrDeadline, deadline, err, trace.deadlineHint(query))
 	}
 	var serr sqlite3.Error
 	if errors.As(err, &serr) && serr.Code == sqlite3.ErrAuth {

@@ -568,3 +568,59 @@ func TestQueryMeterReportsElapsedAndOutputBytes(t *testing.T) {
 		}
 	})
 }
+
+func TestProgressiveSQLHintsAndDeadlineClassification(t *testing.T) {
+	t.Run("empty repo filter returns cwd fallback hint", func(t *testing.T) {
+		e := newTestEngine(t, Options{})
+		r := mustQuery(t, e, `SELECT id FROM sessions_settled WHERE repo = 'github.com/missing/repo'`)
+		if r.RowCount != 0 || r.Hint != hintEmptyRepo {
+			t.Fatalf("empty repo result = %+v, want Hint=%q", r, hintEmptyRepo)
+		}
+		rMatch := mustQuery(t, e, `SELECT id FROM sessions WHERE id = 'claude-code:dev1:s1'`)
+		if rMatch.Hint != "" {
+			t.Fatalf("non-empty query unexpected Hint=%q", rMatch.Hint)
+		}
+		rNoRepo := mustQuery(t, e, `SELECT id FROM sessions WHERE agent = 'nonexistent'`)
+		if rNoRepo.Hint != "" {
+			t.Fatalf("empty non-repo query unexpected Hint=%q", rNoRepo.Hint)
+		}
+	})
+
+	t.Run("truncation sets row or byte hint", func(t *testing.T) {
+		eRows := newTestEngine(t, Options{MaxRows: 1})
+		r := mustQuery(t, eRows, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 5) SELECT n FROM c`)
+		if !r.Truncated || r.Hint != hintTruncatedRows {
+			t.Fatalf("row truncated result = %+v, want Hint=%q", r, hintTruncatedRows)
+		}
+		eBytes := newTestEngine(t, Options{MaxOutputBytes: 20})
+		r2 := mustQuery(t, eBytes, `SELECT 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' AS wide`)
+		if !r2.Truncated || r2.Hint != hintTruncatedBytes {
+			t.Fatalf("byte truncated result = %+v, want Hint=%q", r2, hintTruncatedBytes)
+		}
+	})
+
+	t.Run("sessions cwd LIKE with events join does not misfire hintLike", func(t *testing.T) {
+		const endless = `WITH RECURSIVE c(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM c WHERE n < 1000000000) `
+		e := newTestEngine(t, Options{Deadline: 200 * time.Millisecond})
+		_, err := e.Query(context.Background(), endless+`SELECT count(*) FROM events e JOIN sessions s ON s.id = e.session_id, c WHERE s.cwd LIKE '%' AND c.n = -1`)
+		if !errors.Is(err, ErrDeadline) {
+			t.Fatalf("error = %v, want ErrDeadline", err)
+		}
+		if strings.Contains(err.Error(), hintLike) {
+			t.Fatalf("session cwd LIKE misfired hintLike: %v", err)
+		}
+		if !strings.HasSuffix(err.Error(), "; "+hintCount) {
+			t.Fatalf("error = %q, want hintCount", err.Error())
+		}
+	})
+
+	t.Run("too-big error suggests substr and octet_length", func(t *testing.T) {
+		e := newTestEngine(t, Options{MaxOutputBytes: 256 << 10})
+		_, err := e.Query(context.Background(), `
+			WITH RECURSIVE s(x) AS (VALUES('aaaaaaaaaa') UNION ALL SELECT x || x FROM s LIMIT 25)
+			SELECT max(x) FROM s`)
+		if err == nil || !strings.Contains(err.Error(), "substr(text, 1, 4000)") || !strings.Contains(err.Error(), "octet_length(raw_json)") {
+			t.Fatalf("too-big error = %v, want substr and octet_length guidance", err)
+		}
+	})
+}

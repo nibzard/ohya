@@ -579,3 +579,142 @@ func formatFTSQuotedSQL(term string) string {
 	quoted := `"` + escaped + `"`
 	return strings.ReplaceAll(quoted, `'`, `''`)
 }
+
+var nonEventLikeColumns = map[string]bool{
+	"agent":           true,
+	"branch":          true,
+	"cwd":             true,
+	"device_id":       true,
+	"first_native_id": true,
+	"first_prompt":    true,
+	"key":             true,
+	"model":           true,
+	"namespace":       true,
+	"native_id":       true,
+	"path":            true,
+	"repo":            true,
+	"workspace_path":  true,
+}
+
+func sqlWords(query string) []string {
+	var words []string
+	i, n := 0, len(query)
+	for i < n {
+		c := query[i]
+		if isSQLSpace(c) {
+			i++
+			continue
+		}
+		if c == '-' && i+1 < n && query[i+1] == '-' {
+			i += 2
+			for i < n && query[i] != '\n' {
+				i++
+			}
+			continue
+		}
+		if c == '/' && i+1 < n && query[i+1] == '*' {
+			i += 2
+			for i+1 < n && (query[i] != '*' || query[i+1] != '/') {
+				i++
+			}
+			i = min(i+2, n)
+			continue
+		}
+		if c == '\'' {
+			_, next := readSQLQuoted(query, i, '\'')
+			words = append(words, "'")
+			i = next
+			continue
+		}
+		if c == '"' {
+			val, next := readSQLQuoted(query, i, '"')
+			words = append(words, val)
+			i = next
+			continue
+		}
+		if isSQLIdentStart(c) {
+			start := i
+			i++
+			for i < n && isSQLIdentPart(query[i]) {
+				i++
+			}
+			words = append(words, query[start:i])
+			continue
+		}
+		words = append(words, string(c))
+		i++
+	}
+	return words
+}
+
+func queryFiltersRepo(query string, trace *queryTrace) bool {
+	if trace == nil {
+		return false
+	}
+	if !trace.readColumn("sessions", "repo") && !trace.readColumn("sessions_settled", "repo") {
+		return false
+	}
+	words := sqlWords(query)
+	inWhere := false
+	for idx, w := range words {
+		if strings.EqualFold(w, "where") {
+			inWhere = true
+			continue
+		}
+		if inWhere && (strings.EqualFold(w, "group") || strings.EqualFold(w, "order") || strings.EqualFold(w, "limit")) {
+			inWhere = false
+			continue
+		}
+		if inWhere && strings.EqualFold(w, "repo") && idx+1 < len(words) {
+			next := strings.ToLower(words[idx+1])
+			if next == "=" || next == "like" || next == "in" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func likeTargetsEvents(query string) bool {
+	words := sqlWords(query)
+	foundLike := false
+	for idx, w := range words {
+		if !strings.EqualFold(w, "like") {
+			continue
+		}
+		foundLike = true
+		pos := idx - 1
+		if pos >= 0 && strings.EqualFold(words[pos], "not") {
+			pos--
+		}
+		depth := 0
+		col := ""
+		for pos >= 0 {
+			tok := words[pos]
+			if tok == ")" {
+				depth++
+				pos--
+				continue
+			}
+			if tok == "(" {
+				if depth > 0 {
+					depth--
+				}
+				pos--
+				continue
+			}
+			if tok == "'" {
+				break
+			}
+			if isSQLIdentStart(tok[0]) {
+				col = strings.ToLower(tok)
+				break
+			}
+			pos--
+		}
+		if !nonEventLikeColumns[col] {
+			return true
+		}
+	}
+	return !foundLike
+}
