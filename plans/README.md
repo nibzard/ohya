@@ -10,6 +10,7 @@
 | [006: Pull-path recall upgrades](006-pull-path-recall-upgrades.md) | P2 | None | IMPLEMENTED — the recall benchmark (F1f) and optional menu bar handoff (R1d) remain open. |
 | [007: SQL tool error reduction](007-sql-tool-error-reduction.md) | P1 | None | ACCEPTANCE MISSED — SQL errors fell from 83 to 81 and deadlines from 48 to 34. Accuracy stayed at 41 of 42. |
 | [008: L1 information scent, chunked re-derivation, and gated search ergonomics](008-l1-scent-and-search-ergonomics.md) | P0 (W1), P1 (W2–W3), P2 (W4) | W3 Step 2 gated on frontier + baseline-build (`2ec951d`) recall-bench | IN DELIVERY — W1, W2, and W4 are on `main` (2026-12-07). The live hub pass (W1) and the benchmark gate (W3 Step 1) wait for the owner. |
+| [009: Hosted hub](009-hosted-hub.md) | Proposed | Cost and recovery pilot before launch | DESIGN — optional cloud primary, incremental recovery, local replica and business model |
 
 Plan 001 was written against `33df75d` on 2026-11-15. Implement local collection before remote aggregates; measure overhead before optimizing product behavior. Its milestones 1–4 shipped on 2026-11-16 and 2026-11-17.
 
