@@ -47,6 +47,7 @@ metrics    report counter rates and durations over a time window
 logs       read structured application logs from local instances
 diagnose   export one private, sanitized diagnostics artifact
 usage      report how agents use the sql and annotate tools
+cloud      manage Ohya Cloud enrollment, status, migration, and export
 version    print the build, parser, and schema versions`,
 	examples: []string{"ohya ingest --once", "ohya mcp"},
 }
@@ -117,6 +118,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runDiagnoseCommand(rest, stdout, stderr)
 	case "usage":
 		return runUsageCommand(rest, stdout, stderr)
+	case "cloud":
+		return runCloudCommand(rest, stdout, stderr)
 	case "version":
 		return runVersionCommand(rest, stdout, stderr)
 	default:
