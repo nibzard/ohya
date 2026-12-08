@@ -55,6 +55,9 @@ launchd service run the same binary.
 
 ## Invite another device
 
+Find your Mac's short ID and role under **Devices → This Device**.
+Open the row's context menu to copy the full device ID.
+
 If this Mac is joined to a remote hub, the hub operator must run
 `ohya devices grant-invite <mac-device-id>` once on the hub. Open
 **Devices → Invite Device** on the Mac. Run the command from **Copy Install

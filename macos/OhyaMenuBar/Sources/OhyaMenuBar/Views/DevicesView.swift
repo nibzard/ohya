@@ -10,6 +10,9 @@ struct DevicesView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let status = model.status {
+                    currentDeviceSection(status.topology)
+                }
                 if model.summary.isRemote {
                     joinedDeviceCard
                     invitationContent
@@ -44,13 +47,39 @@ struct DevicesView: View {
         }
     }
 
+    private func currentDeviceSection(_ topology: StatusTopology) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("This Device")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+
+            Label {
+                deviceIdentity(topology.deviceID, detail: model.summary.topologyLabel)
+            } icon: {
+                Image(systemName: "desktopcomputer")
+            }
+            .padding(.vertical, 6)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contextMenu {
+            if let deviceID = topology.deviceID {
+                copyDeviceIDButton(deviceID)
+            }
+        }
+    }
+
     private var joinedDeviceCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Joined to a remote hub", systemImage: "network")
+                Label("Remote Hub", systemImage: "network")
                     .font(.subheadline.weight(.medium))
                 Spacer()
                 inviteButton
+            }
+
+            if let hubID = model.status?.remoteHub?.hub?.deviceID {
+                row("Device ID", value: DisplayFormat.shortID(hubID))
+                    .contextMenu { copyDeviceIDButton(hubID) }
             }
 
             if let transport = model.doctor?.transport {
@@ -204,20 +233,10 @@ struct DevicesView: View {
     private func deviceRow(_ device: PairedDevice) -> some View {
         HStack(spacing: 8) {
             StatusDot(device.state == "paired" ? .good : .inactive)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(DisplayFormat.shortID(device.id))
-                    .font(.subheadline.monospaced())
-                HStack(spacing: 4) {
-                    Text(device.state)
-                    if let path = device.lastPath, !path.isEmpty {
-                        Text("·")
-                        Text(path)
-                    }
-                }
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            }
-            .textSelection(.enabled)
+            deviceIdentity(device.id, detail: [device.state, device.lastPath]
+                .compactMap { $0 }
+                .filter { !$0.isEmpty }
+                .joined(separator: " · "))
             Spacer()
             if device.state == "paired" {
                 Button("Revoke") {
@@ -230,10 +249,28 @@ struct DevicesView: View {
             }
         }
         .padding(.vertical, 6)
-        .contextMenu {
-            Button("Copy Device ID") {
-                model.copyText(device.id, notice: "Device ID copied")
+        .contextMenu { copyDeviceIDButton(device.id) }
+    }
+
+    private func deviceIdentity(_ id: String?, detail: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let id {
+                Text(DisplayFormat.shortID(id))
+                    .font(.subheadline.monospaced())
+            } else {
+                Text("This Mac")
+                    .font(.subheadline)
             }
+            Text(detail)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+        }
+        .textSelection(.enabled)
+    }
+
+    private func copyDeviceIDButton(_ id: String) -> some View {
+        Button("Copy Device ID") {
+            model.copyText(id, notice: "Device ID copied")
         }
     }
 
