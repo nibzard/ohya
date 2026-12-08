@@ -3719,45 +3719,135 @@ How to use this file:
   T099 stays blocked until Codex reaches 200 calls in a qualifying
   window. See [Plan 002](plans/002-usage-instrumentation.md).
 
-- Plan 008 state (2026-12-07). W1, W2, and W4 are on `main` and are not
-  released. Both re-derive rehearsals are in
-  [Release operations](docs/release-operations.md#re-derive-rehearsal),
-  with the steps of a live pass. Research note:
-  /notes/2026-12-07-ohya-plan008-w1-w2-w4.md. Open:
-  - W1, live pass. The owner must approve it and name a quiet window.
-    Use the rehearsed binary
-    `/var/tmp/ohya-plan008-w1-rehearsal/ohya-4acd23e`, or the next
-    release after its `ohya setup` migrated the hub. No writer from
-    `main` may open the live hub before that. No build after `4acd23e`
-    re-derived a full copy. One later build ran the pass on the full
-    copy with nothing stale, to apply migration 016. After `4acd23e`,
-    the pass changed only in how it classifies and words an error and
-    in its final scan after an interrupt. The chunk loop did not
-    change. The first chunk held the writer for 20.6 s on the full
-    copy.
-    Unverified: one source in the first chunk may shorten that stretch.
-    The change needs a new rehearsal.
-  - W1, disk (2026-12-07, 22:24). The host has 16.1 GB free, and the
-    hub is 27.26 GB. The recovery point of the next release needs about
-    37.0 GB free, so `ohya setup` refuses until about 20.8 GB more is
+- Plan 008 state (2026-12-08). W1, W2, and W4 are on `main` and are not
+  released. The two re-derive rehearsals are in
+  [Release operations](docs/release-operations.md#re-derive-rehearsal).
+  Research note: /notes/2026-12-07-ohya-plan008-w1-w2-w4.md. Open:
+  - W1, live pass, steps 1 to 4 (2026-12-07 to 2026-12-08, done). The
+    owner approved it, and the rehearsed binary
+    `/var/tmp/ohya-plan008-w1-rehearsal/ohya-4acd23e` re-derived the
+    live hub: 2,911,911 events in 7,702 sessions and 619 chunks in
+    21 min 49 s. A second pass found nothing stale. For the 3,865,392
+    events with an id at or below 3,865,454, the count, the total
+    length of the raw records, and the count of the annotations did not
+    change, and `quick_check` and `foreign_key_check` pass before and
+    after. No `sql` call and no `annotate` call of the `ohya mcp`
+    processes left a usage record during the pass. A local call of
+    `ohya sql` writes no record, so the effect of the pass on the
+    `sql` tool is not tested. The steps and the record are in
+    [Release operations](docs/release-operations.md#live-pass-of-the-re-derive).
+    Evidence: `/var/tmp/ohya-plan008-live-rederive/`. After `4acd23e`,
+    the pass changed only in how it classifies and words an error, in
+    the wording of its note on the write-ahead log, and in its final
+    scan after an interrupt. The chunk loop did not change. One later
+    build ran the pass on the full copy with nothing stale, to apply
+    migration 016. No build after `4acd23e` re-derived the live hub.
+    The live hub is still on schema 15: no writer from `main` may open
+    it before the next release migrates it.
+  - W1, live pass, step 5 (open). `ohya doctor --deep` did not run on
+    the live hub. It needs about 30.3 GB free under `TMPDIR` (the
+    database, the write-ahead log, 10 percent, and 64 MiB), and the
+    host has 15.9 GB. `TMPDIR` is on the filesystem of the hub on this
+    host, so only free disk helps. So the full-text index of the live
+    hub has no integrity check. For the events with an id at or below
+    3,865,454, the count of the index rows equals the count of the
+    events with text, before and after the pass (1,960,431 and
+    1,954,660). That check finds a difference between two counts. It
+    does not find a wrong row. `quick_check` covers the structure of
+    the index, not its rows.
+    Decision: free about 14.4 GB, then run `ohya doctor --deep` once
+    with the installed release.
+  - W1, long stretches. No cap applies to the first source of each
+    chunk from the queue: it has no bound on events or time. Only the
+    disk rule limits its size (about 4 GB with 15.9 GB free). A chunk
+    that joins sources commits all of them in one transaction, with no
+    bound on events, sources, or time. On the live hub, the first chunk
+    of the Claude Code queue joined 670 more sources and committed at
+    most 69,765 events. The log prints a stage at most every 10 s, so
+    it does not count the events of one chunk. The ingest service
+    failed 11 times with `database is locked` on 4 sources, from
+    23:48:20 to 23:50:00, and the hub service gave up 2 batches before
+    23:49:40. The stretches were not timed. The ten failures to
+    23:49:18 leave at most 4.4 s between two waits of 5 s, so the pass
+    held the write lock for most of 63 s. Each give-up of the hub
+    service is three attempts of 5 s, about 15 s. On the full copy, the
+    first expanded chunk (it joined 1,364 more sources) held the write
+    lock for 20.6 s, and the chunk from the queue before it for 6.4 s.
+    Decision: bound what an expanded chunk walks (sources, events, or
+    time) and the first source of each chunk. A bound on the first
+    chunk of each queue alone is not enough: it does not shorten an
+    expanded chunk, and the first source of each later chunk stays
+    without a bound. The change needs a new rehearsal.
+  - `ohya metrics` hides a first failure (2026-12-08). `observe.Delta`
+    reports a counter as unavailable when the earlier sample of the
+    window has no value for it. A counter has no value until its first
+    increment in a process. So the first failure of a kind since a
+    process started is not a delta. After the live pass, `ohya metrics
+    --window 24h --role serve` listed
+    `hub_failures{failure_kind=commit}` and
+    `sqlite_outcomes{sqlite_outcome=busy}` as unavailable. The
+    history of a process shows 2 and 11. That history holds 24 hours,
+    so read it before and after a pass, and keep a copy. Fix form:
+    `Delta` reads an absent counter of the earlier sample of the same
+    instance as 0, and `TestDeltaMissingSampleIsUnavailable` changes.
+    Decision: change `Delta`, or document the rule in the reference.
+  - Hub service, one slow parse (2026-12-07). One call of `normalize`
+    in `internal/hubsync/endpoint.go` took 81.6 s in the minute that
+    ends at 23:56:40, the only call over 60 s in the retained history
+    of 24 hours. The parse reads no file. The hub parsed 0.3 MB in that
+    minute. That call is longer than the request timeout of the
+    uploader (60 s), so the device of that batch got no acknowledgment
+    and connected again: the hub admitted one connection in that
+    minute. The hub counters do not show whether the device sent the
+    bytes again. The cause is not known. The load of the host during
+    the call is not known either: `sar` has no sample between 23:50
+    and 00:10.
+  - Hub service in a pass (2026-12-08). The hub service writes no
+    journal line for a batch that it gives up. It handles the batch in
+    `Retry` with three attempts. Its counter `hub_failures` and the
+    durations of `hub_store_duration` in `history.jsonl` hold the
+    effects of a pass on the hub. The counter
+    `hub_failures{failure_kind=commit}` counts each failed store step,
+    so a batch is not its only cause. The extracts of the live pass and
+    of its retained day are `hub-history-pass.json` and
+    `hub-history-day.json` in `/var/tmp/ohya-plan008-live-rederive/`.
+  - W1, disk (2026-12-08, 00:40). The host has 15.9 GB free, and the
+    hub is 27.39 GB. The recovery point of the next release needs about
+    37.1 GB free, so `ohya setup` refuses until about 21.3 GB more is
     free. The Go build cache under `~/.cache/go-build` holds 40.6 GB,
     and `go clean -cache` gives it back. The cache grew by about 13 GB
     during the reviews of this plan, because each review built its own
     export. At 19:44 the host had 20.4 GB free and the cache held
     36.6 GB. GB in this entry is 1,000,000,000 bytes. `ohya setup`
     prints the same quantities in binary gigabytes with the label GB
-    (about 15.0 GB free for a recovery point of about 34.4 GB).
+    (about 14.8 GB free for a recovery point of about 34.6 GB).
     Decision: print GiB, MiB, and KiB in `store.FormatBytes`, as
     `ohya status` does, or keep the label GB.
-  - W1, test gap. A second read of the plan before the first chunk
-    passes every test. One scan took 2.2 s on the full copy. Fix form:
-    a counter `rederive_plan_scans` in `observe.Catalog`, and a test
-    that requires 1 scan for a pass with no chunk and 2 for a pass
-    with committed chunks. Decision: add the metric or accept the gap.
-  - W1, data. The full-copy pass left 1,241 Codex sessions with an empty
-    `first_prompt` (3,652 before). The cause is not known. A scan of
-    2,560 local rollout files is in the research note. 92 hold a user
-    record but no prompt record.
+  - W1, test gap. The tests do not catch a second read of the plan that
+    comes before the first progress report: that read would pass every
+    test. One scan took 2.2 s on the full copy and 52 s on the live hub
+    with nothing stale. That pass ran two minutes after the first pass,
+    between the one-minute load samples of 7.7 at 00:10 and 5.8 at
+    00:20 (`sar`); no sample falls in the pass. The host was not quiet
+    in the first pass: one reading of the one-minute load average at
+    23:57:32 was 35.8. That reading is not a `sar` sample. Fix form: a
+    counter `rederive_plan_scans` in `observe.Catalog`, and a test that
+    requires 1 scan for a pass with no chunk and 2 for a pass with
+    committed chunks. Decision: add the metric or accept the gap.
+  - W1, data. The full-copy pass left 1,241 Codex sessions with a NULL
+    `first_prompt` (3,652 before). The live pass left the same 1,241.
+    The cause is not known. A scan of 2,560 local rollout files is in
+    the research note. 92 hold a user record but no prompt record.
+  - MCP processes of an older build (2026-12-07). `ohya doctor` warns
+    that 3 of the 11 running `ohya mcp` processes run build `18eab6f`
+    (v0.8.4). They started 8 days ago, and a later install replaced
+    their binary on disk. They read and annotate only. Their sessions
+    get the query engine, the redaction, and the error hints of v0.8.4
+    until they reconnect the MCP server. That build predates the
+    content policy of ADR 0019 (`12fb727`). Its `sql` results keep
+    hidden characters, and its `annotate` accepts values that v0.8.6
+    rejects. `setup` never stops a coding session.
+    Decision: the owner reconnects them, or lets their sessions end.
   - W2, migration guard. No guard stops a writer from `main` from
     applying migration 016 to a schema 15 hub: `ohya mcp` does it at
     process start, and `serve`, `ingest`, `rederive`, `purge`,

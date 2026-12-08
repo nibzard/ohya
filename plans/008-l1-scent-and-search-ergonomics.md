@@ -2,11 +2,11 @@
 
 Written 2026-12-06 against `main` `0d362ae` (v0.8.6+, schema 15).
 
-Status: in delivery (2026-12-07).
+Status: in delivery (2026-12-08).
 
-| Workstream | State on 2026-12-07 |
+| Workstream | State on 2026-12-08 |
 | --- | --- |
-| W1 | On `main`. The rehearsal on a full copy passed the gate: 456.9 MiB of extra disk at peak and a clean `ohya doctor --deep`. The live hub pass waits for the approval of the owner and for a quiet window. Run it with the build of the rehearsal, `4acd23e`, or with the next release after its `ohya setup` migrated the hub. Follow the steps in [Live pass of the re-derive](../docs/release-operations.md#live-pass-of-the-re-derive). |
+| W1 | On `main`. The rehearsal on a full copy passed the gate: 456.9 MiB of extra disk at peak, and `ohya doctor --deep` exited 0 with one warning (the state directory of the rehearsal holds no device identity). The live hub pass ran from 2026-12-07 23:48 to 2026-12-08 00:10 with the build of the rehearsal, `4acd23e`: 2,911,911 events in 21 min 49 s, and a second pass found nothing stale. `ohya doctor --deep` on the live hub waits for free disk. The record and the steps are in [Release operations](../docs/release-operations.md#live-pass-of-the-re-derive). |
 | W2 | On `main`: migration 016 and the guidance of [ADR 0009](../docs/adr/0009-workspace-repository-observations.md). A build from `main` applies migration 016 when it opens a schema 15 hub with a writer. Writers of v0.8.6 then cannot open that hub. |
 | W3 | Step 1 is not run. It spends API budget and waits for approval. Step 2 waits for Step 1. The baseline build is `2ec951d`: the tool text of `0d362ae` plus W1. That build can record the hub parser counts in `manifest.json`; `0d362ae` cannot. |
 | W4 | On `main`. |
@@ -178,15 +178,16 @@ Tests & acceptance:
   75.8 GB) and clean `ohya doctor --deep`.
 - Live hub execution: run `ohya rederive` on `~/.ohya/hub.db` to advance all
   stale Claude Code and Codex sources and to fill the empty Codex
-  `first_prompt` rows. The pass waits for the approval of the owner and for a
-  quiet window. The installed v0.8.6 has the single-transaction pass, and a
+  `first_prompt` rows. The owner approved the pass, and it ran from 23:48
+  on 2026-12-07 to 00:10 on 2026-12-08 with the build of the rehearsal,
+  `4acd23e`. The installed v0.8.6 has the single-transaction pass, and a
   build from `main` applies migration 016 when it opens the live hub with a
-  writer. Use the build of the rehearsal, `4acd23e`. Or use the next release
-  after its `ohya setup` saved a recovery point and migrated the hub. Follow
-  the steps in
+  writer, so the pass used neither. It re-derived 2,911,911 events, and a
+  second pass found nothing stale. Codex sessions with a NULL `first_prompt`
+  fell from 3,652 at 23:43 to 1,241 at 00:13. The full copy left the same
+  1,241. The steps and the record are in
   [Live pass of the re-derive](../docs/release-operations.md#live-pass-of-the-re-derive).
-  On the full copy, the pass filled 2,411 of 3,652 Codex sessions that had an
-  empty `first_prompt`. 1,241 stayed empty.
+  `ohya doctor --deep` on the live hub waits for free disk.
 
 ### W2 — Clean L1 session surface (`sessions_settled` view + ADR 0009 guidance) (P1)
 
