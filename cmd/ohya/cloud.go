@@ -289,7 +289,3 @@ func runCloudExport(args []string, stdout, stderr io.Writer) error {
 	fmt.Fprintf(stdout, "exported hub=%s generation=%d sha256=%s to %s\n", exp.HubID, exp.Generation, exp.SHA256, exp.OutDir)
 	return nil
 }
-
-func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
-	return fmt.Errorf("migrate not yet implemented")
-}
