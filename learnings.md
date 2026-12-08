@@ -5,6 +5,11 @@
 - The public tap formula for v0.9.0 matches the archived formula qualified
   on Apple Silicon and under Rosetta. Homebrew owns the executable.
   [Formula](https://github.com/nibzard/homebrew-tap/blob/main/Formula/ohya.rb)
+- On Rex, `make check-macos` passed all 22 Swift tests and the app build
+  at `9659a1c`. An isolated app model test with command fixtures verified
+  the two-click migration flow and display of service recovery details.
+  The Linux setup test exercises service restart failure and recovery.
+  [Setup tests](internal/setup/service_setup_test.go)
 - Homebrew casks retain quarantine. Keep the ad-hoc app as an optional
   download and document Apple's **Open Anyway** flow. Revisit notarization
   if an eligible publisher joins.
