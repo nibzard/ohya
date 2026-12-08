@@ -221,6 +221,11 @@ How to use this file:
   restore on a replacement host, including cursor replay, device revocation,
   and source purge. See /notes/2026-12-08-ohya-cloud-backup-research.md.
 
+- Hosted hub research (2026-12-08). The existing upload and query protocol can
+  serve a cloud primary. Measure committed database page changes and rehearse
+  offline reads before selecting a local replica implementation. See
+  /notes/2026-12-08-ohya-hosted-hub-research.md.
+
 - Hub backup 2026-11-30 (an operator run on the live hub; the first copy of
   the hub database outside the VM): a hot copy, because the hub stays on.
   - Contents: consistent snapshots of `hub.db` (21,330,243,584 bytes,

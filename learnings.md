@@ -16,3 +16,14 @@
   has a lower storage list rate. Compare retained bytes and restore traffic.
   [R2 pricing](https://developers.cloudflare.com/r2/pricing/)
   [B2 pricing](https://www.backblaze.com/cloud-storage/pricing/)
+
+## 2026-12-08 · Hosted hub and replicas
+
+- The hub already accepts compressed source batches and serves remote queries
+  and annotation writes. Each uploader's checkpoints belong to one hub.
+  [Architecture](ARCHITECTURE.md)
+- Device upload and hub replication use different positions. A source cursor
+  tracks input bytes. A replica position must cover committed database changes,
+  including annotations, purges and search updates.
+  [Sync protocol](docs/sync-protocol.md)
+  [Litestream architecture](https://litestream.io/how-it-works/)
