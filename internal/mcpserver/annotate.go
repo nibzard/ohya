@@ -23,13 +23,11 @@ type annotateArgsOperation struct {
 	Value     any    `json:"value,omitempty" jsonschema:"JSON value; required for upsert, forbidden for delete; at most 64 KiB of UTF-8 JSON"`
 }
 
+const annotateExampleHint = `Example: {"operations":[{"op":"upsert","event_id":42,"namespace":"tags","key":"note","value":{"reason":"..."}}]}`
+
 func AnnotateDescription(o memory.Options) string {
-	return fmt.Sprintf(`Atomically apply a batch of annotation operations in event_annotations without modifying original transcripts.
+	return fmt.Sprintf(`Atomically apply annotation operations in event_annotations without modifying transcripts.
 
-Operation fields: "op" ("upsert"|"delete"), "event_id" (existing events.id), "namespace" and "key" (1-128 ASCII chars: letters, digits, _ - . /), "value" (any JSON for upsert; omit for delete).
-Rules: writer_id is hub-assigned as %s (never send writer_id; unknown fields are rejected). Identity is (event_id, namespace, key, writer_id). Upsert stores compact JSON, keeps created_at_ms on updates, and is a no-op on identical retries; absent delete counts as unchanged. Limits: %d ops, %d request bytes, %d bytes per value, no duplicate identities in one batch. Returns {"applied": n, "unchanged": m}. Query via sql.
-
-Example:
-{"operations":[{"op":"upsert","event_id":42,"namespace":"tags","key":"garbage","value":{"reason":"aborted start, single record","evidence":42}},{"op":"delete","event_id":42,"namespace":"tags","key":"needs-review"}]}
-`, o.WriterID, store.MaxAnnotationOperations, o.MaxAnnotateRequestBytes, store.MaxAnnotationValueBytes)
+Rules: writer_id is hub-assigned as %s (never send writer_id; unknown fields fail). Identity is (event_id, namespace, key, writer_id). Upsert stores compact JSON, keeps created_at_ms on updates, and is idempotent; absent delete is unchanged. Limits: %d ops, %d request bytes, %d bytes per value, no duplicate identities per batch. Returns {"applied": n, "unchanged": m}. Query via sql.`,
+		o.WriterID, store.MaxAnnotationOperations, o.MaxAnnotateRequestBytes, store.MaxAnnotationValueBytes)
 }

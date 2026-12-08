@@ -60,11 +60,12 @@ func New(backend Backend, o memory.Options, slimSchema bool) *mcp.Server {
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ annotateArgs) (*mcp.CallToolResult, store.AnnotateResult, error) {
 		result, err := backend.AnnotateAs(memory.WithOrigin(ctx, requestOrigin(req)), o.WriterID, req.Params.Arguments)
 		if err != nil {
-			return nil, store.AnnotateResult{}, fmt.Errorf("annotate tool: %w", err)
+			return nil, store.AnnotateResult{}, fmt.Errorf("annotate tool: %w\n%s", err, annotateExampleHint)
 		}
 		return nil, result, nil
 	})
 	addGuides(server, o, slimSchema)
+	addPrompts(server)
 	return server
 }
 
