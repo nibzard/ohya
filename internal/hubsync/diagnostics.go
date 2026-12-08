@@ -54,10 +54,14 @@ type RemoteLimits struct {
 	QueryTimeoutMS int64 `json:"query_timeout_ms"`
 	QueryMaxRows   int   `json:"query_max_rows"`
 	QueryMaxBytes  int   `json:"query_max_bytes"`
+	QuotaBytes     int64 `json:"quota_bytes,omitempty"`
 }
 
 type RemoteStatus struct {
 	FormatVersion         int                        `json:"format_version"`
+	HubID                 string                     `json:"hub_id,omitempty"`
+	Generation            uint64                     `json:"generation,omitempty"`
+	ReadOnly              bool                       `json:"read_only,omitempty"`
 	Hub                   RemoteIdentity             `json:"hub"`
 	GeneratedWallMS       int64                      `json:"generated_wall_ms"`
 	UptimeMS              *int64                     `json:"uptime_ms,omitempty"`

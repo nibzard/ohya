@@ -55,6 +55,9 @@ type Options struct {
 	DiagnosticsInterval time.Duration
 	DiagnosticsTimeout  time.Duration
 	Observer            observe.Observer
+	DBPath              string
+	MaxDBBytes          int64
+	ReadOnly            bool
 }
 
 type Endpoint struct {
@@ -366,6 +369,9 @@ func (e *Endpoint) handleRegistration(ctx context.Context, w io.Writer, deviceID
 			"registration names device %s, but the connection belongs to %s", reg.DeviceID, deviceID))
 		return true
 	}
+	if e.opts.ReadOnly {
+		return WriteError(w, CodeRejected, "hub is in read-only mode") != nil
+	}
 	if !events.Supported(reg.Agent) {
 		return WriteError(w, CodeUnsupported,
 			fmt.Sprintf("agent %q has no parser at this hub; this hub parses %q", reg.Agent, events.Agents)) != nil
@@ -388,6 +394,9 @@ func (e *Endpoint) handleSourceWorkspace(ctx context.Context, w io.Writer, devic
 			"source workspace names device %s, but the connection belongs to %s", sw.DeviceID, deviceID))
 		return true
 	}
+	if e.opts.ReadOnly {
+		return WriteError(w, CodeRejected, "hub is in read-only mode") != nil
+	}
 	storeStart := time.Now()
 	err := Retry(ctx, e.opts.Retry, permanentStoreError, func() error {
 		return e.db.SetSourceWorkspace(ctx, deviceID, sw.SourceID, sw.Path)
@@ -408,6 +417,14 @@ func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string
 	}
 	if err := validateBoundaries(b); err != nil {
 		return WriteError(w, CodeRejected, err.Error()) != nil
+	}
+	if len(b.Records) > 0 {
+		if e.opts.ReadOnly {
+			return WriteError(w, CodeRejected, "hub is in read-only mode") != nil
+		}
+		if e.quotaExceeded() {
+			return WriteError(w, CodeQuotaExceeded, "hub storage quota reached; export or purge history to resume") != nil
+		}
 	}
 
 	gateStart := time.Now()
@@ -580,6 +597,12 @@ func (e *Endpoint) handleAnnotate(ctx context.Context, w io.Writer, deviceID str
 		return WriteError(w, CodeNoRemote,
 			"this endpoint serves the upload protocol only; query and annotate frames are not enabled") != nil
 	}
+	if e.opts.ReadOnly {
+		return WriteError(w, CodeRejected, "hub is in read-only mode") != nil
+	}
+	if e.quotaExceeded() {
+		return WriteError(w, CodeQuotaExceeded, "hub storage quota reached; export or purge history to resume") != nil
+	}
 	ctx = memory.WithOrigin(ctx, memory.Origin{
 		Path:     observe.UsagePathRemote,
 		DeviceID: deviceID,
@@ -597,6 +620,9 @@ func (e *Endpoint) handleWorkspaces(ctx context.Context, wr io.Writer, deviceID 
 		_ = WriteError(wr, CodeAuth, fmt.Sprintf(
 			"workspaces frame names device %s, but the connection belongs to %s", w.DeviceID, deviceID))
 		return true
+	}
+	if e.opts.ReadOnly && len(w.Observations) > 0 {
+		return WriteError(wr, CodeRejected, "hub is in read-only mode") != nil
 	}
 	if !events.Supported(w.Agent) {
 		return WriteError(wr, CodeUnsupported,
@@ -626,6 +652,17 @@ func (e *Endpoint) handleWorkspaces(ctx context.Context, wr io.Writer, deviceID 
 		return true
 	}
 	return false
+}
+
+func (e *Endpoint) quotaExceeded() bool {
+	if e.opts.MaxDBBytes <= 0 || e.opts.DBPath == "" {
+		return false
+	}
+	size, err := store.DatabaseBytes(e.opts.DBPath)
+	if err != nil {
+		return false
+	}
+	return size >= e.opts.MaxDBBytes
 }
 
 func queryErrorCode(err error) ErrorCode {

@@ -92,6 +92,7 @@ const (
 	CodeInternal
 	CodeNoRemote
 	CodeDeadline
+	CodeQuotaExceeded
 )
 
 func (c ErrorCode) String() string {
@@ -120,6 +121,8 @@ func (c ErrorCode) String() string {
 		return "no-remote"
 	case CodeDeadline:
 		return "deadline"
+	case CodeQuotaExceeded:
+		return "quota-exceeded"
 	default:
 		return fmt.Sprintf("code(%d)", uint8(c))
 	}
