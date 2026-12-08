@@ -1,0 +1,1 @@
+The Devices tab shows the Mac from its existing status payload, with a copy action for the full ID. The remote hub uses its own reported identity. The comment check passed. The Swift build and tests require Xcode.
