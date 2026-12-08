@@ -204,10 +204,12 @@ on a shared virtual disk.
 - A second `ohya rederive` found no stale source. The pass took 2.2
   seconds.
 
-The rehearsal ran before six commits that change how the pass classifies
-and words an error (`6525a79`, `938bd6c`, `5ded527`, `e5fa613`,
-`b52917e`, `a187cd8`). One of them lets the final scan finish after an
-interrupt. The parser output is the same in both builds.
+The rehearsal ran before six commits that change the pass (`6525a79`,
+`938bd6c`, `5ded527`, `e5fa613`, `b52917e`, `a187cd8`). Four of them
+change how it classifies and words an error. One changes the wording of
+its note on the write-ahead log (`5ded527`). One lets the final scan
+finish after an interrupt (`e5fa613`). The parser output is the same in
+both builds.
 
 An earlier build of the chunked re-derive (`9b8cdc6`) rewrote every key
 column of each row and needed 1,088 MiB at peak and 28.4 minutes for the
@@ -222,34 +224,178 @@ busy timeout of 5 seconds. A longer stretch makes that write fail with
 `database is locked`. The hub service gives up a batch after about 15
 seconds and sends no acknowledgment. The device sends the batch again
 later. The ingest service reports the source and reads it again on its
-next pass. An annotate call fails, and the agent must call again. In the
-rehearsal, 7 of 725 stretches lasted 5 seconds or longer. The longest
-stretch was 20.6 seconds, in the first chunk.
+next pass. An annotate call fails, and the agent must call again. In
+the rehearsal, 7 of 725 stretches lasted 5 seconds or longer. The
+longest stretch was 20.6 seconds. It came from the first chunk, after
+the chunk joined 1,364 sources that share its sessions. A chunk commits
+all the sources that it joins in one transaction. It has no bound on
+events, sources, or time.
 
 Plan about 20 to 30 minutes for a hub of this size on a similar disk.
 The rehearsal on the full copy ran steps 3 to 5 in that order.
 
-1. Compare the revision of `ohya version` with the schema of the hub. A
-   build from `main` after `5ad6595` applies migration 016 when it opens
-   a schema 15 hub with a writer: `ohya mcp`, `serve`, `ingest`,
-   `rederive`, `purge`, `annotate`, `sources reallow`, and `setup`.
-   Writers of a release without migration 016, such as v0.8.6, then fail
-   to open the hub with `migration 016 is applied but missing from the
-   binary`. A writer of v0.8.6 that is already open, such as the `serve`
-   and `ingest` services, keeps writing until it restarts. Run the pass
-   with build `4acd23e`, the build of the rehearsal. Or wait for the
-   next release, and run the pass after its `ohya setup` saved a
+1. Compare the `schema` value of `ohya version` with the schema of the
+   hub that `ohya doctor` reports. A build from `main` after `5ad6595`
+   applies migration 016 when it opens a schema 15 hub with a writer:
+   `ohya mcp`, `serve`, `ingest`, `rederive`, `purge`, `annotate`,
+   `sources reallow`, and `setup`. Writers of a release without
+   migration 016, such as v0.8.6, then fail to open the hub with
+   `migration 016 is applied but missing from the binary`. A writer of
+   v0.8.6 that is already open, such as the `serve` and `ingest`
+   services, keeps writing until it restarts. Run the pass with build
+   `4acd23e`, the build of the rehearsal. That build is the file
+   `/var/tmp/ohya-plan008-w1-rehearsal/ohya-4acd23e`. When the file is
+   gone, check the revision out in a directory of its own and build it
+   there: `git worktree add <dir> 4acd23e`, then
+   `go build -tags sqlite_fts5 -o <dir>/ohya ./cmd/ohya`. Or wait for
+   the next release, and run the pass after its `ohya setup` saved a
    recovery point and migrated the hub.
-2. Run `ohya doctor` without `--deep`. Correct what it reports.
-3. Run `ohya rederive` in a quiet window. When it stops, do what the
-   hint of the error says, and run it again. The pass continues after
-   its committed chunks.
-4. Run `ohya rederive` again until it reports that nothing is stale.
-5. Run `ohya doctor --deep` once, after the pass. It needs free disk a
-   little more than the database size under `TMPDIR`. Do not run it
-   during a pass. Its long read can keep the write-ahead log from
-   truncating, and the pass then stops with `write_ahead_log_blocked`
-   when the log reaches 2 GiB.
+2. Run `ohya doctor` without `--deep`, with the installed release. On
+   a schema 15 hub, a build from `main` reports a `schema_version`
+   warning with the remedy `ohya ingest --once`. Step 5 tells you not
+   to do that before the `ohya setup` of the next release. Expect the
+   `parser_versions` warnings. They report the stale parser output,
+   and their remedy names `ohya rederive`. Do not run it at this step.
+   Step 3 says which build to use: on a host with v0.8.6, that command
+   through `PATH` is the pass of that release in one transaction.
+   Correct the other warnings, or write down why you keep one. The
+   line `fts_index` then has the severity `ok`, and its detail says
+   that the check was skipped. Read the line as skipped.
+3. Run `ohya rederive` in a quiet window, with the build of step 1 by
+   its path. On a host with v0.8.6 installed, `ohya rederive` through
+   `PATH` is the single-transaction pass of that release. Start the pass
+   under `nohup` or `tmux`: a closed terminal sends SIGHUP, and the pass
+   does not report a stop then. The committed chunks stay. When the pass
+   stops, do what the hint of the error says, and run it again. The pass
+   continues after its committed chunks.
+4. Run `ohya rederive` again until its JSON reports `events` 0 and
+   `stale_sources` 0. A pass is complete when its exit code is 0 and
+   its `error` is null. Stop and keep both messages when two runs stop
+   at the same record or session: that cause does not clear on a rerun.
+   A message that only names a source can come from a transient error,
+   so rerun once more in that case.
+
+   After the pass, check the other writers. Compare the samples of
+   `history.jsonl` under `observe/` in the state directory from before
+   and after the pass, and keep a copy: they stay for 24 hours. The hub
+   service writes no log line for a batch that it gives up. Read its
+   counter `hub_failures` there. A counter that a sample does not hold
+   has the value 0. `ohya metrics` reads the same samples, but it
+   reports a counter as unavailable when the first sample of its window
+   has no value for it. So it does not show the first failure of a kind
+   since the hub service started. Then count the lines `database is
+   locked` in the journal of the ingest service (`journalctl --user -u
+   ohya.service`). Each line holds the path of a session file, so print
+   counts and times only. Do not count `failed` in the lines
+   `imported`: the service prints that line only for a pass that
+   imported events.
+5. Run `ohya doctor --deep` once, after the pass, with the installed
+   release or with build `4acd23e`. It copies the database to `TMPDIR`.
+   It refuses to start without free disk of the size of the database and
+   the write-ahead log, plus 10 percent and 64 MiB. For the live hub,
+   that is about 30.3 GB. The command prints it as 28.2 GB, in binary
+   units. It needs time in proportion to the database size: 24.4 minutes
+   on the full copy. Do not run it during a pass. Its long read can keep
+   the write-ahead log from truncating, and the pass then stops with
+   `write_ahead_log_blocked` when the log reaches 2 GiB. A build from
+   `main` also runs the check on a schema 15 hub, but it tells you to
+   run `ohya ingest --once`. Do not do that before the `ohya setup` of
+   the next release: that writer applies migration 016.
+
+On the evening of 2026-12-07, the owner approved the pass, and steps 1
+to 4 ran on the live hub. The pass of step 3 ran with build `4acd23e`
+from 23:48:12 on 2026-12-07 to 00:10:01 on 2026-12-08. The second pass
+of step 4 ran at 00:12 on 2026-12-08. At 23:43, the hub held 3,874,017
+events in 10,978 sources on schema 15. The ingest service and the hub
+service of v0.8.6 were running, with eleven `ohya mcp` processes: eight
+of v0.8.6 and three of v0.8.4. The pass re-derived 2,911,911 events in
+7,702 sessions and 619 chunks in 21 minutes 49 seconds.
+
+The pass did not run in a quiet window. Another session ran five jobs on
+the host. One reading of the one-minute load average, taken by hand at
+23:57:32, was 35.8. `sar` has no sample between 23:50:01 and 00:10:01.
+In the 10 minutes to 00:10:01, the last 10 of the pass, the CPU was
+91 percent in user space and 3.5 percent idle. The disk was 36 percent
+busy. The durations of this pass do not compare with the rehearsal.
+
+- Nothing bounds the events or the time of the first source of a chunk.
+  Only the disk rule limits its size. On the live hub, the first chunk
+  of the Claude Code queue joined 670 more sources. The next expansion
+  printed after 69,765 events were committed, so that chunk committed
+  at most 69,765 events. The pass committed 73,184 more before the
+  following expansion. The first chunk of the Codex queue joined 1
+  source.
+- Nobody timed the stretches of the write lock. The ingest service
+  failed 11 times with `database is locked` on 4 sources, from 23:48:20
+  to 23:50:00. Each failure came after a wait of 5 seconds. Four times,
+  one failure came 5 seconds after another, so three stretches of the
+  write lock lasted 10 seconds or more. The longest of them lasted at
+  least 15 seconds. The ten failures to 23:49:18 leave at most 4.4
+  seconds between two waits, so the pass held the write lock for at
+  least 50 of 63 seconds. A failed source keeps its checkpoint, so the
+  service reads it again on its next poll. The service logged no
+  failure after 23:50:00. Its next line `imported` printed 7 seconds
+  later, and a pass that imports nothing prints no line. How late the
+  events of the four sources arrived was not measured.
+- The hub service timed 110 store steps from 23:47 to 00:10, retries
+  included: 109 batches and one step of another kind. The counters do
+  not name that step: it can be a registration, a workspace write, or
+  a probe. The service gave up 2 batches before 23:49:40. In the 23
+  minutes before the pass, each store step took at most 100 ms. In the
+  pass, 26 store steps took at most 100 ms, 41 took 100 ms to 1
+  second, 37 took 1 to 5 seconds, and 6 took 5 to 30 seconds. After
+  the sample at 23:50:40, the service had no busy outcome and no store
+  step over 5 seconds. But 68 of the 91 store steps from that sample
+  to the end of the pass took over 100 ms, and 32 took over 1 second.
+  The last store step over 1 second ended before the sample at
+  00:05:40, and the pass ended at 00:10:01. The pass did not measure
+  whether the devices sent the two batches again.
+- One call of `normalize` took 81.6 seconds and ended in the minute
+  that ends at 23:56:40. That is longer than the request timeout of
+  the uploader, 60 seconds. So the device that sent that batch got no
+  acknowledgment in time and connected again. The hub admitted one
+  connection in that minute, and no other from 22:00 to 02:44. The
+  store step without a batch fell in that minute too, so it can come
+  from that connection. After a connection, the uploader asks first
+  for the cursor of each source, and the hub recorded no wait at a
+  source gate over 25 ms. So no second copy of that batch reached the
+  hub before the call ended. The hub counters do not show whether the
+  device sent the bytes again. The cause of the call is not known.
+- No `sql` call and no `annotate` call of the `ohya mcp` processes
+  left a usage record during the pass. From 23:40 to 00:20, their
+  usage records hold three `sql` calls, at 23:42 (two) and at 00:18,
+  and all succeeded. A local call of `ohya sql`, `ohya search`,
+  `ohya show`, or `ohya sessions` writes no usage record. So the
+  record holds no test of the effect of the pass on the `sql` tool.
+- A second pass, at 00:12, found nothing stale in 52 seconds. On the
+  full copy, it took 2.2 seconds.
+- `ohya doctor` passed before and after the pass. Before the pass, it
+  reported the stale parser output. Its other warning names three `ohya
+  mcp` processes of build v0.8.4. Their sessions get the query engine,
+  the redaction, and the error hints of that build until they reconnect
+  the MCP server. That build predates the content policy of ADR 0019.
+- For the 3,865,392 events with an id at or below 3,865,454, the count,
+  the total length of the raw records (16,069,186,957 characters), and
+  the number of annotations (4) did not change. The hub held 8,625 more
+  events at 23:43, and the measurement does not cover them. The text
+  fell from 4,140,181,017 to 4,111,392,599 characters, a decrease of
+  28,788,418, the same as on the full copy. The events with text fell
+  from 1,960,431 to 1,954,660, and the full-text index held as many rows
+  each time. The CJK side index fell from 2,900 to 2,891 rows. Codex
+  sessions with a NULL `first_prompt` fell from 3,652 at 23:43 to 1,241
+  at 00:13.
+- SQLite's quick check passed and the foreign-key check found no
+  violation, before and after the pass. The quick check covers the
+  structure of the full-text index. It does not show that each row with
+  text has its index entry.
+- The hub service samples the size of the write-ahead log each minute.
+  Its largest sample in the 24 hours around the pass is 181 MiB, at
+  23:48:40, during the first chunk that joined sources. From 23:49:40 to
+  the end of the pass, the samples show at most 24 MiB. Nobody measured
+  the peak between two samples.
+- Step 5 did not run: it needs about 30.3 GB free, and the host had
+  15.9 GB. The full-text index of the live hub has no integrity check
+  yet.
 
 ## Recovery point cost
 
