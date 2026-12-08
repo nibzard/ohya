@@ -395,7 +395,14 @@ cannot choose it.
 
 `ohya mcp --replica` serves read-only `sql` queries against the local
 `~/.ohya/replica/replica.db` while routing `annotate` writes to the joined
-primary hub (failing explicitly when offline or unpaired).
+primary hub (failing explicitly when offline or unpaired), and annotates query
+results with `source: "replica"` and `replica_age_seconds`.
+
+The MCP server also publishes progressive-disclosure slash prompts
+(`resume-project`, `recall-topic`, `garbage-audit`) so multi-step recall and
+purge workflows stay out of startup tool descriptions until requested, while
+reactive `hint` fields and SQLite error tips handle `0`-row `repo` lookups,
+row/byte truncation, and `>4 MiB` blobs on demand.
 
 `ohya cloud` manages hosted hubs via subcommands `estimate` (local size and
 plan summary), `enroll` (create Polar checkout and poll token), `poll`

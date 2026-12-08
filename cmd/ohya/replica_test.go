@@ -204,8 +204,8 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	defer closeB()
 
 	qRes, err := b.Query(context.Background(), "SELECT count(*) FROM events")
-	if err != nil || qRes.RowCount != 1 {
-		t.Fatalf("replicaMCPBackend Query = (%+v, %v)", qRes, err)
+	if err != nil || qRes.RowCount != 1 || qRes.Source != "replica" || qRes.ReplicaAgeSeconds == nil {
+		t.Fatalf("replicaMCPBackend Query = (%+v, %v), want source=replica and non-nil age", qRes, err)
 	}
 	if _, err := b.AnnotateAs(context.Background(), "w1", json.RawMessage(`{"operations":[]}`)); err == nil || !strings.Contains(err.Error(), "read-only") {
 		t.Fatalf("expected explicit read-only annotate error when unpaired, got %v", err)

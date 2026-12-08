@@ -181,11 +181,12 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 }
 
 type replicaMCPBackend struct {
-	reader   recallBackend
-	writerID string
-	joinDir  string
-	remote   annotateBackend
-	closeRem func()
+	reader     recallBackend
+	writerID   string
+	replicaDir string
+	joinDir    string
+	remote     annotateBackend
+	closeRem   func()
 }
 
 func openReplicaMCPBackend(replicaDir, joinDir string, opts memory.Options) (*replicaMCPBackend, func(), error) {
@@ -208,11 +209,12 @@ func openReplicaMCPBackend(replicaDir, joinDir string, opts memory.Options) (*re
 	}
 
 	b := &replicaMCPBackend{
-		reader:   eng,
-		writerID: writerID,
-		joinDir:  joinDir,
-		remote:   rem,
-		closeRem: closeRem,
+		reader:     eng,
+		writerID:   writerID,
+		replicaDir: replicaDir,
+		joinDir:    joinDir,
+		remote:     rem,
+		closeRem:   closeRem,
 	}
 	closeAll := func() {
 		if b.closeRem != nil {
@@ -224,7 +226,16 @@ func openReplicaMCPBackend(replicaDir, joinDir string, opts memory.Options) (*re
 }
 
 func (b *replicaMCPBackend) Query(ctx context.Context, query string) (memory.Result, error) {
-	return b.reader.Query(ctx, query)
+	res, err := b.reader.Query(ctx, query)
+	if err != nil {
+		return res, err
+	}
+	res.Source = "replica"
+	if st, serr := replica.LoadState(b.replicaDir); serr == nil {
+		age := replica.AgeSeconds(st, time.Now())
+		res.ReplicaAgeSeconds = &age
+	}
+	return res, nil
 }
 
 func (b *replicaMCPBackend) AnnotateAs(ctx context.Context, writerID string, raw json.RawMessage) (store.AnnotateResult, error) {

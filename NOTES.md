@@ -4128,3 +4128,12 @@ How to use this file:
   online-backup snapshots use rollback journal (`delete`), so `replica.OpenReader`
   opens single-file `replica.db` snapshots with `mode=ro&_query_only=on`.
   Milestone 7 (live Netcup/B2/Polar launch gates) remains operator-owned.
+
+- Progressive MCP disclosure & reactive hints (2026-12-08). Fixed `hintLike`
+  misfire when `LIKE` targets non-event columns (`s.cwd LIKE`) joined to
+  `events`, added reactive `Result.Hint` (empty `repo` filter -> `cwd` fallback;
+  row/byte truncation tips) and `substr(text, 1, 4000)` guidance on `ErrTooBig`,
+  trimmed `AnnotateDescription` from ~993 B to ~488 B with reactive
+  `annotateExampleHint` on errors, added MCP prompts (`resume-project`,
+  `recall-topic`, `garbage-audit`), and surfaced `source`/`replica_age_seconds`
+  on `ohya mcp --replica` queries.
