@@ -20,8 +20,9 @@ var sourcesSpec = commandSpec{
 	description: "The hub operator's surface for source lifecycle actions that live in the transcript database. " +
 		"A purged source is tombstoned and refused at the write path until the owner re-admits it here.",
 	argsTitle: "Commands",
-	args:      `reallow <source-id>  remove a purge tombstone so its device syncs again`,
-	examples:  []string{"ohya sources reallow <source-id>"},
+	args: `reallow <source-id>          remove a purge tombstone so its device syncs again
+reconcile-purge <source-id>  reconcile a source purge onto a restored hub`,
+	examples: []string{"ohya sources reallow <source-id>"},
 }
 
 func runSourcesCommand(args []string, stdout, stderr io.Writer) error {
@@ -33,6 +34,8 @@ func runSourcesCommand(args []string, stdout, stderr io.Writer) error {
 	switch cmd {
 	case "reallow":
 		return runSourcesReallow(rest, stdout, stderr)
+	case "reconcile-purge":
+		return runSourcesReconcilePurge(rest, stdout, stderr)
 	default:
 		return usageError{cmd: "ohya sources", msg: fmt.Sprintf("unknown sources subcommand %q", cmd)}
 	}
@@ -97,4 +100,64 @@ func runSourcesReallow(args []string, stdout, stderr io.Writer) error {
 type reallowJSONData struct {
 	SourceID    string `json:"source_id"`
 	CursorBytes int64  `json:"cursor_bytes"`
+}
+
+var sourcesReconcilePurgeSpec = commandSpec{
+	name:        "ohya sources reconcile-purge",
+	synopsis:    "reconcile a source purge onto a restored hub",
+	usageLine:   "ohya sources reconcile-purge <source-id> [flags]",
+	description: "Idempotently deletes any events belonging to the source and records or advances its purged_sources tombstone.",
+	args:        "<source-id>  source ID to keep purged",
+	examples:    []string{"ohya sources reconcile-purge --db /srv/tenant/hub.db --device-id <dev> --agent claude-code --cursor 1024 <source-id>"},
+}
+
+func runSourcesReconcilePurge(args []string, stdout, stderr io.Writer) error {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return fmt.Errorf("resolve home directory: %w", err)
+	}
+	c := newCommandFlags(sourcesReconcilePurgeSpec)
+	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "hub database `path`")
+	deviceID := c.fs.String("device-id", "", "owning device `id`")
+	agent := c.fs.String("agent", "", "agent `name`")
+	path := c.fs.String("path", "", "source file `path`")
+	cursor := c.fs.Int64("cursor", 0, "purged cursor `bytes`")
+	purgedAtMS := c.fs.Int64("purged-at-ms", 0, "purge timestamp in unix milliseconds")
+	scope := c.fs.String("scope", "reconciled", "purge scope label")
+	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
+	if err := c.parse(args, stdout); err != nil {
+		return err
+	}
+	if c.fs.NArg() != 1 {
+		return c.usageErrorf("reconcile-purge needs exactly one source ID")
+	}
+	sourceID := c.fs.Arg(0)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	hub, err := store.Open(ctx, *db)
+	if err != nil {
+		return jsonFailurePrint(*asJSON, stdout, sourcesReconcilePurgeSpec.name,
+			classify(err, "database_open_failed", "check the --db path and its permissions"))
+	}
+	defer hub.Close()
+	info := store.PurgedSourceInfo{
+		SourceID:   sourceID,
+		DeviceID:   *deviceID,
+		Agent:      *agent,
+		Path:       *path,
+		Cursor:     *cursor,
+		Scope:      *scope,
+		PurgedAtMS: *purgedAtMS,
+	}
+	if err := hub.ReconcilePurgedSource(ctx, info); err != nil {
+		return jsonFailurePrint(*asJSON, stdout, sourcesReconcilePurgeSpec.name,
+			classify(err, "reconcile_purge_failed", "verify --device-id and --agent"))
+	}
+	if *asJSON {
+		return printJSON(stdout, sourcesReconcilePurgeSpec.name, reallowJSONData{
+			SourceID: sourceID, CursorBytes: *cursor,
+		})
+	}
+	fmt.Fprintf(stdout, "%s purge reconciled\n", sourceID)
+	return nil
 }

@@ -23,7 +23,8 @@ var devicesSpec = commandSpec{
 	argsTitle: "Commands",
 	args: `invite              issue a one-time join code
 list                list devices and invitations
-revoke <device-id>  revoke a device, final for its identity`,
+revoke <device-id>  revoke a device, final for its identity
+reconcile-revocation <device-id>  reconcile a device revocation on a restored registry`,
 	examples: []string{"ohya devices invite --ttl 15m", "ohya devices revoke <device-id>"},
 }
 
@@ -40,6 +41,8 @@ func runDevicesCommand(args []string, stdout, stderr io.Writer) error {
 		return runDevicesList(rest, stdout, stderr)
 	case "revoke":
 		return runDevicesRevoke(rest, stdout, stderr)
+	case "reconcile-revocation":
+		return runDevicesReconcileRevocation(rest, stdout, stderr)
 	default:
 		return usageError{cmd: "ohya devices", msg: fmt.Sprintf("unknown devices subcommand %q", cmd)}
 	}
@@ -337,6 +340,43 @@ func runDevicesRevoke(args []string, stdout, stderr io.Writer) error {
 
 type revokeJSONData struct {
 	DeviceID string `json:"device_id"`
+}
+
+var devicesReconcileSpec = commandSpec{
+	name:        "ohya devices reconcile-revocation",
+	synopsis:    "reconcile a device revocation onto a restored registry",
+	usageLine:   "ohya devices reconcile-revocation <device-id> [flags]",
+	description: "Marks a device revoked in registry.db, or inserts a revoked tombstone record when the device was paired after the restored backup.",
+	args:        "<device-id>  32-hex device ID to keep revoked",
+	examples:    []string{"ohya devices reconcile-revocation --state /srv/tenant --revoked-at-ms 1731800000000 <device-id>"},
+}
+
+func runDevicesReconcileRevocation(args []string, stdout, stderr io.Writer) error {
+	flags, err := newRegistryFlags(devicesReconcileSpec)
+	if err != nil {
+		return err
+	}
+	revokedAtMS := flags.c.fs.Int64("revoked-at-ms", 0, "revocation timestamp in unix milliseconds")
+	if err := flags.c.parse(args, stdout); err != nil {
+		return err
+	}
+	if flags.c.fs.NArg() != 1 {
+		return flags.c.usageErrorf("reconcile-revocation needs exactly one device ID")
+	}
+	deviceID := flags.c.fs.Arg(0)
+	reg, err := flags.openRegistry()
+	if err != nil {
+		return jsonFailurePrint(*flags.json, stdout, devicesReconcileSpec.name, err)
+	}
+	defer reg.Close()
+	if err := reg.ReconcileRevocation(context.Background(), deviceID, *revokedAtMS); err != nil {
+		return jsonFailurePrint(*flags.json, stdout, devicesReconcileSpec.name, err)
+	}
+	if *flags.json {
+		return printJSON(stdout, devicesReconcileSpec.name, revokeJSONData{DeviceID: deviceID})
+	}
+	fmt.Fprintln(stdout, deviceID, "reconciled")
+	return nil
 }
 
 func msTime(ms int64) string {

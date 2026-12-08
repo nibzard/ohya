@@ -359,6 +359,63 @@ func (d *DB) Revoke(ctx context.Context, deviceID string) error {
 	}
 }
 
+func (d *DB) ReconcileRevocation(ctx context.Context, deviceID string, revokedAtMS int64) error {
+	if !device.ValidID(deviceID) {
+		return fmt.Errorf("registry: reconcile revocation: %w (device %q)", ErrDeviceUnknown, deviceID)
+	}
+	if revokedAtMS <= 0 {
+		revokedAtMS = time.Now().UnixMilli()
+	}
+	tx, err := d.writer.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("registry: reconcile revocation %s: begin: %w", deviceID, err)
+	}
+	defer tx.Rollback()
+
+	var state string
+	err = tx.QueryRowContext(ctx, `SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&state)
+	switch {
+	case err == nil && state == "revoked":
+		return nil
+	case err == nil && state == "active":
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE devices SET state = 'revoked', revoked_at_ms = ? WHERE device_id = ?`,
+			revokedAtMS, deviceID); err != nil {
+			return fmt.Errorf("registry: reconcile revocation %s: update: %w", deviceID, err)
+		}
+	case errors.Is(err, sql.ErrNoRows):
+		invID, err := newSecret()
+		if err != nil {
+			return err
+		}
+		invSecret, err := newSecret()
+		if err != nil {
+			return err
+		}
+		credSecret, err := newSecret()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO invitations (id, secret_digest, state, used_by, expires_at_ms, created_at_ms)
+			 VALUES (?, ?, 'used', ?, ?, ?)`,
+			invID, digest(invSecret), deviceID, revokedAtMS, revokedAtMS); err != nil {
+			return fmt.Errorf("registry: reconcile revocation %s: insert invitation: %w", deviceID, err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO devices (device_id, state, credential_digest, paired_via, paired_at_ms, revoked_at_ms)
+			 VALUES (?, 'revoked', ?, ?, ?, ?)`,
+			deviceID, digest(credSecret), invID, revokedAtMS, revokedAtMS); err != nil {
+			return fmt.Errorf("registry: reconcile revocation %s: insert device: %w", deviceID, err)
+		}
+	case err != nil:
+		return fmt.Errorf("registry: reconcile revocation %s: %w", deviceID, err)
+	default:
+		return fmt.Errorf("registry: reconcile revocation %s: device state is %q", deviceID, state)
+	}
+	return tx.Commit()
+}
+
 func (d *DB) List(ctx context.Context) ([]DeviceInfo, error) {
 	rows, err := d.writer.QueryContext(ctx,
 		`SELECT device_id, state, paired_via, paired_at_ms, revoked_at_ms, last_path, last_sync_at_ms
