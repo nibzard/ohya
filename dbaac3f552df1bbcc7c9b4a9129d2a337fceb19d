@@ -1,0 +1,1 @@
+See docs/adr/0024-remote-device-invitations.md. The hub grants invitation rights per paired identity. Transactional issuance and a stable request nonce make retries return the same invitation.
