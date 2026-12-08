@@ -53,6 +53,15 @@ launchd service run the same binary.
 - When the bundled copy is a newer release than the installed one, the
   Status tab offers **Update**, which runs the bundled `ohya install`.
 
+## Invite another device
+
+If this Mac is joined to a remote hub, the hub operator must run
+`ohya devices grant-invite <mac-device-id>` once on the hub. Open
+**Devices → Invite Device** on the Mac. Run the command from **Copy Install
+Cmd** on the new machine and paste the code from **Copy Code** at the hidden
+prompt. The card shows the 15-minute countdown and confirms when the new
+device joins. See the [remote invitation commands](../../docs/reference.md#remote-invitations).
+
 ## Release disk image
 
 `scripts/package-app.sh` builds the release DMG from the two native

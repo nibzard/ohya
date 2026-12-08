@@ -51,6 +51,7 @@ type Options struct {
 	IdleTimeout         time.Duration
 	WriteTimeout        time.Duration
 	Remote              RemoteEngine
+	Invitation          InvitationHandler
 	Diagnostics         DiagnosticsProvider
 	DiagnosticsInterval time.Duration
 	DiagnosticsTimeout  time.Duration
@@ -343,6 +344,8 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 			closeConn = e.handleWorkspaces(ctx, session, deviceID, *frame.Workspaces)
 		case frame.Diagnostics != nil:
 			closeConn = e.handleDiagnostics(ctx, session, deviceID, *frame.Diagnostics)
+		case frame.Invitation != nil:
+			closeConn = e.handleInvitation(ctx, session, deviceID, *frame.Invitation)
 		case frame.Probes != nil:
 			closeConn = e.handleProbes(ctx, session, deviceID, *frame.Probes)
 		}
@@ -464,6 +467,9 @@ func (e *Endpoint) capabilities() Capabilities {
 	caps := CapZstdBatches | CapSourceWorkspace | CapBatchProbes
 	if e.diagnostics != nil {
 		caps |= CapRemoteStatus
+	}
+	if e.opts.Invitation != nil {
+		caps |= CapRemoteInvites
 	}
 	return caps
 }

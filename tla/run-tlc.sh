@@ -43,6 +43,7 @@ check() {
 check Sync SyncConcurrent SyncFailures SyncLiveness
 check Auth Auth AuthWide
 check Registration Registration
+check Invitations Invitations
 
 echo ""
 echo "All models checked: no errors."
