@@ -20,6 +20,12 @@
   batches, the failures, and the backlog. The uploader v0.9.0 synced
   with the hub v0.10.0: 30 batch attempts and one read failure in
   5.5 min.
+- A Homebrew install does not replace a standalone executable on a
+  Mac. `~/.local/bin` precedes `/opt/homebrew/bin` in `PATH` and in the
+  resolution order of the app, so the Homebrew copy stays unused and
+  `brew upgrade` does not update the executable in use. The app's
+  installer did the real update: it copied its bundled executable to
+  `~/.local/bin`, kept a recovery copy, and restarted the service.
 
 ## 2026-12-09 · macOS release checks
 

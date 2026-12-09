@@ -27,20 +27,31 @@ How to use this file:
   the checks on Linux and macOS and is published as
   [v0.10.0](https://github.com/nibzard/ohya/releases/tag/v0.10.0). The
   published installer ran on the Linux hub with no change, because the
-  hub already ran the same bytes. The Mac still runs v0.9.0 (service
-  and app). Open steps:
+  hub already ran the same bytes. The Mac runs v0.10.0 since 2026-12-09
+  at 23:55 CET (service, app, and command-line interface). Its update
+  used the executable inside `Ohya.app`. Open steps:
   - Fresh installation under the normal Mac `com.nibzard.ohya` label and
     the first launch of the app in a clean macOS account are not tested.
     The Mac account has a live service, and the Intel checks ran through
     Rosetta.
   - Each open agent session still runs an older `ohya mcp` process.
     A new session loads the new build.
+  - A Homebrew install on a Mac with a standalone install adds an
+    unused second copy. `~/.local/bin` precedes `/opt/homebrew/bin` in
+    `PATH` and in the resolution order of the app, so `brew upgrade`
+    does not update the executable in use. The setup of a Homebrew
+    install needs a rule for an existing standalone executable.
   - A second paired device (`a0bf9985`, a Linux host) last synced on
     2026-12-08 at 18:47 UTC. It is not the Mac. The cause is not known.
   - Measure the trigger sentence over 6 to 8 weeks with
     `ohya usage --since 7d --json`. The baseline of the week before the
     new instructions is 9 calling sessions of 41 short-prompt sessions.
   See [release note](/notes/2026-12-09-ohya-v0.10.0-release.md).
+
+- Stale installer claim in the reference (2026-12-09). The section
+  "Setup and installer" says that no release assets are published yet.
+  The releases v0.9.0 and v0.10.0 are published with six assets each.
+  [Reference](docs/reference.md#setup-and-installer)
 
 - Branch review fixes (2026-12-09). Recall uses the recording device,
   private worktree directory, and exact task identity before limiting to
