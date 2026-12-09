@@ -24,17 +24,31 @@ How to use this file:
   test device from the app. See [ADR 0024](docs/adr/0024-remote-device-invitations.md).
 
 - v0.10.0 release state (2026-12-09). Commit `b14b0a2` (schema 16) is
-  qualified for Linux and runs on the Linux hub, installed from the
-  local archive. It is not tagged or published. Open steps:
-  - Qualify the two macOS archives, the app, and the disk image when a
-    Mac is online. Then publish with approval and run the published
-    installer on the hub.
+  qualified for Linux and macOS and is not tagged or published. The
+  live Linux hub runs the local archive. The verified assets and the
+  release notes are in `~/ohya-artifacts/v0.10.0` of the release host.
+  Open steps:
+  - Publish with approval: the tag, the GitHub release, the formula of
+    the public tap, then the published installer on the hub.
+  - Fresh installation under the normal Mac `com.nibzard.ohya` label and
+    the first launch of the app in a clean macOS account are not tested.
+    The Mac account has a live service, and the Intel checks ran through
+    Rosetta.
   - Each open agent session still runs an older `ohya mcp` process.
     A new session loads the new build.
   - Measure the trigger sentence over 6 to 8 weeks with
     `ohya usage --since 7d --json`. The baseline of the week before the
     new instructions is 9 calling sessions of 41 short-prompt sessions.
   See [release note](/notes/2026-12-09-ohya-v0.10.0-release.md).
+
+- A test depends on the umask (2026-12-09). `TestHubCorruptIdentity` in
+  `internal/transport/address` writes an identity with mode `0640` and
+  expects that `NewHub` refuses it. Under `umask 077` the file is `0600`,
+  `NewHub` accepts it, and the test fails. The test dates from
+  2026-11-17 and is unchanged since v0.9.0. The release checks passed
+  under `umask 022`. Fix: set the mode with `os.Chmod` after the write.
+  Then run the suite under `umask 077` to find other tests of this kind.
+  [Test](internal/transport/address/address_test.go)
 
 - Branch review fixes (2026-12-09). Recall uses the recording device,
   private worktree directory, and exact task identity before limiting to

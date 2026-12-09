@@ -774,18 +774,28 @@ space before you upgrade. Beyond that:
   with 20 passed checks and one `mcp_build` warning for 8 open agent
   sessions running older `ohya mcp` processes.
   [Release](https://github.com/nibzard/ohya/releases/tag/v0.9.0)
-- v0.10.0 (commit `b14b0a2`, schema 16) is qualified for Linux and is not
+- v0.10.0 (commit `b14b0a2`, schema 16) qualified locally and is not
   tagged or published. The Linux archive passed the Go checks, HTTPS
   bootstrap, and user-service smoke in a clean Ubuntu 22.04.5 KVM guest
   with 3 GB of memory (`ohya doctor` verified schema 16 after ingesting
   16 fixture events). Linux race and packaging checks passed on the
   Ubuntu 24.04.5 development host (`b14b0a2`), and all nine models
-  passed `make tla` with the TLC heap limited to 2.7 GB. The macOS
-  qualification is open, because no Mac was online. The live Linux hub
-  runs the qualified local archive through `ohya install --version
-  v0.10.0 --hub --json` (exit 0 in 3 s, backup not needed), not the
-  published installer. `ohya doctor` exited 0 with 20 passed checks and
-  one `mcp_build` warning for 7 open agent sessions that run older
+  passed `make tla` with the TLC heap limited to 2.7 GB. Both Mac
+  archives passed the Go checks with `GOFLAGS=-count=1`, HTTPS
+  bootstrap, temporary-label `launchd` capture fixture tests (the job
+  kept one run; `ohya doctor` verified schema 16), `otool -L`, and the
+  Homebrew smoke (with a private prefix clone for Intel under Rosetta
+  on macOS 27.2.1) while the existing Mac service kept its PID. The Mac
+  account has a live ohya service, so the checks of the `archive`
+  command ran by hand under `umask 022`. All 22 Swift tests passed, the
+  universal disk image passed `verify_disk_image`, and
+  `release-local.py verify` passed. Fresh installation under the normal
+  Mac `com.nibzard.ohya` label, the first launch of the app in a clean
+  account, and Intel hardware remain open. The live Linux hub runs the
+  qualified local archive through `ohya install --version v0.10.0
+  --hub --json` (exit 0 in 3 s, backup not needed), not the published
+  installer. `ohya doctor` exited 0 with 20 passed checks and one
+  `mcp_build` warning for 7 open agent sessions that run older
   `ohya mcp` processes.
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;

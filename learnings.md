@@ -1,5 +1,23 @@
 # Project learnings
 
+## 2026-12-09 · macOS release checks
+
+- Run the release checks with the umask of a shell (`022`).
+  `TestHubCorruptIdentity` writes an identity with mode `0640` and
+  expects a refusal. Under `umask 077` the file is `0600`, no refusal
+  comes, and the test fails. `release-local.py` changes no umask. A
+  private workspace directory keeps the outputs private.
+  [Test](internal/transport/address/address_test.go)
+- Prove a Rosetta shell with `uname -m`. On macOS, `arch` prints `i386`
+  for an Intel 64-bit process. `go env GOHOSTARCH` prints `amd64`.
+- Read the run count of a `launchd` job. `launchctl print` shows
+  `last exit code` for each job, so the key does not prove an exit.
+  `runs = 1` with `last exit code = (never exited)` proves that the job
+  did not restart.
+- Set `COPYFILE_DISABLE=1` when `tar` streams files from macOS to
+  another system. Without it, each file with an extended attribute adds
+  a `._name` file to the stream.
+
 ## 2026-12-09 · Release evidence on a shared host
 
 - Limit the heap of TLC when other work shares the memory of the host.
