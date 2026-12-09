@@ -1,0 +1,31 @@
+The close-out rule is the rule of Looper, not a rule of ohya.
+
+Looper reads the result of a run in `Agent.run`
+(internal/looper/agent.go): the `structured_output` of Claude Code
+when it exists, or else the final message. Then `extractObject`
+accepts one JSON object, plain or in one fenced block. The first
+design read the `StructuredOutput` call only. I took "Codex makes no
+structured output call" for "a Codex run has no result". The code of
+Looper showed the second path, and the hub confirmed it: 96 of 102
+Codex runs end with a JSON text.
+
+The groups are by task id and by task title. The id alone is
+ambiguous: five tasks share the id T123 on the hub.
+
+The lookup reads the last 12 events only. A search of the whole run
+reads every event of a run without a close-out (36 runs held 36,057
+events in 30 days) and can hit the deadline of 5 s. The bound agreed
+with the whole-run search for 939 of 939 runs. `coalesce` in the join
+runs the text lookup only for a run without a call in the tail.
+
+The JSON carries `title`, `blockers`, and `unblock_when`. The title
+separates tasks that share an id, and the reason is the purpose of
+the command. The three fields pass through the redaction of the
+recall commands. ADR 0005 records the exception.
+
+A run without a close-out is `in_progress` when its last event is
+less than 10 minutes before the window end, the bound of the settled
+views of migration 016.
+
+Rejected: a list of agents whose runs are not read. One rule now
+reads every agent, so the list is gone.
