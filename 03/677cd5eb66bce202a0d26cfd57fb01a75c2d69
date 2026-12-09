@@ -1,0 +1,23 @@
+# Context
+
+## Background
+The owner approved the publication with "do that" on 2026-12-09 at
+about 22:57 CET, after the macOS qualification passed.
+
+## Why This Way
+The runbook prescribes the order: tag, GitHub release, compare the
+published bytes, update the tap, run the published installer on the
+hub, then commit the record. Each step ran once, and each result is in
+the bullet of v0.10.0 in `docs/release-operations.md`.
+
+## Gotchas
+- The published installer restarts both hub services, also when the
+  executable is current.
+- The report of `ohya install --hub --json` holds a one-time join
+  code. Keep it in a 0600 file and remove the file after reading.
+- The Mac still runs v0.9.0. Its upgrade needs the word of the owner.
+
+## Related
+- https://github.com/nibzard/ohya/releases/tag/v0.10.0
+- Tap commit d116d93 in nibzard/homebrew-tap.
+- Research note: `/notes/2026-12-09-ohya-v0.10.0-release.md`.
