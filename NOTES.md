@@ -23,6 +23,19 @@ How to use this file:
   Verify the menu bar on macOS with `make check-macos`, then pair a
   test device from the app. See [ADR 0024](docs/adr/0024-remote-device-invitations.md).
 
+- v0.10.0 release state (2026-12-09). Commit `b14b0a2` (schema 16) is
+  qualified for Linux and runs on the Linux hub, installed from the
+  local archive. It is not tagged or published. Open steps:
+  - Qualify the two macOS archives, the app, and the disk image when a
+    Mac is online. Then publish with approval and run the published
+    installer on the hub.
+  - Each open agent session still runs an older `ohya mcp` process.
+    A new session loads the new build.
+  - Measure the trigger sentence over 6 to 8 weeks with
+    `ohya usage --since 7d --json`. The baseline of the week before the
+    new instructions is 9 calling sessions of 41 short-prompt sessions.
+  See [release note](/notes/2026-12-09-ohya-v0.10.0-release.md).
+
 - Branch review fixes (2026-12-09). Recall uses the recording device,
   private worktree directory, and exact task identity before limiting to
   five runs. Older prompts use the exact rendered first line. The fleet

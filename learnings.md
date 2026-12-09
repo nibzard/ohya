@@ -1,5 +1,33 @@
 # Project learnings
 
+## 2026-12-09 · Release evidence on a shared host
+
+- Limit the heap of TLC when other work shares the memory of the host.
+  `tla/run-tlc.sh` sets `-XX:MaxRAMPercentage=75`. The environment
+  variable `_JAVA_OPTIONS=-XX:MaxRAMPercentage=25` overrides it: all nine
+  models pass in about 34 minutes with 2.7 GB of heap. Without the limit,
+  the kernel stopped TLC and three processes of another session.
+- Run one heavy step at a time. The guest of the archive command takes
+  3 GB and TLC takes 3.25 GB. The complete archive command of v0.10.0
+  passed in a guest with 3 GB of memory in 5 min 35 s.
+- Take the Go toolchain from the directory that `go.mod` selects.
+  `go env GOROOT` outside the repository returns Go 1.22.2, and
+  `GOTOOLCHAIN` selects 1.27.3 inside the repository. Compare `go version`
+  of the guest and of the host before the archive command.
+- Read the help text again when a review fix changes behavior. The review
+  fix `b4d8c8a` added the workspace and the device to the key of a task
+  in the fleet report, and the help stayed behind. No test held the
+  sentence.
+- Check each claim of the release notes against the code before the notes
+  ship. Two claims of the draft of v0.10.0 were stale: the size of the
+  trigger sentence and the rule of a trigger.
+- Test a flow with the real binary on an isolated hub. `ohya ingest --once`
+  with an explicit `--db`, `--state`, and `--claude-root` imports a small
+  fixture corpus into a temporary hub (18 events in 0.2 s). Pass each agent
+  root, because an omitted root is the real directory of that agent. A
+  script that follows the text of the skill through MCP does what an agent
+  does.
+
 ## 2026-12-09 · Ledger recipe and the byte limit
 
 - Test a published recipe through the MCP tool, not only through the

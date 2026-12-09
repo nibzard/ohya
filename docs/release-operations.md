@@ -774,6 +774,19 @@ space before you upgrade. Beyond that:
   with 20 passed checks and one `mcp_build` warning for 8 open agent
   sessions running older `ohya mcp` processes.
   [Release](https://github.com/nibzard/ohya/releases/tag/v0.9.0)
+- v0.10.0 (commit `b14b0a2`, schema 16) is qualified for Linux and is not
+  tagged or published. The Linux archive passed the Go checks, HTTPS
+  bootstrap, and user-service smoke in a clean Ubuntu 22.04.5 KVM guest
+  with 3 GB of memory (`ohya doctor` verified schema 16 after ingesting
+  16 fixture events). Linux race and packaging checks passed on the
+  Ubuntu 24.04.5 development host (`b14b0a2`), and all nine models
+  passed `make tla` with the TLC heap limited to 2.7 GB. The macOS
+  qualification is open, because no Mac was online. The live Linux hub
+  runs the qualified local archive through `ohya install --version
+  v0.10.0 --hub --json` (exit 0 in 3 s, backup not needed), not the
+  published installer. `ohya doctor` exited 0 with 20 passed checks and
+  one `mcp_build` warning for 7 open agent sessions that run older
+  `ohya mcp` processes.
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;
   preserve it"). A copy installed by hand outside `install.sh` triggers this
