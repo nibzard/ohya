@@ -1,5 +1,18 @@
 # Project learnings
 
+## 2026-12-09 · Ledger recipe and the byte limit
+
+- Test a published recipe through the MCP tool, not only through the
+  command line. The ledger of 30 days fit the limit of 256 KiB of the
+  command line and did not fit the 45,056 bytes of the server: an agent
+  received 307 of 410 rows. A row of the ledger is about 150 bytes, so the
+  window of the recipe is 14 days, and its text names the byte limit.
+  [Guide](internal/mcpserver/guides.go)
+- A hint for a truncated result names each way to make the result smaller.
+  The hint for the byte limit named shorter text and fewer columns. A
+  result of many short rows needs fewer rows.
+  [Hints](internal/memory/query.go)
+
 ## 2026-12-09 · Recall review fixes
 
 - Scope a retry lookup by device and Looper workspace before applying the

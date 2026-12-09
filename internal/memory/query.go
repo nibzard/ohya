@@ -394,7 +394,7 @@ const hintNarrow = "narrow the query: filter on an indexed column (session_id =,
 
 const (
 	hintTruncatedRows  = "result hit the row limit; narrow with LIMIT, session_id =, or a time_ms window"
-	hintTruncatedBytes = "result hit the byte limit; use substr(text, 1, 400) or select fewer columns"
+	hintTruncatedBytes = "result hit the byte limit; use substr(text, 1, 400), select fewer columns, or return fewer rows with LIMIT or a shorter time window"
 	hintEmptyRepo      = "0 rows; sessions.repo is NULL for worktrees, home, /tmp, or repos without a git origin; try filtering by cwd or listing recent sessions_settled"
 )
 

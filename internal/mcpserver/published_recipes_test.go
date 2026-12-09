@@ -73,7 +73,7 @@ func openPublishedRecipesHub(t *testing.T) (*memory.Engine, *store.DB) {
 	settled1, settled2, live, old := now-hour, now-2*hour, now, now-30*day
 	fresh, stale := now-60_000, now-40*day
 	digestAt := now - 10*day
-	runDone, runBlocked, nextAt := now-40*day, now-13*day, now-55*day/4
+	runDone, runBlocked, nextAt := now-20*day, now-13*day, now-55*day/4
 	lostAt := now - 27*day/2
 	planAt, ralphAt, briefAt := now-12*day, now-11*day, now-21*day/2
 	longBrief := strings.Repeat("Ship the export before the demo on Friday. ", 5)
@@ -582,6 +582,9 @@ func assertStartOfWorkRecipes(t *testing.T, e *memory.Engine, r publishedRecipes
 		`["claude-code:dev1:s-run-next","T1234","done",null]`,
 	}) {
 		t.Fatalf("ledger = %v, want newest first the four runs inside the window: the live run in progress without a task id, the blocked Codex run with its blockers, the run that ended with prose, and the done run", got)
+	}
+	if got := rowsOf(t, ledger, "id"); slices.Contains(got, `["claude-code:dev1:s-run-done"]`) {
+		t.Fatalf("ledger holds the done run of 20 days before; the window of the recipe is 14 days, because about 300 rows fit in the default byte limit of the tool")
 	}
 	if got := rowsOf(t, r.find(t, "AS unblock_when"), "id", "status", "blockers", "unblock_when"); !slices.Equal(got, []string{
 		`["codex:dev1:s-run-blocked","blocked","[\"The device is offline.\"]","Attach the device."]`,

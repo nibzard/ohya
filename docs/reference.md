@@ -950,9 +950,11 @@ The window defaults to the last 30 days and ends now. `--since` and
 `--until` take the same values as the flags of `ohya usage`.
 
 An agent reads the same ledger through the `sql` tool. The guide
-`ohya://guides/analytics-and-review` holds the ledger as a recipe, the
-earlier runs of one task, and the handoff check at the start of work. Four
-rules at the top of the guide keep a query inside the bounds of the tool.
+`ohya://guides/analytics-and-review` holds the ledger as a recipe with a
+window of 14 days, because a row is about 150 bytes and the default byte
+limit of the tool holds about 300 rows. The guide also holds the earlier
+runs of one task and the handoff check at the start of work. Four rules at
+the top of the guide keep a query inside the bounds of the tool.
 The runtime ledger and the command share the event lookup and result parser
 in `internal/store/taskrun.go`. Both accept one fenced JSON object. The
 earlier-runs recipe scopes its lookup by device, workspace, task identity,

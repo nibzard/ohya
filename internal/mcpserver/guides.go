@@ -235,14 +235,14 @@ The current session and its newest event. Replace the example with the current s
 SELECT s.id, (SELECT e.id FROM events e WHERE e.session_id = s.id ORDER BY e.time_ms DESC, e.id DESC LIMIT 1) AS event_id
 FROM sessions s WHERE s.id = 'claude-code:dev1:s-path' AND s.native_id NOT LIKE 'ohya-synthetic:%%';
 
-The ledger of Looper task runs: one row per run in a window. A run is a session whose first prompt starts with "Complete task ". The close-out of a run follows the rule of ohya fleet: the newest StructuredOutput call among the last 12 events of the run, or else the final assistant text there when it holds one JSON object. The outcome is done, blocked, no_close_out, or in_progress (no close-out, and the last event is less than 10 minutes old). The close-out can be a plain JSON object or one fenced JSON object. The tool returns 500 rows at most, so page by time or run ohya fleet for a long window:
+The ledger of Looper task runs: one row per run in a window. A run is a session whose first prompt starts with "Complete task ". The close-out of a run follows the rule of ohya fleet: the newest StructuredOutput call among the last 12 events of the run, or else the final assistant text there when it holds one JSON object. The outcome is done, blocked, no_close_out, or in_progress (no close-out, and the last event is less than 10 minutes old). The close-out can be a plain JSON object or one fenced JSON object. The window is 14 days. The tool returns 500 rows at most and 44 KiB of row JSON by default. A row is about 150 bytes, so about 300 rows fit. When truncated is set, narrow the window. Read a longer ledger with ohya fleet --since:
 WITH runs AS (
   SELECT s.id, s.agent, s.first_prompt, s.last_event_at_ms,
          %[3]s AS result
   FROM sessions s
 %[2]s
   WHERE s.first_prompt LIKE 'Complete task %%'
-    AND s.last_event_at_ms >= (CAST(strftime('%%s','now') AS INTEGER) - 30*86400) * 1000)
+    AND s.last_event_at_ms >= (CAST(strftime('%%s','now') AS INTEGER) - 14*86400) * 1000)
 SELECT id, agent,
        CASE WHEN instr(substr(first_prompt, 15), ':') > 0
             THEN substr(first_prompt, 15, instr(substr(first_prompt, 15), ':') - 1) END AS task,

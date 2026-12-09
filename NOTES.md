@@ -72,8 +72,15 @@ How to use this file:
     like briefs by a person (not verified). The handoff check caps the
     prompt at 200 characters and skips three machine prefixes.
   - The ledger recipe in the guide and `ohya fleet` agreed on the live hub
-    on 2026-12-09: 413 runs of 30 days, and 102 Codex runs of 90 days. The
-    window of 30 days holds only Claude Code runs on that day.
+    on 2026-12-09 through the command line: 413 runs of 30 days, and 102
+    Codex runs of 90 days. The window of 30 days holds only Claude Code
+    runs on that day.
+  - Through the MCP tool, the ledger of 30 days did not fit. Its 410 runs
+    were 59,984 bytes, and the agent received 307 rows with `truncated`
+    set. The command line has a limit of 256 KiB, so a test through it
+    does not show the limit of 45,056 bytes of the server. The window of
+    the recipe is 14 days (136 runs, 20,433 bytes on 2026-12-09). Test
+    each recipe through the MCP tool before it ships.
   - None of the 96 Codex close-outs with JSON text used a fence in the
     sampled hub. The seeded regression covers a fenced blocked result.
   - A Codex run ends with the final message (`response_item`, role
