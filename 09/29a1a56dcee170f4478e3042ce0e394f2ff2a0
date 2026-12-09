@@ -1,0 +1,23 @@
+# Context
+
+## Background
+The qualification of v0.10.0 on 2026-12-09 tested the recipes through
+`ohya sql --json`, whose limit is 256 KiB. The test through the MCP tool
+of the installed build showed the cut: 307 of 410 rows for 30 days,
+136 rows for 14 days, and 37 rows for 7 days.
+
+## Why This Way
+A recipe must return a complete result with the default limits of the
+tool, because an agent can read a cut ledger as the whole ledger. A
+window of 14 days holds 20,433 bytes on the hub and leaves room for two
+times more runs. The command `ohya fleet` keeps its window of 30 days,
+because it prints a report without the byte limit of the tool.
+
+## Gotchas
+- A row of the ledger is about 150 bytes. The session id has 82
+  characters and is the largest part.
+- The fixture of the recipe test places three runs 13 to 14 days before
+  now. A window under 14 days needs a change of the fixture.
+
+## Related
+- Release note: /notes/2026-12-09-ohya-v0.10.0-release.md
