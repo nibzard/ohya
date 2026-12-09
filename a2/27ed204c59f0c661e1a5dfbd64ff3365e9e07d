@@ -1,0 +1,19 @@
+# Context
+
+## Background
+A Homebrew install on the Mac left an unused second copy of ohya. The
+owner wrote "remove second redundant copy i installed".
+
+## Why This Way
+A read-only check found no user of the copy: no agent entry, no launch
+agent, no running process. `brew uninstall ohya` removed the copy, and
+Homebrew 7 then removed 24 formulae that it installed as dependencies
+and that no installed formula needs. `brew missing` is empty and
+ffmpeg starts with all its libraries. The owner decides on a
+reinstall.
+
+## Gotchas
+- Run a narrow removal with `HOMEBREW_NO_AUTOREMOVE=1 brew uninstall`.
+  The smoke script already sets the variable.
+- Run `brew uninstall --dry-run` first: it lists the formulae that
+  Homebrew would also remove.
