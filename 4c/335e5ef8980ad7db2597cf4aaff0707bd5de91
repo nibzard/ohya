@@ -1,0 +1,21 @@
+# Context
+
+## Background
+NOTES.md said that the Mac still runs v0.9.0 after the publication.
+The owner wrote "i did the update" at about 23:55 CET on 2026-12-09.
+
+## Why This Way
+Read-only checks over SSH at 23:56 CET show the result. The executable
+in ~/.local/bin equals the copy inside Ohya.app (universal, 104 MB).
+The installer receipt names the previous digest and a recovery copy of
+v0.9.0. The service restarted at 23:55:18 CET under the normal label.
+ohya doctor reported 16 ok and one mcp_build warning. The device
+synced. A Homebrew install at 23:53 CET put a second, unused copy at
+/opt/homebrew/bin/ohya, because ~/.local/bin comes first in PATH and
+in the resolution order of the app.
+
+## Gotchas
+- The app bundle holds a universal executable. After an update through
+  the app, the standalone executable grows from 50 MB to 104 MB.
+- Do not infer the update path from the timing alone. Compare the
+  digests of the installed executable and the bundled copy.
