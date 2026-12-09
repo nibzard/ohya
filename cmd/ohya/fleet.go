@@ -36,7 +36,7 @@ var fleetSpec = commandSpec{
 	synopsis:  "report Looper task runs by task and outcome",
 	usageLine: "ohya fleet [flags]",
 	description: "Reads the sessions whose first prompt starts with \"Complete task \" (one Looper task run each) and whose last event falls in the window, from the local hub database. " +
-		"It groups the runs by task id and task title, because each Looper workspace numbers its tasks from T001, and counts how each run ended. " +
+		"It groups the runs by workspace, device, task id, and task title, because each Looper workspace numbers its tasks from T001, and counts how each run ended. " +
 		"It reads the runs of every agent with the rule of Looper: the close-out of a run is the newest StructuredOutput call among its last " +
 		strconv.Itoa(store.TaskRunTailEvents) + " events, or else the final assistant text there when it holds one JSON object with the status done or blocked. " +
 		"A run has no close-out when neither is there; it is in progress when it has no close-out and its last event is less than 10 minutes before the window end. " +
