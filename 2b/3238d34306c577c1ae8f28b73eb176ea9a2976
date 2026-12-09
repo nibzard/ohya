@@ -1,0 +1,17 @@
+# Context
+
+## Background
+The release v0.10.0 holds the fleet ledger, the split of the usage
+report by class of session, the recipes of the start and the end of
+work, the trigger sentence in the MCP instructions, and the macOS
+update check of 2026-12-08. It adds no migration.
+
+## Why This Way
+Each release names its schema in `releasedSchemas` and in the upgrade
+policy of DB.md. `TestMigrateUpgradesReleasedSchemas` then upgrades a
+database of that release on every later change. v0.9.0 set the form
+of the record in `d09daf6`.
+
+## Gotchas
+- Add the record before the tag. The tag of this commit is `v0.10.0`.
+- The qualification must run on this exact commit with a clean tree.
