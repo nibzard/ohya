@@ -1,0 +1,26 @@
+# Context
+
+## Background
+The runbook needs the two macOS archives, the disk image, and the
+Homebrew tests of one exact commit before a publication. The Mac came
+online at 22:17 CET on 2026-12-09, after the Linux evidence was done.
+
+## Why This Way
+The Mac has one account with a live ohya service, so
+`scripts/release-local.py archive` refuses it. The checks of that
+command ran by hand: Go checks with `GOFLAGS=-count=1`, packaging,
+the bootstrap test, checksums, `otool -L`, and a capture fixture under
+a temporary launchd label. The other steps (`app`, `assemble`,
+`homebrew`, `verify`) ran without changes.
+
+## Gotchas
+- Run the checks under `umask 022`. `TestHubCorruptIdentity/group_readable`
+  fails under `umask 077`, because the test file loses its group bits.
+  The fix of the test is open.
+- `arch` prints `i386` for an Intel 64-bit process. Use `uname -m`.
+- `tar` from macOS adds `._name` files unless `COPYFILE_DISABLE=1` is set.
+
+## Related
+- Release notes and verified assets: `~/ohya-artifacts/v0.10.0` on the
+  release host (not in the repository).
+- Research note: `/notes/2026-12-09-ohya-v0.10.0-release.md`.
