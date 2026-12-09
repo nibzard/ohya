@@ -1,0 +1,37 @@
+# Design: The close-out note as an annotation
+
+## Problem
+A session that stops after a decision leaves no short record for the
+next session. The next session reads a digest or a handoff, or asks
+for a new explanation.
+
+## Approach
+- The note is one annotation on an event of the session. The hub
+  already stores annotations with the writer id, and `annotate` is
+  the only write tool. No table or migration is needed.
+
+- The reader takes the newest note of a repository through the event
+  and the session. The index `event_annotations_namespace_key` serves
+  it in 9 ms.
+
+- The recipe of the live session gives a session the event to
+  annotate. A live session reaches the hub some seconds after its
+  write.
+
+## Key Trade-offs
+- One note per session, not per branch or per task. The reader
+  filters on `repo` or `cwd`.
+
+- The writer summarizes itself. The note is the view of its writer,
+  and the skill tells the reader to check the repository.
+
+- The instructions hold a trigger for the start of work only. A
+  trigger for the end of work costs more bytes, and no measurement
+  shows that an agent obeys it.
+
+- The value is free JSON with five agreed fields. No check of the
+  schema exists, so a note can miss a field.
+
+## References
+- docs/reference.md, "The close-out note"
+- /notes/2026-12-08-ohya-data-opportunity-map.md, Part C
