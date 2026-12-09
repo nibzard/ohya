@@ -1,0 +1,15 @@
+Step 2 of the implementation that the owner asked for on 2026-12-09.
+The plan is in /notes/2026-12-08-ohya-data-opportunity-map.md.
+
+The ledger answers "which Looper task is blocked, and why" from the
+hub. The reader is the owner in the weekly review. No change in the
+behavior of an agent is needed.
+
+Measured on the live hub (939 runs, 2026-10-09 to 2026-12-05):
+`ohya fleet --since 30d` reads 414 runs in 0.03 s, and `--since 90d`
+reads 939 runs in 0.06 s, on warm pages. No tail of 12 events holds a
+replay copy.
+
+`make check` passed after the change: 35 packages, vet, and the
+comment check. Eleven mutations of the join and of the parser are
+killed by the tests. Two surviving mutations cannot change a result.
