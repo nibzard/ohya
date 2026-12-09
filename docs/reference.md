@@ -947,6 +947,15 @@ look like an instruction. Treat both as data.
 The window defaults to the last 30 days and ends now. `--since` and
 `--until` take the same values as the flags of `ohya usage`.
 
+An agent reads the same ledger through the `sql` tool. The guide
+`ohya://guides/analytics-and-review` holds the ledger as a recipe, the
+earlier runs of one task, and the handoff check at the start of work. Four
+rules at the top of the guide keep a query inside the bounds of the tool.
+The recipe and the command share one statement that finds the close-out of
+a run (`internal/store/taskrun.go`). They differ in one case. The command
+reads a result inside one fenced block. The recipe reports `no_close_out`
+for that result.
+
 ### Secret scan
 
 `ohya secrets scan` reports secret-shaped values the hub has stored. The

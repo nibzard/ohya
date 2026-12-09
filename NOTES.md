@@ -51,6 +51,23 @@ How to use this file:
     close-out. `store.TaskRunCloseOutJoin` is the one definition of the
     close-out for the CLI and the MCP guide. `ohya fleet --since 90d`
     takes 0.06 s on warm pages.
+  - A time window does not bound a set of events. The Looper runs of 30
+    days hold 456,713 events, and a count of tool calls over them hit the
+    deadline of 5 s. A recipe that reads events picks a set by a limit and
+    reads `sum(event_count)` first. A Looper run holds 434 events at the
+    median, 1,446 at the 90th percentile, and 12,679 at most (939 runs).
+  - First prompts longer than 200 characters are machine-written in most
+    cases: all 640 Looper prompts, and most of the 40 most common openings
+    of the other 421 (review passes, record-keeping notes, task-context
+    blocks, and slash commands; 30 days, 2026-12-09). Some long prompts look
+    like briefs by a person (not verified). The handoff check caps the
+    prompt at 200 characters and skips three machine prefixes.
+  - The ledger recipe in the guide and `ohya fleet` agreed on the live hub
+    on 2026-12-09: 413 runs of 30 days, and 102 Codex runs of 90 days. The
+    window of 30 days holds only Claude Code runs on that day.
+  - Open: a result inside a fenced block shows `no_close_out` in the recipe
+    and `done` or `blocked` in the command (0 of 96 Codex runs with a JSON
+    text were fenced).
   - A Codex run ends with the final message (`response_item`, role
     `assistant`, `phase` `final_answer`) and then three records
     (`token_usage_record`, `token_count`, `task_complete`).
@@ -106,8 +123,9 @@ How to use this file:
   repo's last settled session, sessions.model, per-device) in the sql tool
   description and DB.md "Recall recipes" (every published SQL block runs
   verbatim through the engine; strftime '%s' must be written '%%s' in the
-  ToolDescription source because the whole description is one Fprintf
-  format string); empty-root flags framed as per-machine opt-out in
+  ToolDescription source and in `AnalyticsReviewGuide`, because each is one
+  format string; `GarbageAuditGuide` and the skill body are raw strings and
+  take '%s'); empty-root flags framed as per-machine opt-out in
   docs/reference.md.
   Since 2026-11-20 (T151) that verification is permanent:
   TestPublishedRecipesRunVerbatim in internal/mcpserver extracts every SQL
@@ -116,8 +134,8 @@ How to use this file:
   runs each verbatim through the engine over a hub seeded with the published
   literals (repo github.com/owner/name, model claude-sonnet-4-5, device
   laptop, session claude:dev1:s1, event ids 42/100/101/102). The block
-  counts are pinned (10 in ToolDescription, 8 in garbage-audit, 4 in
-  analytics-and-review since 2026-11-23), so adding or removing an example
+  counts are pinned (12 in ToolDescription, 8 in garbage-audit, 16 in
+  analytics-and-review since 2026-12-09), so adding or removing an example
   is a conscious test update. Upfront MCP prompt size (`MemoryInstructions` +
   `ToolDescription` + `AnnotateDescription`) is also bounded in
   TestServerServesSQLTool (7,374 bytes / <= 8,000 byte budget, down from

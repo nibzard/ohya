@@ -120,7 +120,7 @@ Schema inspection: sqlite_master; read-only PRAGMAs (table_info, index_list, pra
 
 More guides (MCP resources; also in DB.md):
 - %s — 3-step audit, mark (annotate tags.garbage), and hand over ohya purge --marked tags.garbage
-- %s — one-hit/session FTS, model/device filters, token totals, paginated security review
+- %s — session digests and handoffs, the handoff check at the start of work, the ledger of Looper task runs, one-hit/session FTS, model/device filters, token totals, paginated security review
 `, GuideGarbageAuditURI, GuideAnalyticsReviewURI)
 	return b.String()
 }

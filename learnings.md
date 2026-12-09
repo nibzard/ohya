@@ -20,6 +20,17 @@
 - A cold read costs 0.10 ms to 0.14 ms per event on the VM. A warm read
   costs 0.003 ms to 0.004 ms. So about 40,000 cold events fit in the
   deadline of 5 s. A study of the live hub needs a copy.
+- A time window does not bound a set of events. The Looper runs of 30 days
+  hold 456,713 events, and a count of tool calls over them hit the
+  deadline. Pick a set by a limit, read `sum(event_count)` of the set, and
+  then read its events.
+  [Guide](internal/mcpserver/guides.go)
+- Run each new recipe through `ohya sql --json` on the live hub before it
+  ships. A recipe that fails there teaches the wrong lesson, and the seeded
+  hub of the test is too small to show it.
+- `ToolDescription` and `AnalyticsReviewGuide` are format strings. Write
+  `%%s` in a `strftime` call in their source. `GarbageAuditGuide` and the
+  skill body are raw strings and take `%s`.
 - `ohya usage` now sorts the sessions with the tools into three classes
   (`short_prompt`, `looper_task_run`, `other`) and the short-prompt
   sessions into three trigger classes. One command gives the baseline for

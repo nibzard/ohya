@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -18,7 +19,7 @@ import (
 const (
 	toolDescriptionSQLBlockCount = 12
 	garbageGuideSQLBlockCount    = 8
-	analyticsGuideSQLBlockCount  = 10
+	analyticsGuideSQLBlockCount  = 16
 )
 
 var sqlBlockOpeners = []string{"SELECT ", "WITH ", "PRAGMA ", "EXPLAIN ", "VALUES "}
@@ -72,6 +73,10 @@ func openPublishedRecipesHub(t *testing.T) (*memory.Engine, *store.DB) {
 	settled1, settled2, live, old := now-hour, now-2*hour, now, now-30*day
 	fresh, stale := now-60_000, now-40*day
 	digestAt := now - 10*day
+	runDone, runBlocked, nextAt := now-40*day, now-13*day, now-55*day/4
+	lostAt := now - 27*day/2
+	planAt, ralphAt, briefAt := now-12*day, now-11*day, now-21*day/2
+	longBrief := strings.Repeat("Ship the export before the demo on Friday. ", 5)
 	oversizedRaw := `{"type":"user","sessionId":"s-old","message":{"role":"user","content":"` + strings.Repeat("é", 5<<19) + `"}}`
 	seed := []string{
 		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,model,first_prompt,last_event_at_ms,event_count) VALUES
@@ -127,6 +132,48 @@ func openPublishedRecipesHub(t *testing.T) (*memory.Engine, *store.DB) {
 		`INSERT INTO event_annotations VALUES(103,'security','review','{"analysis_version":"v1","status":"pending","findings":["checks the error path"]}','dev1',1,1)`,
 		`INSERT INTO event_annotations VALUES(7,'tags','garbage','{"reason":"stale model session","evidence":7}','dev1',1,1)`,
 		`INSERT INTO event_annotations VALUES(102,'classification','work-type','{"label":"debugging","analysis_version":"v1","status":"reviewed"}','dev1',1,1)`,
+		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,first_prompt,started_at_ms,last_event_at_ms,event_count) VALUES
+		 ('claude-code:dev1:s-run-done','claude-code','dev1','s-run-done','github.com/owner/loop','/loop/t123','Complete task T123: Ship the export.',%d,%d,4),
+		 ('codex:dev1:s-run-blocked','codex','dev1','s-run-blocked','github.com/owner/loop','/loop/t123','Complete task T123: Ship the export.',%d,%d,3),
+		 ('codex:dev1:s-run-lost','codex','dev1','s-run-lost','github.com/owner/loop','/loop/t123','Complete task T123: Ship the export.',%d,%d,3),
+		 ('claude-code:dev1:s-run-next','claude-code','dev1','s-run-next','github.com/owner/loop','/loop/t1234','Complete task T1234: Paint the button.',%d,%d,3),
+		 ('claude-code:dev1:s-run-open','claude-code','dev1','s-run-open','github.com/owner/loop','/loop/t124','Complete task paint the button',%d,%d,2),
+		 ('claude-code:dev1:s-plan','claude-code','dev1','s-plan','github.com/owner/loop','/loop','Plan execution for Looper task T9: add the export.',%d,%d,2),
+		 ('claude-code:dev1:s-ralph','claude-code','dev1','s-ralph','github.com/owner/loop','/loop','You are running in a deterministic RALF loop on the export.',%d,%d,2),
+		 ('claude-code:dev1:s-brief','claude-code','dev1','s-brief','github.com/owner/loop','/loop','%s',%d,%d,2)`,
+			runDone, runDone+3000, runBlocked, runBlocked+2000, lostAt, lostAt+2000, nextAt, nextAt+2000, now-1000, now, planAt, planAt+1000, ralphAt, ralphAt+1000, longBrief, briefAt, briefAt+1000),
+		fmt.Sprintf(`INSERT INTO sources(id,device_id,agent,path,cursor_bytes,updated_at_ms) VALUES
+		 ('src-run','dev1','claude-code','/loop/run.jsonl',800,%d),
+		 ('src-codex','dev1','codex','/loop/blocked.jsonl',700,%d),
+		 ('src-run-live','dev1','claude-code','/loop/open.jsonl',200,%d)`, fresh, fresh, fresh),
+		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,tool_name,text,metadata,raw_json) VALUES
+		 (400,'claude-code:dev1:s-run-done','src-run',100,%d,'user','user',NULL,'Complete task T123: Ship the export.','{"blocks":[{"type":"text"}]}','{}'),
+		 (401,'claude-code:dev1:s-run-done','src-run',200,%d,'assistant','assistant','Bash','Bash {"command":"make test"}','{}','{}'),
+		 (402,'claude-code:dev1:s-run-done','src-run',300,%d,'user','user',NULL,'make: ok','{"blocks":[{"type":"tool_result"}]}','{}'),
+		 (403,'claude-code:dev1:s-run-done','src-run',400,%d,'assistant','assistant','StructuredOutput','Shipping. StructuredOutput {"status":"done"} Done.','{"blocks":[{"type":"text","text":"Shipping."},{"type":"tool_use","name":"StructuredOutput","input":{"task_id":"T123","status":"done","summary":"Exported."}},{"type":"text","text":"Done."}]}','{}'),
+		 (404,'codex:dev1:s-run-blocked','src-codex',100,%d,'user','user',NULL,'Complete task T123: Ship the export.','{}','{}'),
+		 (405,'codex:dev1:s-run-blocked','src-codex',200,%d,'assistant','assistant','exec','exec {"cmd":"make"}','{}','{}'),
+		 (406,'codex:dev1:s-run-blocked','src-codex',300,%d,'assistant','assistant',NULL,'{"task_id":"T123","status":"blocked","blockers":["The device is offline."],"unblock_when":"Attach the device."}','{}','{}'),
+		 (407,'claude-code:dev1:s-run-open','src-run-live',100,%d,'user','user',NULL,'Complete task paint the button','{"blocks":[{"type":"text"}]}','{}'),
+		 (415,'codex:dev1:s-run-lost','src-codex',400,%d,'user','user',NULL,'Complete task T123: Ship the export.','{}','{}'),
+		 (416,'codex:dev1:s-run-lost','src-codex',500,%d,'assistant','assistant','exec','exec {"cmd":"make export"}','{}','{}'),
+		 (417,'codex:dev1:s-run-lost','src-codex',600,%d,'assistant','assistant',NULL,'The export fails on the device.','{}','{}'),
+		 (418,'claude-code:dev1:s-run-next','src-run',1100,%d,'user','user',NULL,'Complete task T1234: Paint the button.','{"blocks":[{"type":"text"}]}','{}'),
+		 (419,'claude-code:dev1:s-run-next','src-run',1200,%d,'assistant','assistant','Bash','Bash {"command":"make ui"}','{}','{}'),
+		 (420,'claude-code:dev1:s-run-next','src-run',1300,%d,'assistant','assistant','StructuredOutput','StructuredOutput {"status":"done"}','{"blocks":[{"type":"tool_use","name":"StructuredOutput","input":{"task_id":"T1234","status":"done"}}]}','{}'),
+		 (408,'claude-code:dev1:s-run-open','src-run-live',200,%d,'assistant','assistant','Bash','Bash {"command":"npm run dev"}','{}','{}'),
+		 (409,'claude-code:dev1:s-plan','src-run',500,%d,'user','user',NULL,'Plan execution for Looper task T9: add the export.','{"blocks":[{"type":"text"}]}','{}'),
+		 (410,'claude-code:dev1:s-plan','src-run',600,%d,'assistant','assistant',NULL,'the plan has three steps','{}','{}'),
+		 (411,'claude-code:dev1:s-ralph','src-run',700,%d,'user','user',NULL,'You are running in a deterministic RALF loop on the export.','{"blocks":[{"type":"text"}]}','{}'),
+		 (412,'claude-code:dev1:s-ralph','src-run',800,%d,'assistant','assistant',NULL,'iteration 1','{}','{}'),
+		 (413,'claude-code:dev1:s-brief','src-run',900,%d,'user','user',NULL,'%s','{"blocks":[{"type":"text"}]}','{}'),
+		 (414,'claude-code:dev1:s-brief','src-run',1000,%d,'assistant','assistant',NULL,'the export is ready','{}','{}')`,
+			runDone, runDone+1000, runDone+2000, runDone+3000, runBlocked, runBlocked+1000, runBlocked+2000, now-1000, now,
+			lostAt, lostAt+1000, lostAt+2000, nextAt, nextAt+1000, nextAt+2000,
+			planAt, planAt+1000, ralphAt, ralphAt+1000, briefAt, longBrief, briefAt+1000),
+		`INSERT INTO event_annotations
+		 WITH RECURSIVE n(i) AS (SELECT 400 UNION ALL SELECT i+1 FROM n WHERE i < 420)
+		 SELECT i,'security','review','{"analysis_version":"v1","status":"reviewed","findings":[]}','dev1',1,1 FROM n`,
 		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,model,last_event_at_ms,event_count) VALUES
 		 ('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1',NULL,%d,1),
 		 ('claude-code:laptop:ohya-synthetic:src-lap','claude-code','laptop','ohya-synthetic:src-lap','claude-sonnet-4-5',%d,1)`, now-30*60_000, now-3*hour),
@@ -189,7 +236,7 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 	assertRecipesThatDBMDRepeats(t, e, r)
 
 	if rows := r.find(t, "GROUP BY s.id").RowCount; rows != 10 {
-		t.Fatalf("token totals recipe = %d rows, want the 10 rows of its LIMIT over the %d sessions", rows, 11+fillSessions)
+		t.Fatalf("token totals recipe = %d rows, want the 10 rows of its LIMIT over the %d sessions", rows, 19+fillSessions)
 	}
 
 	recent := r.find(t, "event_count FROM sessions_settled ORDER BY last_event_at_ms DESC LIMIT 5")
@@ -216,6 +263,7 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 		t.Fatalf("record read of the security review = %v, want event 42 with its text", recordRead.Rows)
 	}
 
+	assertStartOfWorkRecipes(t, e, r)
 	assertFullTextRecipesSkipALiveRecord(t, e, hub, r)
 }
 
@@ -227,7 +275,7 @@ func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {
 	r := runPublishedBlocks(t, e, "DB.md", databaseDoc(t), databaseDocSQLBlockCount, bind)
 	assertRecipesThatDBMDRepeats(t, e, r)
 
-	if rows := r.find(t, "GROUP BY s.id").RowCount; rows != 11+fillSessions {
+	if rows := r.find(t, "GROUP BY s.id").RowCount; rows != 19+fillSessions {
 		t.Fatalf("token totals example of DB.md = %d rows, want one row per session", rows)
 	}
 
@@ -461,6 +509,87 @@ func assertRecipesThatDBMDRepeats(t *testing.T, e *memory.Engine, r publishedRec
 	marked := r.find(t, "a.key = 'garbage'")
 	if len(marked.Rows) != 1 || marked.Rows[0][0] != "claude-code:dev1:s-old" || marked.Rows[0][3] != "dev1" {
 		t.Fatalf("marked-sessions recipe = %v, want s-old marked by dev1", marked.Rows)
+	}
+}
+
+func assertStartOfWorkRecipes(t *testing.T, e *memory.Engine, r publishedRecipes) {
+	t.Helper()
+	rowsOf := func(res memory.Result, columns ...string) []string {
+		var rows []string
+		for i := range res.RowCount {
+			cells := make([]any, len(columns))
+			for j, column := range columns {
+				cells[j] = cell(t, res, i, column)
+			}
+			row, err := json.Marshal(cells)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows = append(rows, string(row))
+		}
+		return rows
+	}
+
+	handoff := r.find(t, "AS days_idle")
+	if got := rowsOf(handoff, "id", "agent", "device_id", "branch", "first_prompt", "days_idle"); !slices.Equal(got, []string{`["claude-code:dev1:s1","claude-code","dev1",null,"settled s1",0]`}) {
+		t.Fatalf("handoff check = %s, want the newest session that a person started on github.com/owner/name, with an idle time of 0 days", got[0])
+	}
+	orchestrated := strings.Replace(r.block(t, "AS days_idle"), "'github.com/owner/name'", "'github.com/owner/loop'", 1)
+	if got := rowsOf(runPublishedRecipe(t, e, orchestrated), "id"); len(got) != 0 {
+		t.Fatalf("handoff check over a repository with only machine-written first prompts = %v, want no row", got)
+	}
+	for condition, want := range map[string]string{
+		"AND length(first_prompt) <= 200":                                           "claude-code:dev1:s-brief",
+		"AND first_prompt NOT LIKE 'Complete task %'":                               "codex:dev1:s-run-blocked",
+		"AND first_prompt NOT LIKE 'You are running in a deterministic RALF loop%'": "claude-code:dev1:s-ralph",
+		"AND first_prompt NOT LIKE 'Plan execution for Looper%'":                    "claude-code:dev1:s-plan",
+	} {
+		without := strings.Replace(orchestrated, condition, "", 1)
+		if got := rowsOf(runPublishedRecipe(t, e, without), "id"); !slices.Equal(got, []string{`["` + want + `"]`}) {
+			t.Fatalf("handoff check without %q = %v, want only the newest session that this condition excludes, %s", condition, got, want)
+		}
+	}
+
+	for _, marker := range []string{"AS outcome", "AS unblock_when"} {
+		if block := r.block(t, marker); !strings.Contains(flattened(block), flattened(store.TaskRunCloseOutJoin)) {
+			t.Fatalf("the recipe of %q does not hold the close-out join of ohya fleet:\n%s", marker, block)
+		}
+	}
+	ledger := r.find(t, "AS outcome")
+	if got := rowsOf(ledger, "id", "task", "outcome", "blockers"); !slices.Equal(got, []string{
+		`["claude-code:dev1:s-run-open",null,"in_progress",null]`,
+		`["codex:dev1:s-run-blocked","T123","blocked","[\"The device is offline.\"]"]`,
+		`["codex:dev1:s-run-lost","T123","no_close_out",null]`,
+		`["claude-code:dev1:s-run-next","T1234","done",null]`,
+	}) {
+		t.Fatalf("ledger = %v, want newest first the four runs inside the window: the live run in progress without a task id, the blocked Codex run with its blockers, the run that ended with prose, and the done run", got)
+	}
+	if got := rowsOf(r.find(t, "AS unblock_when"), "id", "status", "blockers", "unblock_when"); !slices.Equal(got, []string{
+		`["codex:dev1:s-run-blocked","blocked","[\"The device is offline.\"]","Attach the device."]`,
+		`["codex:dev1:s-run-lost",null,null,null]`,
+		`["claude-code:dev1:s-run-done","done",null,null]`,
+	}) {
+		t.Fatalf("earlier runs of one task = %v, want newest first: the blocked run with its blockers and unblock condition, the run without a close-out, and the done run", got)
+	}
+	if got := rowsOf(r.find(t, "FROM picked;"), "sessions", "events"); !slices.Equal(got, []string{`[4,13]`}) {
+		t.Fatalf("size of the picked set = %v, want the four settled Looper runs with their thirteen events, without the live run", got)
+	}
+	calls := rowsOf(r.find(t, "AS calls"), "tool_name", "calls")
+	slices.Sort(calls)
+	if !slices.Equal(calls, []string{`["Bash",2]`, `["StructuredOutput",2]`, `["exec",2]`}) {
+		t.Fatalf("tool calls by name in the picked set = %v, want two calls each of Bash, StructuredOutput, and exec, and no row for a text reply", calls)
+	}
+	plan := r.find(t, "EXPLAIN QUERY PLAN")
+	var details []string
+	for i := range plan.RowCount {
+		detail, ok := cell(t, plan, i, "detail").(string)
+		if !ok {
+			t.Fatalf("plan line %d = %v, want text", i, cell(t, plan, i, "detail"))
+		}
+		details = append(details, detail)
+	}
+	if len(details) != 3 || details[0] != "SEARCH e USING INDEX events_session_time (session_id=?)" || details[2] != "SEARCH s USING INDEX sessions_repo_recent (repo=?)" {
+		t.Fatalf("plan of the example = %v, want a search of the sessions by repository and a search of the events by session id", details)
 	}
 }
 

@@ -909,11 +909,16 @@ time, one paragraph per recipe, and serves lower-frequency analytics and
 review recipes on demand through the `ohya://guides/analytics-and-review`
 MCP resource. They are single statements an agent runs
 unmodified after substituting one discovered literal (a repo, a model, a
-device, or a session id). Each recipe keeps the subquery shape of the
+device, a session id, or a task id). Each recipe keeps the subquery shape of the
 project recall example, because a plain `ORDER BY e.time_ms` over a wide
 filter reads one `events` row per match and can exceed the 5 s deadline on
 a large hub. The error of a query that exceeds the deadline names the
 cause.
+
+The guide also holds four rules that keep a query inside the bounds of the
+tool, and the recipes of the start of work: the handoff check and the
+ledger of Looper task runs (see "The fleet ledger" in
+`docs/reference.md`).
 
 **Sessions by agent and time window.** Scope `sessions_settled` by `agent`
 and `last_event_at_ms` first, then inspect the chosen `session_id` through
