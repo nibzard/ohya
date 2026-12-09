@@ -1,0 +1,15 @@
+# Context
+
+## Background
+Found during the local test of the v0.10.0 release build. The review fix
+b4d8c8a added the workspace and the device to the key of a task in the
+fleet report. The help text of `ohya fleet` still named two keys.
+
+## Why This Way
+The help is the first text that a user reads for a command. A user who
+reads two keys can take two tasks of two Looper workspaces for one task.
+The reference and the release notes already named the grouping correctly.
+No test holds the sentence, so the drift had no signal.
+
+## Related
+- Release record: docs/release-operations.md
