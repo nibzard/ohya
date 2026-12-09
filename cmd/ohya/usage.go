@@ -133,8 +133,8 @@ type usageTranscript struct {
 	RawJSONCalls      int64             `json:"raw_json_calls"`
 	SessionsWithCalls int64             `json:"sessions_with_calls"`
 	ToolsAvailable    usageAvailability `json:"tools_available"`
-	BySessionClass    []usageClassCount `json:"by_session_class"`
-	ByTriggerClass    []usageClassCount `json:"by_trigger_class"`
+	BySessionClass    []usageClassCount `json:"by_session_class,omitempty"`
+	ByTriggerClass    []usageClassCount `json:"by_trigger_class,omitempty"`
 	Detail            []usageCallDetail `json:"detail,omitempty"`
 }
 
@@ -367,6 +367,9 @@ func collectUsageReport(ctx context.Context, dbPath, stateDir string, window usa
 		return nil, nil, fmt.Errorf("deadline expired before any evidence was collected")
 	}
 	report.Transcript = transcriptSection(calls, available, starts)
+	if sessionsErr != nil {
+		report.Transcript.BySessionClass, report.Transcript.ByTriggerClass = nil, nil
+	}
 
 	server, serverErr := collectServerUsage(stateDir, window)
 	if serverErr != nil {
@@ -617,7 +620,7 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 	if availability.Note != "" {
 		fmt.Fprintf(w, "  %s\n", s.dim("note: "+availability.Note))
 	}
-	if availability.AvailableSessions > 0 {
+	if availability.AvailableSessions > 0 && len(report.Transcript.BySessionClass) > 0 {
 		fmt.Fprintf(w, "  %s\n", s.dim("sessions with the tools, by class of first prompt:"))
 		renderUsageClassTable(w, s, report.Transcript.BySessionClass)
 		fmt.Fprintf(w, "  %s\n", s.dim("short-prompt sessions by what came before them on the project:"))

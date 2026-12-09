@@ -189,6 +189,20 @@ func TestUsageReportSessionClasses(t *testing.T) {
 	}
 }
 
+func TestUsageTextOmitsClassTablesWithoutSessionEvidence(t *testing.T) {
+	report := &usageReport{Transcript: usageTranscript{
+		ToolsAvailable: usageAvailability{Agent: usageClaudeAgent, AvailableSessions: 3},
+	}}
+	var out strings.Builder
+	renderUsageText(&out, report, t.TempDir())
+	if !strings.Contains(out.String(), "3 sessions, 0 with no call") {
+		t.Fatalf("text report lacks the availability line:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), "by class of first prompt") {
+		t.Fatalf("text report prints a class table without session evidence:\n%s", out.String())
+	}
+}
+
 func TestUsageReportSessionClassesOnAnEmptyHub(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")
