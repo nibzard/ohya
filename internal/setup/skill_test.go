@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,6 +54,8 @@ func TestSkillInstallIdempotencePreserveAndRemove(t *testing.T) {
 				"ohya purge --marked tags.garbage",
 				"session_token_usage",
 				"idle at least 10 minutes",
+				"## Start and end of work",
+				`"namespace":"session","key":"close-out"`,
 			} {
 				if !strings.Contains(text, want) {
 					t.Fatalf("skill misses %q", want)
@@ -199,6 +202,148 @@ func TestSkillFTSRecipesBoundSubqueryOrUseRank(t *testing.T) {
 			t.Fatalf("SkillContent missing %q", want)
 		}
 	}
+}
+
+func TestSkillStartAndEndOfWorkNamesRecipesThatExist(t *testing.T) {
+	text := string(SkillContent())
+	section, after, ok := strings.Cut(text, "## Start and end of work\n")
+	if !ok {
+		t.Fatal("the skill lost its section for the start and the end of work")
+	}
+	body, _, _ := strings.Cut(after, "## ")
+	if strings.Contains(section, "## Core Recall Recipes") {
+		t.Fatal("the section for the start and the end of work must come before the core recipes")
+	}
+	for _, title := range []string{"The last close-out note of a repository", "The handoff check at the start of work", "Session handoff", "The live session of a directory"} {
+		if !strings.Contains(body, `"`+title+`"`) {
+			t.Fatalf("the section does not send the agent to %q:\n%s", title, body)
+		}
+		openings := 0
+		for _, para := range strings.Split(text, "\n\n") {
+			if strings.HasPrefix(para, title) {
+				openings++
+			}
+		}
+		if openings != 1 {
+			t.Fatalf("%d paragraphs of the skill start with %q, want exactly one recipe with that name", openings, title)
+		}
+	}
+}
+
+func TestSkillCloseOutNoteRoundTrips(t *testing.T) {
+	text := string(SkillContent())
+	statement := func(first string) string {
+		t.Helper()
+		var found []string
+		for _, para := range strings.Split(text, "\n\n") {
+			if lines := strings.Split(para, "\n"); slices.Contains(lines, first) {
+				found = append(found, strings.Join(lines[slices.Index(lines, first):], "\n"))
+			}
+		}
+		if len(found) != 1 {
+			t.Fatalf("%d paragraphs of the skill hold the line %q, want exactly one recipe", len(found), first)
+		}
+		return found[0]
+	}
+	const exampleHead = `{"operations":[{"op":"upsert","event_id":123456,"namespace":"session","key":"close-out"`
+	at := strings.Index(text, exampleHead)
+	if at < 0 || strings.Count(text, exampleHead) != 1 {
+		t.Fatalf("the skill holds %d close-out examples, want exactly one", strings.Count(text, exampleHead))
+	}
+	example, _, _ := strings.Cut(text[at:], "\n\n")
+	var call struct {
+		Operations []struct {
+			Op        string
+			EventID   int64
+			Namespace string
+			Key       string
+			Value     json.RawMessage
+		} `json:"operations"`
+	}
+	if err := json.Unmarshal([]byte(example), &call); err != nil || len(call.Operations) != 1 {
+		t.Fatalf("the close-out example of the skill is not one operation: %v", err)
+	}
+
+	hub, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close() })
+	now := time.Now().UnixMilli()
+	seed := []string{
+		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude-code','/repo/1.jsonl')`,
+		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,first_prompt,last_event_at_ms,event_count) VALUES
+		 ('claude-code:dev1:s-done','claude-code','dev1','s-done','github.com/owner/name','/repo','done session',%d,2),
+		 ('claude-code:dev1:s-live','claude-code','dev1','s-live','github.com/owner/name','/repo','live session',%d,2)`, now-3600_000, now),
+		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
+		 (1,'claude-code:dev1:s-done','src-1',10,%d,'message','user','add the digest','{}'),
+		 (2,'claude-code:dev1:s-done','src-1',20,%d,'message','assistant','digest added','{}'),
+		 (9,'claude-code:dev1:s-live','src-1',30,%d,'message','user','ship the digest','{}'),
+		 (10,'claude-code:dev1:s-live','src-1',40,%d,'message','assistant','tool output','{}')`, now-3600_000, now-3599_000, now-1000, now),
+	}
+	for i, q := range seed {
+		if _, err := hub.Writer().Exec(q); err != nil {
+			t.Fatalf("seed %d: %v", i, err)
+		}
+	}
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readers.Close() })
+	engine := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
+	ctx := context.Background()
+
+	live := strings.Replace(statement(`SELECT s.id, (SELECT max(e.id) FROM events e WHERE e.session_id = s.id) AS event_id`), "'/path/to/the/repository'", "'/repo'", 1)
+	res, err := engine.Query(ctx, live)
+	if err != nil || res.RowCount != 1 || fmt.Sprint(res.Rows) != "[[claude-code:dev1:s-live 10]]" {
+		t.Fatalf("the live session of /repo = %v, %v; want s-live and its newest event", res.Rows, err)
+	}
+	res, err = engine.Query(ctx, strings.Replace(live, "'/repo'", "'/gone'", 1))
+	if err != nil || res.RowCount != 0 {
+		t.Fatalf("the live session of a directory that the hub does not watch = %v, %v; want no row", res.Rows, err)
+	}
+	operation := call.Operations[0]
+	if operation.Op != "upsert" || operation.Namespace != "session" || operation.Key != "close-out" {
+		t.Fatalf("the close-out example = %+v, want one upsert in session.close-out", operation)
+	}
+	body := json.RawMessage(strings.Replace(example, `"event_id":123456`, `"event_id":10`, 1))
+	if applied, err := engine.AnnotateAs(ctx, "dev1", body); err != nil || applied.Applied != 1 || applied.Unchanged != 0 {
+		t.Fatalf("the close-out example with the live event = %+v, %v; want one applied operation", applied, err)
+	}
+	if again, err := engine.AnnotateAs(ctx, "dev1", body); err != nil || again.Applied != 0 || again.Unchanged != 1 {
+		t.Fatalf("the same close-out again = %+v, %v; want one unchanged operation", again, err)
+	}
+
+	notes, err := engine.Query(ctx, statement(`SELECT s.id, s.agent, s.device_id, s.cwd, s.branch, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc,`))
+	if err != nil || notes.RowCount != 1 || fmt.Sprint(notes.Rows[0][:4]) != "[claude-code:dev1:s-live claude-code dev1 /repo]" {
+		t.Fatalf("the close-out notes of the repository = %v, %v; want one row for the live session", notes.Rows, err)
+	}
+	note, ok := cell(t, notes, 0, "note").(string)
+	if !ok {
+		t.Fatalf("the note = %v, want text", cell(t, notes, 0, "note"))
+	}
+	var want, stored any
+	if err := json.Unmarshal(operation.Value, &want); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(note), &stored); err != nil {
+		t.Fatalf("the note that the recipe reads is not JSON: %v", err)
+	}
+	a, _ := json.Marshal(want)
+	b, _ := json.Marshal(stored)
+	if string(a) != string(b) {
+		t.Fatalf("the note that the recipe reads = %s, want the value of the example %s", b, a)
+	}
+}
+
+func cell(t *testing.T, res memory.Result, row int, column string) any {
+	t.Helper()
+	i := slices.Index(res.Columns, column)
+	if i < 0 || row >= len(res.Rows) {
+		t.Fatalf("column %q of row %d is missing from %v", column, row, res.Columns)
+	}
+	return res.Rows[row][i]
 }
 
 const skillSQLBlockCount = 8

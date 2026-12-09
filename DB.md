@@ -918,7 +918,9 @@ cause.
 The guide also holds four rules that keep a query inside the bounds of the
 tool, and the recipes of the start of work: the handoff check and the
 ledger of Looper task runs (see "The fleet ledger" in
-`docs/reference.md`).
+`docs/reference.md`). Two more recipes serve the close-out note (see "The
+close-out note" in `docs/reference.md`). One reads the last note of a
+repository. The other gives a live session the event to annotate.
 
 **Sessions by agent and time window.** Scope `sessions_settled` by `agent`
 and `last_event_at_ms` first, then inspect the chosen `session_id` through

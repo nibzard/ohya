@@ -19,7 +19,7 @@ import (
 const (
 	toolDescriptionSQLBlockCount = 12
 	garbageGuideSQLBlockCount    = 8
-	analyticsGuideSQLBlockCount  = 16
+	analyticsGuideSQLBlockCount  = 18
 )
 
 var sqlBlockOpeners = []string{"SELECT ", "WITH ", "PRAGMA ", "EXPLAIN ", "VALUES "}
@@ -84,17 +84,20 @@ func openPublishedRecipesHub(t *testing.T) (*memory.Engine, *store.DB) {
 		 ('claude-code:dev1:s2','claude-code','dev1','s2','github.com/owner/name','/repo',NULL,'settled s2',%d,2),
 		 ('claude-code:dev1:s-old','claude-code','dev1','s-old','github.com/owner/name','/repo',NULL,'old session',%d,126),
 		 ('claude-code:dev1:s-live','claude-code','dev1','s-live','github.com/owner/name','/repo',NULL,'live session',%d,1),
+		 ('claude-code:dev1:s-path','claude-code','dev1','s-path','github.com/owner/path','/path/to/the/repository',NULL,'live session in the path',%d,1),
+		 ('codex:dev1:s-codex-live','codex','dev1','s-codex-live','github.com/owner/name','/repo',NULL,'live codex session',%d,2),
 		 ('claude-code:laptop:s-lap','claude-code','laptop','s-lap','github.com/owner/demo','/demo','claude-sonnet-4-5','laptop session',%d,0),
 		 ('claude-code:laptop:s-lap-live','claude-code','laptop','s-lap-live','github.com/owner/demo','/demo','claude-sonnet-4-5','live laptop session',%d,2),
 		 ('claude-code:dev1:s-gone','claude-code','dev1','s-gone',NULL,'/gone','claude-3-opus-20240229','gone session',%d,0),
 		 ('claude-code:dev1:s-gone-2','claude-code','dev1','s-gone-2',NULL,'/gone-2',NULL,'second gone session',%d,0)`,
-			settled1, settled2, old, live, now-3*hour, live, old, old+1),
+			settled1, settled2, old, live, live, live+1000, now-3*hour, live, old, old+1),
 		fmt.Sprintf(`INSERT INTO sources(id,device_id,agent,path,cursor_bytes,updated_at_ms) VALUES
 		 ('src-1','dev1','claude-code','/repo/1.jsonl',1000,%d),
 		 ('src-2','dev1','claude-code','/repo/2.jsonl',500,%d),
 		 ('src-3','dev1','claude-code','/repo/3.jsonl',9000,%d),
-		 ('src-live','dev1','claude-code','/repo/live.jsonl',100,%d)`,
-			fresh, fresh, stale, fresh),
+		 ('src-live','dev1','claude-code','/repo/live.jsonl',100,%d),
+		 ('src-codex-live','dev1','codex','/repo/codex-live.jsonl',100,%d)`,
+			fresh, fresh, stale, fresh, fresh),
 		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
 		 (1,'claude-code:dev1:s1','src-1',100,%d,'message','user','first s1 record','{}'),
 		 (2,'claude-code:dev1:s1','src-1',200,%d,'message','assistant','hello authentication world, refresh the token','{}'),
@@ -102,6 +105,9 @@ func openPublishedRecipesHub(t *testing.T) (*memory.Engine, *store.DB) {
 		 (4,'claude-code:dev1:s2','src-2',100,%d,'message','user','first s2 record','{}'),
 		 (5,'claude-code:dev1:s2','src-2',200,%d,'message','assistant','second s2 record','{}'),
 		 (6,'claude-code:dev1:s-live','src-live',100,%d,'message','user','live session record','{}'),
+		 (8,'claude-code:dev1:s-path','src-live',200,%d,'message','user','live session in the path record','{}'),
+		 (9,'codex:dev1:s-codex-live','src-codex-live',100,%d,'message','user','live codex record','{}'),
+		 (10,'codex:dev1:s-codex-live','src-codex-live',200,%d,'message','assistant','live codex reply','{}'),
 		 (7,'claude-code:dev1:s-old','src-3',100,%d,'message','user','thirty day old record','{}'),
 		 (42,'claude-code:dev1:s-old','src-3',200,%d,'message','assistant','inspect me by id','{}'),
 		 (50,'claude-code:dev1:s-old','src-3',600,%d,'message','user',NULL,'%s'),
@@ -109,7 +115,7 @@ func openPublishedRecipesHub(t *testing.T) (*memory.Engine, *store.DB) {
 		 (101,'claude-code:dev1:s-old','src-3',400,%d,'message','assistant','needs review','{}'),
 		 (102,'claude-code:dev1:s-old','src-3',500,%d,'message','assistant','also needs review','{}'),
 		 (103,'claude-code:dev1:s-old','src-3',550,%d,'message','assistant','review still pending','{}')`,
-			settled1+1000, settled1+2000, settled1+3000, settled2, settled2+1000, live,
+			settled1+1000, settled1+2000, settled1+3000, settled2, settled2+1000, live, live, live+500, live+1000,
 			old, old+1000, old+5000, oversizedRaw, old+2000, old+3000, old+4000, old+4500),
 		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json,duplicate_of) VALUES
 		 (51,'claude-code:dev1:s2','src-2',300,%d,'message','user',NULL,'{"type":"user","sessionId":"s2"}',4)`, old),
@@ -174,6 +180,13 @@ func openPublishedRecipesHub(t *testing.T) (*memory.Engine, *store.DB) {
 		`INSERT INTO event_annotations
 		 WITH RECURSIVE n(i) AS (SELECT 400 UNION ALL SELECT i+1 FROM n WHERE i < 420)
 		 SELECT i,'security','review','{"analysis_version":"v1","status":"reviewed","findings":[]}','dev1',1,1 FROM n`,
+		fmt.Sprintf(`INSERT INTO event_annotations VALUES
+		 (5,'session','close-out','{"status":"partial","summary":"The digest has a design.","decisions":["One table for the turns."],"lessons":[],"open_work":["Add the migration."]}','dev2',%[1]d,%[1]d),
+		 (2,'session','close-out','{"status":"done","summary":"The digest ships.","decisions":["One table for the turns."],"lessons":["The full-text index needs its build tag."],"open_work":[]}','dev1',%[2]d,%[2]d),
+		 (414,'session','close-out','{"status":"blocked","summary":"The demo is not ready. %[6]s"}','dev1',%[3]d,%[3]d),
+		 (3,'session','other','{"status":"x"}','dev1',%[4]d,%[4]d),
+		 (4,'tags','close-out','{"reason":"x"}','dev1',%[5]d,%[5]d)`,
+			now-2*hour, now-hour, now-50*60_000, now-30*60_000, now-20*60_000, strings.Repeat("x", 4100)),
 		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,model,last_event_at_ms,event_count) VALUES
 		 ('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1',NULL,%d,1),
 		 ('claude-code:laptop:ohya-synthetic:src-lap','claude-code','laptop','ohya-synthetic:src-lap','claude-sonnet-4-5',%d,1)`, now-30*60_000, now-3*hour),
@@ -236,7 +249,7 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 	assertRecipesThatDBMDRepeats(t, e, r)
 
 	if rows := r.find(t, "GROUP BY s.id").RowCount; rows != 10 {
-		t.Fatalf("token totals recipe = %d rows, want the 10 rows of its LIMIT over the %d sessions", rows, 19+fillSessions)
+		t.Fatalf("token totals recipe = %d rows, want the 10 rows of its LIMIT over the %d sessions", rows, 21+fillSessions)
 	}
 
 	recent := r.find(t, "event_count FROM sessions_settled ORDER BY last_event_at_ms DESC LIMIT 5")
@@ -264,6 +277,7 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 	}
 
 	assertStartOfWorkRecipes(t, e, r)
+	assertCloseOutRecipes(t, e, r)
 	assertFullTextRecipesSkipALiveRecord(t, e, hub, r)
 }
 
@@ -275,7 +289,7 @@ func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {
 	r := runPublishedBlocks(t, e, "DB.md", databaseDoc(t), databaseDocSQLBlockCount, bind)
 	assertRecipesThatDBMDRepeats(t, e, r)
 
-	if rows := r.find(t, "GROUP BY s.id").RowCount; rows != 19+fillSessions {
+	if rows := r.find(t, "GROUP BY s.id").RowCount; rows != 21+fillSessions {
 		t.Fatalf("token totals example of DB.md = %d rows, want one row per session", rows)
 	}
 
@@ -296,11 +310,11 @@ func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {
 
 	pageBlock := r.block(t, "e.id > :after_id")
 	page := firstColumnIDs(t, r.find(t, "e.id > :after_id"))
-	want := append([]int64{1, 2, 3, 4, 5, 6, 7, 42, 50, 51, 60, 61, 62, 63, 64, 65, 66, 70, 101, 102, 103}, eventIDsFrom(200, 279)...)
+	want := append([]int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 42, 50, 51, 60, 61, 62, 63, 64, 65, 66, 70, 101, 102, 103}, eventIDsFrom(200, 276)...)
 	if !slices.Equal(page, want) {
 		t.Fatalf("security-review page of DB.md = %d ids %v, want 100 ids that start at 1: event 100 is absent because dev1 reviewed it with analysis version v1; event 101 stays because its review names no analysis version, event 102 because its review is the review of another writer, and event 103 because its review is pending", len(page), page[:min(5, len(page))])
 	}
-	for afterID, want := range map[string][]int64{"278": eventIDsFrom(279, 320), "319": nil} {
+	for afterID, want := range map[string][]int64{"275": eventIDsFrom(276, 320), "319": nil} {
 		next := runPublishedRecipe(t, e, bind(strings.Replace(pageBlock, ":after_id", afterID, 1)))
 		if ids := firstColumnIDs(t, next); !slices.Equal(ids, want) {
 			t.Fatalf("security-review page of DB.md after id %s = %v, want %v: 100 ids per page", afterID, ids, want)
@@ -438,7 +452,7 @@ func assertRecipesThatDBMDRepeats(t *testing.T, e *memory.Engine, r publishedRec
 		t.Fatalf("count recipe = %v, want 1 session and 1 event", ftsCount.Rows)
 	}
 
-	agentWindowIDs := sessions("s.agent = 'claude-code'")
+	agentWindowIDs := sessions("WHERE s.agent = 'claude-code'")
 	if want := append([]string{"claude-code:dev1:s1", "claude-code:dev1:s2", "claude-code:laptop:s-lap"}, fillSessionIDs()[:fillSessions-1]...); !slices.Equal(agentWindowIDs, want) {
 		t.Fatalf("agent-window recipe = %d sessions %v, want the 20 rows of its LIMIT: the three named settled claude-code sessions and then the newest fill sessions, without the live one, the synthetic companion, and the one fill session beyond the limit", len(agentWindowIDs), agentWindowIDs[:min(4, len(agentWindowIDs))])
 	}
@@ -495,8 +509,8 @@ func assertRecipesThatDBMDRepeats(t *testing.T, e *memory.Engine, r publishedRec
 	}
 	emptyIDs := sessions("ohya-synthetic:")
 	slices.Sort(emptyIDs)
-	if want := append([]string{"claude-code:dev1:s-gone", "claude-code:dev1:s-gone-2", "claude-code:dev1:s-live", "claude-code:laptop:s-lap"}, fillSessionIDs()...); !slices.Equal(emptyIDs, slices.Sorted(slices.Values(want))) {
-		t.Fatalf("empty-sessions recipe = %d sessions %v, want the sessions that hold at most one event: the four named ones and the fill sessions", len(emptyIDs), emptyIDs[:min(4, len(emptyIDs))])
+	if want := append([]string{"claude-code:dev1:s-gone", "claude-code:dev1:s-gone-2", "claude-code:dev1:s-live", "claude-code:dev1:s-path", "claude-code:laptop:s-lap"}, fillSessionIDs()...); !slices.Equal(emptyIDs, slices.Sorted(slices.Values(want))) {
+		t.Fatalf("empty-sessions recipe = %d sessions %v, want the sessions that hold at most one event: the five named ones and the fill sessions", len(emptyIDs), emptyIDs[:min(5, len(emptyIDs))])
 	}
 	replays := r.find(t, "AS replay_copies")
 	if len(replays.Rows) != 1 || replays.Rows[0][0] != int64(1) {
@@ -512,30 +526,32 @@ func assertRecipesThatDBMDRepeats(t *testing.T, e *memory.Engine, r publishedRec
 	}
 }
 
+func rowsOf(t *testing.T, res memory.Result, columns ...string) []string {
+	t.Helper()
+	var rows []string
+	for i := range res.RowCount {
+		cells := make([]any, len(columns))
+		for j, column := range columns {
+			cells[j] = cell(t, res, i, column)
+		}
+		row, err := json.Marshal(cells)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, string(row))
+	}
+	return rows
+}
+
 func assertStartOfWorkRecipes(t *testing.T, e *memory.Engine, r publishedRecipes) {
 	t.Helper()
-	rowsOf := func(res memory.Result, columns ...string) []string {
-		var rows []string
-		for i := range res.RowCount {
-			cells := make([]any, len(columns))
-			for j, column := range columns {
-				cells[j] = cell(t, res, i, column)
-			}
-			row, err := json.Marshal(cells)
-			if err != nil {
-				t.Fatal(err)
-			}
-			rows = append(rows, string(row))
-		}
-		return rows
-	}
 
 	handoff := r.find(t, "AS days_idle")
-	if got := rowsOf(handoff, "id", "agent", "device_id", "branch", "first_prompt", "days_idle"); !slices.Equal(got, []string{`["claude-code:dev1:s1","claude-code","dev1",null,"settled s1",0]`}) {
+	if got := rowsOf(t, handoff, "id", "agent", "device_id", "branch", "first_prompt", "days_idle"); !slices.Equal(got, []string{`["claude-code:dev1:s1","claude-code","dev1",null,"settled s1",0]`}) {
 		t.Fatalf("handoff check = %s, want the newest session that a person started on github.com/owner/name, with an idle time of 0 days", got[0])
 	}
 	orchestrated := strings.Replace(r.block(t, "AS days_idle"), "'github.com/owner/name'", "'github.com/owner/loop'", 1)
-	if got := rowsOf(runPublishedRecipe(t, e, orchestrated), "id"); len(got) != 0 {
+	if got := rowsOf(t, runPublishedRecipe(t, e, orchestrated), "id"); len(got) != 0 {
 		t.Fatalf("handoff check over a repository with only machine-written first prompts = %v, want no row", got)
 	}
 	for condition, want := range map[string]string{
@@ -545,7 +561,7 @@ func assertStartOfWorkRecipes(t *testing.T, e *memory.Engine, r publishedRecipes
 		"AND first_prompt NOT LIKE 'Plan execution for Looper%'":                    "claude-code:dev1:s-plan",
 	} {
 		without := strings.Replace(orchestrated, condition, "", 1)
-		if got := rowsOf(runPublishedRecipe(t, e, without), "id"); !slices.Equal(got, []string{`["` + want + `"]`}) {
+		if got := rowsOf(t, runPublishedRecipe(t, e, without), "id"); !slices.Equal(got, []string{`["` + want + `"]`}) {
 			t.Fatalf("handoff check without %q = %v, want only the newest session that this condition excludes, %s", condition, got, want)
 		}
 	}
@@ -556,7 +572,7 @@ func assertStartOfWorkRecipes(t *testing.T, e *memory.Engine, r publishedRecipes
 		}
 	}
 	ledger := r.find(t, "AS outcome")
-	if got := rowsOf(ledger, "id", "task", "outcome", "blockers"); !slices.Equal(got, []string{
+	if got := rowsOf(t, ledger, "id", "task", "outcome", "blockers"); !slices.Equal(got, []string{
 		`["claude-code:dev1:s-run-open",null,"in_progress",null]`,
 		`["codex:dev1:s-run-blocked","T123","blocked","[\"The device is offline.\"]"]`,
 		`["codex:dev1:s-run-lost","T123","no_close_out",null]`,
@@ -564,17 +580,17 @@ func assertStartOfWorkRecipes(t *testing.T, e *memory.Engine, r publishedRecipes
 	}) {
 		t.Fatalf("ledger = %v, want newest first the four runs inside the window: the live run in progress without a task id, the blocked Codex run with its blockers, the run that ended with prose, and the done run", got)
 	}
-	if got := rowsOf(r.find(t, "AS unblock_when"), "id", "status", "blockers", "unblock_when"); !slices.Equal(got, []string{
+	if got := rowsOf(t, r.find(t, "AS unblock_when"), "id", "status", "blockers", "unblock_when"); !slices.Equal(got, []string{
 		`["codex:dev1:s-run-blocked","blocked","[\"The device is offline.\"]","Attach the device."]`,
 		`["codex:dev1:s-run-lost",null,null,null]`,
 		`["claude-code:dev1:s-run-done","done",null,null]`,
 	}) {
 		t.Fatalf("earlier runs of one task = %v, want newest first: the blocked run with its blockers and unblock condition, the run without a close-out, and the done run", got)
 	}
-	if got := rowsOf(r.find(t, "FROM picked;"), "sessions", "events"); !slices.Equal(got, []string{`[4,13]`}) {
+	if got := rowsOf(t, r.find(t, "FROM picked;"), "sessions", "events"); !slices.Equal(got, []string{`[4,13]`}) {
 		t.Fatalf("size of the picked set = %v, want the four settled Looper runs with their thirteen events, without the live run", got)
 	}
-	calls := rowsOf(r.find(t, "AS calls"), "tool_name", "calls")
+	calls := rowsOf(t, r.find(t, "AS calls"), "tool_name", "calls")
 	slices.Sort(calls)
 	if !slices.Equal(calls, []string{`["Bash",2]`, `["StructuredOutput",2]`, `["exec",2]`}) {
 		t.Fatalf("tool calls by name in the picked set = %v, want two calls each of Bash, StructuredOutput, and exec, and no row for a text reply", calls)
@@ -590,6 +606,82 @@ func assertStartOfWorkRecipes(t *testing.T, e *memory.Engine, r publishedRecipes
 	}
 	if len(details) != 3 || details[0] != "SEARCH e USING INDEX events_session_time (session_id=?)" || details[2] != "SEARCH s USING INDEX sessions_repo_recent (repo=?)" {
 		t.Fatalf("plan of the example = %v, want a search of the sessions by repository and a search of the events by session id", details)
+	}
+}
+
+func assertCloseOutRecipes(t *testing.T, e *memory.Engine, r publishedRecipes) {
+	t.Helper()
+	notes := r.block(t, "AS note")
+	sizes := strings.Replace(notes, "substr(a.value, 1, 4000) AS note", "length(substr(a.value, 1, 4000)) AS note", 1)
+	over := func(repo string) memory.Result {
+		t.Helper()
+		return runPublishedRecipe(t, e, strings.Replace(sizes, "'github.com/owner/name'", "'"+repo+"'", 1))
+	}
+	if got := rowsOf(t, r.find(t, "AS note"), "id", "agent", "device_id", "cwd", "branch", "writer_id", "note"); !slices.Equal(got, []string{
+		`["claude-code:dev1:s1","claude-code","dev1","/repo",null,"dev1","{\"status\":\"done\",\"summary\":\"The digest ships.\",\"decisions\":[\"One table for the turns.\"],\"lessons\":[\"The full-text index needs its build tag.\"],\"open_work\":[]}"]`,
+	}) {
+		t.Fatalf("the last close-out note of a repository = %v, want the newest note of github.com/owner/name: the one by dev1 on s1", got)
+	}
+	if got := rowsOf(t, runPublishedRecipe(t, e, strings.Replace(notes, "LIMIT 1;", "LIMIT 3;", 1)), "id", "writer_id"); !slices.Equal(got, []string{`["claude-code:dev1:s1","dev1"]`, `["claude-code:dev1:s2","dev2"]`}) {
+		t.Fatalf("the close-out notes of a repository with a larger limit = %v, want the notes of s1 and s2, newest first", got)
+	}
+	if got := rowsOf(t, over("github.com/owner/loop"), "id", "note"); !slices.Equal(got, []string{`["claude-code:dev1:s-brief",4000]`}) {
+		t.Fatalf("the last close-out note of github.com/owner/loop = %v, want the note of s-brief, cut at 4000 characters", got)
+	}
+	if got := rowsOf(t, over("github.com/owner/demo"), "id"); len(got) != 0 {
+		t.Fatalf("the last close-out note of a repository without a note = %v, want no row", got)
+	}
+	for _, c := range []struct{ condition, want string }{
+		{"a.namespace = 'session' AND ", `["claude-code:dev1:s2","dev1",14]`},
+		{"AND a.key = 'close-out' ", `["claude-code:dev1:s1","dev1",14]`},
+		{"AND s.repo = 'github.com/owner/name'", `["claude-code:dev1:s-brief","dev1",4000]`},
+	} {
+		without := strings.Replace(sizes, c.condition, "", 1)
+		if without == sizes {
+			t.Fatalf("the note recipe lost the condition %q", c.condition)
+		}
+		if got := rowsOf(t, runPublishedRecipe(t, e, without), "id", "writer_id", "note"); !slices.Equal(got, []string{c.want}) {
+			t.Fatalf("the note recipe without %q = %v, want the newest note among the rows that the other conditions leave: %s", c.condition, got, c.want)
+		}
+	}
+	oldest := strings.Replace(sizes, "ORDER BY a.updated_at_ms DESC", "ORDER BY a.updated_at_ms ASC", 1)
+	if got := rowsOf(t, runPublishedRecipe(t, e, oldest), "id"); !slices.Equal(got, []string{`["claude-code:dev1:s2"]`}) {
+		t.Fatalf("the note recipe from the oldest note = %v, want s2, the session with the oldest note", got)
+	}
+
+	if got := rowsOf(t, r.find(t, "AS event_id FROM sessions s"), "id", "event_id"); !slices.Equal(got, []string{`["claude-code:dev1:s-path",8]`}) {
+		t.Fatalf("the live session of a directory = %v, want s-path and its one event", got)
+	}
+	live := r.block(t, "AS event_id FROM sessions s")
+	variant := func(pairs ...string) memory.Result {
+		t.Helper()
+		changed := strings.NewReplacer(pairs...).Replace(live)
+		if changed == live {
+			t.Fatalf("the live-session recipe lost %v:\n%s", pairs, live)
+		}
+		return runPublishedRecipe(t, e, changed)
+	}
+	every := rowsOf(t, variant("s.cwd = '/path/to/the/repository' AND ", "", "LIMIT 1;", "LIMIT 5;"), "id", "event_id")
+	slices.Sort(every)
+	if want := []string{`["claude-code:dev1:s-live",6]`, `["claude-code:dev1:s-path",8]`, `["claude-code:dev1:s-run-open",408]`, `["claude-code:laptop:s-lap-live",null]`}; !slices.Equal(every, want) {
+		t.Fatalf("every active session of the agent = %v, want %v", every, want)
+	}
+	for _, c := range []struct {
+		name string
+		got  memory.Result
+		want []string
+	}{
+		{"the codex sessions of the directory", variant("s.agent = 'claude-code'", "s.agent = 'codex'", "'/path/to/the/repository'", "'/repo'"), []string{`["codex:dev1:s-codex-live",10]`}},
+		{"the newest active session of the directory, of any agent", variant(" AND s.agent = 'claude-code'", "", "'/path/to/the/repository'", "'/repo'"), []string{`["codex:dev1:s-codex-live",10]`}},
+		{"a directory without an active session", variant("'/path/to/the/repository'", "'/gone'"), nil},
+		{"a directory whose sessions ended 30 days ago, without the condition on time", variant("'/path/to/the/repository'", "'/gone'", "  AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 600) * 1000", ""), []string{`["claude-code:dev1:s-gone",null]`}},
+	} {
+		if got := rowsOf(t, c.got, "id", "event_id"); !slices.Equal(got, c.want) {
+			t.Fatalf("the live-session recipe for %s = %v, want %v", c.name, got, c.want)
+		}
+	}
+	if got := rowsOf(t, variant("max(e.id)", "min(e.id)", "s.agent = 'claude-code'", "s.agent = 'codex'", "'/path/to/the/repository'", "'/repo'"), "event_id"); !slices.Equal(got, []string{`[9]`}) {
+		t.Fatalf("the live-session recipe with the oldest event = %v, want event 9", got)
 	}
 }
 

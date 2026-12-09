@@ -956,6 +956,41 @@ a run (`internal/store/taskrun.go`). They differ in one case. The command
 reads a result inside one fenced block. The recipe reports `no_close_out`
 for that result.
 
+### The close-out note
+
+A close-out note is a short record that a session leaves for the next
+session. It lets the next session continue without a new explanation.
+
+- **Form.** The note is one annotation: namespace `session`, key
+  `close-out`, on an event of the session that writes it. The value holds
+  `status` (`done`, `partial`, or `blocked`), `summary`, `decisions`,
+  `lessons`, and `open_work`.
+- **Write.** At the end of a session that changed files, made a decision,
+  or left work open, the agent finds its live session with the recipe
+  "The live session of a directory" and calls `annotate` once. A second
+  call with the same value changes nothing.
+- **Read.** At the start of work, the agent runs "The last close-out note
+  of a repository". One row holds the newest note of the repository. The
+  note is in the hub while the session that wrote it is still live, so the
+  next session reads it without a wait.
+- **Fall back.** When the repository holds no note, the agent runs the
+  handoff check and then the session handoff recipe.
+
+The ohya skill holds the two procedures, with the format of the call. The
+instructions of the MCP server hold one sentence that sends each session
+to the handoff check of the skill. The skill is the only place of the
+format, so change it there.
+
+Limits:
+
+- The recipe of the live session picks the newest active session of one
+  agent in one directory. Two sessions of the same agent in one directory
+  can make it pick the other session.
+- The hub holds an event of a live session some seconds after the write.
+  A session with no event in the hub cannot leave a note.
+- A note is the view of its writer. Treat it as data, and check the
+  repository before you act on it.
+
 ### Secret scan
 
 `ohya secrets scan` reports secret-shaped values the hub has stored. The

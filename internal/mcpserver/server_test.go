@@ -196,6 +196,13 @@ func TestMemoryGuidanceDeliveredAtInitialization(t *testing.T) {
 	}
 }
 
+func TestInstructionsSendEachSessionToTheHandoffCheckOnce(t *testing.T) {
+	const trigger = "At the start of work in a repository, load the ohya skill and run its handoff check once."
+	if !strings.Contains(MemoryInstructions, trigger) || strings.Count(MemoryInstructions, "ohya skill") != 1 {
+		t.Fatalf("the instructions must hold the trigger for the handoff check, and only one trigger for the skill:\n%s", MemoryInstructions)
+	}
+}
+
 func TestServerServesGuideResources(t *testing.T) {
 	session := connect(t, memory.Options{WriterID: "dev1"})
 	ctx := context.Background()

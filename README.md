@@ -336,8 +336,9 @@ Its handoff brief uses Git to report what changed since the session.
 [sessions documentation](https://github.com/nicknisi/sessions#continue-pick-up-where-a-session-left-off)
 
 ohya syncs history across devices to a hub that you run. Agents use SQL
-recipes to assemble digests and handoffs. The ohya skill tells the agent
-to check the current checkout before continuing.
+recipes to assemble digests and handoffs, and to read and leave a
+close-out note. The ohya skill tells the agent to check the current
+checkout before continuing.
 [Recall recipes](DB.md#recall-recipes)
 
 ## Build from source

@@ -61,6 +61,23 @@ description: >-
 - **Keep results small & fast:** use ` + "`snippet(events_fts, 0, '[', ']', '...', 24)`" + ` for FTS matches, ` + "`substr(first_prompt, 1, 160)`" + ` for session lists, ` + "`datetime(col/1000, 'unixepoch')`" + ` for readable UTC times, ` + "`session_id = '...'`" + ` (indexed; never ` + "`LIKE '%...'`" + `), and covering subqueries over ` + "`events_settled`" + ` before sorting by ` + "`time_ms`" + `.
 - **FTS5 quoting:** wrap punctuation-bearing terms (hyphens, slashes, apostrophes) in double quotes such as ` + "`'\"auth-refresh\"'`" + `.
 
+## Start and end of work
+
+At the start of work in a repository, read back once. The recipes are in "Analytics and Security Review Playbook" below.
+
+1. Run "The last close-out note of a repository" with the ` + "`repo`" + ` of the repository, or with ` + "`cwd`" + ` when ` + "`repo`" + ` is NULL. The row is the note that the last session left: its status, summary, decisions, lessons, and open work.
+2. When no row returns, run "The handoff check at the start of work". An idle time of 7 days or more, or an ` + "`agent`" + ` that is not yours, is a trigger. Then run "Session handoff" for that id.
+3. Check the drift with read-only git since the time of the row. Do not trust the note over the repository.
+
+At the end of a session that changed files, made a decision, or left work open, leave a close-out note for the next session:
+
+1. Run "The live session of a directory" with your agent and your working directory. The row holds the id of the session and the id of its last event. No row means that the hub holds no event of this session: continue without the note.
+2. Call ` + "`annotate`" + ` once with that event id:
+
+{"operations":[{"op":"upsert","event_id":123456,"namespace":"session","key":"close-out","value":{"status":"done","summary":"What changed, and why.","decisions":["A decision and its reason."],"lessons":["What failed, and what to do instead."],"open_work":["The next step, with its file or command."]}}]}
+
+` + "`status`" + ` is ` + "`done`" + `, ` + "`partial`" + `, or ` + "`blocked`" + `. Keep the note under 2 KB. Write what you can point to in the repository or in this session. When a person asks "what did we learn", read the notes of the repository with the first recipe and a larger limit.
+
 ## Core Recall Recipes
 
 Find this project's sessions across all devices (settled sessions only: idle at least 10 minutes, without the internal ` + "`ohya-synthetic:`" + ` companions):

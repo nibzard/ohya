@@ -36,6 +36,20 @@
   sessions into three trigger classes. One command gives the baseline for
   a test of a trigger sentence.
   [Usage report](docs/reference.md#the-usage-report)
+- The key of an annotation admits letters, digits, and `_ - . /`. A
+  session id has colons, so it cannot be a key. The close-out note uses
+  the namespace `session` and the key `close-out`, like `tags.garbage`
+  and `security.review`, and the reader finds it through the event.
+  [Recipes](internal/mcpserver/guides.go)
+- A live session reaches the hub some seconds after its write. So a
+  session can leave a note about itself at the end, and the next session
+  reads the note while the first one is still live. `events_settled`
+  would make the next session wait 10 minutes.
+  [Skill](internal/setup/skill.go)
+- Looper reads the earlier runs of a task when `LOOPER_RECALL=ohya` is
+  set (Looper branch `recall-earlier-runs`, commit `a1d9ee5`, not on
+  `main`). Its paragraph holds a copy of the recipe of one task. A change
+  to that recipe needs a copy in `earlierRunsSQL` there.
 - Measure the effect of a trigger sentence over 6 to 8 weeks. The trigger
   class has about 13 sessions with the tool in a week.
   [Study](/notes/2026-12-08-ohya-data-opportunity-map.md)

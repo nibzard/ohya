@@ -84,6 +84,25 @@ How to use this file:
     worktree has no remote. The ledger prints that path as the project.
   - Open: ADR 0005 lists `usage` as a covered command but has no bullet
     for the fields of its report.
+  - The close-out note is one annotation: namespace `session`, key
+    `close-out`, on an event of the session that writes it. A session id
+    cannot be the key, because the key of an annotation admits letters,
+    digits, and `_ - . /` only (`internal/store/annotate.go`). A note by
+    the next session about the earlier one sits one session behind the
+    row of the handoff check, so a session writes about itself at the
+    end.
+  - The hub holds a live session some seconds after its write (12 s in
+    one measurement). "The live session of a directory" found the running
+    session in 12 ms to 15 ms. The plan searches `sessions_agent_recent`
+    by agent and time, and then filters the directory. Without the
+    condition on time, the same statement took 2.5 s on cold pages for a
+    directory whose newest session was one day old.
+  - The trigger sentence costs 95 bytes. The slim prompt is 3,022 bytes
+    of 3,300. The guide grew from 13,298 bytes to 14,681 bytes.
+  - Open: the effect of the trigger sentence and of the note is not
+    measured. The live hub held no note on 2026-12-09, so the reader
+    recipe returned no row there. The tests cover the round trip on a
+    seeded hub.
   Full study: /notes/2026-12-08-ohya-data-opportunity-map.md.
 
 

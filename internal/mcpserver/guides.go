@@ -36,7 +36,7 @@ func addGuides(server *mcp.Server, o memory.Options, slim bool) {
 			uri:         GuideAnalyticsReviewURI,
 			name:        "analytics-and-review",
 			title:       "Analytics, filtering, and review pagination recipes",
-			description: "SQL recipes for session digests, handoffs with git drift checks, model and device scoping, session token totals, the ledger of Looper task runs, and paginated security-review annotation loops.",
+			description: "SQL recipes for session digests, handoffs with git drift checks, close-out notes at the start and the end of work, model and device scoping, session token totals, the ledger of Looper task runs, and paginated security-review annotation loops.",
 			text:        AnalyticsReviewGuide("'" + o.WriterID + "'"),
 		},
 	}
@@ -212,7 +212,16 @@ FROM events e WHERE e.id IN (
   AND e.duplicate_of IS NULL
 ORDER BY e.id;
 
-Start of work: the handoff check. The newest session that a person started on the repository, with its idle time in days. The length cap and the three exclusions skip the prompts that orchestrators and scripts write. An idle time of 7 days or more, or an agent that is not yours, is a trigger. Then run the session handoff recipe for that session and check the drift with read-only git:
+The last close-out note of a repository, when a session left one. The note holds the status, the summary, the decisions, the lessons, and the open work of that session. Use cwd in place of repo for a session whose repo is NULL. Raise the limit to read the notes before it. The ohya skill says when to read a note and when to write one:
+SELECT s.id, s.agent, s.device_id, s.cwd, s.branch, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc,
+  a.writer_id, substr(a.value, 1, 4000) AS note
+FROM event_annotations a
+JOIN events e ON e.id = a.event_id
+JOIN sessions s ON s.id = e.session_id
+WHERE a.namespace = 'session' AND a.key = 'close-out' AND s.repo = 'github.com/owner/name'
+ORDER BY a.updated_at_ms DESC LIMIT 1;
+
+The handoff check at the start of work, when the repository holds no close-out note. The newest session that a person started on the repository, with its idle time in days. The length cap and the three exclusions skip the prompts that orchestrators and scripts write. An idle time of 7 days or more, or an agent that is not yours, is a trigger. Then run the session handoff recipe for that session and check the drift with read-only git:
 SELECT id, agent, device_id, branch, substr(first_prompt, 1, 160) AS first_prompt,
   CAST((CAST(strftime('%%s','now') AS INTEGER) * 1000 - last_event_at_ms) / 86400000 AS INTEGER) AS days_idle
 FROM sessions_settled
@@ -221,6 +230,13 @@ WHERE repo = 'github.com/owner/name' AND length(first_prompt) <= 200
   AND first_prompt NOT LIKE 'You are running in a deterministic RALF loop%%'
   AND first_prompt NOT LIKE 'Plan execution for Looper%%'
 ORDER BY last_event_at_ms DESC LIMIT 1;
+
+The live session of a directory: its id and the id of its last event. A session that leaves a close-out note annotates that event with the namespace session and the key close-out. Put your agent and your working directory in the filter. No row means that the hub holds no event of this session: continue without the note:
+SELECT s.id, (SELECT max(e.id) FROM events e WHERE e.session_id = s.id) AS event_id
+FROM sessions s
+WHERE s.cwd = '/path/to/the/repository' AND s.agent = 'claude-code'
+  AND s.last_event_at_ms >= (CAST(strftime('%%s','now') AS INTEGER) - 600) * 1000
+ORDER BY s.last_event_at_ms DESC LIMIT 1;
 
 The ledger of Looper task runs: one row per run in a window. A run is a session whose first prompt starts with "Complete task ". The close-out of a run follows the rule of ohya fleet: the newest StructuredOutput call among the last 12 events of the run, or else the final assistant text there when it holds one JSON object. The outcome is done, blocked, no_close_out, or in_progress (no close-out, and the last event is less than 10 minutes old). A result that sits inside a fenced block shows no_close_out here; ohya fleet reads it. The tool returns 500 rows at most, so page by time or run ohya fleet for a long window:
 WITH runs AS (
