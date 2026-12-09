@@ -1,0 +1,22 @@
+# Context
+
+## Background
+The macOS checks of v0.10.0 ran first under `umask 077`, the umask of
+my script. `make check` failed in `TestHubCorruptIdentity/group_readable`.
+The cause was the umask, not the product: `NewHub` correctly accepts an
+identity file with mode 0600. The test dates from 2026-11-17 (996e0fed).
+
+## Why This Way
+`os.WriteFile` applies the umask of the caller to a new file. A test that
+needs an exact mode must set the mode after the write. The fix changes
+the test only; the release commit b14b0a2 and the published bytes stay
+as they are.
+
+## Gotchas
+- The test cache does not know the umask. Use `-count=1` to run the
+  suite under another umask.
+- At the tags v0.9.0 and v0.10.0, the complete checks fail under
+  `umask 077` in this one test.
+
+## Related
+- Research note: `/notes/2026-12-09-ohya-v0.10.0-release.md`.
