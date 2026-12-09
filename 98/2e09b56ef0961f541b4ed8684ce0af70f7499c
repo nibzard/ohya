@@ -1,0 +1,27 @@
+# Context
+
+## Background
+The owner asked for a merge of the two reviewed branches, the release
+v0.10.0, a local install, and a test. The Linux part is complete. The
+Mac was offline from about 18:40 CET, so the macOS archives, the app,
+and the disk image are not qualified, and the release is not published.
+
+## Why This Way
+The runbook asks for one exact source commit for all evidence. Two
+fixes came out of the local test (the ledger recipe in the byte limit
+of the MCP tool, and the help text of the fleet command), so the
+evidence ran three times: on 2b3238d, on 0929a1a, and on b14b0a2.
+
+The record commit stays local until the owner approves its push.
+
+## Gotchas
+- The hub runs the local archive through `ohya install`, not the
+  published installer. Rerun the published installer after publication.
+- `tla/run-tlc.sh` gives TLC 75 percent of the memory of the host. Set
+  `_JAVA_OPTIONS=-XX:MaxRAMPercentage=25` on a shared host.
+- The scratch kit for a re-run is in `/tmp/ohya-release-work` and the
+  artifacts in `/tmp/ohya-v0.10.0-artifacts`. Both are lost at reboot.
+
+## Related
+- Research note `/notes/2026-12-09-ohya-v0.10.0-release.md`
+- Commits 0929a1a and b14b0a2
