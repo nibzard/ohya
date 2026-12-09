@@ -1,0 +1,19 @@
+Three classes, not five.
+
+Looper plan sessions have the tools in 0 of 228 sessions with the
+rule of the report (a prompt snapshot or a deferred tool delta that
+names a tool), and each session with the tools has a first prompt.
+The classes `looper_plan` and `no_prompt` were always empty on the
+live hub, so they were removed.
+
+The availability EXISTS keeps no bound on the position of the event.
+A bound to the first 40 events cost 13.6 s and a bound to the first
+12 events 242 ms on the live hub; with no bound it costs 847 ms,
+because most sessions match on a snapshot near the start.
+
+The earlier session comes from one scan of `sessions` (about 0.7 s on
+cold pages). It includes sessions without the tools: a session that
+never had the tool still leaves the history of the project behind.
+
+The report keeps the old totals (1,459 calls, 700 sessions with the
+tools) and takes 1.09 s on warm pages.
