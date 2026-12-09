@@ -1,9 +1,9 @@
 # Release and recovery operations
 
-The newest release is v0.9.0, published on 2026-12-08 from commit `d09daf6`.
+The newest release is v0.10.0, published on 2026-12-09 from commit `b14b0a2`.
 It ships schema 16. The macOS archives are unsigned and the menu bar app
 disk image uses ad-hoc signing.
-[Release](https://github.com/nibzard/ohya/releases/tag/v0.9.0)
+[Release](https://github.com/nibzard/ohya/releases/tag/v0.10.0)
 
 ## Qualify a local release
 
@@ -774,8 +774,8 @@ space before you upgrade. Beyond that:
   with 20 passed checks and one `mcp_build` warning for 8 open agent
   sessions running older `ohya mcp` processes.
   [Release](https://github.com/nibzard/ohya/releases/tag/v0.9.0)
-- v0.10.0 (commit `b14b0a2`, schema 16) qualified locally and is not
-  tagged or published. The Linux archive passed the Go checks, HTTPS
+- v0.10.0 (commit `b14b0a2`, schema 16) qualified locally and was
+  published on 2026-12-09. The Linux archive passed the Go checks, HTTPS
   bootstrap, and user-service smoke in a clean Ubuntu 22.04.5 KVM guest
   with 3 GB of memory (`ohya doctor` verified schema 16 after ingesting
   16 fixture events). Linux race and packaging checks passed on the
@@ -791,19 +791,24 @@ space before you upgrade. Beyond that:
   universal disk image passed `verify_disk_image`, and
   `release-local.py verify` passed. Fresh installation under the normal
   Mac `com.nibzard.ohya` label, the first launch of the app in a clean
-  account, and Intel hardware remain open. The live Linux hub runs the
-  qualified local archive through `ohya install --version v0.10.0
-  --hub --json` (exit 0 in 3 s, backup not needed), not the published
-  installer. `ohya doctor` exited 0 with 20 passed checks and one
-  `mcp_build` warning for 7 open agent sessions that run older
-  `ohya mcp` processes.
+  account, and Intel hardware remain open.
+  All six published GitHub assets matched the qualified files byte for
+  byte. The published installer (`install.sh --hub --json`) ran on the
+  Linux hub in 6 s (exit 0). The hub already ran the same bytes from the
+  local archive, so no component changed. The installer restarted both
+  services on `v0.10.0` (`b14b0a2`). `ohya doctor` exited 0 with 20
+  passed checks and one `mcp_build` warning for 7 open agent sessions
+  that run older `ohya mcp` processes. The reconnection of the Mac
+  device was not checked; the registry shows its last sync on
+  2026-12-08 at 18:47 UTC.
+  [Release](https://github.com/nibzard/ohya/releases/tag/v0.10.0)
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;
   preserve it"). A copy installed by hand outside `install.sh` triggers this
   refusal. Restore the receipted executable, then rerun the installer.
 - The published macOS archives are unsigned and not notarized
   (`signing=unverified`); Developer ID credentials are still required.
-- The public tap serves the exact v0.9.0 formula qualified on Apple Silicon
+- The public tap serves the exact v0.10.0 formula qualified on Apple Silicon
   and under Rosetta. [Homebrew tap](https://github.com/nibzard/homebrew-tap)
 - Pi 0.84.2 automatically discovered the compatibility extension and completed
   SQL and Unicode annotation round trips without model access.

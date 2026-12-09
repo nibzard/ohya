@@ -1,5 +1,15 @@
 # Project learnings
 
+## 2026-12-09 · Publication
+
+- Compare the published files with the qualified files. `gh release
+  download` into a new directory and `cmp` for each file prove that
+  GitHub holds the qualified bytes. The addresses of the formula answer
+  with status 200 some seconds after the release exists.
+- Expect a restart of both services at each `ohya install --hub`, also
+  when the executable is current. The installer of v0.10.0 restarted
+  `ohya.service` and `ohya-serve.service` with no changed component.
+
 ## 2026-12-09 · macOS release checks
 
 - Run the release checks with the umask of a shell (`022`).

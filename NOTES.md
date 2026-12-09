@@ -23,13 +23,12 @@ How to use this file:
   Verify the menu bar on macOS with `make check-macos`, then pair a
   test device from the app. See [ADR 0024](docs/adr/0024-remote-device-invitations.md).
 
-- v0.10.0 release state (2026-12-09). Commit `b14b0a2` (schema 16) is
-  qualified for Linux and macOS and is not tagged or published. The
-  live Linux hub runs the local archive. The verified assets and the
-  release notes are in `~/ohya-artifacts/v0.10.0` of the release host.
-  Open steps:
-  - Publish with approval: the tag, the GitHub release, the formula of
-    the public tap, then the published installer on the hub.
+- v0.10.0 published (2026-12-09). Commit `b14b0a2` (schema 16) passed
+  the checks on Linux and macOS and is published as
+  [v0.10.0](https://github.com/nibzard/ohya/releases/tag/v0.10.0). The
+  published installer ran on the Linux hub with no change, because the
+  hub already ran the same bytes. The Mac still runs v0.9.0 (service
+  and app). Open steps:
   - Fresh installation under the normal Mac `com.nibzard.ohya` label and
     the first launch of the app in a clean macOS account are not tested.
     The Mac account has a live service, and the Intel checks ran through
