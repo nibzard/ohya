@@ -1,0 +1,6 @@
+Follow-up to e81a156. The session evidence is two queries: the
+availability query and the scan of the session starts. When the
+second one loses the deadline, the first has already set
+`tools_available.available_sessions` above zero, so the renderer
+printed the class tables and the nil evidence produced a zero in each
+row. The tables now exist only when both queries returned.
