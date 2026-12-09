@@ -842,6 +842,28 @@ agent-observed latency and result sizes; how many `sql` queries read
 available but never called (prompt snapshots and deferred tool deltas list
 the tools; Codex transcripts record no availability).
 
+The report also splits those Claude Code sessions that had the tools in
+the window. `by_session_class` sorts each session by its first prompt: a
+prompt of 200 characters or fewer is `short_prompt`; a prompt that starts
+with `Complete task ` is `looper_task_run`, one run of a Looper task; all
+others, including an empty prompt, are `other`. `by_trigger_class` sorts
+each `short_prompt` session by the session before it on the same project
+(the repository, or the working directory when the hub holds no
+repository). That earlier session is the newest session of any agent with
+a short prompt and a known project; it does not need the tools and it can
+start before the window. The classes are:
+
+- `first_on_project`: no earlier session exists.
+- `trigger`: the earlier session started 7 days or more before, or it
+  came from another device or another agent.
+- `no_trigger`: the earlier session started less than 7 days before on
+  the same device and with the same agent.
+
+Each row of both tables counts the sessions of the class and those among
+them that called a tool in the window. The split shows where a reminder
+reaches a session that already has the history of the project nearby and
+where it reaches a session that starts without it.
+
 The report is deterministic and bounded. It runs under a deadline
 (`--deadline`, default 120 s) with caps on sessions and calls per agent; a
 report that hits a bound or the deadline is marked partial and lists what

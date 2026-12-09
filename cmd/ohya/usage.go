@@ -26,13 +26,29 @@ const (
 	usageOhyaserver    = "ohya"
 	usageFTSMatch      = `"mcp ohya sql" OR "mcp ohya annotate"`
 	usageTimeoutMarker = "execution deadline exceeded"
+
+	usageShortPromptChars = 200
+	usageTriggerGapMS     = int64(7 * 24 * time.Hour / time.Millisecond)
+
+	usageClassShortPrompt = "short_prompt"
+	usageClassLooperTask  = "looper_task_run"
+	usageClassOther       = "other"
+
+	usageTriggerFirst = "first_on_project"
+	usageTriggerHit   = "trigger"
+	usageTriggerNone  = "no_trigger"
 )
+
+var usageSessionClasses = []string{usageClassShortPrompt, usageClassLooperTask, usageClassOther}
+
+var usageTriggerClasses = []string{usageTriggerFirst, usageTriggerHit, usageTriggerNone}
 
 var usageSpec = commandSpec{
 	name:      "ohya usage",
 	synopsis:  "report how agents use the sql and annotate tools",
 	usageLine: "ohya usage [flags]",
 	description: "Combines two local evidence sources over a time window: server usage records under the state directory's observe/ tree (phases, outcomes, column reads, sizes) and transcript evidence in the hub database (Claude Code mcp__ohya__ tool_use and tool_result pairs, Codex McpToolCall items), which also covers calls made before instrumentation existed and sessions where the tools were available but unused. " +
+		"It also splits the Claude Code sessions that had the tools by the class of their first prompt, and the short-prompt sessions by what came before them on the project. " +
 		"Deterministic and read-only: no network, no LLM, no SQL text or transcript excerpts in the default output; --local-detail prints query text from transcripts, which are already local data, for the maintainer's own analysis. " +
 		"The whole report runs under a deadline and row bounds; on expiry it prints the partial result, and exits 1 when expiry left nothing to report.",
 	examples: []string{"ohya usage", "ohya usage --since 7d --json", "ohya usage --until 2026-11-16T11:22:00Z"},
@@ -117,7 +133,15 @@ type usageTranscript struct {
 	RawJSONCalls      int64             `json:"raw_json_calls"`
 	SessionsWithCalls int64             `json:"sessions_with_calls"`
 	ToolsAvailable    usageAvailability `json:"tools_available"`
+	BySessionClass    []usageClassCount `json:"by_session_class"`
+	ByTriggerClass    []usageClassCount `json:"by_trigger_class"`
 	Detail            []usageCallDetail `json:"detail,omitempty"`
+}
+
+type usageClassCount struct {
+	Class    string `json:"class"`
+	Sessions int64  `json:"sessions"`
+	Called   int64  `json:"calling_sessions"`
 }
 
 type usageAgentTool struct {
@@ -321,14 +345,14 @@ func collectUsageReport(ctx context.Context, dbPath, stateDir string, window usa
 
 	report := &usageReport{SchemaVersion: 1, SinceMS: window.SinceMS, UntilMS: window.UntilMS}
 	calls, transcriptTruncated, transcriptErr := collectTranscriptCalls(ctx, reader, window, limits)
-	availability, availabilityErr := collectAvailability(ctx, reader, window)
+	available, starts, sessionsErr := collectSessionEvidence(ctx, reader, window)
 
-	hardErr := firstHardError(transcriptErr, availabilityErr)
+	hardErr := firstHardError(transcriptErr, sessionsErr)
 	if hardErr != nil {
 		return nil, nil, fmt.Errorf("read transcript evidence: %w", hardErr)
 	}
 	deadlineHit := errors.Is(transcriptErr, context.DeadlineExceeded) ||
-		errors.Is(availabilityErr, context.DeadlineExceeded)
+		errors.Is(sessionsErr, context.DeadlineExceeded)
 	if deadlineHit {
 		report.Partial = true
 		report.Notes = append(report.Notes,
@@ -339,10 +363,10 @@ func collectUsageReport(ctx context.Context, dbPath, stateDir string, window usa
 		report.Notes = append(report.Notes,
 			fmt.Sprintf("transcript evidence truncated at %d calls; narrow the window", limits.MaxCalls))
 	}
-	if deadlineHit && len(calls) == 0 && availability.AvailableSessions == 0 {
+	if deadlineHit && len(calls) == 0 && len(available) == 0 {
 		return nil, nil, fmt.Errorf("deadline expired before any evidence was collected")
 	}
-	report.Transcript = transcriptSection(calls, availability)
+	report.Transcript = transcriptSection(calls, available, starts)
 
 	server, serverErr := collectServerUsage(stateDir, window)
 	if serverErr != nil {
@@ -362,7 +386,7 @@ func firstHardError(errs ...error) error {
 	return nil
 }
 
-func transcriptSection(calls []usageCall, availability usageAvailability) usageTranscript {
+func transcriptSection(calls []usageCall, available, starts []usageSession) usageTranscript {
 	section := usageTranscript{Calls: int64(len(calls))}
 	type agentToolKey struct{ agent, tool string }
 	agentToolCalls := map[agentToolKey]int64{}
@@ -455,17 +479,20 @@ func transcriptSection(calls []usageCall, availability usageAvailability) usageT
 	section.RawJSONCalls = rawJSONCalls
 	section.SessionsWithCalls = int64(len(sessionsWithCalls))
 
-	var claudeCalledSessions int64
+	claudeCalled := map[string]bool{}
 	for sessionID := range sessionsWithCalls {
 		if strings.HasPrefix(sessionID, usageClaudeAgent+":") {
-			claudeCalledSessions++
+			claudeCalled[sessionID] = true
 		}
 	}
-	availability.AvailableUnusedSessions = availability.AvailableSessions - claudeCalledSessions
-	if availability.AvailableUnusedSessions < 0 {
-		availability.AvailableUnusedSessions = 0
+	availability := usageAvailability{
+		Agent:             usageClaudeAgent,
+		AvailableSessions: int64(len(available)),
+		Note:              "codex transcripts do not record tool availability; Claude Code prompt snapshots and deferred tool deltas list the tools",
 	}
+	availability.AvailableUnusedSessions = max(0, availability.AvailableSessions-int64(len(claudeCalled)))
 	section.ToolsAvailable = availability
+	section.BySessionClass, section.ByTriggerClass = usageClassCounts(available, starts, claudeCalled)
 	return section
 }
 
@@ -590,6 +617,12 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 	if availability.Note != "" {
 		fmt.Fprintf(w, "  %s\n", s.dim("note: "+availability.Note))
 	}
+	if availability.AvailableSessions > 0 {
+		fmt.Fprintf(w, "  %s\n", s.dim("sessions with the tools, by class of first prompt:"))
+		renderUsageClassTable(w, s, report.Transcript.BySessionClass)
+		fmt.Fprintf(w, "  %s\n", s.dim("short-prompt sessions by what came before them on the project:"))
+		renderUsageClassTable(w, s, report.Transcript.ByTriggerClass)
+	}
 	if len(report.Transcript.Detail) > 0 {
 		fmt.Fprintf(w, "  %s\n", s.dim("calls (--local-detail):"))
 		for _, detail := range report.Transcript.Detail {
@@ -675,6 +708,22 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 			fmt.Fprintf(w, "  %s\n", note)
 		}
 	}
+}
+
+func renderUsageClassTable(w io.Writer, s cliStyle, rows []usageClassCount) {
+	tbl := cliTable{
+		indent:     "    ",
+		headers:    []string{"CLASS", "SESSIONS", "CALLED", "SHARE"},
+		rightAlign: []bool{false, true, true, true},
+	}
+	for _, row := range rows {
+		share := "-"
+		if row.Sessions > 0 {
+			share = fmt.Sprintf("%.1f%%", 100*float64(row.Called)/float64(row.Sessions))
+		}
+		tbl.addRow(row.Class, fmt.Sprintf("%d", row.Sessions), fmt.Sprintf("%d", row.Called), share)
+	}
+	tbl.render(w, s)
 }
 
 func shortSession(sessionID string) string {

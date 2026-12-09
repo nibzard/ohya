@@ -23,6 +23,33 @@ How to use this file:
   Verify the menu bar on macOS with `make check-macos`, then pair a
   test device from the app. See [ADR 0024](docs/adr/0024-remote-device-invitations.md).
 
+- Recall triggers and the fleet ledger (2026-12-09, branch
+  `feat/recall-triggers-and-ledger`). Findings that shape the work:
+  - The ohya skill body reaches 9 of 170 short-prompt sessions with the
+    tools (30 days) and 0 of 282 Looper task runs. The MCP instructions
+    reach all of them. A trigger sentence goes into `MemoryInstructions`;
+    the budget with the two tool descriptions is 8,000 bytes in full mode
+    and 3,300 bytes in slim mode (`internal/mcpserver/server_test.go`,
+    `internal/mcpserver/slim_test.go`).
+  - Looper plan sessions (first prompt `Plan execution for Looper`, 228 in
+    30 days) have the ohya tools in 0 of 228 sessions with the rule of
+    the usage report (a prompt snapshot or a deferred tool delta that
+    names a tool). A wider rule of the first study found 2 of 149. So the
+    usage report has no class for them.
+  - An unbounded lookup for the newest `StructuredOutput` call of a run
+    reads the whole run and hits the 5 s deadline when the run has no
+    close-out. Read the last 12 events on `events_session_time`, then
+    filter: 33 to 40 ms for 416 runs on warm pages. The close-out sits 5
+    events before the end of a run in 119 of 119 runs.
+  - `ohya usage --since 30d` on the 31.85 GB hub took 52.93 s on cold pages
+    and 1.03 s on warm pages. The cause is probably the page cache of the
+    operating system (not measured). A study of the live hub belongs on a
+    copy.
+  - Open: do the 36 runs without a close-out in 30 days stop on quota, on
+    context, or on an error? Not verified.
+  Full study: /notes/2026-12-08-ohya-data-opportunity-map.md.
+
+
 - Agent session storage, verified against installed versions on this machine (2026-11-13); these findings shape ingestion:
   - Claude Code: verified 2026-11-13 against installed 2.1.280 (895 main sessions, 2,646 JSONL files). Format, record kinds, identity fields, compound records and usage semantics are documented in `testdata/claude-code/README.md`, with synthetic fixtures. Points that shape ingestion: `sessionId` is the main file name and never spans files; subagent files under `<session-uuid>/subagents/` reuse the parent `sessionId` with `isSidechain: true` plus `agentId`; one API response is several records sharing `message.id` and repeating the same per-request `usage` (not cumulative — dedupe by `message.id` before summing); `cwd`/`gitBranch` live on message records; the project directory name encodes `cwd` lossily (`/ . _` → `-`), so never decode it; timestamps are ISO-8601 UTC ms but not strictly monotonic; malformed complete lines do occur in real files, with valid lines after them. Watched Claude Code files also disappear from disk without ohya (2026-11-30, MacBook, Claude Code 2.1.332): between 12:08 and 12:28 that day the count of missing sources in `ohya status` went from 35 to 57, and 23 parent folders of absent files have a modification time of 12:18. 21 of the 57 absent sources have their last event on 2026-10-30, 31 days before. A retention of 30 days in Claude Code explains the dates (unverified: the deletion was not observed, and `~/.claude/settings.json` names no cleanup setting). The hub keeps the events of all 57.
   - Codex: verified 2026-11-13 against installed codex-cli 0.166.0 (2,488 files, 3.0 GB under `~/.codex/sessions/`, written by versions 0.104–0.167; envelope unchanged). Format, record kinds, identity fields and fixtures are documented in `testdata/codex/README.md`. Points that shape ingestion: the native session id is `session_meta.payload.id` (equals the first file-name UUID) and **one thread spans several rollout files** — resumed/paginated pages are named `rollout-…-<thread-id>_<resume-id>.jsonl` (second UUID never appears in content), set `history_mode: "paginated"`, and re-enumerate prior records after a rollback — 4 of the 7 corpus pairs carry `history_base {thread_id, end_ordinal_exclusive, end_byte_offset}` and overlap the original's ordinal tail (pair: original ordinals 1–984, page 979–1019, but with different content at every shared ordinal); the other 3 re-enumerate from ordinal 1 with no `history_base` — so grouping must key on the thread id across files, never byte offsets, and ordinal collisions need care (see the T044 finding below); `ordinal` exists only from 0.147.0. `event_msg` mirrors `response_item` text (`user_message`/`agent_message`) — parse `response_item` as the transcript or dedupe. Usage: each `token_usage_record.usage` is per `response_id` (not cumulative); `turn_token_usage`/`thread_token_usage` are running totals — sum `usage` only. `session_meta.git` (`branch`, `commit_hash`, `repository_url`) is a direct input for the sessions.repo derivation (T029). Subagent rollouts open with their own meta (`source.subagent.thread_spawn.parent_thread_id`) and then embed the parent's `session_meta` as line 2. `CODEX_HOME` redirects everything (verified: 0.166.0 created `<dir>/tmp` and read `auth.json` there); no compressed session files exist (all plain JSONL). The old `~/.codex/sqlite/codex-dev.db` (`local_thread_catalog`) layout is gone in 0.166.0: schema-numbered DBs sit directly under the Codex home, and the earlier "metadata only" claim fails for `thread_history_1.sqlite`, whose `thread_items.item_json` holds full message/command bodies (projection cache over 511 of 2,488 threads, with byte offsets back into the rollouts) — ingest rollout files only. `session_index.jsonl` is thread-name metadata; `history.jsonl` duplicates user prompts. Wild files occasionally lack the trailing newline or contain malformed complete lines (both covered by fixtures).

@@ -378,30 +378,3 @@ func windowSessions(ctx context.Context, reader *sql.DB, agent string, window us
 	}
 	return sessions, truncated, nil
 }
-
-func collectAvailability(ctx context.Context, reader *sql.DB, window usageWindow) (usageAvailability, error) {
-	availability := usageAvailability{
-		Agent: usageClaudeAgent,
-		Note:  "codex transcripts do not record tool availability; Claude Code prompt snapshots and deferred tool deltas list the tools",
-	}
-	err := reader.QueryRowContext(ctx, `
-		SELECT count(*) FROM (
-		SELECT s.id FROM sessions s
-		WHERE s.agent = 'claude-code' AND s.last_event_at_ms >= ?
-		  AND (s.started_at_ms IS NULL OR s.started_at_ms <= ?)
-		  AND EXISTS (
-		    SELECT 1 FROM events e
-		    WHERE e.session_id = s.id AND e.kind = 'attachment'
-		      AND e.time_ms <= ?
-		      AND json_extract(e.raw_json, '$.attachment.type') IN ('prompt_snapshot', 'deferred_tools_delta')
-		      AND (e.raw_json LIKE '%mcp__ohya__sql%' OR e.raw_json LIKE '%mcp__ohya__annotate%')
-		    LIMIT 1))`,
-		window.SinceMS, window.UntilMS, window.UntilMS).Scan(&availability.AvailableSessions)
-	if err != nil {
-		if ctx.Err() != nil {
-			return availability, ctx.Err()
-		}
-		return availability, fmt.Errorf("availability query: %w", err)
-	}
-	return availability, nil
-}

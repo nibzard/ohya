@@ -1,5 +1,28 @@
 # Project learnings
 
+## 2026-12-09 · Recall triggers and the fleet ledger
+
+- The ohya skill body reaches few agents. In 30 days, 9 of 170 short-prompt
+  sessions with the tools loaded the skill. None of the 282 Looper task
+  runs loaded it. The MCP instructions reach each session with the tools,
+  so a trigger sentence belongs there.
+  [Instructions](internal/mcpserver/server.go)
+- A lookup with no bound reads the whole session and can hit the 5 s
+  deadline. Read the last 12 events of a session on `events_session_time`,
+  then filter by name. The ledger of 416 Looper runs took 33 ms to 40 ms
+  on warm pages.
+- A cold read costs 0.10 ms to 0.14 ms per event on the VM. A warm read
+  costs 0.003 ms to 0.004 ms. So about 40,000 cold events fit in the
+  deadline of 5 s. A study of the live hub needs a copy.
+- `ohya usage` now sorts the sessions with the tools into three classes
+  (`short_prompt`, `looper_task_run`, `other`) and the short-prompt
+  sessions into three trigger classes. One command gives the baseline for
+  a test of a trigger sentence.
+  [Usage report](docs/reference.md#the-usage-report)
+- Measure the effect of a trigger sentence over 6 to 8 weeks. The trigger
+  class has about 13 sessions with the tool in a week.
+  [Study](/notes/2026-12-08-ohya-data-opportunity-map.md)
+
 ## 2026-12-08 · macOS distribution
 
 - The public tap formula for v0.9.0 matches the archived formula qualified
