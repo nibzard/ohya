@@ -1,0 +1,21 @@
+# Context
+
+## Background
+After the publication of v0.10.0, the record in
+docs/release-operations.md said that the reconnection of the Mac device
+was not checked and that the registry shows its last sync on 2026-12-08
+at 18:47 UTC.
+
+## Why This Way
+The registry entry with that time belongs to another active device that
+paired on 2026-12-08, not to the Mac. The Mac paired on 2026-11-15.
+Read-only checks from 23:13 to 23:19 CET on 2026-12-09 show its
+uploader v0.9.0 in sync with the hub v0.10.0: 30 batch attempts, 29
+acknowledgments, 233 inserted events, one read failure, and an empty
+backlog.
+
+## Gotchas
+- Match a registry entry to a device by its identifier. Compare it with
+  topology.device_id of `ohya status --json` on the device.
+- The hub service writes no journal line for a failed batch read, so
+  the cause of one read failure stays unknown.
