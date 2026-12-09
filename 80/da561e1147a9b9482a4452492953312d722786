@@ -1,0 +1,45 @@
+# Context
+
+## Background
+The study of 2026-12-09 in
+/notes/2026-12-08-ohya-data-opportunity-map.md showed that the skill
+body reaches few agents. In 30 days, 9 of 170 short-prompt sessions
+with the tools loaded the ohya skill, and none of the 282 Looper task
+runs. The instructions of the MCP server reach each session with the
+tools.
+
+## Why This Way
+- The sentence sits in `MemoryInstructions`, because that text reaches
+  each session. The skill holds the procedures, because a format with
+  an example needs more room than a prompt budget of 3,300 bytes.
+
+- The session that did the work writes the note about itself. The
+  handoff check returns the newest session of a person, and that
+  session has no note until the next session reads it.
+
+- The key is the constant `close-out`. The key of an annotation
+  admits no colon, and a session id holds colons. The reader finds
+  the note through the event of the session.
+
+- The guide holds the two recipes, because the test of the published
+  recipes runs each block of the guide on a seeded hub.
+
+## Gotchas
+- `AnalyticsReviewGuide` is a format string. Write `%%s` in a
+  `strftime` call in its source.
+
+- The recipe of the live session needs the condition on
+  `last_event_at_ms`. Without it, the same statement took 2,547 ms on
+  cold pages.
+
+- A fence in the skill body must be a `sql` fence. The annotate
+  example is plain text for that reason.
+
+- The slim prompt is 3,022 of 3,300 bytes. 278 bytes are free.
+
+- No note exists on the live hub on 2026-12-09, so the reader
+  returns no row there.
+
+## Related
+- Looper branch `recall-earlier-runs`, commit `a1d9ee5`. The worker
+  prompt reads the earlier runs of a task.
