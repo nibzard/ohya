@@ -1,0 +1,14 @@
+# Todo
+
+- Measure the effect of the sentence over 6 to 8 weeks. The source
+  is `ohya usage --since 7d --json`, field `by_trigger_class`. The
+  baseline is in the research note.
+
+- Measure whether sessions leave a note. The instructions hold no
+  trigger for the end of work.
+
+- Decide whether the recipe of the live session needs a safer pick.
+  It takes the newest active session of one agent in one directory.
+
+- Measure whether the guide at 14,681 bytes changes the number of
+  skill loads and guide reads.
