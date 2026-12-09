@@ -1,0 +1,15 @@
+Step 3 of the plan on the branch `feat/recall-triggers-and-ledger`:
+the recipes of the analytics path (O0). The research note is
+/notes/2026-12-08-ohya-data-opportunity-map.md, part B of the
+implementation sketch.
+
+The guide grows from 5,862 to 13,303 bytes. The skill
+(`internal/setup/skill.go`) embeds the same text, and the MCP resource
+`ohya://guides/analytics-and-review` serves it on demand.
+
+Measured on the live hub on 2026-12-09 through `ohya sql --json`:
+- The ledger recipe returned 413 runs of 30 days in 32 ms and agreed
+  with `ohya fleet` (done 370, blocked 8, no close-out 35). Over 90
+  days, the 102 Codex runs gave done 76, blocked 20, no close-out 6.
+- The handoff check returned one row in 2 ms or less.
+- The 5 newest Looper runs hold 11,959 events.
