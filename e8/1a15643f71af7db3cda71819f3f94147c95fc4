@@ -1,0 +1,9 @@
+First step of the plan in /notes/2026-12-08-ohya-data-opportunity-map.md
+("Implementation sketch of 2026-12-09", part B, step 4).
+
+The split gives the baseline for a test of a trigger sentence in the
+MCP instructions. In the first measurement, 20.8% of the short-prompt
+sessions with the tools called one (33 of 159). Without a request by
+name, the trigger class called in 17.9% of the sessions and the other
+sessions in 9.9%. One run of `ohya usage --since 7d --json` now gives
+the rate of each class for a week.
