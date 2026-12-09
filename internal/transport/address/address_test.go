@@ -373,6 +373,9 @@ func TestHubCorruptIdentity(t *testing.T) {
 			if err := os.WriteFile(path, tc.content, tc.mode); err != nil {
 				t.Fatalf("write identity: %v", err)
 			}
+			if err := os.Chmod(path, tc.mode); err != nil {
+				t.Fatalf("set identity mode: %v", err)
+			}
 
 			hub, err := NewHub(HubOptions{StateDir: state, Region: region})
 			if err == nil {

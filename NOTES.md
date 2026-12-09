@@ -40,15 +40,6 @@ How to use this file:
     new instructions is 9 calling sessions of 41 short-prompt sessions.
   See [release note](/notes/2026-12-09-ohya-v0.10.0-release.md).
 
-- A test depends on the umask (2026-12-09). `TestHubCorruptIdentity` in
-  `internal/transport/address` writes an identity with mode `0640` and
-  expects that `NewHub` refuses it. Under `umask 077` the file is `0600`,
-  `NewHub` accepts it, and the test fails. The test dates from
-  2026-11-17 and is unchanged since v0.9.0. The release checks passed
-  under `umask 022`. Fix: set the mode with `os.Chmod` after the write.
-  Then run the suite under `umask 077` to find other tests of this kind.
-  [Test](internal/transport/address/address_test.go)
-
 - Branch review fixes (2026-12-09). Recall uses the recording device,
   private worktree directory, and exact task identity before limiting to
   five runs. Older prompts use the exact rendered first line. The fleet

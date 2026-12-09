@@ -12,11 +12,11 @@
 
 ## 2026-12-09 · macOS release checks
 
-- Run the release checks with the umask of a shell (`022`).
-  `TestHubCorruptIdentity` writes an identity with mode `0640` and
-  expects a refusal. Under `umask 077` the file is `0600`, no refusal
-  comes, and the test fails. `release-local.py` changes no umask. A
-  private workspace directory keeps the outputs private.
+- Set the mode of a test file after the write. `os.WriteFile` applies
+  the umask of the caller: under `umask 077` a file written with mode
+  `0640` is `0600`. `TestHubCorruptIdentity` failed in the macOS checks
+  of v0.10.0 for this reason. The test now calls `os.Chmod`, and the
+  complete Go checks pass under `umask 077`.
   [Test](internal/transport/address/address_test.go)
 - Prove a Rosetta shell with `uname -m`. On macOS, `arch` prints `i386`
   for an Intel 64-bit process. `go env GOHOSTARCH` prints `amd64`.

@@ -787,11 +787,12 @@ space before you upgrade. Beyond that:
   Homebrew smoke (with a private prefix clone for Intel under Rosetta
   on macOS 27.2.1) while the existing Mac service kept its PID. The Mac
   account has a live ohya service, so the checks of the `archive`
-  command ran by hand under `umask 022`. All 22 Swift tests passed, the
-  universal disk image passed `verify_disk_image`, and
-  `release-local.py verify` passed. Fresh installation under the normal
-  Mac `com.nibzard.ohya` label, the first launch of the app in a clean
-  account, and Intel hardware remain open.
+  command ran by hand under `umask 022`. At this commit,
+  `TestHubCorruptIdentity` fails under `umask 077`; the fix follows the
+  release. All 22 Swift tests passed, the universal disk image passed
+  `verify_disk_image`, and `release-local.py verify` passed. Fresh
+  installation under the normal Mac `com.nibzard.ohya` label, the first
+  launch of the app in a clean account, and Intel hardware remain open.
   All six published GitHub assets matched the qualified files byte for
   byte. The published installer (`install.sh --hub --json`) ran on the
   Linux hub in 6 s (exit 0). The hub already ran the same bytes from the
