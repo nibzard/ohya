@@ -28,6 +28,7 @@ const (
 	usageTimeoutMarker = "execution deadline exceeded"
 
 	usageShortPromptChars = 200
+	usageSettledLagMS     = int64(10 * time.Minute / time.Millisecond)
 	usageTriggerGapMS     = int64(7 * 24 * time.Hour / time.Millisecond)
 
 	usageClassShortPrompt = "short_prompt"
@@ -366,10 +367,7 @@ func collectUsageReport(ctx context.Context, dbPath, stateDir string, window usa
 	if deadlineHit && len(calls) == 0 && len(available) == 0 {
 		return nil, nil, fmt.Errorf("deadline expired before any evidence was collected")
 	}
-	report.Transcript = transcriptSection(calls, available, starts)
-	if sessionsErr != nil {
-		report.Transcript.BySessionClass, report.Transcript.ByTriggerClass = nil, nil
-	}
+	report.Transcript = transcriptSection(calls, available, starts, !report.Partial)
 
 	server, serverErr := collectServerUsage(stateDir, window)
 	if serverErr != nil {
@@ -389,7 +387,7 @@ func firstHardError(errs ...error) error {
 	return nil
 }
 
-func transcriptSection(calls []usageCall, available, starts []usageSession) usageTranscript {
+func transcriptSection(calls []usageCall, available, starts []usageSession, includeClasses bool) usageTranscript {
 	section := usageTranscript{Calls: int64(len(calls))}
 	type agentToolKey struct{ agent, tool string }
 	agentToolCalls := map[agentToolKey]int64{}
@@ -495,7 +493,9 @@ func transcriptSection(calls []usageCall, available, starts []usageSession) usag
 	}
 	availability.AvailableUnusedSessions = max(0, availability.AvailableSessions-int64(len(claudeCalled)))
 	section.ToolsAvailable = availability
-	section.BySessionClass, section.ByTriggerClass = usageClassCounts(available, starts, claudeCalled)
+	if includeClasses {
+		section.BySessionClass, section.ByTriggerClass = usageClassCounts(available, starts, claudeCalled)
+	}
 	return section
 }
 

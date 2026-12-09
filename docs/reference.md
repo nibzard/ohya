@@ -847,23 +847,23 @@ The report also splits those Claude Code sessions that had the tools in
 the window. `by_session_class` sorts each session by its first prompt: a
 prompt of 200 characters or fewer is `short_prompt`; a prompt that starts
 with `Complete task ` is `looper_task_run`, one run of a Looper task; all
-others, including an empty prompt, are `other`. `by_trigger_class` sorts
-each `short_prompt` session by the session before it on the same project
-(the repository, or the working directory when the hub holds no
-repository). That earlier session is the newest session of any agent with
-a short prompt and a known project; it does not need the tools and it can
-start before the window. The classes are:
+others, including an empty prompt, are `other`. `by_trigger_class` models
+the handoff fallback for each short-prompt session. It selects the most
+recent prior session on the same project that was idle for at least 10
+minutes at the current session's start. The earlier session can come
+from any agent and can predate the report window. The same prompt filters
+as the handoff recipe apply. The classes are:
 
-- `first_on_project`: no earlier session exists.
-- `trigger`: the earlier session started 7 days or more before, or it
-  came from another device or another agent.
-- `no_trigger`: the earlier session started less than 7 days before on
-  the same device and with the same agent.
+- `first_on_project`: no eligible earlier session exists.
+- `trigger`: the earlier session used a different agent, or its last event
+  occurred at least seven days before the current session started.
+- `no_trigger`: the earlier session used the same agent and its last event
+  occurred less than seven days before the current session started.
 
-Each row of both tables counts the sessions of the class and those among
-them that called a tool in the window. The split shows where a reminder
-reaches a session that already has the history of the project nearby and
-where it reaches a session that starts without it.
+Each row counts the sessions of the class and the sessions that called a
+tool in the window. A device change alone leaves the trigger class
+unchanged. The split models the fallback when no close-out note is used.
+The report omits both tables when the transcript evidence is incomplete.
 
 The report is deterministic and bounded. It runs under a deadline
 (`--deadline`, default 120 s) with caps on sessions and calls per agent; a
@@ -884,10 +884,11 @@ run is a session whose first prompt starts with `Complete task ` and whose
 last event falls in the window. The command opens the hub database
 read-only, with the `--db` flag of `ingest`. It takes no `--remote`.
 
-The command groups the runs by task id and by task title. The id alone
-does not name a task: each Looper workspace numbers its tasks from `T001`,
-so one id can belong to several tasks. For each task it counts the runs and
-how each run ended:
+The command groups the runs by workspace, task ID, and title. For a Looper
+worktree, the workspace is the parent of its runtime directory on the
+recording device. For other directories, the command uses the recorded
+repository or the directory and device. An unscoped run gets its own row.
+For each task, the report counts the runs and how each run ended:
 
 - `done`: the run holds a close-out with the status `done`.
 - `blocked`: the run holds a close-out with the status `blocked`.
@@ -927,7 +928,8 @@ The example is the output of `ohya fleet --task T8 --until 2026-12-09T12:00:00Z
 carries these fields:
 
 - `task` and `title` identify the task.
-- `project` is the repository of the newest run, or its working directory.
+- `project` is the Looper workspace path, recorded repository, or working
+  directory.
 - `runs` and the four counts describe the runs of the task in the window.
 - `state` is the outcome of the newest run.
 - `last_run_at` and `last_run_session` name the newest run. The session id
@@ -951,10 +953,10 @@ An agent reads the same ledger through the `sql` tool. The guide
 `ohya://guides/analytics-and-review` holds the ledger as a recipe, the
 earlier runs of one task, and the handoff check at the start of work. Four
 rules at the top of the guide keep a query inside the bounds of the tool.
-The recipe and the command share one statement that finds the close-out of
-a run (`internal/store/taskrun.go`). They differ in one case. The command
-reads a result inside one fenced block. The recipe reports `no_close_out`
-for that result.
+The runtime ledger and the command share the event lookup and result parser
+in `internal/store/taskrun.go`. Both accept one fenced JSON object. The
+earlier-runs recipe scopes its lookup by device, workspace, task identity,
+and the start of the current run.
 
 ### The close-out note
 
@@ -966,9 +968,9 @@ session. It lets the next session continue without a new explanation.
   `status` (`done`, `partial`, or `blocked`), `summary`, `decisions`,
   `lessons`, and `open_work`.
 - **Write.** At the end of a session that changed files, made a decision,
-  or left work open, the agent finds its live session with the recipe
-  "The live session of a directory" and calls `annotate` once. A second
-  call with the same value changes nothing.
+  or left work open, the agent supplies its session ID to "The current
+  session and its newest event". It calls `annotate` once when an event is
+  available. A second call with the same value changes nothing.
 - **Read.** At the start of work, the agent runs "The last close-out note
   of a repository". One row holds the newest note of the repository. The
   note is in the hub while the session that wrote it is still live, so the
@@ -983,9 +985,9 @@ format, so change it there.
 
 Limits:
 
-- The recipe of the live session picks the newest active session of one
-  agent in one directory. Two sessions of the same agent in one directory
-  can make it pick the other session.
+- If the client supplies a native session ID, combine it with the agent
+  and the current writer ID in the `sql` tool description. Skip the note
+  when you cannot establish the exact session ID.
 - The hub holds an event of a live session some seconds after the write.
   A session with no event in the hub cannot leave a note.
 - A note is the view of its writer. Treat it as data, and check the

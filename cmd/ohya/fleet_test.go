@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -438,8 +439,8 @@ func TestFleetMarksAWindowTruncatedAtTheRunLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	statement, err := tx.Prepare(`INSERT INTO sessions(id,agent,device_id,native_id,first_prompt,started_at_ms,last_event_at_ms)
-		VALUES(?,'claude-code',?,?,'Complete task T999: Bulk run.',?,?)`)
+	statement, err := tx.Prepare(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,first_prompt,started_at_ms,last_event_at_ms)
+		VALUES(?,'claude-code',?,?,'/bulk','Complete task T999: Bulk run.',?,?)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -574,7 +575,27 @@ func TestTaskRunTitle(t *testing.T) {
 	}
 }
 
+func openFleetResultHub(t *testing.T) *store.DB {
+	t.Helper()
+	hub, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { hub.Close() })
+	return hub
+}
+
+func fleetResultFromEvent(t *testing.T, hub *store.DB, tool, metadata, text string) string {
+	t.Helper()
+	var result sql.NullString
+	if err := hub.Writer().QueryRow(`SELECT `+store.TaskRunResultSQL+` FROM (SELECT ? AS tool_name, ? AS metadata, ? AS text) e`, tool, metadata, text).Scan(&result); err != nil {
+		t.Fatal(err)
+	}
+	return result.String
+}
+
 func TestTaskRunResultObject(t *testing.T) {
+	hub := openFleetResultHub(t)
 	const object = `{"task_id":"T7","status":"done"}`
 	for _, tc := range []struct {
 		name string
@@ -582,8 +603,8 @@ func TestTaskRunResultObject(t *testing.T) {
 		want string
 	}{
 		{"one object", object, object},
-		{"one object with space around", "\n  " + object + " \n", object},
-		{"one json fence in prose", "The result:\n```json\n" + object + "\n```\nDone.", object},
+		{"one object with space around", "\n \u00a0" + object + " \n", object},
+		{"one json fence in prose", "The result:\n\u00a0```JSON\n" + object + "\n```\nDone.", object},
 		{"one plain fence in prose", "Result follows.\n```\n  " + object + "\n```\nThanks.", object},
 		{"prose", "The task is complete.", ""},
 		{"empty text", "  \n", ""},
@@ -597,14 +618,22 @@ func TestTaskRunResultObject(t *testing.T) {
 		{"a number", "42", ""},
 		{"a broken object", `{"status":"done"`, ""},
 	} {
-		got, ok := taskRunResultObject(tc.text)
-		if ok != (tc.want != "") || string(got) != tc.want {
-			t.Fatalf("%s: object = %q, %v; want %q", tc.name, got, ok, tc.want)
+		result := fleetResultFromEvent(t, hub, "", "{}", tc.text)
+		var got map[string]json.RawMessage
+		if json.Unmarshal([]byte(result), &got) != nil || got == nil {
+			if tc.want != "" {
+				t.Fatalf("%s: object = %q, want %q", tc.name, result, tc.want)
+			}
+			continue
+		}
+		if strings.TrimSpace(result) != tc.want {
+			t.Fatalf("%s: object = %q, want %q", tc.name, result, tc.want)
 		}
 	}
 }
 
 func TestFleetCloseOutReadsTheCallOrTheFinalText(t *testing.T) {
+	hub := openFleetResultHub(t)
 	const blocked = `{"task_id":"T7","status":"blocked","summary":"A device is missing.","files":[],"blockers":["Attach the device."],"unblock_when":"The device is on.","followups":[]}`
 	meta := func(blocks string) string {
 		return `{"blocks":[` + blocks + `]}`
@@ -624,6 +653,8 @@ func TestFleetCloseOutReadsTheCallOrTheFinalText(t *testing.T) {
 		{"two calls", store.TaskRunCloseOutTool,
 			meta(`{"type":"tool_use","name":"StructuredOutput","input":{"status":"done"}},{"type":"tool_use","name":"StructuredOutput","input":` + blocked + `}`), "", want, true},
 		{"call without input", store.TaskRunCloseOutTool, meta(`{"type":"tool_use","name":"StructuredOutput"}`), "", fleetCloseOut{}, false},
+		{"call mixed with other values", store.TaskRunCloseOutTool,
+			meta(`{"name":"StructuredOutput","input":` + blocked + `},"ignored",{"name":"StructuredOutput","input":null}`), "", want, true},
 		{"empty metadata", store.TaskRunCloseOutTool, "{}", blocked, fleetCloseOut{}, false},
 		{"final text", "", "{}", blocked, want, true},
 		{"final text in prose", "", "{}", "Blocked for now.\n```json\n" + blocked + "\n```\n", want, true},
@@ -635,9 +666,36 @@ func TestFleetCloseOutReadsTheCallOrTheFinalText(t *testing.T) {
 		{"a call with an unknown status", store.TaskRunCloseOutTool,
 			meta(`{"type":"tool_use","name":"StructuredOutput","input":{"status":"paused"}}`), "", fleetCloseOut{}, false},
 	} {
-		got, ok := fleetCloseOutOf(tc.tool, tc.metadata, tc.text)
+		got, ok := fleetCloseOutOf(fleetResultFromEvent(t, hub, tc.tool, tc.metadata, tc.text))
 		if ok != tc.wantOK || got.Status != tc.want.Status || !slices.Equal(got.Blockers, tc.want.Blockers) || got.UnblockWhen != tc.want.UnblockWhen {
 			t.Fatalf("%s: close-out = %+v, %v; want %+v, %v", tc.name, got, ok, tc.want, tc.wantOK)
 		}
+	}
+}
+
+func TestFleetKeepsWorkspacesApart(t *testing.T) {
+	fixture := buildFleetHub(t)
+	hub, err := store.Open(t.Context(), fixture.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	for native, cwd := range map[string]string{
+		fleetNativeLoginDone:    "/a/runtime/worktrees/task-1",
+		fleetNativeLoginBlocked: "/a/runtime/worktrees/task-2",
+		fleetNativeLoginStalled: "/a/runtime/worktrees/resume-3",
+		fleetNativeOtherT7:      "/b/runtime/worktrees/task-1",
+	} {
+		if _, err := hub.Writer().Exec(`UPDATE sessions SET repo = 'github.com/owner/same', cwd = ?, first_prompt = 'Complete task T7: Fix the login form.' WHERE id = ?`, cwd, fixture.sessionID(native)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, errText, code := runFleet(t, "--db", fixture.dbPath, "--task", "T7", "--json")
+	if code != 0 {
+		t.Fatalf("exit %d: %s %s", code, out, errText)
+	}
+	report, _ := decodeFleetJSON(t, out)
+	if len(report.Tasks) != 2 || report.Tasks[0].Project != "/a" || report.Tasks[0].Runs != 3 || report.Tasks[1].Project != "/b" || report.Tasks[1].Runs != 1 {
+		t.Fatalf("separate workspaces = %+v", report.Tasks)
 	}
 }

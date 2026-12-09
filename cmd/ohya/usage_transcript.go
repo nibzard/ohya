@@ -30,7 +30,7 @@ func collectTranscriptCalls(ctx context.Context, reader *sql.DB, window usageWin
 		}
 		return a.SessionID < b.SessionID
 	})
-	return calls, claudeTruncated || codexTruncated, firstHardError(err, codexErr)
+	return calls, claudeTruncated || codexTruncated, errors.Join(err, codexErr)
 }
 
 type claudeBlockMeta struct {

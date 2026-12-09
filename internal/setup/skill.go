@@ -57,7 +57,7 @@ description: >-
 ## Querying ohya
 
 - **Interactive recall (default):** call the MCP ` + "`sql`" + ` and ` + "`annotate`" + ` tools.
-- **Scripted / shell-first pipelines:** run ` + "`ohya sql --json '<query>'`" + ` (or ` + "`-`" + ` for stdin) for queries and ` + "`ohya annotate --json '{\"operations\":[...]}'`" + ` (or ` + "`-`" + ` for stdin) to upsert or delete event annotations (add ` + "`--remote`" + ` on a joined device). Both route through the same engine, read-only SQLite authorizer, 500-row / 256 KiB / 5 s query bounds, egress secret redaction, ADR 0019 content policy, and hub-derived ` + "`writer_id`" + ` as the MCP tools. Never open ` + "`hub.db`" + ` directly with ` + "`sqlite3`" + `.
+- **Scripted / shell-first pipelines:** run ` + "`ohya sql --json '<query>'`" + ` (or ` + "`-`" + ` for stdin) for queries and ` + "`ohya annotate --json '{\"operations\":[...]}'`" + ` (or ` + "`-`" + ` for stdin) to upsert or delete event annotations (add ` + "`--remote`" + ` on a joined device). Both route through the same engine, read-only SQLite authorizer, 500-row and 5 s query bounds, with a byte limit that depends on the client, egress secret redaction, ADR 0019 content policy, and hub-derived ` + "`writer_id`" + ` as the MCP tools. Never open ` + "`hub.db`" + ` directly with ` + "`sqlite3`" + `.
 - **Keep results small & fast:** use ` + "`snippet(events_fts, 0, '[', ']', '...', 24)`" + ` for FTS matches, ` + "`substr(first_prompt, 1, 160)`" + ` for session lists, ` + "`datetime(col/1000, 'unixepoch')`" + ` for readable UTC times, ` + "`session_id = '...'`" + ` (indexed; never ` + "`LIKE '%...'`" + `), and covering subqueries over ` + "`events_settled`" + ` before sorting by ` + "`time_ms`" + `.
 - **FTS5 quoting:** wrap punctuation-bearing terms (hyphens, slashes, apostrophes) in double quotes such as ` + "`'\"auth-refresh\"'`" + `.
 
@@ -71,7 +71,7 @@ At the start of work in a repository, read back once. The recipes are in "Analyt
 
 At the end of a session that changed files, made a decision, or left work open, leave a close-out note for the next session:
 
-1. Run "The live session of a directory" with your agent and your working directory. The row holds the id of the session and the id of its last event. No row means that the hub holds no event of this session: continue without the note.
+1. Run "The current session and its newest event" with your current session ID. Use the exact ID from the client, or construct it from the native ID, agent, and current writer ID in the sql tool description. If you cannot establish that identity or the query returns no event ID, skip the note.
 2. Call ` + "`annotate`" + ` once with that event id:
 
 {"operations":[{"op":"upsert","event_id":123456,"namespace":"session","key":"close-out","value":{"status":"done","summary":"What changed, and why.","decisions":["A decision and its reason."],"lessons":["What failed, and what to do instead."],"open_work":["The next step, with its file or command."]}}]}

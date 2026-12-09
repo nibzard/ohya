@@ -214,7 +214,7 @@ func TestSkillStartAndEndOfWorkNamesRecipesThatExist(t *testing.T) {
 	if strings.Contains(section, "## Core Recall Recipes") {
 		t.Fatal("the section for the start and the end of work must come before the core recipes")
 	}
-	for _, title := range []string{"The last close-out note of a repository", "The handoff check at the start of work", "Session handoff", "The live session of a directory"} {
+	for _, title := range []string{"The last close-out note of a repository", "The handoff check at the start of work", "Session handoff", "The current session and its newest event"} {
 		if !strings.Contains(body, `"`+title+`"`) {
 			t.Fatalf("the section does not send the agent to %q:\n%s", title, body)
 		}
@@ -274,12 +274,14 @@ func TestSkillCloseOutNoteRoundTrips(t *testing.T) {
 		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude-code','/repo/1.jsonl')`,
 		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,first_prompt,last_event_at_ms,event_count) VALUES
 		 ('claude-code:dev1:s-done','claude-code','dev1','s-done','github.com/owner/name','/repo','done session',%d,2),
-		 ('claude-code:dev1:s-live','claude-code','dev1','s-live','github.com/owner/name','/repo','live session',%d,2)`, now-3600_000, now),
+		 ('claude-code:dev1:s-live','claude-code','dev1','s-live','github.com/owner/name','/repo','live session',%d,2),
+		 ('claude-code:dev2:s-live','claude-code','dev2','s-live','github.com/owner/name','/repo','other device',%d,1)`, now-3600_000, now, now+1000),
 		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
 		 (1,'claude-code:dev1:s-done','src-1',10,%d,'message','user','add the digest','{}'),
 		 (2,'claude-code:dev1:s-done','src-1',20,%d,'message','assistant','digest added','{}'),
 		 (9,'claude-code:dev1:s-live','src-1',30,%d,'message','user','ship the digest','{}'),
-		 (10,'claude-code:dev1:s-live','src-1',40,%d,'message','assistant','tool output','{}')`, now-3600_000, now-3599_000, now-1000, now),
+		 (10,'claude-code:dev1:s-live','src-1',40,%d,'message','assistant','tool output','{}'),
+		 (11,'claude-code:dev2:s-live','src-1',50,%d,'message','assistant','other device output','{}')`, now-3600_000, now-3599_000, now-1000, now, now+1000),
 	}
 	for i, q := range seed {
 		if _, err := hub.Writer().Exec(q); err != nil {
@@ -294,14 +296,14 @@ func TestSkillCloseOutNoteRoundTrips(t *testing.T) {
 	engine := memory.New(readers, hub, memory.Options{WriterID: "dev1"})
 	ctx := context.Background()
 
-	live := strings.Replace(statement(`SELECT s.id, (SELECT max(e.id) FROM events e WHERE e.session_id = s.id) AS event_id`), "'/path/to/the/repository'", "'/repo'", 1)
+	live := strings.Replace(statement(`SELECT s.id, (SELECT e.id FROM events e WHERE e.session_id = s.id ORDER BY e.time_ms DESC, e.id DESC LIMIT 1) AS event_id`), "'claude-code:dev1:s-path'", "'claude-code:dev1:s-live'", 1)
 	res, err := engine.Query(ctx, live)
 	if err != nil || res.RowCount != 1 || fmt.Sprint(res.Rows) != "[[claude-code:dev1:s-live 10]]" {
-		t.Fatalf("the live session of /repo = %v, %v; want s-live and its newest event", res.Rows, err)
+		t.Fatalf("the current session on device dev1 = %v, %v; want s-live and its newest event", res.Rows, err)
 	}
-	res, err = engine.Query(ctx, strings.Replace(live, "'/repo'", "'/gone'", 1))
+	res, err = engine.Query(ctx, strings.Replace(live, "'claude-code:dev1:s-live'", "'claude-code:dev1:absent'", 1))
 	if err != nil || res.RowCount != 0 {
-		t.Fatalf("the live session of a directory that the hub does not watch = %v, %v; want no row", res.Rows, err)
+		t.Fatalf("the missing current session = %v, %v; want no row", res.Rows, err)
 	}
 	operation := call.Operations[0]
 	if operation.Op != "upsert" || operation.Namespace != "session" || operation.Key != "close-out" {

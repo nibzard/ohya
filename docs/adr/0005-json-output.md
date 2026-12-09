@@ -134,7 +134,9 @@ Timestamps are RFC 3339 UTC strings.
   and optional `redactions` and `injection_flags`. A task carries `task`,
   `title`, `project`, `runs`, the four counts, `state`, `last_run_at`,
   `last_run_session`, and `blockers` with `unblock_when` when the state is
-  `blocked`. `title`, `blockers`, and `unblock_when` are sanitized stored
+  `blocked`. Tasks are scoped by workspace. `project` shows the Looper
+  workspace path, the repository, or the working directory. `title`,
+  `blockers`, and `unblock_when` are sanitized stored
   text, like the `excerpt` of the recall commands.
 
 ### Error codes

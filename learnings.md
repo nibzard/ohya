@@ -1,5 +1,17 @@
 # Project learnings
 
+## 2026-12-09 · Recall review fixes
+
+- Scope a retry lookup by device and Looper workspace before applying the
+  row limit. The current writer ID identifies the recording device.
+  [Recall query](internal/store/taskrun.go)
+- Use the exact session ID for annotations. An agent and directory can
+  match two simultaneous sessions, including sessions on different devices.
+  [Close-out procedure](internal/setup/skill.go)
+- Use the same prior-session filter and idle clock for the handoff and
+  its usage baseline. Omit rates when the transcript call scan is partial.
+  [Usage report](docs/reference.md#the-usage-report)
+
 ## 2026-12-09 · Recall triggers and the fleet ledger
 
 - The ohya skill body reaches few agents. In 30 days, 9 of 170 short-prompt

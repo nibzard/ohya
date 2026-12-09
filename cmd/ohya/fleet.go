@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -142,80 +143,13 @@ type fleetCloseOut struct {
 	UnblockWhen string   `json:"unblock_when"`
 }
 
-type fleetCloseOutMeta struct {
-	Blocks []struct {
-		Name  string         `json:"name"`
-		Input *fleetCloseOut `json:"input"`
-	} `json:"blocks"`
-}
-
-func fleetCloseOutOf(toolName, metadata, text string) (fleetCloseOut, bool) {
-	if toolName != store.TaskRunCloseOutTool {
-		var closeOut fleetCloseOut
-		object, ok := taskRunResultObject(text)
-		if !ok || json.Unmarshal(object, &closeOut) != nil {
-			return fleetCloseOut{}, false
-		}
-		return validCloseOut(closeOut)
-	}
-	var meta fleetCloseOutMeta
-	if err := json.Unmarshal([]byte(metadata), &meta); err != nil {
-		return fleetCloseOut{}, false
-	}
-	for i := len(meta.Blocks) - 1; i >= 0; i-- {
-		if block := meta.Blocks[i]; block.Name == store.TaskRunCloseOutTool && block.Input != nil {
-			return validCloseOut(*block.Input)
-		}
-	}
-	return fleetCloseOut{}, false
-}
-
-func validCloseOut(closeOut fleetCloseOut) (fleetCloseOut, bool) {
-	if closeOut.Status != fleetOutcomeDone && closeOut.Status != fleetOutcomeBlocked {
+func fleetCloseOutOf(result string) (fleetCloseOut, bool) {
+	var closeOut fleetCloseOut
+	if json.Unmarshal([]byte(result), &closeOut) != nil ||
+		(closeOut.Status != fleetOutcomeDone && closeOut.Status != fleetOutcomeBlocked) {
 		return fleetCloseOut{}, false
 	}
 	return closeOut, true
-}
-
-func isJSONObject(b []byte) bool {
-	var object map[string]json.RawMessage
-	return json.Unmarshal(b, &object) == nil && object != nil
-}
-
-func taskRunResultObject(text string) (json.RawMessage, bool) {
-	text = strings.TrimSpace(text)
-	if isJSONObject([]byte(text)) {
-		return json.RawMessage(text), true
-	}
-	var candidate []byte
-	var block strings.Builder
-	inside, blocks, validFence := false, 0, false
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(line, "```"):
-			if !inside {
-				blocks++
-				inside = true
-				validFence = line == "```" || strings.EqualFold(line, "```json")
-				block.Reset()
-			} else if line == "```" {
-				inside = false
-				if validFence {
-					candidate = []byte(strings.TrimSpace(block.String()))
-				}
-			} else {
-				return nil, false
-			}
-		case inside:
-			block.WriteString(line)
-			block.WriteByte('\n')
-		}
-	}
-	if blocks == 1 && !inside && len(candidate) > 0 && isJSONObject(candidate) {
-		return json.RawMessage(candidate), true
-	}
-	return nil, false
 }
 
 func taskRunOutcome(closeOut fleetCloseOut, hasCloseOut bool, lastMS, untilMS int64) string {
@@ -239,27 +173,36 @@ func taskRunTitle(prompt string) (task, title string, ok bool) {
 	if !found {
 		return "", "", false
 	}
-	line, _, _ = strings.Cut(line, "\n")
+	line, body, _ := strings.Cut(line, "\n")
+	if marker, _, _ := strings.Cut(body, "\n"); strings.HasPrefix(marker, store.TaskRunIdentityPrefix) {
+		if id, err := hex.DecodeString(strings.TrimPrefix(marker, store.TaskRunIdentityPrefix)); err == nil && len(id) > 0 {
+			task = string(id)
+		}
+	}
 	return task, excerptText(strings.TrimSuffix(strings.TrimSpace(line), ".")), true
 }
 
 type fleetTaskKey struct {
-	task  string
-	title string
+	task      string
+	title     string
+	workspace string
+	device    string
 }
 
 func fleetRunsQuery(filtered bool) string {
 	query := `
-		SELECT s.id, coalesce(s.repo, ''), coalesce(s.cwd, ''),
+		SELECT s.id, s.device_id, coalesce(s.repo, ''), coalesce(s.cwd, ''),
 		       substr(s.first_prompt, 1, ` + strconv.Itoa(fleetPromptChars) + `), s.last_event_at_ms,
-		       e.tool_name, e.metadata, e.text
+		       ` + store.TaskRunResultSQL + ` AS result
 		FROM sessions s
 		` + store.TaskRunCloseOutJoin + `
 		WHERE s.first_prompt LIKE ? AND s.native_id NOT LIKE 'ohya-synthetic:%'
 		  AND s.last_event_at_ms >= ? AND s.last_event_at_ms <= ?`
 	if filtered {
 		query += `
-		  AND substr(s.first_prompt, ?, length(?)) = ?`
+		  AND (substr(s.first_prompt, instr(s.first_prompt, char(10)) + 1, length(?) + 1) = ? || char(10)
+			     OR (substr(s.first_prompt, ?, length(?)) = ?
+			         AND substr(s.first_prompt, instr(s.first_prompt, char(10)) + 1, length('` + store.TaskRunIdentityPrefix + `')) <> '` + store.TaskRunIdentityPrefix + `'))`
 	}
 	return query + `
 		ORDER BY s.last_event_at_ms DESC, s.id DESC
@@ -283,7 +226,8 @@ func collectFleetReport(ctx context.Context, dbPath string, window usageWindow, 
 	}
 	args := []any{store.TaskRunPromptPrefix + "%", window.SinceMS, window.UntilMS}
 	if task != "" {
-		args = append(args, len(store.TaskRunPromptPrefix)+1, task+":", task+":")
+		marker := store.TaskRunIdentityPrefix + hex.EncodeToString([]byte(task))
+		args = append(args, marker, marker, len(store.TaskRunPromptPrefix)+1, task+":", task+":")
 	}
 	args = append(args, fleetMaxRuns+1)
 	rows, err := reader.QueryContext(ctx, fleetRunsQuery(task != ""), args...)
@@ -301,10 +245,10 @@ func collectFleetReport(ctx context.Context, dbPath string, window usageWindow, 
 				fmt.Sprintf("runs truncated at %d; narrow the window with --since", fleetMaxRuns))
 			break
 		}
-		var sessionID, repo, cwd, prompt string
+		var sessionID, deviceID, repo, cwd, prompt string
 		var lastMS int64
-		var toolName, metadata, text sql.NullString
-		if err := rows.Scan(&sessionID, &repo, &cwd, &prompt, &lastMS, &toolName, &metadata, &text); err != nil {
+		var result sql.NullString
+		if err := rows.Scan(&sessionID, &deviceID, &repo, &cwd, &prompt, &lastMS, &result); err != nil {
 			return nil, fmt.Errorf("read task runs: %w", ctxErr(ctx, err))
 		}
 		report.Runs++
@@ -313,14 +257,15 @@ func collectFleetReport(ctx context.Context, dbPath string, window usageWindow, 
 			report.UnreadRuns++
 			continue
 		}
-		closeOut, hasCloseOut := fleetCloseOutOf(toolName.String, metadata.String, text.String)
+		closeOut, hasCloseOut := fleetCloseOutOf(result.String)
 		outcome := taskRunOutcome(closeOut, hasCloseOut, lastMS, window.UntilMS)
 		report.add(outcome)
 
-		key := fleetTaskKey{task: taskID, title: title}
+		project, device := fleetWorkspace(repo, cwd, deviceID, sessionID)
+		key := fleetTaskKey{task: taskID, title: title, workspace: project, device: device}
 		entry, seen := tasks[key]
 		if !seen {
-			entry = newFleetTask(taskID, repo, cwd, sessionID, lastMS, outcome)
+			entry = newFleetTask(taskID, project, sessionID, lastMS, outcome)
 			entry.Title = screen.text(title)
 			if outcome == fleetOutcomeBlocked {
 				for _, blocker := range closeOut.Blockers {
@@ -352,16 +297,30 @@ func collectFleetReport(ctx context.Context, dbPath string, window usageWindow, 
 		if a.Task != b.Task {
 			return a.Task < b.Task
 		}
-		return a.Title < b.Title
+		if a.Title != b.Title {
+			return a.Title < b.Title
+		}
+		return a.LastRunSession < b.LastRunSession
 	})
 	return report, nil
 }
 
-func newFleetTask(task, repo, cwd, sessionID string, lastMS int64, outcome string) *fleetTask {
-	project := repo
-	if project == "" {
-		project = cwd
+func fleetWorkspace(repo, cwd, deviceID, sessionID string) (string, string) {
+	parent := filepath.Dir(cwd)
+	runtime := filepath.Dir(parent)
+	if filepath.Base(parent) == "worktrees" && filepath.Base(runtime) == "runtime" {
+		return filepath.Dir(runtime), deviceID
 	}
+	if repo != "" {
+		return repo, ""
+	}
+	if cwd != "" {
+		return cwd, deviceID
+	}
+	return "", sessionID
+}
+
+func newFleetTask(task, project, sessionID string, lastMS int64, outcome string) *fleetTask {
 	return &fleetTask{
 		Task:           task,
 		Project:        project,

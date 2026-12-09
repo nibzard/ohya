@@ -14,9 +14,9 @@ import (
 type usageSession struct {
 	ID          string
 	Agent       string
-	DeviceID    string
 	Project     string
 	StartedAtMS int64
+	LastEventMS int64
 	FirstPrompt string
 }
 
@@ -25,16 +25,19 @@ func collectSessionEvidence(ctx context.Context, reader *sql.DB, window usageWin
 	if err != nil {
 		return nil, nil, err
 	}
-	if starts, err = collectSessionStarts(ctx, reader); err != nil {
-		return nil, nil, err
+	for _, session := range available {
+		if usageSessionClass(session.FirstPrompt) == usageClassShortPrompt {
+			starts, err = collectSessionStarts(ctx, reader)
+			break
+		}
 	}
-	return available, starts, nil
+	return available, starts, err
 }
 
 func collectAvailableSessions(ctx context.Context, reader *sql.DB, window usageWindow) ([]usageSession, error) {
 	sessions, err := usageSessionRows(ctx, reader, `
-		SELECT s.id, s.agent, s.device_id, coalesce(s.repo, ''), coalesce(s.cwd, ''),
-		       coalesce(s.started_at_ms, 0), substr(coalesce(s.first_prompt, ''), 1, ?)
+		SELECT s.id, s.agent, coalesce(s.repo, ''), coalesce(s.cwd, ''),
+		       coalesce(s.started_at_ms, 0), coalesce(s.last_event_at_ms, 0), substr(coalesce(s.first_prompt, ''), 1, ?)
 		FROM sessions s
 		WHERE s.agent = ? AND s.last_event_at_ms >= ?
 		  AND (s.started_at_ms IS NULL OR s.started_at_ms <= ?)
@@ -55,12 +58,15 @@ func collectAvailableSessions(ctx context.Context, reader *sql.DB, window usageW
 
 func collectSessionStarts(ctx context.Context, reader *sql.DB) ([]usageSession, error) {
 	sessions, err := usageSessionRows(ctx, reader, `
-		SELECT s.id, s.agent, s.device_id, coalesce(s.repo, ''), coalesce(s.cwd, ''),
-		       coalesce(s.started_at_ms, 0), substr(coalesce(s.first_prompt, ''), 1, ?)
+		SELECT s.id, s.agent, coalesce(s.repo, ''), coalesce(s.cwd, ''),
+		       coalesce(s.started_at_ms, 0), coalesce(s.last_event_at_ms, 0), substr(coalesce(s.first_prompt, ''), 1, ?)
 		FROM sessions s
 		WHERE s.native_id NOT LIKE 'ohya-synthetic:%'
-		ORDER BY s.id`,
-		usageShortPromptChars+1)
+		  AND s.last_event_at_ms IS NOT NULL AND length(s.first_prompt) BETWEEN 1 AND ?
+		  AND s.first_prompt NOT LIKE 'Complete task %'
+		  AND s.first_prompt NOT LIKE 'You are running in a deterministic RALF loop%'
+		  AND s.first_prompt NOT LIKE 'Plan execution for Looper%'`,
+		usageShortPromptChars+1, usageShortPromptChars)
 	if err != nil {
 		return nil, fmt.Errorf("session start query: %w", err)
 	}
@@ -77,8 +83,8 @@ func usageSessionRows(ctx context.Context, reader *sql.DB, query string, args ..
 	for rows.Next() {
 		var session usageSession
 		var repo, cwd string
-		if err := rows.Scan(&session.ID, &session.Agent, &session.DeviceID, &repo, &cwd,
-			&session.StartedAtMS, &session.FirstPrompt); err != nil {
+		if err := rows.Scan(&session.ID, &session.Agent, &repo, &cwd,
+			&session.StartedAtMS, &session.LastEventMS, &session.FirstPrompt); err != nil {
 			return nil, ctxErr(ctx, err)
 		}
 		session.Project = repo
@@ -107,9 +113,7 @@ func usageTriggerClass(session, previous usageSession) string {
 	if previous.ID == "" {
 		return usageTriggerFirst
 	}
-	longGap := session.StartedAtMS > 0 && previous.StartedAtMS > 0 &&
-		session.StartedAtMS-previous.StartedAtMS >= usageTriggerGapMS
-	if longGap || previous.DeviceID != session.DeviceID || previous.Agent != session.Agent {
+	if (session.StartedAtMS/1000*1000)-previous.LastEventMS >= usageTriggerGapMS || previous.Agent != session.Agent {
 		return usageTriggerHit
 	}
 	return usageTriggerNone
@@ -117,35 +121,32 @@ func usageTriggerClass(session, previous usageSession) string {
 
 func usageClassCounts(available, starts []usageSession, called map[string]bool) (byClass, byTrigger []usageClassCount) {
 	classes, triggers := newUsageClassTally(usageSessionClasses), newUsageClassTally(usageTriggerClasses)
-	shortPrompt := map[string]bool{}
+	history := make(map[string][]usageSession)
+	for _, session := range starts {
+		if session.Project != "" {
+			history[session.Project] = append(history[session.Project], session)
+		}
+	}
+	for _, sessions := range history {
+		sort.Slice(sessions, func(i, j int) bool {
+			if sessions[i].LastEventMS != sessions[j].LastEventMS {
+				return sessions[i].LastEventMS < sessions[j].LastEventMS
+			}
+			return sessions[i].ID < sessions[j].ID
+		})
+	}
 	for _, session := range available {
 		class := usageSessionClass(session.FirstPrompt)
 		classes.add(class, called[session.ID])
 		if class == usageClassShortPrompt {
-			shortPrompt[session.ID] = true
-		}
-	}
-	ordered := append([]usageSession(nil), starts...)
-	sort.Slice(ordered, func(i, j int) bool {
-		a, b := ordered[i], ordered[j]
-		if a.Project != b.Project {
-			return a.Project < b.Project
-		}
-		if a.StartedAtMS != b.StartedAtMS {
-			return a.StartedAtMS < b.StartedAtMS
-		}
-		return a.ID < b.ID
-	})
-	previous := map[string]usageSession{}
-	for _, session := range ordered {
-		if usageSessionClass(session.FirstPrompt) != usageClassShortPrompt {
-			continue
-		}
-		if shortPrompt[session.ID] {
-			triggers.add(usageTriggerClass(session, previous[session.Project]), called[session.ID])
-		}
-		if session.Project != "" {
-			previous[session.Project] = session
+			sessions := history[session.Project]
+			cutoff := (session.StartedAtMS / 1000 * 1000) - usageSettledLagMS
+			i := sort.Search(len(sessions), func(i int) bool { return sessions[i].LastEventMS > cutoff })
+			var previous usageSession
+			if i > 0 {
+				previous = sessions[i-1]
+			}
+			triggers.add(usageTriggerClass(session, previous), called[session.ID])
 		}
 	}
 	return classes.rows, triggers.rows

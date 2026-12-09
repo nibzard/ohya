@@ -23,6 +23,15 @@ How to use this file:
   Verify the menu bar on macOS with `make check-macos`, then pair a
   test device from the app. See [ADR 0024](docs/adr/0024-remote-device-invitations.md).
 
+- Branch review fixes (2026-12-09). Recall uses the recording device,
+  private worktree directory, and exact task identity before limiting to
+  five runs. Older prompts use the exact rendered first line. The fleet
+  command and SQL recipes share the close-out parser, including fenced
+  results. Close-out notes require the current session ID. Usage builds
+  the fallback classes from settled session end times and omits the
+  tables when transcript evidence is incomplete.
+  [Review evidence](/notes/2026-12-09-ohya-looper-branch-review.md)
+
 - Recall triggers and the fleet ledger (2026-12-09, branch
   `feat/recall-triggers-and-ledger`). Findings that shape the work:
   - The ohya skill body reaches 9 of 170 short-prompt sessions with the
@@ -65,9 +74,8 @@ How to use this file:
   - The ledger recipe in the guide and `ohya fleet` agreed on the live hub
     on 2026-12-09: 413 runs of 30 days, and 102 Codex runs of 90 days. The
     window of 30 days holds only Claude Code runs on that day.
-  - Open: a result inside a fenced block shows `no_close_out` in the recipe
-    and `done` or `blocked` in the command (0 of 96 Codex runs with a JSON
-    text were fenced).
+  - None of the 96 Codex close-outs with JSON text used a fence in the
+    sampled hub. The seeded regression covers a fenced blocked result.
   - A Codex run ends with the final message (`response_item`, role
     `assistant`, `phase` `final_answer`) and then three records
     (`token_usage_record`, `token_count`, `task_complete`).
@@ -79,9 +87,9 @@ How to use this file:
     an error)? Not verified. Of the six Codex runs without one, three
     end with prose, two have no assistant message, and one stopped
     during tool calls.
-  - Open: the project of a Looper run is often the worktree path
-    (`~/.looper/<name>/runtime/worktrees/task-...`), because the
-    worktree has no remote. The ledger prints that path as the project.
+  - A Looper run often stores the private worktree path
+    (`~/.looper/<name>/runtime/worktrees/task-...`) because the worktree
+    has no remote. The ledger uses the enclosing workspace on that device.
   - Open: ADR 0005 lists `usage` as a covered command but has no bullet
     for the fields of its report.
   - The close-out note is one annotation: namespace `session`, key

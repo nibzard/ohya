@@ -81,8 +81,8 @@ func TestUsageSessionClass(t *testing.T) {
 
 func TestUsageTriggerClass(t *testing.T) {
 	const day = int64(24 * time.Hour / time.Millisecond)
-	earlier := usageSession{ID: "p", DeviceID: "dev1", Agent: "claude-code", StartedAtMS: 10 * day}
-	sameStart := earlier.StartedAtMS + time.Hour.Milliseconds()
+	earlier := usageSession{ID: "p", Agent: "claude-code", StartedAtMS: 9 * day, LastEventMS: 10 * day}
+	sameStart := earlier.LastEventMS + time.Hour.Milliseconds()
 	for _, tc := range []struct {
 		name     string
 		session  usageSession
@@ -90,12 +90,11 @@ func TestUsageTriggerClass(t *testing.T) {
 		want     string
 	}{
 		{"no earlier session", usageSession{}, usageSession{}, usageTriggerFirst},
-		{"same device and agent one hour later", usageSession{DeviceID: "dev1", Agent: "claude-code", StartedAtMS: sameStart}, earlier, usageTriggerNone},
-		{"a gap of 7 days", usageSession{DeviceID: "dev1", Agent: "claude-code", StartedAtMS: earlier.StartedAtMS + 7*day}, earlier, usageTriggerHit},
-		{"one hour short of 7 days", usageSession{DeviceID: "dev1", Agent: "claude-code", StartedAtMS: earlier.StartedAtMS + 7*day - time.Hour.Milliseconds()}, earlier, usageTriggerNone},
-		{"another device", usageSession{DeviceID: "dev2", Agent: "claude-code", StartedAtMS: sameStart}, earlier, usageTriggerHit},
-		{"another agent", usageSession{DeviceID: "dev1", Agent: "codex", StartedAtMS: sameStart}, earlier, usageTriggerHit},
-		{"unknown start times", usageSession{DeviceID: "dev1", Agent: "claude-code"}, usageSession{ID: "p", DeviceID: "dev1", Agent: "claude-code"}, usageTriggerNone},
+		{"same device and agent one hour later", usageSession{Agent: "claude-code", StartedAtMS: sameStart}, earlier, usageTriggerNone},
+		{"a gap of 7 days", usageSession{Agent: "claude-code", StartedAtMS: earlier.LastEventMS + 7*day}, earlier, usageTriggerHit},
+		{"one hour short of 7 days", usageSession{Agent: "claude-code", StartedAtMS: earlier.LastEventMS + 7*day - time.Hour.Milliseconds()}, earlier, usageTriggerNone},
+		{"another agent", usageSession{Agent: "codex", StartedAtMS: sameStart}, earlier, usageTriggerHit},
+		{"unknown start times", usageSession{Agent: "claude-code"}, usageSession{ID: "p", Agent: "claude-code"}, usageTriggerNone},
 	} {
 		if got := usageTriggerClass(tc.session, tc.previous); got != tc.want {
 			t.Fatalf("%s: usageTriggerClass = %q, want %q", tc.name, got, tc.want)
@@ -167,11 +166,11 @@ func TestUsageReportSessionClasses(t *testing.T) {
 	}
 	wantTriggers := []usageClassCount{
 		{Class: usageTriggerFirst, Sessions: 2, Called: 1},
-		{Class: usageTriggerHit, Sessions: 3, Called: 0},
-		{Class: usageTriggerNone, Sessions: 2, Called: 1},
+		{Class: usageTriggerHit, Sessions: 2, Called: 0},
+		{Class: usageTriggerNone, Sessions: 3, Called: 1},
 	}
 	if got := report.Transcript.ByTriggerClass; !slices.Equal(got, wantTriggers) {
-		t.Fatalf("by_trigger_class = %+v, want %+v: a is first on /proj/a, b follows it on the same device, e follows a codex session, c comes from another device, c2 follows c, i returns after 9 days, and h is first on /proj/b because a looper run and a long prompt are not a short-prompt session", got, wantTriggers)
+		t.Fatalf("by_trigger_class = %+v, want %+v: a is first on /proj/a, b follows it on the same device, e follows a codex session, c stays on the same agent on another device, c2 follows c, i returns after 9 days, and h is first on /proj/b because a looper run and a long prompt are not a short-prompt session", got, wantTriggers)
 	}
 
 	text, _, code := runUsage(t, dbPath, deviceOne)
@@ -236,5 +235,24 @@ func TestUsageReportSessionClassesOnAnEmptyHub(t *testing.T) {
 	}
 	if strings.Contains(text, "by class of first prompt") {
 		t.Fatalf("text report prints a class table for a hub without available sessions:\n%s", text)
+	}
+}
+
+func TestUsageOmitClassesWhenCallEvidenceIsCapped(t *testing.T) {
+	dir := t.TempDir()
+	db := filepath.Join(dir, "hub.db")
+	ingestUsageRoot(t, db, dir, "claude-code", map[string]string{
+		"a.jsonl": usageSessionFixture("21111111-1111-4111-8111-00000000000a", "/proj/a", "first", "2026-11-03T10:00:00Z", 1),
+		"b.jsonl": usageSessionFixture("21111111-1111-4111-8111-00000000000b", "/proj/b", "second", "2026-11-03T11:00:00Z", 1),
+	})
+	end := time.Date(2026, 11, 5, 0, 0, 0, 0, time.UTC).UnixMilli()
+	window := usageWindow{SinceMS: end - 5*86400000, UntilMS: end}
+	report, _, err := collectUsageReport(t.Context(), db, dir, window, usageLimits{MaxCalls: 1, MaxSessions: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !report.Partial || report.Transcript.ToolsAvailable.AvailableSessions != 2 ||
+		len(report.Transcript.BySessionClass) != 0 || len(report.Transcript.ByTriggerClass) != 0 {
+		t.Fatalf("capped usage report = %+v", report)
 	}
 }
