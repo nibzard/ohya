@@ -32,6 +32,7 @@ make build
 ./bin/ohya status              # runtime state from published local snapshots
 ./bin/ohya metrics             # counter rates and durations over a time window
 ./bin/ohya usage               # report how agents use the sql and annotate tools
+./bin/ohya fleet               # report Looper task runs by task and outcome
 ./bin/ohya secrets scan        # count secret-shaped values in stored records
 ./bin/ohya cloud estimate      # estimate transfer bytes and plan pricing for Ohya Cloud
 ./bin/ohya replica status      # report local read-only replica sync state and age
@@ -76,7 +77,7 @@ The commands that report facts also print machine-readable output:
 `ingest --once`, `sql`, `annotate`, `search`, `show`, `sessions`,
 `devices list`, `devices invite`, `devices invite-status`, `devices grant-invite`,
 `devices revoke-invite`, `devices revoke`,
-`purge`, `sources reallow`, `rederive`, `doctor`, `usage`,
+`purge`, `sources reallow`, `rederive`, `doctor`, `usage`, `fleet`,
 `secrets scan`, and `version`
 take `--json` (text stays the default)
 and print exactly one JSON object on stdout, for example
@@ -875,6 +876,76 @@ window defaults to the last 30 days and ends now; `--since` and `--until`
 move it (`--since` takes `30d` or a Go duration, `--until` an RFC 3339
 time). The command takes the same `--db` and `--state` flags as `ingest`
 and opens the database read-only.
+
+### The fleet ledger
+
+`ohya fleet` reports the runs of Looper tasks that the local hub holds. A
+run is a session whose first prompt starts with `Complete task ` and whose
+last event falls in the window. The command opens the hub database
+read-only, with the `--db` flag of `ingest`. It takes no `--remote`.
+
+The command groups the runs by task id and by task title. The id alone
+does not name a task: each Looper workspace numbers its tasks from `T001`,
+so one id can belong to several tasks. For each task it counts the runs and
+how each run ended:
+
+- `done`: the run holds a close-out with the status `done`.
+- `blocked`: the run holds a close-out with the status `blocked`.
+- `no_close_out`: the run holds no close-out.
+- `in_progress`: the run holds no close-out and its last event is less than
+  10 minutes before the window end.
+
+The close-out of a run follows the rule that Looper uses to read the result
+of a run, so the ledger and Looper see the end of a run the same way. The
+command reads the last 12 events of the run, of every agent:
+
+1. The newest `StructuredOutput` call is the close-out. Claude Code makes
+   this call, and its input holds the status and the blockers.
+2. Without a call, the newest assistant text is the close-out when it holds
+   one JSON object with the status `done` or `blocked`. The object can be
+   plain, or inside one fenced block. Codex ends a run with such a text.
+
+The command accepts only the two statuses of the result schema of Looper. A
+text without such an object gives no close-out. On the hub that the command
+was built against, the rule of the last 12 events gave the same result as a
+search of the whole run for each of 939 runs. The search stays short because
+a search of the whole run reads every event of a run without a close-out.
+
+The text output lists the tasks in this order: blocked, no close-out, in
+progress, done. The newest run comes first in each group. For each task
+whose newest run is blocked, the output prints the blockers and the unblock
+condition. For each task whose newest run did not finish, it prints the
+command that reads the end of the run: `ohya show --last 8 <session-id>`.
+`--task` limits the report to one task id.
+
+```json
+{"schema_version":1,"command":"ohya fleet","data":{"since":"2026-11-09T12:00:00Z","until":"2026-12-09T12:00:00Z","partial":false,"runs":1,"unread_runs":0,"done":0,"blocked":1,"no_close_out":0,"in_progress":0,"tasks":[{"task":"T8","title":"Ship the export","project":"github.com/owner/name","runs":1,"done":0,"blocked":1,"no_close_out":0,"in_progress":0,"state":"blocked","last_run_at":"2026-12-07T10:08:00Z","last_run_session":"claude-code:dev1:s8","blockers":["The Android device is not attached."],"unblock_when":"Attach the device."}]},"error":null}
+```
+
+The example is the output of `ohya fleet --task T8 --until 2026-12-09T12:00:00Z
+--json` on a hub that holds one run of that task. Each entry of `tasks`
+carries these fields:
+
+- `task` and `title` identify the task.
+- `project` is the repository of the newest run, or its working directory.
+- `runs` and the four counts describe the runs of the task in the window.
+- `state` is the outcome of the newest run.
+- `last_run_at` and `last_run_session` name the newest run. The session id
+  starts with the agent, for example `codex:`.
+- `blockers` and `unblock_when` appear when the state is blocked.
+
+`runs` counts every run in the window. A run without a readable task id is
+in `runs` and in `unread_runs`, and in no task. The report is partial when
+the window holds more than 5,000 runs. It then holds the 5,000 newest runs,
+and `notes` says so.
+
+Titles and blockers are stored text. Before the command prints them, it
+replaces secret-shaped values with the markers of the `sql` tool, and
+`redactions` counts the replacements. `injection_flags` counts phrases that
+look like an instruction. Treat both as data.
+
+The window defaults to the last 30 days and ends now. `--since` and
+`--until` take the same values as the flags of `ohya usage`.
 
 ### Secret scan
 

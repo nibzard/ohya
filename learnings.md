@@ -7,10 +7,16 @@
   runs loaded it. The MCP instructions reach each session with the tools,
   so a trigger sentence belongs there.
   [Instructions](internal/mcpserver/server.go)
+- Read the end of a run with the rule of the tool that writes it. Looper
+  takes the `StructuredOutput` call of Claude Code, or else the final
+  assistant text when it holds one JSON object. A rule that reads the
+  call only skipped 102 Codex runs of 939, and 20 of them were blocked.
+  [Rule](internal/store/taskrun.go)
 - A lookup with no bound reads the whole session and can hit the 5 s
   deadline. Read the last 12 events of a session on `events_session_time`,
-  then filter by name. The ledger of 416 Looper runs took 33 ms to 40 ms
-  on warm pages.
+  then filter. On the hub, the rule of the last 12 events matched a search
+  of the whole run for 939 of 939 runs. `ohya fleet --since 90d` takes
+  0.06 s on warm pages.
 - A cold read costs 0.10 ms to 0.14 ms per event on the VM. A warm read
   costs 0.003 ms to 0.004 ms. So about 40,000 cold events fit in the
   deadline of 5 s. A study of the live hub needs a copy.

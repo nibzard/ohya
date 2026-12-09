@@ -38,6 +38,7 @@ func helpCases() []struct {
 		{"search --help", []string{"search", "--help"}, searchSpec},
 		{"show --help", []string{"show", "--help"}, showSpec},
 		{"sessions --help", []string{"sessions", "--help"}, sessionsSpec},
+		{"fleet --help", []string{"fleet", "--help"}, fleetSpec},
 		{"rederive --help", []string{"rederive", "--help"}, rederiveSpec},
 		{"doctor --help", []string{"doctor", "--help"}, doctorSpec},
 		{"version --help", []string{"version", "--help"}, versionSpec},

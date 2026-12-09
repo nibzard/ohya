@@ -479,6 +479,7 @@ To disable the reminder, remove the Ohya hook from the workspace file.
 | `ohya logs` | Structured application logs from local instances, with `--follow` |
 | `ohya diagnose` | Export one private, sanitized diagnostics artifact |
 | `ohya usage` | Report how agents use the `sql` and `annotate` tools |
+| `ohya fleet [--task ID]` | Report Looper task runs by task and outcome, with the blockers of each blocked task |
 | `ohya secrets scan` | Count secret-shaped values in stored records; never prints matched text |
 | `ohya version` | Build, parser, and schema versions |
 

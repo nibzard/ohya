@@ -23,13 +23,7 @@ func usageSessionFixture(id, cwd, prompt, start string, calls int) string {
 		return first.Add(time.Duration(minutes) * time.Minute).UTC().Format("2006-01-02T15:04:05.000Z")
 	}
 	head := func(recordID, parent string) string {
-		if parent == "" {
-			parent = "null"
-		} else {
-			parent = jsonString(parent)
-		}
-		return fmt.Sprintf(`"uuid":%s,"parentUuid":%s,"isSidechain":false,"userType":"external","cwd":%s,"sessionId":%q,"version":"2.1.280"`,
-			jsonString(recordID), parent, jsonString(cwd), id)
+		return claudeFixtureHead(recordID, parent, cwd, id)
 	}
 	records := []string{
 		fmt.Sprintf(`{"type":"user",`+head("u1", "")+`,"gitBranch":"main","message":{"role":"user","content":%s},"timestamp":"%s"}`,
@@ -55,6 +49,16 @@ func usageSessionFixture(id, cwd, prompt, start string, calls int) string {
 			at(3)),
 	)
 	return strings.Join(records, "\n") + "\n"
+}
+
+func claudeFixtureHead(recordID, parent, cwd, id string) string {
+	if parent == "" {
+		parent = "null"
+	} else {
+		parent = jsonString(parent)
+	}
+	return fmt.Sprintf(`"uuid":%s,"parentUuid":%s,"isSidechain":false,"userType":"external","cwd":%s,"sessionId":%q,"version":"2.1.280"`,
+		jsonString(recordID), parent, jsonString(cwd), id)
 }
 
 func TestUsageSessionClass(t *testing.T) {

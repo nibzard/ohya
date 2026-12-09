@@ -1319,6 +1319,7 @@ func TestCommandsBeforeSetupNameTheSetupStep(t *testing.T) {
 		{"search", "--db", missing, "anything"},
 		{"sessions", "--db", missing},
 		{"usage", "--db", missing, "--since", "24h"},
+		{"fleet", "--db", missing},
 	} {
 		code, _, errOut := runRecallCLI(t, args...)
 		if code == 0 {

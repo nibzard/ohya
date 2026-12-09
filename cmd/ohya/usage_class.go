@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/nibzard/ohya/internal/store"
 )
 
 type usageSession struct {
@@ -68,10 +70,7 @@ func collectSessionStarts(ctx context.Context, reader *sql.DB) ([]usageSession, 
 func usageSessionRows(ctx context.Context, reader *sql.DB, query string, args ...any) ([]usageSession, error) {
 	rows, err := reader.QueryContext(ctx, query, args...)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, err
+		return nil, ctxErr(ctx, err)
 	}
 	defer rows.Close()
 	var sessions []usageSession
@@ -80,10 +79,7 @@ func usageSessionRows(ctx context.Context, reader *sql.DB, query string, args ..
 		var repo, cwd string
 		if err := rows.Scan(&session.ID, &session.Agent, &session.DeviceID, &repo, &cwd,
 			&session.StartedAtMS, &session.FirstPrompt); err != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			return nil, err
+			return nil, ctxErr(ctx, err)
 		}
 		session.Project = repo
 		if session.Project == "" {
@@ -92,17 +88,14 @@ func usageSessionRows(ctx context.Context, reader *sql.DB, query string, args ..
 		sessions = append(sessions, session)
 	}
 	if err := rows.Err(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		return nil, err
+		return nil, ctxErr(ctx, err)
 	}
 	return sessions, nil
 }
 
 func usageSessionClass(prompt string) string {
 	switch {
-	case strings.HasPrefix(prompt, "Complete task "):
+	case strings.HasPrefix(prompt, store.TaskRunPromptPrefix):
 		return usageClassLooperTask
 	case prompt != "" && utf8.RuneCountInString(prompt) <= usageShortPromptChars:
 		return usageClassShortPrompt

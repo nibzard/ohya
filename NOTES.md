@@ -36,17 +36,37 @@ How to use this file:
     the usage report (a prompt snapshot or a deferred tool delta that
     names a tool). A wider rule of the first study found 2 of 149. So the
     usage report has no class for them.
-  - An unbounded lookup for the newest `StructuredOutput` call of a run
+  - The close-out of a Looper run follows the rule of Looper itself
+    (`internal/looper/agent.go`, `Agent.run` and `extractObject`): the
+    `StructuredOutput` call of Claude Code, or else the final assistant
+    text when it holds one JSON object, plain or in one fenced block.
+    Measured on the 939 runs in the hub (2026-10-09 to 2026-12-05): 770
+    end with the call, 96 Codex runs end with a JSON text (76 done, 20
+    blocked), and 73 hold none. A design that reads the call only skips
+    the 102 Codex runs, 20 of them blocked.
+  - Read the last 12 events of a run on `events_session_time`, then
+    filter. The rule agreed with a search of the whole run for 939 of
+    939 runs, and no tail holds a replay copy. An unbounded search
     reads the whole run and hits the 5 s deadline when the run has no
-    close-out. Read the last 12 events on `events_session_time`, then
-    filter: 33 to 40 ms for 416 runs on warm pages. The close-out sits 5
-    events before the end of a run in 119 of 119 runs.
+    close-out. `store.TaskRunCloseOutJoin` is the one definition of the
+    close-out for the CLI and the MCP guide. `ohya fleet --since 90d`
+    takes 0.06 s on warm pages.
+  - A Codex run ends with the final message (`response_item`, role
+    `assistant`, `phase` `final_answer`) and then three records
+    (`token_usage_record`, `token_count`, `task_complete`).
   - `ohya usage --since 30d` on the 31.85 GB hub took 52.93 s on cold pages
     and 1.03 s on warm pages. The cause is probably the page cache of the
     operating system (not measured). A study of the live hub belongs on a
     copy.
-  - Open: do the 36 runs without a close-out in 30 days stop on quota, on
-    context, or on an error? Not verified.
+  - Open: why do the 73 runs without a close-out stop (quota, context, or
+    an error)? Not verified. Of the six Codex runs without one, three
+    end with prose, two have no assistant message, and one stopped
+    during tool calls.
+  - Open: the project of a Looper run is often the worktree path
+    (`~/.looper/<name>/runtime/worktrees/task-...`), because the
+    worktree has no remote. The ledger prints that path as the project.
+  - Open: ADR 0005 lists `usage` as a covered command but has no bullet
+    for the fields of its report.
   Full study: /notes/2026-12-08-ohya-data-opportunity-map.md.
 
 

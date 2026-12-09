@@ -20,8 +20,9 @@ nothing about the text output changes.
   `search`, `show`, `sessions`, `devices list`, `devices invite`,
   `devices invite-status`, `devices grant-invite`, `devices revoke-invite`,
   `devices revoke`, `purge`, `sources reallow`, `rederive`, `doctor`,
-  `usage`, `version` (the observability reports `status`, `metrics`,
-  `logs`, and `diagnose` also follow the envelope; see their own docs).
+  `usage`, `fleet` (amendment of 2026-12-09), `version` (the observability
+  reports `status`, `metrics`, `logs`, and `diagnose` also follow the
+  envelope; see their own docs).
 - Not covered, deliberately: `serve`, `mcp`, `join`, and the polling `ingest`
   are long-running or stream-oriented; a single trailing object helps no
   consumer of a process that never exits. No output-format registry and no
@@ -127,6 +128,14 @@ Timestamps are RFC 3339 UTC strings.
   `ohya-synthetic:` companions; same session shape as `show.session` with
   `settled` computed against the hub's 10-minute `events_settled` threshold),
   `truncated`, optional `truncation_reason`, and optional `redactions`.
+- `fleet` (amendment of 2026-12-09): `since`, `until`, `partial`, optional
+  `notes`, `runs`, `unread_runs`, the four outcome counts `done`,
+  `blocked`, `no_close_out`, and `in_progress`, `tasks` (`[]` when empty),
+  and optional `redactions` and `injection_flags`. A task carries `task`,
+  `title`, `project`, `runs`, the four counts, `state`, `last_run_at`,
+  `last_run_session`, and `blockers` with `unblock_when` when the state is
+  `blocked`. `title`, `blockers`, and `unblock_when` are sanitized stored
+  text, like the `excerpt` of the recall commands.
 
 ### Error codes
 
@@ -136,7 +145,7 @@ Every failure maps to exactly one code.
 | Code | Meaning | Hint |
 |---|---|---|
 | `internal_error` | Any failure no rule below classifies | — |
-| `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, and the recall commands without `--remote`); for `annotate`, `usage`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of the writer commands: `ingest` creates the database and its directory, and `rederive`, `purge`, and `sources reallow` create the database when its directory exists and report this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, and the recall commands add `another ohya process may hold the database` (`rederive` waits for the lock instead); for `annotate` and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
+| `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands without `--remote`); for `annotate`, `usage`, `fleet`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of the writer commands: `ingest` creates the database and its directory, and `rederive`, `purge`, and `sources reallow` create the database when its directory exists and report this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands add `another ohya process may hold the database` (`rederive` waits for the lock instead); for `annotate` and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage` and `fleet`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
 | `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: before a chunk, or SQLite reported a full disk inside a chunk or at the checkpoint after one; `setup`: a recovery point) | free space where the hint names it, then rerun |
 | `rederive_stopped` | `rederive` stopped on an interrupt, or on an error after it committed at least one chunk; a full disk and a blocked log are the two neighboring codes; any other error before the first commit is `internal_error` | the hint says whether committed chunks stay; rerun `ohya rederive` |
 | `write_ahead_log_blocked` | `rederive` stopped because a reader kept the write-ahead log at 2 GiB or larger | wait until long readers finish, then rerun; the committed chunks stay |
@@ -285,3 +294,25 @@ the device and the hub run one version.
 The list of the `version` keys above is updated. Since commit `7a5b237`
 (2026-11-22), `ohya version` also prints `parser.antigravity`, the output
 version of the Antigravity parser. No other key changed.
+
+## Amendment (2026-12-09): `fleet` reports Looper task runs
+
+`ohya fleet` is a covered command. It reads the local hub database only
+and has no `--remote`. The bullet in "Data fields per command" lists its
+fields. The report is `partial` with a note when the window holds more
+than 5,000 runs; the report then holds the 5,000 newest runs.
+
+The decision says that the JSON never carries transcript content. `fleet`
+is an exception of the same kind as the recall commands: `title`,
+`blockers`, and `unblock_when` are stored text from the sessions of Looper
+task runs. Without them the report cannot tell two tasks with one id apart,
+and it cannot show why a task is blocked, which is the purpose of the
+command. The command passes the three fields through the same redaction as
+the recall commands, and it counts the replacements in `redactions` and
+instruction-like phrases in `injection_flags`.
+
+The command reports a hub that it cannot open as `database_open_failed`,
+with the hint of `usage`. Every other failure is `internal_error`, also
+when the `--deadline` ends the report: the command prints no partial
+report on a deadline, because the counts of a partial read would be wrong.
+Usage errors keep the text contract of exit code 2.
