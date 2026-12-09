@@ -26,6 +26,11 @@
   `brew upgrade` does not update the executable in use. The app's
   installer did the real update: it copied its bundled executable to
   `~/.local/bin`, kept a recovery copy, and restarted the service.
+- Pass `HOMEBREW_NO_AUTOREMOVE=1` for a narrow `brew uninstall` on the
+  Mac of the owner. Homebrew 7 also removes each formula that it
+  installed as a dependency and that no installed formula needs. The
+  removal of the unused copy took 24 such formulae with it.
+  `scripts/homebrew-install-smoke.sh` already sets the variable.
 
 ## 2026-12-09 · macOS release checks
 

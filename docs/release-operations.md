@@ -810,7 +810,10 @@ space before you upgrade. Beyond that:
   under the normal label with an unchanged plist. Afterwards
   `ohya doctor` reported 16 passed checks and one `mcp_build` warning,
   and the device synced. A Homebrew install on the same Mac left an
-  unused second copy at `/opt/homebrew/bin/ohya`.
+  unused second copy at `/opt/homebrew/bin/ohya`; the owner removed it
+  on 2026-12-10. Pass `HOMEBREW_NO_AUTOREMOVE=1` for a narrow
+  `brew uninstall`: Homebrew 7 also removes each formula that it
+  installed as a dependency and that no installed formula needs.
   [Release](https://github.com/nibzard/ohya/releases/tag/v0.10.0)
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;
