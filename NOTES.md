@@ -35,6 +35,8 @@ How to use this file:
     Rosetta.
   - Each open agent session still runs an older `ohya mcp` process.
     A new session loads the new build.
+  - A second paired device (`a0bf9985`, a Linux host) last synced on
+    2026-12-08 at 18:47 UTC. It is not the Mac. The cause is not known.
   - Measure the trigger sentence over 6 to 8 weeks with
     `ohya usage --since 7d --json`. The baseline of the week before the
     new instructions is 9 calling sessions of 41 short-prompt sessions.

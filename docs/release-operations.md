@@ -799,9 +799,11 @@ space before you upgrade. Beyond that:
   local archive, so no component changed. The installer restarted both
   services on `v0.10.0` (`b14b0a2`). `ohya doctor` exited 0 with 20
   passed checks and one `mcp_build` warning for 7 open agent sessions
-  that run older `ohya mcp` processes. The reconnection of the Mac
-  device was not checked; the registry shows its last sync on
-  2026-12-08 at 18:47 UTC.
+  that run older `ohya mcp` processes. The Mac device (uploader v0.9.0,
+  build `d09daf6`) synced with the `v0.10.0` hub after the restart. In
+  5.5 min its counters show 30 batch attempts, 29 acknowledgments, 233
+  inserted events, one read failure, and an empty backlog; the hub held
+  its newest event from 2 s before the query.
   [Release](https://github.com/nibzard/ohya/releases/tag/v0.10.0)
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;

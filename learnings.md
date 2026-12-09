@@ -9,6 +9,17 @@
 - Expect a restart of both services at each `ohya install --hub`, also
   when the executable is current. The installer of v0.10.0 restarted
   `ohya.service` and `ohya-serve.service` with no changed component.
+- Identify a device before you read its registry entry. The hub registry
+  holds two active and two revoked devices. I read the entry that paired
+  on 2026-12-08 as the Mac, but the Mac paired on 2026-11-15. Compare
+  the entry with `topology.device_id` of `ohya status --json` on the
+  device.
+- Prove a sync with events and counters, not with a registry time. On
+  the hub, `max(last_event_at_ms)` of the sessions of a device gives the
+  age of its newest event. Two samples of the uploader counters give the
+  batches, the failures, and the backlog. The uploader v0.9.0 synced
+  with the hub v0.10.0: 30 batch attempts and one read failure in
+  5.5 min.
 
 ## 2026-12-09 · macOS release checks
 
