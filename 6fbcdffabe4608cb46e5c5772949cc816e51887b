@@ -1,0 +1,26 @@
+The close-out lookup is one definition: `store.TaskRunCloseOutJoin`.
+The command and the two recipes read the end of a run the same way.
+The test fails when a recipe does not hold the join verbatim.
+
+The input of a `StructuredOutput` call is read from the block that
+carries the name of the tool (`json_each` over `blocks`), not from
+the first or the last block. The command reads the same block. Every
+call in the hub holds one block, but a message can hold text around
+the call.
+
+A set of events is picked by a limit, not by a time window. The
+Looper runs of 30 days hold 456,713 events, and a count of tool calls
+over them hit the deadline of 5 s. The size recipe comes first, so a
+reader changes the limit with a number in hand.
+
+One known difference from the command: a result inside one fenced
+block shows `no_close_out` in the recipe. SQLite has no short
+equivalent of `extractObject`, and 0 of 96 Codex runs with a JSON
+text were fenced.
+
+Alternatives that were not taken:
+- The ledger as a command only. An agent that reads the hub through
+  the `sql` tool has no command, so the recipe stays.
+- The same recipes in DB.md. That file holds the core recipes, and
+  its block count is pinned at 31. `docs/reference.md` points to the
+  guide.
