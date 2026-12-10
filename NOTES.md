@@ -4322,3 +4322,27 @@ How to use this file:
   migration open on the server until it expires. The device needs
   60.5 GB free for a hub of 30 GB. See
   /notes/2026-12-09-ohya-cloud-optimization-plan.md, Milestone 7.
+
+- Replica of a large hub (2026-12-10). `ohya replica sync` streams
+  the seed into a staging file. A seed of a database of 48 MiB
+  allocates 10 MiB and keeps the heap at most 10 MiB above the
+  start. Eight deltas of 2 MiB in three answers keep 23 MiB. One
+  delta of 24 MiB keeps 128 MiB, because the standard JSON decoder
+  holds the base64 text of one delta. A delta of 31 MiB keeps 137 MiB.
+  The sync writes each answer into `replica.answer.staging` and
+  closes the connection before it copies the database. The copy of a
+  hub of 30 GB takes minutes. The sync has no total time limit. It stops when the server sends no header and no byte for
+  two minutes. A `503` from a server that prepares the seed makes
+  the sync ask again for at most 30 minutes. A publish writes the
+  new state into `replica_state.json.next` with the identity of the
+  new database, renames the database, and then renames the state
+  file. The next sync commits the pending state file when the
+  published database is that file. A stop between the two renames
+  costs no seed. The model `ReplicaClientPublish.tla` in
+  `ohya-cloud` shows it. A lock file refuses a second sync. Open: a
+  sync with deltas copies the whole database, because ext4 has no
+  reflink. A clone on APFS, XFS, and Btrfs was not built, because
+  the test machines have ext4. An interrupted seed starts again. The
+  memory values of the migration tests are upper bounds: the peak
+  included garbage up to the goal of the garbage collector. See
+  /notes/2026-12-09-ohya-cloud-optimization-plan.md, Milestone 7.

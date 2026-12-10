@@ -1,0 +1,2 @@
+go test fuzz v1
+string("{\"deltas\":[{\"delta_b64\":\"0000\",\"db_sha256\":0}]}")

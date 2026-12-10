@@ -1,5 +1,47 @@
 # Project learnings
 
+## 2026-12-10 · Replica of a large hub
+
+- The peak of `HeapAlloc` includes garbage up to the goal of the
+  garbage collector. With the default of 100 percent and a live heap
+  of 30 MiB, the same sync showed 74 MiB. Set
+  `debug.SetGCPercent(10)` in a test that measures memory. The values
+  of the migration tests are upper bounds.
+  [Test](internal/replica/stream_test.go)
+- A fake server in the test process adds its own allocations to the
+  measurement. Make it stream as the real server does: a base64
+  encoder into the response and `Flush` after each delta. A fake that
+  builds the whole answer showed 160 to 187 MiB for a sync that needs
+  128 MiB.
+- The decoder of the standard library holds the text of one value of
+  a JSON array that `Token` reads. One delta of 24 MiB is 32 MiB of
+  base64 text and keeps 128 MiB of heap. A binary answer for a delta
+  would remove it.
+- A syntax error of `Decoder.Token` is not stored in the decoder. A
+  loop that asks `More()` again after the error turns forever on the
+  same byte. Return at the first error. The fuzzer stops with no
+  progress when a worker hangs.
+- The minimizer of the fuzzer of Go runs for at most 60 seconds. It
+  looks like a stall with `0/sec`. A signal to the workers leaves an
+  input file that is not the defect.
+- Two renames need a record between them. Write the new state into a
+  pending file with the identity of the new file, rename the
+  database, and then rename the state file. The inode, the size, and
+  the modification time tell the next process whether to commit the
+  pending file. The model `ReplicaClientPublish.tla` in `ohya-cloud`
+  shows that a stop costs no seed.
+- A fixed name for a staging file lets two processes publish a file
+  that is not complete. The released client has the same defect. A
+  lock file with `flock` refuses the second process.
+- One timer for the header and the body gives one rule. The timeout
+  of the response header had no class. Start the stall guard before
+  the request, and stop it when the body closes.
+- Do no long work while an answer is open. The copy of a database of
+  30 GB takes minutes. The stall rule stopped the sync, and a proxy
+  closes a connection that reads nothing. Write the answer to a
+  temporary file, close the connection, and copy then.
+  [Test](internal/replica/stream_test.go)
+
 ## 2026-12-10 · Migration of a large hub
 
 - A handler of a test server that blocks must read the body of the

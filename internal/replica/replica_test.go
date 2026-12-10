@@ -52,6 +52,13 @@ type fakeReplicaServer struct {
 	deltas      []fakeDelta
 	minRetained int
 	onSeedHook  func()
+
+	seedRequests    int
+	deltaReplies    int
+	responseCap     int
+	deltasLast      bool
+	beforeServe     func(w http.ResponseWriter, r *http.Request) bool
+	afterFirstDelta func()
 }
 
 func newFakeReplicaServer(t *testing.T, hubID, token string, minRetained int) (*fakeReplicaServer, *httptest.Server) {
@@ -68,6 +75,9 @@ func newFakeReplicaServer(t *testing.T, hubID, token string, minRetained int) (*
 }
 
 func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	if f.beforeServe != nil && f.beforeServe(w, r) {
+		return
+	}
 	if r.Header.Get("Authorization") != "Bearer "+f.token {
 		w.WriteHeader(http.StatusUnauthorized)
 		return
@@ -96,6 +106,7 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			"committed_at_ms":       f.committedMS,
 		})
 	case "seed":
+		f.seedRequests++
 		if f.onSeedHook != nil {
 			hook := f.onSeedHook
 			f.mu.Unlock()
@@ -112,6 +123,7 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-DB-SHA256", f.dbSHA)
 		_, _ = w.Write(f.seedComp)
 	case "deltas":
+		f.deltaReplies++
 		after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
 		gen, _ := strconv.ParseUint(r.URL.Query().Get("generation"), 10, 64)
 		if gen != f.generation {
@@ -133,11 +145,22 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusGone)
 			return
 		}
-		var out []map[string]any
+		var send []fakeDelta
 		for _, d := range f.deltas {
 			if d.BasePos < after {
 				continue
 			}
+			send = append(send, d)
+			if f.responseCap > 0 && len(send) == f.responseCap {
+				break
+			}
+		}
+		if f.deltasLast {
+			f.writeDeltasLast(w, after, send)
+			return
+		}
+		out := make([]map[string]any, 0, len(send))
+		for _, d := range send {
 			out = append(out, map[string]any{
 				"base_position":   d.BasePos,
 				"position":        d.Pos,
@@ -152,6 +175,37 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			"from_position": after, "to_position": f.position, "deltas": out,
 		})
 	}
+}
+
+func (f *fakeReplicaServer) writeDeltasLast(w http.ResponseWriter, after uint64, send []fakeDelta) {
+	flusher, _ := w.(http.Flusher)
+	fmt.Fprintf(w, `{"hub_id":%q,"generation":%d,"format_version":1,"schema_version":1,"from_position":%d,"to_position":%d,"deltas":[`,
+		f.hubID, f.generation, after, f.position)
+	for i, d := range send {
+		if i > 0 {
+			_, _ = io.WriteString(w, ",")
+		}
+		fmt.Fprintf(w, `{"base_position":%d,"position":%d,"committed_at_ms":%d,"payload_sha256":%q,"payload_bytes":%d,"db_sha256":%q,"delta_b64":"`,
+			d.BasePos, d.Pos, d.CommittedAtMS, d.PayloadSHA256, len(d.Compressed), d.DBSHA256)
+		enc := base64.NewEncoder(base64.StdEncoding, w)
+		if _, err := io.Copy(enc, bytes.NewReader(d.Compressed)); err != nil {
+			return
+		}
+		if err := enc.Close(); err != nil {
+			return
+		}
+		_, _ = io.WriteString(w, `"}`)
+		if flusher != nil {
+			flusher.Flush()
+		}
+		if i == 0 && f.afterFirstDelta != nil {
+			hook := f.afterFirstDelta
+			f.mu.Unlock()
+			hook()
+			f.mu.Lock()
+		}
+	}
+	_, _ = io.WriteString(w, "]}")
 }
 
 func (f *fakeReplicaServer) publish(ctx context.Context, dbPath string, bumpGen bool, committedMS int64) error {

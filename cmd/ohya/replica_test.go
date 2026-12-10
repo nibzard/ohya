@@ -7,12 +7,16 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -42,7 +46,27 @@ func (failingTransportBackend) Query(ctx context.Context, query string) (memory.
 	return memory.Result{}, hubsync.ErrTransport
 }
 
-func setupCLIFakeReplica(t *testing.T, hubID, token string) (*httptest.Server, string) {
+type cliFakeReplica struct {
+	mu          sync.Mutex
+	hubID       string
+	token       string
+	comp        []byte
+	compSum     [32]byte
+	dbSum       [32]byte
+	deltaStatus int
+	deltaCode   string
+	seedStatus  int
+	stallSeed   bool
+	seedStarted chan struct{}
+}
+
+func (f *cliFakeReplica) setDeltas(status int, code string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.deltaStatus, f.deltaCode = status, code
+}
+
+func setupCLIFakeReplica(t *testing.T, hubID, token string) (*cliFakeReplica, *httptest.Server) {
 	t.Helper()
 	ctx := context.Background()
 	srcDir := t.TempDir()
@@ -91,38 +115,64 @@ func setupCLIFakeReplica(t *testing.T, hubID, token string) (*httptest.Server, s
 	enc.Close()
 	compSum := sha256.Sum256(comp)
 
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+token {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		if r.URL.Path == "/v1/replica/"+hubID+"/seed" {
-			w.Header().Set("X-Hub-ID", hubID)
-			w.Header().Set("X-Generation", "1")
-			w.Header().Set("X-Format-Version", "1")
-			w.Header().Set("X-Schema-Version", "1")
-			w.Header().Set("X-Position", "1")
-			w.Header().Set("X-Committed-At-MS", "2000")
-			w.Header().Set("X-Payload-SHA256", hex.EncodeToString(compSum[:]))
-			w.Header().Set("X-DB-SHA256", hex.EncodeToString(dbSum[:]))
-			_, _ = w.Write(comp)
-			return
-		}
-		if r.URL.Path == "/v1/replica/"+hubID+"/deltas" {
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"hub_id": hubID, "generation": 1, "format_version": 1, "schema_version": 1,
-				"from_position": 1, "to_position": 1, "deltas": []any{},
-			})
-			return
-		}
-		w.WriteHeader(http.StatusNotFound)
-	}))
+	f := &cliFakeReplica{hubID: hubID, token: token, comp: comp, compSum: compSum, dbSum: dbSum,
+		seedStarted: make(chan struct{}, 1)}
+	srv := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
 	t.Cleanup(srv.Close)
-	return srv, snapPath
+	return f, srv
+}
+
+func (f *cliFakeReplica) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("Authorization") != "Bearer "+f.token {
+		w.WriteHeader(http.StatusUnauthorized)
+		return
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if r.URL.Path == "/v1/replica/"+f.hubID+"/seed" {
+		if f.seedStatus != 0 {
+			w.Header().Set("Retry-After", "30")
+			w.WriteHeader(f.seedStatus)
+			return
+		}
+		w.Header().Set("X-Hub-ID", f.hubID)
+		w.Header().Set("X-Generation", "1")
+		w.Header().Set("X-Format-Version", "1")
+		w.Header().Set("X-Schema-Version", "1")
+		w.Header().Set("X-Position", "1")
+		w.Header().Set("X-Committed-At-MS", "2000")
+		w.Header().Set("X-Payload-SHA256", hex.EncodeToString(f.compSum[:]))
+		w.Header().Set("X-DB-SHA256", hex.EncodeToString(f.dbSum[:]))
+		if f.stallSeed {
+			f.mu.Unlock()
+			_, _ = w.Write(f.comp[:len(f.comp)/2])
+			w.(http.Flusher).Flush()
+			f.seedStarted <- struct{}{}
+			<-r.Context().Done()
+			f.mu.Lock()
+			return
+		}
+		_, _ = w.Write(f.comp)
+		return
+	}
+	if r.URL.Path == "/v1/replica/"+f.hubID+"/deltas" {
+		if f.deltaStatus != 0 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(f.deltaStatus)
+			_, _ = fmt.Fprintf(w, `{"error":{"code":%q,"message":"synthetic"}}`, f.deltaCode)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"hub_id": f.hubID, "generation": 1, "format_version": 1, "schema_version": 1,
+			"from_position": 1, "to_position": 1, "deltas": []any{},
+		})
+		return
+	}
+	w.WriteHeader(http.StatusNotFound)
 }
 
 func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
-	srv, _ := setupCLIFakeReplica(t, "hub-cli-1", "ohya_rep_cli")
+	_, srv := setupCLIFakeReplica(t, "hub-cli-1", "ohya_rep_cli")
 	repDir := t.TempDir()
 
 	var stdout, stderr bytes.Buffer
@@ -224,4 +274,261 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	}
 	_ = time.Second
 	_ = io.Discard
+}
+
+func TestReplicaCLISyncReportsTheReasonOfAReseed(t *testing.T) {
+	fake, srv := setupCLIFakeReplica(t, "hub-cli-reason", "ohya_rep_cli")
+	repDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"replica", "enroll", "--endpoint", srv.URL, "--hub-id", "hub-cli-reason", "--token", "ohya_rep_cli", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica enroll: %v (%s)", err, stdout.String())
+	}
+	stdout.Reset()
+	if err := run([]string{"replica", "sync", "--state", repDir}, &stdout, &stderr); err != nil || !strings.HasPrefix(stdout.String(), "action=seeded ") {
+		t.Fatalf("first replica sync: %v (%s)", err, stdout.String())
+	}
+	cases := []struct {
+		name   string
+		status int
+		code   string
+		want   string
+	}{
+		{"the code of the server", http.StatusGone, "delta_history_expired", "delta_history_expired"},
+		{"a status without a code", http.StatusConflict, "", "status_409"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fake.setDeltas(c.status, c.code)
+			stdout.Reset()
+			if err := run([]string{"replica", "sync", "--state", repDir}, &stdout, &stderr); err != nil {
+				t.Fatalf("replica sync: %v (%s)", err, stdout.String())
+			}
+			if line := strings.TrimSpace(stdout.String()); !strings.HasPrefix(line, "action=reseeded hub=hub-cli-reason ") || !strings.HasSuffix(line, " reason="+c.want) {
+				t.Fatalf("text output = %q, want a reseed with reason %s", line, c.want)
+			}
+			stdout.Reset()
+			if err := run([]string{"replica", "sync", "--state", repDir, "--json"}, &stdout, &stderr); err != nil {
+				t.Fatalf("replica sync --json: %v (%s)", err, stdout.String())
+			}
+			var env struct {
+				Data struct {
+					Action string `json:"action"`
+					Reason string `json:"reason"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
+				t.Fatalf("decode sync json: %v", err)
+			}
+			if env.Data.Action != "reseeded" || env.Data.Reason != c.want {
+				t.Fatalf("json output = %s, want a reseed with reason %s", stdout.String(), c.want)
+			}
+		})
+	}
+
+	fake.setDeltas(0, "")
+	stdout.Reset()
+	if err := run([]string{"replica", "sync", "--state", repDir, "--json"}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica sync without deltas: %v (%s)", err, stdout.String())
+	}
+	if strings.Contains(stdout.String(), `"reason"`) || !strings.Contains(stdout.String(), `"action":"up_to_date"`) {
+		t.Fatalf("a sync with no reseed prints no reason: %s", stdout.String())
+	}
+}
+
+func TestReplicaSyncReportsItsFailuresByClass(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		code string
+		hint string
+	}{
+		{"a full disk",
+			fmt.Errorf("replica: sync: %w", replica.ErrDiskSpace),
+			"insufficient_disk_space", "free space on the disk of the replica directory, or sync into a --state directory on a disk with more space"},
+		{"a server that sends nothing",
+			fmt.Errorf("replica: seed: %w", replica.ErrStalled),
+			"replica_stalled", "check the connection to the server, then run the sync again"},
+		{"a token that the server refuses",
+			&replica.StatusError{Op: "GET seed", Status: http.StatusForbidden, Code: "forbidden", Body: "{}"},
+			"replica_unauthorized", "request a new replica token, run ohya replica enroll with it, then run the sync again"},
+		{"an answer of the server that ends the sync",
+			&replica.StatusError{Op: "GET seed", Status: http.StatusNotFound, Code: "seed_unavailable", Body: "{}"},
+			"replica_server_error", "the message has the status and the code of the server; check the server, then run the sync again"},
+		{"a seed that the server did not prepare",
+			fmt.Errorf("replica: wait: %w within 30m0s", replica.ErrSeedPending),
+			"replica_seed_pending", "check the hub and the control plane on the server, then run the sync again"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if code, hint := jsonClassOf(c.err); code != c.code || hint != c.hint {
+				t.Fatalf("code %q with hint %q; want %q with %q", code, hint, c.code, c.hint)
+			}
+		})
+	}
+
+	t.Run("another sync of the same replica", func(t *testing.T) {
+		_, srv := setupCLIFakeReplica(t, "hub-cli-busy", "ohya_rep_cli")
+		repDir := t.TempDir()
+		var stdout, stderr bytes.Buffer
+		if err := run([]string{"replica", "enroll", "--endpoint", srv.URL, "--hub-id", "hub-cli-busy", "--token", "ohya_rep_cli", "--state", repDir}, &stdout, &stderr); err != nil {
+			t.Fatalf("replica enroll: %v (%s)", err, stdout.String())
+		}
+		lock, err := os.OpenFile(filepath.Join(repDir, "replica.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		if err := run([]string{"replica", "sync", "--state", repDir, "--json"}, &stdout, &stderr); err == nil {
+			t.Fatalf("a sync beside another sync succeeded: %s", stdout.String())
+		}
+		want := `"error":{"code":"replica_sync_in_progress","message":`
+		if !strings.Contains(stdout.String(), want) {
+			t.Fatalf("json output = %s, want the class replica_sync_in_progress", stdout.String())
+		}
+		if _, err := os.Stat(replica.DBPath(repDir)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the refused sync touched the replica (err = %v)", err)
+		}
+	})
+}
+
+func TestReplicaSyncReportsTheAnswersOfTheServer(t *testing.T) {
+	fake, srv := setupCLIFakeReplica(t, "hub-cli-server", "ohya_rep_cli")
+	repDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"replica", "enroll", "--endpoint", srv.URL, "--hub-id", "hub-cli-server", "--token", "ohya_rep_cli", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica enroll: %v (%s)", err, stdout.String())
+	}
+	if err := run([]string{"replica", "sync", "--state", repDir, "--json"}, &stdout, &stderr); err != nil {
+		t.Fatalf("first sync: %v (%s)", err, stdout.String())
+	}
+
+	cases := []struct {
+		name   string
+		status int
+		code   string
+		want   string
+	}{
+		{"a token that the server refuses", http.StatusUnauthorized, "unauthorized", "replica_unauthorized"},
+		{"an error of the server", http.StatusInternalServerError, "internal_error", "replica_server_error"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			fake.setDeltas(c.status, c.code)
+			stdout.Reset()
+			if err := run([]string{"replica", "sync", "--state", repDir, "--json"}, &stdout, &stderr); err == nil {
+				t.Fatalf("the sync succeeded: %s", stdout.String())
+			}
+			if !strings.Contains(stdout.String(), `"code":"`+c.want+`"`) || !strings.Contains(stdout.String(), fmt.Sprintf("status %d", c.status)) {
+				t.Fatalf("json output = %s, want the class %s and the status %d of the server", stdout.String(), c.want, c.status)
+			}
+		})
+	}
+}
+
+func TestReplicaSyncChildStopsOnInterrupt(t *testing.T) {
+	if testing.Short() {
+		t.Skip("process test")
+	}
+	fake, srv := setupCLIFakeReplica(t, "hub-cli-signal", "ohya_rep_cli")
+	repDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"replica", "enroll", "--endpoint", srv.URL, "--hub-id", "hub-cli-signal", "--token", "ohya_rep_cli", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica enroll: %v (%s)", err, stdout.String())
+	}
+	outPath := filepath.Join(t.TempDir(), "child-stdout")
+	errPath := filepath.Join(t.TempDir(), "child-stderr")
+	outFile, err := os.Create(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer outFile.Close()
+	errFile, err := os.Create(errPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer errFile.Close()
+
+	fake.mu.Lock()
+	fake.stallSeed = true
+	fake.mu.Unlock()
+	child := exec.Command(os.Args[0], "child-run", "replica", "sync", "--state", repDir, "--json")
+	child.Stdout, child.Stderr = outFile, errFile
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if child.ProcessState == nil {
+			_ = child.Process.Kill()
+			_ = child.Wait()
+		}
+	})
+	select {
+	case <-fake.seedStarted:
+	case <-time.After(60 * time.Second):
+		t.Fatalf("the child did not ask for the seed; stderr: %s", readTestFile(t, errPath))
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(replica.DBPath(repDir) + ".staging"); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no staging file while the seed transfers; stderr: %s", readTestFile(t, errPath))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if err := child.Process.Signal(syscall.SIGINT); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- child.Wait() }()
+	select {
+	case err := <-done:
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 1 {
+			t.Fatalf("the interrupted sync exited with %v, want exit code 1; stderr: %s", err, readTestFile(t, errPath))
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the sync did not stop within 30 s of SIGINT; stderr: %s", readTestFile(t, errPath))
+	}
+	if out := readTestFile(t, outPath); !strings.Contains(out, `"code":"interrupted"`) {
+		t.Fatalf("stdout of the interrupted sync = %s, want the class interrupted", out)
+	}
+	if out := readTestFile(t, errPath); !strings.Contains(out, "interrupted; run the sync again; it continues from the last published state") || strings.Contains(out, "panic") {
+		t.Fatalf("stderr of the interrupted sync = %q", out)
+	}
+	requireNoReplicaFiles(t, repDir)
+
+	fake.mu.Lock()
+	fake.stallSeed = false
+	fake.mu.Unlock()
+	stdout.Reset()
+	if err := run([]string{"replica", "sync", "--state", repDir, "--json"}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica sync after the interrupt: %v (%s)", err, stdout.String())
+	}
+	if !strings.Contains(stdout.String(), `"action":"seeded"`) {
+		t.Fatalf("sync after the interrupt = %s", stdout.String())
+	}
+}
+
+func readTestFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func requireNoReplicaFiles(t *testing.T, dir string) {
+	t.Helper()
+	for _, name := range []string{"replica.db", "replica_state.json", "replica.db.staging", "replica.answer.staging", "replica_state.json.next"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%s is there after the interrupt (err = %v)", name, err)
+		}
+	}
 }

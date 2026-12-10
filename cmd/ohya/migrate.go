@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -70,6 +69,7 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 	}
 	if *abortFlag {
 		if err := migrate.Abort(ctx, opts); err != nil {
+			err = interruptFailure(err, stderr, "run ohya cloud migrate --abort again")
 			return jsonFailurePrint(*asJSON, stdout, cloudMigrateSpec.name, err)
 		}
 		if *asJSON {
@@ -80,9 +80,7 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 	}
 	res, err := migrate.Run(ctx, opts)
 	if err != nil {
-		if errors.Is(err, context.Canceled) {
-			fmt.Fprintln(stderr, "interrupted; run again with --resume to continue the migration")
-		}
+		err = interruptFailure(err, stderr, "run ohya cloud migrate --resume to continue the migration")
 		return jsonFailurePrint(*asJSON, stdout, cloudMigrateSpec.name, err)
 	}
 	if res.Replayed {

@@ -468,6 +468,62 @@ transport failure says `transport failed`, and narrowing the query does
 not help. The error of a query that ran out of the hub's deadline says
 `execution deadline exceeded`. Each exchange has a 60 s timeout.
 
+A sync streams the seed into `replica.db.staging` and holds no copy of the
+database in memory. It compares the digest of the payload and the digest of
+the database with the headers of the answer. Then a rename puts the staging
+file in place of `replica.db`. A sync with deltas writes each answer of the
+server to `replica.answer.staging` and closes the connection. Then it copies
+`replica.db` and writes the changed pages into the copy. The copy of a large
+database takes minutes, and a sync that reads nothing for that time loses
+the connection. The text of one delta stays in memory. On the desktop, a seed
+of a database of 48 MiB keeps the heap at most 10 MiB above the start, eight
+deltas of 2 MiB keep 23 MiB, one delta of 24 MiB keeps 128 MiB, and one delta
+of 31 MiB keeps 137 MiB.
+
+A sync has no total time limit. It stops with `replica_stalled` when the
+server sends no header and no byte for 2 minutes. A server that prepares a
+seed answers `503` with `Retry-After`. The sync asks again for at most 30
+minutes and prints each wait on stderr. The released device did not ask
+again. The JSON error of a sync has the code `replica_seed_pending` when
+that wait ends, `replica_unauthorized` when the server answers `401` or
+`403`, and `replica_server_error` for each other answer of the server
+that ends the sync.
+
+At the start, a sync compares the size and the modification time of
+`replica.db` with the state file. A difference leads to one comparison of
+digests. A database with another digest gives a seed with the reason
+`file_changed`. A missing database gives a seed with the reason
+`file_missing`. After the deltas, the sync compares the digest of the copy
+with the `db_sha256` of the last delta. A mismatch gives a seed with the
+reason `digest_mismatch`. The sync runs the integrity check of SQLite only
+when the server sends no digest. The text output of a reseed ends with
+`reason=<code>`, and the JSON output has the field `reason`. The code is the
+code of the server, for example `delta_history_expired`, or `status_409`.
+
+A sync keeps 64 MiB free on the disk of the replica directory. It stops with
+`insufficient_disk_space` before the disk runs full. A seed needs the space
+of the database and 64 MiB. A sync with deltas needs a second copy of the
+database and space for one answer.
+
+A publish uses two renames. The sync writes the new state into
+`replica_state.json.next` with the identity of the new database, renames the
+database, and then renames the state file. The next sync commits the pending
+state file when `replica.db` is the file that it describes. It removes the
+pending state file in each other case. A stop between the two renames costs
+no seed. A lock file in the replica directory refuses a second sync with
+`replica_sync_in_progress`.
+
+SIGINT or SIGTERM stops a sync, and the process exits with code 1. The JSON
+error has the code `interrupted`. The replica stays at its last
+published state. A stopped seed starts again, and stopped deltas are applied
+again. One sync applies at most 64 answers with deltas. A delta with a
+compressed payload above 32 MiB makes the server answer `410
+delta_too_large`, and the device seeds again.
+
+The device reads the answer of the released server and the answer of the
+current server. The state file has two fields more, `db_bytes` and
+`db_mtime_ns`. A released device ignores them.
+
 `join` and every remote MCP process dial the hub independently with their
 own transport key — there is no shared node and no owner lock, so any
 number of uploaders and remote MCP processes with the same state directory

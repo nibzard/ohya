@@ -7,7 +7,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/nibzard/ohya/internal/replica"
@@ -42,7 +44,7 @@ func runReplicaCommand(args []string, stdout, stderr io.Writer) error {
 	case "enroll":
 		return runReplicaEnroll(args[1:], stdout)
 	case "sync":
-		return runReplicaSync(args[1:], stdout)
+		return runReplicaSync(args[1:], stdout, stderr)
 	case "status":
 		return runReplicaStatus(args[1:], stdout)
 	default:
@@ -89,7 +91,7 @@ func runReplicaEnroll(args []string, stdout io.Writer) error {
 	return nil
 }
 
-func runReplicaSync(args []string, stdout io.Writer) error {
+func runReplicaSync(args []string, stdout, stderr io.Writer) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
@@ -106,17 +108,32 @@ func runReplicaSync(args []string, stdout io.Writer) error {
 	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	dir := defaultReplicaDir(home, *state)
-	res, err := replica.Sync(context.Background(), replica.SyncOptions{Dir: dir})
+	res, err := replica.Sync(ctx, replica.SyncOptions{
+		Dir: dir,
+		OnSeedWait: func(wait time.Duration) {
+			fmt.Fprintf(stderr, "the server prepares the seed; the next request is in %s\n", wait.Round(time.Second))
+		},
+	})
 	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			err = classify(err, "replica_not_ready", "run ohya replica enroll, then run ohya replica sync")
+		}
+		err = interruptFailure(err, stderr, "run the sync again; it continues from the last published state")
 		return jsonFailurePrint(*asJSON, stdout, spec.name, err)
 	}
 	if *asJSON {
 		return printJSON(stdout, spec.name, res)
 	}
-	fmt.Fprintf(stdout, "action=%s hub=%s generation=%d position=%d deltas=%d age=%ds\n",
+	reason := ""
+	if res.Reason != "" {
+		reason = " reason=" + res.Reason
+	}
+	fmt.Fprintf(stdout, "action=%s hub=%s generation=%d position=%d deltas=%d age=%ds%s\n",
 		res.Action, res.State.HubID, res.State.Generation, res.State.AppliedPosition,
-		res.DeltasApplied, replica.AgeSeconds(res.State, time.Now()))
+		res.DeltasApplied, replica.AgeSeconds(res.State, time.Now()), reason)
 	return nil
 }
 

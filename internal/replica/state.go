@@ -3,15 +3,19 @@ package replica
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nibzard/ohya/internal/durablefile"
 )
 
 const FormatVersion = 1
+
+const pendingSuffix = ".next"
 
 type Config struct {
 	EndpointURL string `json:"endpoint_url"`
@@ -29,6 +33,18 @@ type State struct {
 	AppliedAtMS     int64  `json:"applied_at_ms"`
 	CommittedAtMS   int64  `json:"committed_at_ms"`
 	DBSHA256        string `json:"db_sha256"`
+	DBBytes         int64  `json:"db_bytes,omitempty"`
+	DBMTimeNS       int64  `json:"db_mtime_ns,omitempty"`
+}
+
+type fileIdentity struct {
+	Dev uint64 `json:"dev"`
+	Ino uint64 `json:"ino"`
+}
+
+type pendingState struct {
+	State
+	File fileIdentity `json:"file"`
 }
 
 func DBPath(dir string) string {
@@ -41,6 +57,71 @@ func ConfigPath(dir string) string {
 
 func StatePath(dir string) string {
 	return filepath.Join(dir, "replica_state.json")
+}
+
+func nextStatePath(dir string) string {
+	return StatePath(dir) + pendingSuffix
+}
+
+func identityOf(info fs.FileInfo) (fileIdentity, bool) {
+	if st, ok := info.Sys().(*syscall.Stat_t); ok {
+		return fileIdentity{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, true
+	}
+	return fileIdentity{}, false
+}
+
+func writePendingState(dir string, st State, id fileIdentity) error {
+	raw, err := json.Marshal(pendingState{State: st, File: id})
+	if err != nil {
+		return err
+	}
+	return durablefile.Write(nextStatePath(dir), raw)
+}
+
+func commitPendingState(dir string) error {
+	if err := os.Rename(nextStatePath(dir), StatePath(dir)); err != nil {
+		return err
+	}
+	return syncDir(dir)
+}
+
+func recoverPendingState(dir string) error {
+	path := nextStatePath(dir)
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var p pendingState
+	if json.Unmarshal(raw, &p) == nil && pendingDescribes(dir, p) {
+		return commitPendingState(dir)
+	}
+	return os.Remove(path)
+}
+
+func pendingDescribes(dir string, p pendingState) bool {
+	info, err := os.Stat(DBPath(dir))
+	if err != nil || info.Size() != p.DBBytes || info.ModTime().UnixNano() != p.DBMTimeNS {
+		return false
+	}
+	id, ok := identityOf(info)
+	return ok && id == p.File
+}
+
+var ErrSyncInProgress = errors.New("replica: another sync of this replica is in progress")
+
+func lockSync(dir string) (func(), error) {
+	f, err := os.OpenFile(filepath.Join(dir, "replica.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		_ = f.Close()
+		return nil, ErrSyncInProgress
+	}
+	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }, nil
 }
 
 func LoadConfig(dir string) (Config, error) {

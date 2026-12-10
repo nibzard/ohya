@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -557,5 +559,67 @@ func TestJSONSharedEnvelopeDecoder(t *testing.T) {
 				t.Fatalf("data = %s; want the command's report", env.Data)
 			}
 		})
+	}
+}
+
+func TestReplicaSyncJSONGolden(t *testing.T) {
+	fake, srv := setupCLIFakeReplica(t, "hub-golden", "ohya_rep_cli")
+	repDir := t.TempDir()
+	if code, out, stderr := runCLI("replica", "enroll", "--endpoint", srv.URL, "--hub-id", "hub-golden", "--token", "ohya_rep_cli", "--state", repDir); code != 0 || stderr != "" || !strings.HasPrefix(out, "enrolled replica for hub hub-golden ") {
+		t.Fatalf("enroll: code %d, stdout %q, stderr %q", code, out, stderr)
+	}
+	scrub := func(t *testing.T, out string) string {
+		t.Helper()
+		return scrubJSONNumbers(t, scrubJSONKeys(t, out, "endpoint_url", "db_sha256"),
+			"applied_at_ms", "db_bytes", "db_mtime_ns")
+	}
+	const seeded = `{"schema_version":1,"command":"ohya replica sync","data":{"state":{"hub_id":"hub-golden","endpoint_url":"<endpoint_url>","generation":1,"format_version":1,"schema_version":1,"applied_position":1,"applied_at_ms":<applied_at_ms>,"committed_at_ms":2000,"db_sha256":"<db_sha256>","db_bytes":<db_bytes>,"db_mtime_ns":<db_mtime_ns>},"action":"seeded","deltas_applied":0},"error":null}`
+	t.Run("seeded", func(t *testing.T) {
+		code, out, stderr := runCLI("replica", "sync", "--json", "--state", repDir)
+		if code != 0 || stderr != "" {
+			t.Fatalf("code %d, stderr %q", code, stderr)
+		}
+		goldenCompare(t, scrub(t, out), seeded+"\n")
+	})
+	t.Run("up to date has no reason", func(t *testing.T) {
+		code, out, stderr := runCLI("replica", "sync", "--json", "--state", repDir)
+		if code != 0 || stderr != "" {
+			t.Fatalf("code %d, stderr %q", code, stderr)
+		}
+		goldenCompare(t, scrub(t, out), strings.Replace(seeded, `"action":"seeded"`, `"action":"up_to_date"`, 1)+"\n")
+	})
+	t.Run("a reseed has a reason", func(t *testing.T) {
+		fake.setDeltas(http.StatusGone, "delta_history_expired")
+		defer fake.setDeltas(0, "")
+		code, out, stderr := runCLI("replica", "sync", "--json", "--state", repDir)
+		if code != 0 || stderr != "" {
+			t.Fatalf("code %d, stderr %q", code, stderr)
+		}
+		goldenCompare(t, scrub(t, out), strings.Replace(seeded, `"action":"seeded","deltas_applied":0}`,
+			`"action":"reseeded","deltas_applied":0,"reason":"delta_history_expired"}`, 1)+"\n")
+	})
+	t.Run("failure without enrollment", func(t *testing.T) {
+		code, out, _ := runCLI("replica", "sync", "--json", "--state", t.TempDir())
+		if code != 1 {
+			t.Fatalf("exit code %d; want 1", code)
+		}
+		goldenCompare(t, scrubJSONKeys(t, out, "message"),
+			`{"schema_version":1,"command":"ohya replica sync","data":null,"error":{"code":"replica_not_ready","message":"<message>","hint":"run ohya replica enroll, then run ohya replica sync"}}`+"\n")
+	})
+}
+
+func TestInterruptFailure(t *testing.T) {
+	var stderr bytes.Buffer
+	err := interruptFailure(context.Canceled, &stderr, "run the command again")
+	if code, hint := jsonClassOf(err); code != "interrupted" || hint != "run the command again" {
+		t.Fatalf("code %q with hint %q; want interrupted with the hint", code, hint)
+	}
+	if !errors.Is(err, context.Canceled) || stderr.String() != "interrupted; run the command again\n" {
+		t.Fatalf("err = %v, stderr = %q", err, stderr.String())
+	}
+	stderr.Reset()
+	other := errors.New("a failure of another kind")
+	if got := interruptFailure(other, &stderr, "hint"); got != other || stderr.Len() != 0 {
+		t.Fatalf("a failure of another kind became %v with stderr %q", got, stderr.String())
 	}
 }

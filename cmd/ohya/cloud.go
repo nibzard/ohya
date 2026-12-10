@@ -285,6 +285,7 @@ func runCloudExport(args []string, stdout, stderr io.Writer) error {
 	defer stop()
 	exp, err := cl.ExportAndVerify(ctx, *hubID, tok, *outDir)
 	if err != nil {
+		err = interruptFailure(err, stderr, "run the export again; the output directory stays unchanged")
 		return jsonFailurePrint(*asJSON, stdout, cloudExportSpec.name, err)
 	}
 	if *asJSON {

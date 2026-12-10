@@ -1,13 +1,17 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
+	"net/http"
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/migrate"
 	"github.com/nibzard/ohya/internal/registry"
+	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/watch"
 )
@@ -65,6 +69,14 @@ func printJSONError(w io.Writer, command string, err error) error {
 	return err
 }
 
+func interruptFailure(err error, stderr io.Writer, hint string) error {
+	if !errors.Is(err, context.Canceled) {
+		return err
+	}
+	fmt.Fprintln(stderr, "interrupted;", hint)
+	return classify(err, "interrupted", hint)
+}
+
 func jsonFailurePrint(asJSON bool, stdout io.Writer, command string, err error) error {
 	if asJSON {
 		return printJSONError(stdout, command, err)
@@ -74,6 +86,7 @@ func jsonFailurePrint(asJSON bool, stdout io.Writer, command string, err error) 
 
 func jsonClassOf(err error) (code, hint string) {
 	var c *classifiedError
+	var se *replica.StatusError
 	if errors.As(err, &c) {
 		return c.code, c.hint
 	}
@@ -84,6 +97,18 @@ func jsonClassOf(err error) (code, hint string) {
 		return "insufficient_disk_space", "remove old recovery points or free space, then rerun; setup --state can use a disk with more space"
 	case errors.Is(err, migrate.ErrStagingSpace):
 		return "insufficient_disk_space", "free space or set --staging-dir to a disk with more space, then rerun; add --resume when the migration is in progress"
+	case errors.Is(err, replica.ErrDiskSpace):
+		return "insufficient_disk_space", "free space on the disk of the replica directory, or sync into a --state directory on a disk with more space"
+	case errors.Is(err, replica.ErrSyncInProgress):
+		return "replica_sync_in_progress", "wait until the other sync of this replica ends, then run the sync again"
+	case errors.Is(err, replica.ErrStalled):
+		return "replica_stalled", "check the connection to the server, then run the sync again"
+	case errors.Is(err, replica.ErrSeedPending):
+		return "replica_seed_pending", "check the hub and the control plane on the server, then run the sync again"
+	case errors.As(err, &se) && (se.Status == http.StatusUnauthorized || se.Status == http.StatusForbidden):
+		return "replica_unauthorized", "request a new replica token, run ohya replica enroll with it, then run the sync again"
+	case errors.As(err, &se):
+		return "replica_server_error", "the message has the status and the code of the server; check the server, then run the sync again"
 	case errors.Is(err, migrate.ErrStagingIncomplete):
 		return "migration_staging_incomplete", "run ohya cloud migrate --abort, then start the migration again without --resume"
 	case errors.Is(err, migrate.ErrNothingToResume):

@@ -148,7 +148,18 @@ Every failure maps to exactly one code.
 |---|---|---|
 | `internal_error` | Any failure no rule below classifies | — |
 | `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands without `--remote`); for `annotate`, `usage`, `fleet`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of the writer commands: `ingest` creates the database and its directory, and `rederive`, `purge`, and `sources reallow` create the database when its directory exists and report this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands add `another ohya process may hold the database` (`rederive` waits for the lock instead); for `annotate` and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage` and `fleet`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
-| `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: before a chunk, or SQLite reported a full disk inside a chunk or at the checkpoint after one; `setup`: a recovery point) | free space where the hint names it, then rerun |
+| `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: before a chunk, or SQLite reported a full disk inside a chunk or at the checkpoint after one; `setup`: a recovery point; `cloud migrate`: the staging directory cannot hold the hub; `replica sync`: less than 64 MiB stay free on the disk of the replica directory) | free space where the hint names it, then rerun |
+| `interrupted` | SIGINT or SIGTERM stopped a command that runs once: `cloud migrate`, `cloud export`, or `replica sync`. The process exits 1, because the command did not finish. `ingest`, `join`, and `serve` stop with exit 0 and print no JSON | the command to run again, and what stays |
+| `migration_staging_incomplete` | `cloud migrate --resume` found staged files of a migration that are not complete | run `ohya cloud migrate --abort`, then start the migration again without `--resume` |
+| `migration_not_found` | `cloud migrate --resume` found no migration of this hub in progress | run `ohya cloud migrate` without `--resume` to start a migration |
+| `migration_delta_too_large` | `cloud migrate` built a delta above 4 GiB | run `ohya cloud migrate --abort`, then start the migration again when the hub changes less |
+| `migration_stale_delta` | The server answered `409 stale_delta`: it stores a delta of this migration with a higher attempt number, so the state file of the migration is an older copy | run `ohya cloud migrate --abort`, then start the migration again without `--resume` |
+| `replica_not_ready` | `replica status` found no state file, or `replica sync` found no enrollment in the state directory | run `ohya replica enroll`, then run `ohya replica sync` |
+| `replica_sync_in_progress` | Another `replica sync` holds the lock file of the replica directory | wait until the other sync ends, then run the sync again |
+| `replica_stalled` | `replica sync` got no header and no byte from the server for 2 minutes | check the connection to the server, then run the sync again |
+| `replica_seed_pending` | The server answered `503` to the request of the seed of `replica sync` for 30 minutes | check the hub and the control plane on the server, then run the sync again |
+| `replica_unauthorized` | The server answered `401` or `403` to a request of `replica sync` | request a new replica token, run `ohya replica enroll` with it, then run the sync again |
+| `replica_server_error` | The server ended `replica sync` with an answer of another status, for example `404` with `seed_unavailable` or `500` | the message has the status and the code of the server; check the server, then run the sync again |
 | `rederive_stopped` | `rederive` stopped on an interrupt, or on an error after it committed at least one chunk; a full disk and a blocked log are the two neighboring codes; any other error before the first commit is `internal_error` | the hint says whether committed chunks stay; rerun `ohya rederive` |
 | `write_ahead_log_blocked` | `rederive` stopped because a reader kept the write-ahead log at 2 GiB or larger | wait until long readers finish, then rerun; the committed chunks stay |
 | `state_recovery_failed` | The state directory's identity or checkpoint files exist but cannot be used (`ingest`) | restore them from a backup |
@@ -184,6 +195,10 @@ Classification is by sentinel (`errors.Is`), never by matching message text:
 `watch.ErrStateLost` and `device.ErrUnusable` map to `state_recovery_failed`,
 `registry.ErrDeviceUnknown` and `registry.ErrAlreadyRevoked` to their codes,
 `hubsync.ErrTransport` to `hub_unreachable` and `annotate_unreachable`.
+Four sentinels of `migrate`, `ErrDiskSpace`, `ErrSyncInProgress`, and
+`ErrStalled` of `replica` map to their codes in the same way. An interrupt
+wraps `context.Canceled` at the call site of each command that runs once,
+because the hint names that command.
 Failures whose class only the failing call site knows are wrapped there;
 `hub_identity_absent` wraps `address.ErrNoIdentity` at the invite call site.
 
@@ -318,3 +333,24 @@ with the hint of `usage`. Every other failure is `internal_error`, also
 when the `--deadline` ends the report: the command prints no partial
 report on a deadline, because the counts of a partial read would be wrong.
 Usage errors keep the text contract of exit code 2.
+
+## Amendment (2026-12-10): the commands that run once
+
+`ohya cloud migrate`, `ohya cloud export`, and `ohya replica sync` are
+covered commands. They run once and can run for an hour on a hub of 30 GB.
+A failure prints the envelope. An interrupt prints the envelope with the
+code `interrupted`, and the process exits 1: the command did not finish.
+The three commands print one line on stderr before the envelope, as
+`rederive` does. The table has the rows of their codes.
+
+The success output of the three commands did not change, with one
+exception. `ohya replica sync` has the field `reason` in its data when the
+sync seeds again. The field is absent when the sync needs no seed. A golden
+test pins the fields (`TestReplicaSyncJSONGolden`).
+
+An answer of the server that ends `ohya replica sync` has a class:
+`replica_unauthorized`, `replica_server_error`, or `replica_seed_pending`.
+The message keeps the status and the code of the server, because a script
+can need them. Every other failure of the three commands stays
+`internal_error`. `cloud migrate` and `cloud export` print
+`internal_error` for an answer of the server.
