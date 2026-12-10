@@ -2,11 +2,14 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/nibzard/ohya/internal/migrate"
 )
@@ -15,7 +18,7 @@ var cloudMigrateSpec = commandSpec{
 	name:        "ohya cloud migrate",
 	synopsis:    "migrate an existing self-hosted hub into Ohya Cloud",
 	usageLine:   "ohya cloud migrate [flags]",
-	description: "Performs a 6-step seeded migration: preflight, resumable chunked seed snapshot, live catch-up page deltas, final write handoff, and verification.",
+	description: "Performs a 6-step seeded migration: preflight, resumable chunked seed snapshot, live catch-up page deltas, final delta and handoff, and verification. The staged files need about twice the size of the database.",
 	examples:    []string{"ohya cloud migrate --hub <hub-id> --token-env OHYA_CLOUD_TOKEN --endpoint https://cloud.ohya.example"},
 }
 
@@ -24,14 +27,17 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	c := newCommandFlags(cloudMigrateSpec)
 	endpoint := c.fs.String("endpoint", "", "Ohya Cloud base `url`")
 	hubID := c.fs.String("hub", "", "target managed hub `id`")
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "local hub database `path`")
 	state := c.fs.String("state", "", "local hub state `directory` (defaults to database directory)")
 	tokenEnv := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment `variable` holding the bearer token")
-	chunkBytes := c.fs.Int("chunk-bytes", 1<<20, "seed chunk size in `bytes`")
-	resume := c.fs.Bool("resume", false, "resume an interrupted seed transfer")
+	chunkBytes := c.fs.Int("chunk-bytes", migrate.DefaultChunkBytes, "seed chunk size in `bytes` (at most 64 MiB)")
+	stagingDir := c.fs.String("staging-dir", "", "directory for the staged `files` of the migration (defaults to migration-staging in the state directory)")
+	resume := c.fs.Bool("resume", false, "resume the interrupted migration of this hub")
 	abortFlag := c.fs.Bool("abort", false, "abort an in-progress migration before cutover")
 	asJSON := c.fs.Bool("json", false, "print one JSON object")
 	if err := c.parse(args, stdout); err != nil {
@@ -58,11 +64,12 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 		Token:      tok,
 		DBPath:     *db,
 		StateDir:   stateDir,
+		StagingDir: *stagingDir,
 		ChunkBytes: *chunkBytes,
 		Resume:     *resume,
 	}
 	if *abortFlag {
-		if err := migrate.Abort(context.Background(), opts); err != nil {
+		if err := migrate.Abort(ctx, opts); err != nil {
 			return jsonFailurePrint(*asJSON, stdout, cloudMigrateSpec.name, err)
 		}
 		if *asJSON {
@@ -71,9 +78,18 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintln(stdout, "migration aborted; local hub preserved")
 		return nil
 	}
-	res, err := migrate.Run(context.Background(), opts)
+	res, err := migrate.Run(ctx, opts)
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			fmt.Fprintln(stderr, "interrupted; run again with --resume to continue the migration")
+		}
 		return jsonFailurePrint(*asJSON, stdout, cloudMigrateSpec.name, err)
+	}
+	if res.Replayed {
+		fmt.Fprintln(stderr, "the server installed this migration before; this answer repeats it with a new join code")
+	}
+	if res.StagedDir != "" {
+		fmt.Fprintf(stderr, "the hub is migrated, but its staged files stay in %s; remove them by hand\n", res.StagedDir)
 	}
 	if *asJSON {
 		return printJSON(stdout, cloudMigrateSpec.name, res)

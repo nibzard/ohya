@@ -4301,6 +4301,24 @@ How to use this file:
   request that creates an export has no timeout on the device; a hub
   of 30 GB takes minutes on a small host. Open: the server creates an
   export inside the request. A job with a status would answer the
-  user sooner. The migration of a hub and the replica client still
-  hold the seed and each delta in memory. See
+  user sooner. The replica client still holds the seed and each
+  delta in memory. See
+  /notes/2026-12-09-ohya-cloud-optimization-plan.md, Milestone 7.
+
+- Migration of a hub (2026-12-10). `ohya cloud migrate` streams the
+  hub into a staging directory. It holds no copy of the hub or of a
+  delta in memory: the heap stays at most 34 MiB above the start for
+  a hub of 64 MiB. The staged files need about twice the size of the
+  database, one sixty-fourth of it, and 64 MiB. `--staging-dir` puts
+  them on another disk. The final delta travels as the last delta
+  before the handoff. The default chunk is 8 MiB; it was 1 MiB.
+  `--resume` continues a migration that is in progress and refuses
+  when there is none. The device sends an attempt number with each
+  delta, so the server keeps the newest delta when a request of an
+  earlier attempt arrives late. Open: the options `PauseWriters`,
+  `ResumeWriters`, and `OnLiveWrite` have no caller outside the
+  tests. Two `migrate` processes on one state directory are not
+  supported. A new start without `--abort` leaves the earlier
+  migration open on the server until it expires. The device needs
+  60.5 GB free for a hub of 30 GB. See
   /notes/2026-12-09-ohya-cloud-optimization-plan.md, Milestone 7.

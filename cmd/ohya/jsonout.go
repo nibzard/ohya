@@ -6,6 +6,7 @@ import (
 	"io"
 
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/migrate"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/watch"
@@ -81,6 +82,16 @@ func jsonClassOf(err error) (code, hint string) {
 		return "state_recovery_failed", "restore the state directory's identity and checkpoint files from a backup, then rerun"
 	case errors.Is(err, setup.ErrInsufficientSpace):
 		return "insufficient_disk_space", "remove old recovery points or free space, then rerun; setup --state can use a disk with more space"
+	case errors.Is(err, migrate.ErrStagingSpace):
+		return "insufficient_disk_space", "free space or set --staging-dir to a disk with more space, then rerun; add --resume when the migration is in progress"
+	case errors.Is(err, migrate.ErrStagingIncomplete):
+		return "migration_staging_incomplete", "run ohya cloud migrate --abort, then start the migration again without --resume"
+	case errors.Is(err, migrate.ErrNothingToResume):
+		return "migration_not_found", "run ohya cloud migrate without --resume to start a migration"
+	case errors.Is(err, migrate.ErrDeltaTooLarge):
+		return "migration_delta_too_large", "run ohya cloud migrate --abort, then start the migration again when the hub changes less"
+	case errors.Is(err, migrate.ErrStaleDelta):
+		return "migration_stale_delta", "run ohya cloud migrate --abort, then start the migration again without --resume"
 	case errors.Is(err, registry.ErrDeviceUnknown):
 		return "device_unknown", "run ohya devices list to see every paired device ID"
 	case errors.Is(err, registry.ErrAlreadyRevoked):

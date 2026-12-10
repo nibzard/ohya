@@ -409,7 +409,7 @@ row/byte truncation, and `>4 MiB` blobs on demand.
 plan summary), `enroll` (create Polar checkout and poll token), `poll`
 (retrieve one-time `ohya1` join code), `status`, `export` (download verified
 `.tar.zst` archive), and `migrate` (chunked seed upload, live page-delta
-catch-up, and handoff, with `--resume` and `--abort`).
+catch-up, final delta, and handoff, with `--resume` and `--abort`).
 
 An export streams into a staging directory inside `--out` and needs free
 space for the uncompressed files. `export` moves the files into `--out` after
@@ -417,6 +417,38 @@ it verifies the digest of the archive, the digest of each file in
 `manifest.json`, and the integrity of `hub.db`. An interrupt or a failed check
 leaves `--out` unchanged. The request that creates an export takes minutes for
 a large hub and has no timeout on the device.
+
+A migration streams the hub into a staging directory and holds no copy of the
+hub or of a delta in memory. The seed snapshot becomes `seed.db.zst` and a page
+index. Each delta goes to a file from the list of its changed pages. The
+uploads read these files. A hub of 64 MiB keeps the heap of `migrate` at most
+34 MiB above the start. The final delta travels as the last delta before the
+handoff. The handoff carries only the registry, `device.json`, and
+`tailcat-hub/identity.json`. A chunk is 8 MiB by default and at most 64 MiB.
+A delta is at most 4 GiB.
+
+The staging directory needs about twice the size of the database, one
+sixty-fourth of it more, and 64 MiB. The default is `migration-staging` in the
+state directory. `--staging-dir` puts it on another disk. `migrate` checks the
+space before each snapshot and before each delta. It removes the staged files
+after the handoff and after `--abort`.
+
+`--resume` continues the migration of this hub that is in progress, and it
+refuses when there is none. An interrupt keeps the staged files for the next
+`--resume`. A resume needs the staged seed and the page index of the last
+acknowledged delta. The released device kept no page index. `--resume` then
+builds it from the staged seed snapshot when that file is still there. When
+the answer of a delta or of the handoff was lost, a resume sends the request
+again. When the answer of a delta was lost, the device builds the delta again
+and sends it with the next attempt number. The server accepts the delta when
+the number is not below the number of the delta that it stores. A request of
+the earlier attempt can arrive late. The server refuses it. When the answer
+of the handoff was lost, the server answers with the receipt. The answer has
+`replayed` set to `true` and a new join code, and the command prints a
+warning. The server answers `409 stale_delta` when it stores a delta with a
+higher number. This shows that the state file of the migration is an older
+copy. Abort the migration and start it again. A server of an older version
+ignores the attempt number.
 
 `ohya replica` manages optional local read-only replicas via `enroll` (writes
 `replica_config.json` with `0600` permissions), `sync` (atomic staged seed or

@@ -1,0 +1,160 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/nibzard/ohya/internal/migrate"
+	"github.com/nibzard/ohya/internal/store"
+)
+
+func TestCloudMigrateReportsARepeatedHandoff(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	hub, err := store.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var deltas atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/migrations") && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]string{"migration_id": "mig-9"})
+		case strings.Contains(r.URL.Path, "/chunks/") && r.Method == http.MethodPut:
+			_ = json.NewEncoder(w).Encode(map[string]any{"chunk_index": 0, "status": "ok"})
+		case strings.HasSuffix(r.URL.Path, "/deltas") && r.Method == http.MethodPost:
+			deltas.Add(1)
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]string{"code": "invalid_state", "message": "migration is completed"},
+			})
+		case strings.HasSuffix(r.URL.Path, "/handoff") && r.Method == http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"hub_id": "hub-1", "generation": 7, "join_code": "ohya1.inv.x", "replayed": true,
+			})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("OHYA_CLOUD_TOKEN", "tok-1")
+	staging := filepath.Join(dir, "staged")
+	flags := []string{"--endpoint", srv.URL, "--hub", "hub-1", "--db", dbPath, "--staging-dir", staging}
+
+	var out, warns bytes.Buffer
+	if err := runCloudMigrate(append([]string{"--json"}, flags...), &out, &warns); err != nil {
+		t.Fatalf("cloud migrate --json: %v\n%s", err, out.String())
+	}
+	for _, want := range []string{`"replayed":true`, `"generation":7`, `"join_code":"ohya1.inv.x"`, `"deltas_sent":0`} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("the JSON output lacks %s: %s", want, out.String())
+		}
+	}
+	if !strings.Contains(warns.String(), "installed this migration before") || strings.Contains(out.String(), "installed this migration before") {
+		t.Fatalf("the warning must go to stderr; stdout is %q and stderr is %q", out.String(), warns.String())
+	}
+	if deltas.Load() != 1 {
+		t.Fatalf("the device sent %d deltas; want 1", deltas.Load())
+	}
+	if _, err := os.Stat(staging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the staging directory stays after the migration: %v", err)
+	}
+
+	out.Reset()
+	warns.Reset()
+	if err := runCloudMigrate(append([]string{"--json", "--resume"}, flags...), &out, &warns); !errors.Is(err, migrate.ErrNothingToResume) {
+		t.Fatalf("cloud migrate --resume after a completed migration returned %v", err)
+	}
+	if !strings.Contains(out.String(), `"code":"migration_not_found"`) || !strings.Contains(out.String(), `without --resume to start`) {
+		t.Fatalf("unexpected JSON error: %s", out.String())
+	}
+	out.Reset()
+	warns.Reset()
+	if err := runCloudMigrate(append([]string{"--resume"}, flags...), &out, &warns); !errors.Is(err, migrate.ErrNothingToResume) {
+		t.Fatalf("cloud migrate --resume in text mode returned %v", err)
+	}
+
+	out.Reset()
+	if err := runCloudMigrate([]string{"--help"}, &out, &warns); !errors.Is(err, errHelp) {
+		t.Fatalf("cloud migrate --help returned %v", err)
+	}
+	for _, want := range []string{"--staging-dir", "--chunk-bytes", "--resume", "--abort"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("the usage lacks %s:\n%s", want, out.String())
+		}
+	}
+}
+
+func TestCloudMigrateReportsANewerStoredDelta(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	hub, err := store.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var handoffs atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/migrations") && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]string{"migration_id": "mig-9"})
+		case strings.Contains(r.URL.Path, "/chunks/") && r.Method == http.MethodPut:
+			_ = json.NewEncoder(w).Encode(map[string]any{"chunk_index": 0, "status": "ok"})
+		case strings.HasSuffix(r.URL.Path, "/deltas") && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusConflict)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"error": map[string]string{
+					"code":    "stale_delta",
+					"message": "delta 1 of attempt 9 is stored and the request has attempt 1; abort the migration and start it again",
+				},
+			})
+		default:
+			handoffs.Add(1)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("OHYA_CLOUD_TOKEN", "tok-1")
+	flags := []string{"--endpoint", srv.URL, "--hub", "hub-1", "--db", dbPath, "--staging-dir", filepath.Join(dir, "staged")}
+
+	var out, warns bytes.Buffer
+	if err := runCloudMigrate(append([]string{"--json"}, flags...), &out, &warns); !errors.Is(err, migrate.ErrStaleDelta) {
+		t.Fatalf("cloud migrate --json returned %v; want ErrStaleDelta", err)
+	}
+	for _, want := range []string{
+		`"code":"migration_stale_delta"`,
+		`"hint":"run ohya cloud migrate --abort, then start the migration again without --resume"`,
+		"abort the migration and start it again",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("the JSON output lacks %s: %s", want, out.String())
+		}
+	}
+	out.Reset()
+	if err := runCloudMigrate(flags, &out, &warns); !errors.Is(err, migrate.ErrStaleDelta) ||
+		!strings.Contains(err.Error(), "abort the migration and start it again") {
+		t.Fatalf("cloud migrate in text mode returned %v", err)
+	}
+	if handoffs.Load() != 0 {
+		t.Fatalf("the device sent %d handoffs after the refused delta; want 0", handoffs.Load())
+	}
+}

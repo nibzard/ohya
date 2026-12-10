@@ -1,5 +1,33 @@
 # Project learnings
 
+## 2026-12-10 · Migration of a large hub
+
+- A handler of a test server that blocks must read the body of the
+  request first. The server of Go starts to watch the connection for a
+  close after the handler reads the body. A handler that blocks without
+  a read never sees that the client went away, and the test hangs.
+  [Test](internal/migrate/migrate_test.go)
+- The backup interface of SQLite needs a source in the write-ahead log
+  mode. A test that copies a hub with `store.BackupWithOptions` must set
+  `PRAGMA journal_mode = WAL` on its fixture. The installed database of
+  the cloud is in the delete mode until the hub process opens it.
+- The total of the allocations is not the memory that a process holds.
+  A migration of a hub of 16 MiB and one of 64 MiB allocate about the
+  same total, because the test blobs do not compress. Sample
+  `HeapAlloc` during the run to get the peak.
+  [Test](internal/migrate/migrate_test.go)
+- A closed socket still sends its data. A request of a process that
+  stopped can arrive at the server late. Give each attempt of a request
+  a number, and make the server refuse a lower number.
+  [Sender](internal/migrate/migrate.go)
+- The decoder of zstd allocates the window of its frame at its start. A
+  reader that reads only the header of a delta allocates about 9 MiB.
+  The measurement is in `ohya-cloud`.
+- The transport of Go sends a request again after a lost connection only
+  when `GetBody` is set and the method is idempotent or the request has
+  `X-Idempotency-Key`. A chunk has both. A delta has neither, so the
+  transport never sends a delta two times.
+
 ## 2026-12-10 · Export of a large hub
 
 - Read the whole body before you compare the digest of an archive. A
