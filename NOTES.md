@@ -4293,3 +4293,14 @@ How to use this file:
   `ohya.service` and `ohya-serve.service`, and `ohya doctor` passed 20 checks
   with 1 `mcp_build` warning for 8 open older MCP sessions. Joined Mac
   devices (`macbook-pro`) have not been upgraded to `v0.9.0` yet.
+
+- Export of a hosted hub (2026-12-10). `ohya cloud export` streams the
+  archive into a staging directory inside `--out` and allocates 9 MiB
+  for a file of 64 MiB. The files move into `--out` after the checks
+  of the digests and of `hub.db`. An interrupt leaves no file. The
+  request that creates an export has no timeout on the device; a hub
+  of 30 GB takes minutes on a small host. Open: the server creates an
+  export inside the request. A job with a status would answer the
+  user sooner. The migration of a hub and the replica client still
+  hold the seed and each delta in memory. See
+  /notes/2026-12-09-ohya-cloud-optimization-plan.md, Milestone 7.

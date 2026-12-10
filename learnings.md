@@ -1,5 +1,21 @@
 # Project learnings
 
+## 2026-12-10 · Export of a large hub
+
+- Read the whole body before you compare the digest of an archive. A
+  zstd reader stops at the end of its frame. Bytes after the frame
+  must also go to the hash, or the digest of the archive is wrong.
+  [Test](internal/cloudclient/client_test.go)
+- Send more than one zstd block when a test interrupts a stream. The
+  decoder writes no byte before it has a full block of 128 KiB. A
+  prefix of 64 KiB gave the client nothing to write, and the test
+  hung.
+- Keep large test fixtures small under the race detector. The detector
+  needs about five times the memory of the test. Eight archives of
+  256 MiB reached 9 GB, and the kernel stopped the test binary. The
+  file `memory.events` in the cgroup of the session shows the count
+  of `oom_kill`.
+
 ## 2026-12-09 · Publication
 
 - Compare the published files with the qualified files. `gh release

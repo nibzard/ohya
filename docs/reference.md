@@ -411,6 +411,13 @@ plan summary), `enroll` (create Polar checkout and poll token), `poll`
 `.tar.zst` archive), and `migrate` (chunked seed upload, live page-delta
 catch-up, and handoff, with `--resume` and `--abort`).
 
+An export streams into a staging directory inside `--out` and needs free
+space for the uncompressed files. `export` moves the files into `--out` after
+it verifies the digest of the archive, the digest of each file in
+`manifest.json`, and the integrity of `hub.db`. An interrupt or a failed check
+leaves `--out` unchanged. The request that creates an export takes minutes for
+a large hub and has no timeout on the device.
+
 `ohya replica` manages optional local read-only replicas via `enroll` (writes
 `replica_config.json` with `0600` permissions), `sync` (atomic staged seed or
 ordered `OHYAD1` page deltas with automatic staged reseed on `409`/`410`), and

@@ -11,9 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -86,6 +88,11 @@ type ExportSummary struct {
 	SHA256     string `json:"sha256"`
 	OutDir     string `json:"out_dir"`
 }
+
+const (
+	exportStagePrefix = ".ohya-export-"
+	manifestMax       = 1 << 20
+)
 
 type Client struct {
 	Endpoint string
@@ -203,6 +210,8 @@ func (c *Client) ExportAndVerify(ctx context.Context, hubID, token, outDir strin
 	if err := os.MkdirAll(outDir, 0o700); err != nil {
 		return ExportSummary{}, err
 	}
+	long := *c.httpClient()
+	long.Timeout = 0
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.Endpoint+"/v1/hubs/"+hubID+"/export", nil)
 	if err != nil {
 		return ExportSummary{}, err
@@ -215,7 +224,7 @@ func (c *Client) ExportAndVerify(ctx context.Context, hubID, token, outDir strin
 		SHA256      string `json:"sha256"`
 		DownloadURL string `json:"download_url"`
 	}
-	if err := c.doJSON(req, &created); err != nil {
+	if err := sendJSON(&long, req, &created); err != nil {
 		return ExportSummary{}, err
 	}
 
@@ -228,7 +237,7 @@ func (c *Client) ExportAndVerify(ctx context.Context, hubID, token, outDir strin
 		return ExportSummary{}, err
 	}
 	dlReq.Header.Set("Authorization", "Bearer "+token)
-	resp, err := c.httpClient().Do(dlReq)
+	resp, err := long.Do(dlReq)
 	if err != nil {
 		return ExportSummary{}, err
 	}
@@ -237,18 +246,28 @@ func (c *Client) ExportAndVerify(ctx context.Context, hubID, token, outDir strin
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return ExportSummary{}, fmt.Errorf("cloudclient: download export status %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
 	}
-	archiveBytes, err := io.ReadAll(resp.Body)
+
+	stage, err := openExportStage(outDir)
 	if err != nil {
 		return ExportSummary{}, err
 	}
-	sum := sha256.Sum256(archiveBytes)
-	gotSHA := hex.EncodeToString(sum[:])
+	defer os.RemoveAll(stage)
+	archiveHash := sha256.New()
+	files, err := extractArchive(ctx, io.TeeReader(resp.Body, archiveHash), stage)
+	if err != nil {
+		return ExportSummary{}, err
+	}
+	gotSHA := hex.EncodeToString(archiveHash.Sum(nil))
 	if gotSHA != created.SHA256 {
 		return ExportSummary{}, fmt.Errorf("cloudclient: export archive sha256 %s != expected %s", gotSHA, created.SHA256)
 	}
-
-	if err := extractAndVerifyTarZst(ctx, archiveBytes, outDir); err != nil {
+	if err := verifyStagedExport(ctx, files, stage); err != nil {
 		return ExportSummary{}, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(files)) {
+		if err := os.Rename(filepath.Join(stage, name), filepath.Join(outDir, name)); err != nil {
+			return ExportSummary{}, err
+		}
 	}
 	return ExportSummary{
 		ExportID:   created.ExportID,
@@ -259,35 +278,90 @@ func (c *Client) ExportAndVerify(ctx context.Context, hubID, token, outDir strin
 	}, nil
 }
 
-func extractAndVerifyTarZst(ctx context.Context, archiveBytes []byte, outDir string) error {
-	zr, err := zstd.NewReader(bytes.NewReader(archiveBytes))
+func openExportStage(outDir string) (string, error) {
+	entries, err := os.ReadDir(outDir)
 	if err != nil {
-		return err
+		return "", err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), exportStagePrefix) {
+			if err := os.RemoveAll(filepath.Join(outDir, entry.Name())); err != nil {
+				return "", err
+			}
+		}
+	}
+	return os.MkdirTemp(outDir, exportStagePrefix+"-")
+}
+
+func extractArchive(ctx context.Context, r io.Reader, stage string) (map[string]string, error) {
+	zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
+	if err != nil {
+		return nil, err
 	}
 	defer zr.Close()
+	files := map[string]string{}
 	tr := tar.NewReader(zr)
-	files := map[string][]byte{}
 	for {
 		hdr, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
-		name := filepath.Base(hdr.Name)
-		if name == "." || name == ".." || name != hdr.Name {
-			return fmt.Errorf("cloudclient: unsafe archive path %q", hdr.Name)
+		if hdr.Typeflag != tar.TypeReg || !safeMemberName(hdr.Name) {
+			return nil, fmt.Errorf("cloudclient: unsafe archive path %q", hdr.Name)
 		}
-		data, err := io.ReadAll(tr)
+		free, err := store.FreeBytes(stage)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		files[name] = data
+		if uint64(hdr.Size) > free {
+			return nil, fmt.Errorf("cloudclient: %s needs %d bytes and the export directory has %d free", hdr.Name, hdr.Size, free)
+		}
+		digest, err := writeMember(filepath.Join(stage, hdr.Name), tr, hdr.Size)
+		if err != nil {
+			return nil, err
+		}
+		files[hdr.Name] = digest
 	}
-	manifestRaw, ok := files["manifest.json"]
-	if !ok {
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+func safeMemberName(name string) bool {
+	base := filepath.Base(name)
+	return base != "." && base != ".." && base == name
+}
+
+func writeMember(path string, r io.Reader, size int64) (string, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	n, copyErr := io.CopyBuffer(io.MultiWriter(f, h), r, make([]byte, 64<<10))
+	if err := f.Close(); copyErr == nil {
+		copyErr = err
+	}
+	if copyErr != nil {
+		return "", copyErr
+	}
+	if n != size {
+		return "", fmt.Errorf("cloudclient: archive member %s has %d bytes and its header says %d", filepath.Base(path), n, size)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func verifyStagedExport(ctx context.Context, files map[string]string, stage string) error {
+	if _, ok := files["manifest.json"]; !ok {
 		return errors.New("cloudclient: export missing manifest.json")
+	}
+	manifestRaw, err := readManifest(filepath.Join(stage, "manifest.json"))
+	if err != nil {
+		return err
 	}
 	var manifest struct {
 		Files map[string]string `json:"files"`
@@ -296,37 +370,51 @@ func extractAndVerifyTarZst(ctx context.Context, archiveBytes []byte, outDir str
 		return err
 	}
 	for name, wantSHA := range manifest.Files {
-		data, ok := files[name]
+		gotSHA, ok := files[name]
 		if !ok {
 			return fmt.Errorf("cloudclient: export missing %s", name)
 		}
-		s := sha256.Sum256(data)
-		if hex.EncodeToString(s[:]) != wantSHA {
+		if gotSHA != wantSHA {
 			return fmt.Errorf("cloudclient: export file %s sha256 mismatch", name)
 		}
 	}
-	for name, data := range files {
-		if err := os.WriteFile(filepath.Join(outDir, name), data, 0o600); err != nil {
-			return err
-		}
+	if _, ok := files["hub.db"]; !ok {
+		return nil
 	}
-	dbPath := filepath.Join(outDir, "hub.db")
-	if _, ok := files["hub.db"]; ok {
-		db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(dbPath)+"?mode=ro")
-		if err != nil {
-			return err
-		}
-		defer db.Close()
-		var check string
-		if err := db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&check); err != nil || check != "ok" {
-			return fmt.Errorf("cloudclient: exported hub.db integrity check failed (%q, %v)", check, err)
-		}
+	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(stage, "hub.db"))+"?mode=ro")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	var check string
+	if err := db.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&check); err != nil || check != "ok" {
+		return fmt.Errorf("cloudclient: exported hub.db integrity check failed (%q, %v)", check, err)
 	}
 	return nil
 }
 
+func readManifest(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, manifestMax+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > manifestMax {
+		return nil, fmt.Errorf("cloudclient: manifest.json is larger than %d bytes", manifestMax)
+	}
+	return raw, nil
+}
+
 func (c *Client) doJSON(req *http.Request, out any) error {
-	resp, err := c.httpClient().Do(req)
+	return sendJSON(c.httpClient(), req, out)
+}
+
+func sendJSON(client *http.Client, req *http.Request, out any) error {
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}

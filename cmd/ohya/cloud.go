@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/nibzard/ohya/internal/cloudclient"
 )
@@ -279,7 +281,9 @@ func runCloudExport(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, cloudExportSpec.name, err)
 	}
-	exp, err := cl.ExportAndVerify(context.Background(), *hubID, tok, *outDir)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	exp, err := cl.ExportAndVerify(ctx, *hubID, tok, *outDir)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, cloudExportSpec.name, err)
 	}

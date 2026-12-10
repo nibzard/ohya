@@ -8,11 +8,18 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/klauspost/compress/zstd"
 	_ "github.com/mattn/go-sqlite3"
@@ -110,4 +117,317 @@ func TestEstimateEnrollAndVerifiedExport(t *testing.T) {
 	if err != nil || exp.SHA256 != archHex {
 		t.Fatalf("ExportAndVerify = (%+v, %v)", exp, err)
 	}
+}
+
+type archiveMember struct {
+	name string
+	data []byte
+	kind byte
+}
+
+type exportServer struct {
+	archive []byte
+	sha     string
+	delay   time.Duration
+	prefix  int
+	hang    bool
+}
+
+func (s *exportServer) start(t *testing.T) *Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/hubs/hub-1/export":
+			time.Sleep(s.delay)
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"export_id": "exp-1", "hub_id": "hub-1", "generation": 1, "sha256": s.sha,
+				"download_url": "/v1/hubs/hub-1/exports/exp-1",
+			})
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/hubs/hub-1/exports/exp-1":
+			if s.prefix > 0 {
+				_, _ = w.Write(s.archive[:s.prefix])
+				if s.hang {
+					<-r.Context().Done()
+				}
+				return
+			}
+			_, _ = w.Write(s.archive)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cl, err := New(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return cl
+}
+
+func sqliteFile(t *testing.T) []byte {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "hub.db")
+	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY); INSERT INTO sessions VALUES ('s1')`); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func randomBytes(n int) []byte {
+	buf := make([]byte, n)
+	rand.NewChaCha8([32]byte{1}).Read(buf)
+	return buf
+}
+
+func manifestFor(files map[string][]byte) []byte {
+	digests := make(map[string]string, len(files))
+	for name, data := range files {
+		sum := sha256.Sum256(data)
+		digests[name] = hex.EncodeToString(sum[:])
+	}
+	raw, _ := json.Marshal(map[string]any{"version": 1, "files": digests})
+	return raw
+}
+
+func writeArchive(t *testing.T, members []archiveMember) ([]byte, string) {
+	t.Helper()
+	var buf bytes.Buffer
+	zw, err := zstd.NewWriter(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(zw)
+	for _, m := range members {
+		hdr := &tar.Header{Name: m.name, Mode: 0o600, Size: int64(len(m.data)), Typeflag: m.kind}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(m.data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes(), fileDigest(buf.Bytes())
+}
+
+func fileDigest(raw []byte) string {
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func exportMembers(pairs ...any) []archiveMember {
+	members := make([]archiveMember, 0, len(pairs)/2)
+	for i := 0; i < len(pairs); i += 2 {
+		members = append(members, archiveMember{name: pairs[i].(string), data: pairs[i+1].([]byte)})
+	}
+	return members
+}
+
+func outputDirNames(t *testing.T, outDir string) []string {
+	t.Helper()
+	entries, err := os.ReadDir(outDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	slices.Sort(names)
+	return names
+}
+
+func TestExportStreamsIntoTheOutputDirectory(t *testing.T) {
+	dbRaw := sqliteFile(t)
+	regRaw := randomBytes(64 << 20)
+	manifest := manifestFor(map[string][]byte{"hub.db": dbRaw, "registry.db": regRaw})
+	orders := [][]string{
+		{"hub.db", "registry.db", "manifest.json", "SHA256SUMS"},
+		{"manifest.json", "registry.db", "hub.db", "SHA256SUMS"},
+	}
+	for _, order := range orders {
+		data := map[string][]byte{"hub.db": dbRaw, "registry.db": regRaw, "manifest.json": manifest, "SHA256SUMS": []byte("sums\n")}
+		members := make([]archiveMember, 0, len(order))
+		for _, name := range order {
+			members = append(members, archiveMember{name: name, data: data[name]})
+		}
+		archive, sum := writeArchive(t, members)
+		cl := (&exportServer{archive: archive, sha: sum}).start(t)
+		outDir := filepath.Join(t.TempDir(), "export")
+		stale := filepath.Join(outDir, exportStagePrefix+"stale")
+		if err := os.MkdirAll(stale, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stale, "hub.db"), []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		exp, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", outDir)
+		runtime.ReadMemStats(&after)
+		if err != nil {
+			t.Fatalf("order %v: ExportAndVerify: %v", order, err)
+		}
+		allocated := after.TotalAlloc - before.TotalAlloc
+		t.Logf("order %v: the export of a file of 64 MiB allocates %d MiB", order, allocated>>20)
+		if allocated >= 16<<20 {
+			t.Fatalf("order %v: the export of a file of 64 MiB allocates %d MiB", order, allocated>>20)
+		}
+		if exp.SHA256 != sum || exp.ExportID != "exp-1" || exp.OutDir != outDir {
+			t.Fatalf("order %v: ExportAndVerify = %+v", order, exp)
+		}
+		slices.Sort(order)
+		if got := outputDirNames(t, outDir); strings.Join(got, ",") != strings.Join(order, ",") {
+			t.Fatalf("order %v: the output directory holds %v", order, got)
+		}
+		for name, want := range data {
+			got, err := os.ReadFile(filepath.Join(outDir, name))
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("order %v: %s differs from the member of the archive (%v)", order, name, err)
+			}
+		}
+	}
+}
+
+func headerOnlyArchive(t *testing.T, name string, size int64) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw, err := zstd.NewWriter(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tw := tar.NewWriter(zw)
+	if err := tw.WriteHeader(&tar.Header{Name: name, Mode: 0o600, Size: size}); err != nil {
+		t.Fatal(err)
+	}
+	_ = tw.Close()
+	_ = zw.Close()
+	return buf.Bytes()
+}
+
+func TestExportKeepsTheOutputDirectoryCleanAfterAFailure(t *testing.T) {
+	dbRaw := sqliteFile(t)
+	regRaw := randomBytes(2 << 20)
+	goodManifest := manifestFor(map[string][]byte{"hub.db": dbRaw, "registry.db": regRaw})
+	wrongManifest := manifestFor(map[string][]byte{"hub.db": dbRaw, "registry.db": randomBytes(4096)})
+	badDB := []byte("not a sqlite database")
+
+	type failure struct {
+		name        string
+		members     []archiveMember
+		raw         []byte
+		wrongDigest bool
+		prefix      int
+		wantText    string
+	}
+	cases := []failure{
+		{name: "wrong archive digest", members: exportMembers("hub.db", dbRaw, "manifest.json", goodManifest), wrongDigest: true, wantText: "archive sha256"},
+		{name: "file digest mismatch", members: exportMembers("hub.db", dbRaw, "registry.db", regRaw, "manifest.json", wrongManifest), wantText: "sha256 mismatch"},
+		{name: "file of the manifest missing", members: exportMembers("hub.db", dbRaw, "manifest.json", goodManifest), wantText: "export missing registry.db"},
+		{name: "manifest missing", members: exportMembers("hub.db", dbRaw, "registry.db", regRaw), wantText: "missing manifest.json"},
+		{name: "path with a directory", members: []archiveMember{
+			{name: "dir/hub.db", data: dbRaw}, {name: "manifest.json", data: manifestFor(map[string][]byte{"dir/hub.db": dbRaw})},
+		}, wantText: "unsafe archive path"},
+		{name: "directory member", members: []archiveMember{
+			{name: "hub.db", kind: tar.TypeDir}, {name: "manifest.json", data: []byte(`{"files":{}}`)},
+		}, wantText: "unsafe archive path"},
+		{name: "corrupt database", members: exportMembers("hub.db", badDB, "manifest.json", manifestFor(map[string][]byte{"hub.db": badDB})), wantText: "integrity check failed"},
+		{name: "member shorter than its header", members: exportMembers("registry.db", regRaw, "manifest.json", goodManifest), prefix: 64 << 10},
+		{name: "file larger than the free space", raw: headerOnlyArchive(t, "hub.db", 1<<62), wantText: "free"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := tc.raw
+			if raw == nil {
+				raw, _ = writeArchive(t, tc.members)
+			}
+			sum := fileDigest(raw)
+			if tc.wrongDigest {
+				first := byte('0')
+				if sum[0] == '0' {
+					first = '1'
+				}
+				sum = string(first) + sum[1:]
+			}
+			cl := (&exportServer{archive: raw, sha: sum, prefix: tc.prefix}).start(t)
+			outDir := filepath.Join(t.TempDir(), "export")
+			if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", outDir); err == nil || !strings.Contains(err.Error(), tc.wantText) {
+				t.Fatalf("ExportAndVerify = %v, want an error with %q", err, tc.wantText)
+			}
+			if got := outputDirNames(t, outDir); len(got) != 0 {
+				t.Fatalf("the output directory holds %v after the failure", got)
+			}
+		})
+	}
+}
+
+func TestExportHasNoFixedTimeout(t *testing.T) {
+	archive, sum := writeArchive(t, exportMembers("hub.db", sqliteFile(t), "manifest.json", manifestFor(map[string][]byte{})))
+	cl := (&exportServer{archive: archive, sha: sum, delay: 150 * time.Millisecond}).start(t)
+	cl.HTTP = &http.Client{Timeout: 20 * time.Millisecond}
+	if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", filepath.Join(t.TempDir(), "export")); err != nil {
+		t.Fatalf("ExportAndVerify: %v", err)
+	}
+}
+
+func TestExportStopsOnAnInterrupt(t *testing.T) {
+	archive, sum := writeArchive(t, exportMembers("registry.db", randomBytes(1<<20), "manifest.json", manifestFor(map[string][]byte{})))
+	cl := (&exportServer{archive: archive, sha: sum, prefix: 256 << 10, hang: true}).start(t)
+	outDir := filepath.Join(t.TempDir(), "export")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var staged atomic.Bool
+	go func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if path := stagedFile(t, outDir); path != "" {
+				if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+					staged.Store(true)
+					break
+				}
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if _, err := cl.ExportAndVerify(ctx, "hub-1", "tok-1", outDir); !errors.Is(err, context.Canceled) {
+		t.Fatalf("ExportAndVerify = %v, want context.Canceled", err)
+	}
+	if !staged.Load() {
+		t.Fatal("the download did not write a byte before the interrupt")
+	}
+	if got := outputDirNames(t, outDir); len(got) != 0 {
+		t.Fatalf("the output directory holds %v after the interrupt", got)
+	}
+}
+
+func stagedFile(t *testing.T, outDir string) string {
+	t.Helper()
+	stages, err := filepath.Glob(filepath.Join(outDir, exportStagePrefix+"*", "registry.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(stages) == 0 {
+		return ""
+	}
+	return stages[0]
 }
