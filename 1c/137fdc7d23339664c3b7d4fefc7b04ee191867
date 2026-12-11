@@ -1,0 +1,32 @@
+# Context
+
+## Background
+
+The owner asked for a search for bugs and orphaned code across the
+whole project. The audit changed no code. It records what it found
+and where the evidence is.
+
+The report is /notes/2026-12-11-ohya-bug-and-orphan-audit.md on the
+hub host. The evidence is next to it, in
+/notes/2026-12-11-ohya-bug-and-orphan-audit-evidence/. The report is
+outside the repository, so NOTES.md holds only a pointer and the open
+items by value.
+
+## Verification levels
+
+- Proved: the audit reproduced the defect with a scratch test or a
+  command (H1, the crafted zstd frame; M11, the forked device
+  identity).
+- Confirmed: a second agent rebuilt the control flow and reproduced
+  the defect (31 findings of the commands).
+- Reported: one agent found the defect (the 8 findings of `status`
+  and `sources`). A second agent checks them in the run that is in
+  progress.
+
+## Gotchas
+
+- The numbers in NOTES.md are for part 1. The audit of the other
+  packages still runs. A later commit updates both entries.
+- `make check-race` runs `./internal/...` only. CONTRIBUTING.md names
+  4 of the 18 fuzz targets.
+- The volume of the host is 97 percent full. `~/.ohya` holds 36.7 GB.
