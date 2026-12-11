@@ -1,0 +1,24 @@
+# Context
+
+## Background
+Third and last commit of the bug and orphan audit of 6f52f2a. The
+report lives outside the repository, in
+/notes/2026-12-11-ohya-bug-and-orphan-audit.md on the hub host. Part 3
+covers the 20 open scopes: the MCP server, setup, observe, watch, the
+parsers, the registry, the remote session, migrate, the cloud client,
+the transport, recall-bench, the scripts and CI, the Swift app, the
+perf tools, and four lenses on state machines.
+
+## Why This Way
+NOTES.md keeps the eleven items of the highest value and a pointer to
+the report. The report holds the evidence: 13 scratch tests that were
+re-run, three proofs written for part 3, and a line, a cause, and a fix
+for each defect.
+
+## Gotchas
+- M15 is proved by an incident on the hub host, not by a test. Both ohya
+  units stayed failed for more than 7 hours after an out-of-memory
+  event of 3.5 minutes on 2026-12-11.
+- L9 and L36 keep their numbers and are medium now.
+- The Swift app was not built or run. M27 and L81 come from reading.
+- The dead candidates of one finder only are marked in the report.
