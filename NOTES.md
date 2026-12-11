@@ -18,9 +18,10 @@ How to use this file:
 -->
 
 
-- Bug and orphan audit (2026-12-11). Parts 1 and 2 of the audit of
-  `6f52f2a` list 62 defects (3 high, 14 medium, 45 low) and 19 dead
-  symbols and values. The report with its evidence is
+- Bug and orphan audit (2026-12-11). The audit of `6f52f2a` is complete
+  in three parts. It lists 122 defects (3 high, 31 medium, 88 low), 53
+  dead symbols and values, and 34 functions, fields, and test hooks that
+  only tests use. The report with its evidence is
   `/notes/2026-12-11-ohya-bug-and-orphan-audit.md` on the hub host,
   outside the repository. Open items by value:
   - `go.mod` pins `github.com/klauspost/compress` v1.20.0
@@ -43,9 +44,20 @@ How to use this file:
   - `device.LoadOrCreate` (`internal/device/device.go:38`) lets two
     processes that start together on a fresh state directory hold two
     identities.
-  The other 55 defects and 13 functions that only tests call are in the
-  report. 8 core scopes and the 12 scopes of the tail (setup, observe,
-  watch, scripts, Swift, tools) are still under audit.
+  - The unit template gives up after 5 starts in 60 seconds
+    (`internal/setup/service.go:63`). On the hub host, a memory shortage
+    of 3.5 minutes left `ohya.service` and `ohya-serve.service` in the
+    state `failed` for more than 7 hours.
+  - `ohya sessions` and `ohya show` print session fields with raw control
+    bytes (`cmd/ohya/recall.go:1002`, `:1055`). A record can inject a
+    terminal escape sequence.
+  - `ohya cloud migrate` deletes `registry.db` and reports success when
+    `--staging-dir` is the state directory
+    (`internal/migrate/migrate.go:231`).
+  - `ohya usage` prints `none found` and exits 0 when `usage.jsonl` is
+    unreadable (`cmd/ohya/usage_server.go:34`).
+  The other 111 defects are in the report. Each entry names the line,
+  the cause, and a fix. The code was not changed.
 
 - Remote invites (2026-12-08). The Linux end-to-end test covers the
   grant, remote invite, new device pairing, status, and withdrawal.

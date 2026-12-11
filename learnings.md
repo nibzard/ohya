@@ -49,6 +49,29 @@
 - Rate a defect by its effect. A finder rated a panic on the path of a
   deadline as medium. The effect is the effect of a crafted frame: one
   paired device stops the hub.
+- A small budget keeps many finders inside one window. A budget of at
+  most 35 tool calls in 14 turns, and at most 2 runs of a test, let 20
+  finders finish in 2 hours and 25 minutes. Each finder made 29 to 49
+  tool calls in 10 to 26 minutes. The finders found 79 candidates. 20
+  were defects of an earlier part, and 59 were new. Merge the result of
+  each part against the entries that exist before you count.
+- Read the code of each low defect yourself. A script that prints the
+  claim of the finder and 13 lines of the code made the pass cheap: 42
+  sites in 5 commands. Each claim agreed with the code.
+- A mutation is the proof of a defect in a test. Replace the line that
+  the test protects through `go test -overlay`, and run the test.
+  `TestProtectedStore` passed with the invitation secret in clear text.
+  Close the database before you read a SQLite file: the row can be in
+  the write-ahead log.
+- Read the state of the services of the host after a heavy run. On
+  2026-12-11 from 08:35 to 08:38 CET, the hub host ran out of memory.
+  The OOM killer ended 74 processes in 15 units, and this session
+  stopped with them. The process that used the memory is unknown: the
+  kernel log is not readable for my user. A limit of 5 starts in 60
+  seconds then kept `ohya.service` and `ohya-serve.service` in the
+  state `failed` for more than 7 hours. Run a heavy check under
+  `systemd-run --scope -p MemoryMax=`, and run `systemctl --user
+  --failed` before you report.
 
 ## 2026-12-10 · Replica of a large hub
 
