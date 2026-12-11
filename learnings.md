@@ -1,5 +1,12 @@
 # Project learnings
 
+## 2026-12-11 · Recall during an ingest outage
+
+- A successful query can return stale history after the ingest service
+  reaches its restart limit. Check the user service and the source file
+  when a known recent session is missing. See
+  `/notes/2026-12-11-ohya-walnut-recall.md`.
+
 ## 2026-12-11 · Bug and orphan audit
 
 - The static checks found no defect in the code of the binary: tests,

@@ -16,6 +16,10 @@ How to use this file:
   the backlog; use this file for unresolved working knowledge.
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
+- Recall during an ingest outage (2026-12-11). A host memory shortage
+  killed the ingest service and systemd reached its restart limit. Recall
+  still returned older sessions without an ingest warning. See
+  `/notes/2026-12-11-ohya-walnut-recall.md`.
 
 
 - Bug and orphan audit (2026-12-11). The audit of `6f52f2a` is complete
