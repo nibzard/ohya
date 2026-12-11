@@ -19,10 +19,13 @@
   Fuzz a decompressor with the cap of the product in place, and read
   `memory.events` of the cgroup before you blame a library.
 - The API of the agents has two limits. `[1302]` limits the requests in
-  flight: with 4 agents, an agent stops for good. `[1308]` limits the use
-  per 5 hours: it stops everything until the reset time. Run at most 3
-  agents in flight, keep the main loop idle, budget by turns and not by
-  tool calls, and keep each result in a journal that a resume reads.
+  flight: with 4 agents, an agent stops for good. `[1308]` limits the
+  use per 5 hours: it stops everything until the reset time. Six
+  finders at full budget, and my own work in the main loop, used one
+  window. Each finder made 43 to 105 tool calls in 21 to 39 minutes
+  and wrote about 0.4 million tokens. Run at most 3 agents in flight,
+  keep the main loop idle, give each finder a budget, and keep each
+  result in a journal that a resume reads.
 - An agent that sets `HOME` to a scratch directory makes `go` download a
   toolchain and every module again (1.6 GB for one agent). The volume was
   98 percent full. Keep `HOME` for `go build` and `go test`. Set `HOME`
@@ -33,6 +36,19 @@
 - `cat` and `rg` without a path wait on stdin. `pkill -f PATTERN` can
   match the shell that runs it. `cut -c` truncates a long source line and
   corrupts a copy: extract data with a program.
+- The harness rejects report files from a sub-agent, so a finder cannot
+  keep a checkpoint. The journal of the workflow is the only record that
+  survives a stop.
+- Two readers of one line can disagree. Finder S5 traced the product of
+  the page count and the page size and found no hole. Finder X1 found
+  the wrap to 0 that skips the disk guard. Check each multiplication of
+  two values that a peer sends for a wrap to 0.
+- The scratch tests of the finders are the evidence. I re-ran 17 tests
+  with `go test -overlay`, and each test showed its defect. Ask a finder
+  for one test per finding, with the defect in a log line.
+- Rate a defect by its effect. A finder rated a panic on the path of a
+  deadline as medium. The effect is the effect of a crafted frame: one
+  paired device stops the hub.
 
 ## 2026-12-10 · Replica of a large hub
 

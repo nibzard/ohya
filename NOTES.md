@@ -18,9 +18,9 @@ How to use this file:
 -->
 
 
-- Bug and orphan audit (2026-12-11). Part 1 of the audit of `6f52f2a`
-  found 1 high, 11 medium, and 28 low defects, and 12 dead symbols and
-  values. The report with its evidence is
+- Bug and orphan audit (2026-12-11). Parts 1 and 2 of the audit of
+  `6f52f2a` list 62 defects (3 high, 14 medium, 45 low) and 19 dead
+  symbols and values. The report with its evidence is
   `/notes/2026-12-11-ohya-bug-and-orphan-audit.md` on the hub host,
   outside the repository. Open items by value:
   - `go.mod` pins `github.com/klauspost/compress` v1.20.0
@@ -28,18 +28,24 @@ How to use this file:
     One crafted z-batch frame panics the hub at
     `internal/hubsync/batch.go:207` and a device at
     `internal/replica/applier.go:60`. v1.20.2 returns an error.
+  - The SQL engine copies each result row into memory before it checks
+    the byte limit (`internal/memory/query.go:228`). One query of
+    5.5 KB makes the hub allocate 2.3 GB.
+  - The hint for a query deadline panics on `"" LIKE` and stops the
+    process (`internal/memory/hints.go:709`).
+  - A hub in `--read-only` mode makes the uploader block each source
+    for the rest of the process (`internal/uploader/uploader.go:887`).
+  - `applyPageDelta` multiplies the page count by the page size with no
+    check for an overflow (`internal/replica/applier.go:141`). A hostile
+    hub bypasses the disk guard.
+  - `ohya mcp --replica` keeps the old database after a later sync and
+    reports a fresh age (`cmd/ohya/mcp.go:210`).
   - `device.LoadOrCreate` (`internal/device/device.go:38`) lets two
     processes that start together on a fresh state directory hold two
     identities.
-  - `ohya show` reports `session_not_found` for a session whose first
-    prompt encodes to more than 256 KiB (`cmd/ohya/recall.go:780`).
-  - `ohya usage --local-detail` prints raw control bytes from
-    transcripts (`cmd/ohya/usage.go:644`).
-  - An interrupted `ohya ingest --once --json` exits 0 with a success
-    envelope (`cmd/ohya/main.go:218`).
-  The other packages (sync, storage, memory, MCP, parsers, setup,
-  observe, watch, scripts, Swift) are still under audit. The report
-  grows.
+  The other 55 defects and 13 functions that only tests call are in the
+  report. 8 core scopes and the 12 scopes of the tail (setup, observe,
+  watch, scripts, Swift, tools) are still under audit.
 
 - Remote invites (2026-12-08). The Linux end-to-end test covers the
   grant, remote invite, new device pairing, status, and withdrawal.
