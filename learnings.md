@@ -1,5 +1,39 @@
 # Project learnings
 
+## 2026-12-11 · Bug and orphan audit
+
+- The static checks found no defect in the code of the binary: tests,
+  `go vet`, the race detector, 18 short fuzz runs, and 8 of 9 TLC models
+  were green at `6f52f2a`. Agents that read the code found 38 defects in
+  `cmd/ohya`, and a second agent confirmed 31 of them by reproduction.
+  Most defects sat in edge cases of flags and reports, where no test
+  looks.
+- `govulncheck` named a reachable advisory. Only a frame on the wire
+  proved the effect on the hub. The regression test of the fixed
+  dependency gives that frame. Keep such a frame as a test of the path
+  of the product (`internal/hubsync/batch.go`,
+  `internal/replica/applier.go`).
+- A short fuzz run does not clear a decoder. My first run reported a
+  crash that did not reproduce: the harness decoded without the output
+  cap of ohya, and the kernel stopped the worker for lack of memory.
+  Fuzz a decompressor with the cap of the product in place, and read
+  `memory.events` of the cgroup before you blame a library.
+- The API of the agents has two limits. `[1302]` limits the requests in
+  flight: with 4 agents, an agent stops for good. `[1308]` limits the use
+  per 5 hours: it stops everything until the reset time. Run at most 3
+  agents in flight, keep the main loop idle, budget by turns and not by
+  tool calls, and keep each result in a journal that a resume reads.
+- An agent that sets `HOME` to a scratch directory makes `go` download a
+  toolchain and every module again (1.6 GB for one agent). The volume was
+  98 percent full. Keep `HOME` for `go build` and `go test`. Set `HOME`
+  only for the built binary, and delete binaries before you return.
+- Check each number of a summary against the log before you write it
+  down. A summary said "10 of 11 models"; the log shows 9 models and 8
+  passes.
+- `cat` and `rg` without a path wait on stdin. `pkill -f PATTERN` can
+  match the shell that runs it. `cut -c` truncates a long source line and
+  corrupts a copy: extract data with a program.
+
 ## 2026-12-10 · Replica of a large hub
 
 - The peak of `HeapAlloc` includes garbage up to the goal of the

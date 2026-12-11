@@ -18,6 +18,29 @@ How to use this file:
 -->
 
 
+- Bug and orphan audit (2026-12-11). Part 1 of the audit of `6f52f2a`
+  found 1 high, 11 medium, and 28 low defects, and 12 dead symbols and
+  values. The report with its evidence is
+  `/notes/2026-12-11-ohya-bug-and-orphan-audit.md` on the hub host,
+  outside the repository. Open items by value:
+  - `go.mod` pins `github.com/klauspost/compress` v1.20.0
+    (GO-2026-6865).
+    One crafted z-batch frame panics the hub at
+    `internal/hubsync/batch.go:207` and a device at
+    `internal/replica/applier.go:60`. v1.20.2 returns an error.
+  - `device.LoadOrCreate` (`internal/device/device.go:38`) lets two
+    processes that start together on a fresh state directory hold two
+    identities.
+  - `ohya show` reports `session_not_found` for a session whose first
+    prompt encodes to more than 256 KiB (`cmd/ohya/recall.go:780`).
+  - `ohya usage --local-detail` prints raw control bytes from
+    transcripts (`cmd/ohya/usage.go:644`).
+  - An interrupted `ohya ingest --once --json` exits 0 with a success
+    envelope (`cmd/ohya/main.go:218`).
+  The other packages (sync, storage, memory, MCP, parsers, setup,
+  observe, watch, scripts, Swift) are still under audit. The report
+  grows.
+
 - Remote invites (2026-12-08). The Linux end-to-end test covers the
   grant, remote invite, new device pairing, status, and withdrawal.
   Verify the menu bar on macOS with `make check-macos`, then pair a
