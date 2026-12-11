@@ -1,0 +1,21 @@
+# Context
+
+## Background
+Second commit of the bug and orphan audit of 6f52f2a. The report lives
+outside the repository, in /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+on the hub host. Part 2 covers six core scopes: the hub endpoint and the
+batch codec, the uploader and the replica, the store ingest, the trust
+boundaries of the sync, the memory engine, and rederive and purge.
+
+## Why This Way
+The report holds the evidence and the paths of the scratch tests, too
+much for NOTES.md. NOTES.md keeps the seven items of the highest value
+and a pointer to the report.
+
+## Gotchas
+- H2 and H3 are reproduced with scratch tests through `go test -overlay`,
+  not with the built hub.
+- M14 is reproduced at the level of internal/replica, not with two
+  processes of the command.
+- A finder rated H3 medium. The report raises it to high, because one
+  paired device can stop the hub with it.
