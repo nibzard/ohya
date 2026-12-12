@@ -4,7 +4,8 @@ build:
 	go build -tags sqlite_fts5 -o bin/ohya ./cmd/ohya
 
 check:
-	test -z "$$(gofmt -l $$(find . -name '*.go' -not -path './vendor/*'))"
+	@bad="$$(git ls-files -z --cached --others --exclude-standard -- '*.go' | xargs -0 -r gofmt -l)" || exit 1; \
+	test -z "$$bad" || { printf 'gofmt needed:\n%s\n' "$$bad" >&2; exit 1; }
 	go test -tags sqlite_fts5 -timeout 20m ./...
 	go vet -tags sqlite_fts5 ./...
 	go run ./cmd/commentcheck
