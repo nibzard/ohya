@@ -349,6 +349,26 @@ func FuzzFTSTermHint(f *testing.F) {
 	})
 }
 
+func TestSQLWordsHoldNoEmptyToken(t *testing.T) {
+	for _, q := range []string{
+		`SELECT "" LIKE 'a'`,
+		`SELECT """" LIKE 'a'`,
+		`SELECT 1 WHERE NOT "" LIKE 'a'`,
+		`SELECT "" AS "" FROM ""`,
+		`SELECT '' LIKE 'a'`,
+	} {
+		words := sqlWords(q)
+		if len(words) == 0 {
+			t.Fatalf("sqlWords(%q) returned no token", q)
+		}
+		for _, w := range words {
+			if w == "" {
+				t.Fatalf("sqlWords(%q) holds an empty token: %q", q, words)
+			}
+		}
+	}
+}
+
 func TestColumnOwnersHintNamesAtMostFiveOwners(t *testing.T) {
 	cases := []struct {
 		name   string

@@ -628,7 +628,9 @@ func sqlWords(query string) []string {
 		}
 		if c == '"' {
 			val, next := readSQLQuoted(query, i, '"')
-			words = append(words, val)
+			if val != "" {
+				words = append(words, val)
+			}
 			i = next
 			continue
 		}
