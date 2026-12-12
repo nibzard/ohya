@@ -8,6 +8,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -371,6 +372,25 @@ func TestReadFrameRejectsBrokenCompressedBatches(t *testing.T) {
 	}
 }
 
+func badHuffmanWeightsFrame(t testing.TB) []byte {
+	t.Helper()
+	payload, err := os.ReadFile("testdata/zstd-bad-weights-frame.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	records := withEnds(testRecords())
+	batch := Batch{DeviceID: testDevice, SourceID: testSource,
+		Start: 0, End: records[1].End(), Records: records}
+	return rawZBatch(batch, 1<<20, payload)
+}
+
+func TestReadFrameRejectsBadHuffmanWeights(t *testing.T) {
+	_, err := ReadFrame(bytes.NewReader(badHuffmanWeightsFrame(t)))
+	if err == nil || !strings.Contains(err.Error(), "decompress batch payload: corrupt input: weights tableLog too big") {
+		t.Fatalf("err = %v, want a decompression error for the bad Huffman weight table", err)
+	}
+}
+
 func TestReadFrameRejectsInconsistentCompressedBatches(t *testing.T) {
 	records := withEnds(testRecords())
 	batch := Batch{DeviceID: testDevice, SourceID: testSource,
@@ -688,6 +708,7 @@ func FuzzReadFrame(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add(buf.Bytes())
+	f.Add(badHuffmanWeightsFrame(f))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		frame, err := ReadFrame(bytes.NewReader(data))

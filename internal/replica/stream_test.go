@@ -485,6 +485,38 @@ func TestSyncStopsWhenThePayloadOfADeltaDoesNotMatch(t *testing.T) {
 	requireGone(t, DBPath(dir)+stagingSuffix, nextStatePath(dir))
 }
 
+func TestSyncStopsOnABadHuffmanWeightTable(t *testing.T) {
+	ctx := context.Background()
+	primaryDB, primaryPath := createTestPrimaryDB(t, t.TempDir())
+	srv, ts := newFakeReplicaServer(t, "hub-bad-weights", "tok", 8)
+	dir := enrolledDir(t, ts, "hub-bad-weights", "tok")
+	if err := srv.publish(ctx, primaryPath, false, 1000); err != nil {
+		t.Fatal(err)
+	}
+	mustSync(t, ctx, SyncOptions{Dir: dir}, "seeded")
+	addEvent(t, primaryDB, "e2", "weights sigma")
+	if err := srv.publish(ctx, primaryPath, false, 2000); err != nil {
+		t.Fatal(err)
+	}
+	frame, err := os.ReadFile("../hubsync/testdata/zstd-bad-weights-frame.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.withLock(func() { srv.deltas[0].Compressed = frame })
+
+	_, err = Sync(ctx, SyncOptions{Dir: dir})
+	if err == nil || !strings.Contains(err.Error(), "weights") {
+		t.Fatalf("err = %v, want a decompression error for the delta", err)
+	}
+	if st, err := LoadState(dir); err != nil || st.AppliedPosition != 1 {
+		t.Fatalf("state = (%+v, %v)", st, err)
+	}
+	if got := queryReplicaCount(t, dir, "weights"); got != 0 {
+		t.Fatalf("the replica has %d rows of the new position, want 0", got)
+	}
+	requireGone(t, DBPath(dir)+stagingSuffix, nextStatePath(dir))
+}
+
 func TestSyncReportsTheCodeOfTheServer(t *testing.T) {
 	ctx := context.Background()
 	_, primaryPath := createTestPrimaryDB(t, t.TempDir())
