@@ -65,6 +65,7 @@ will make the import production-facing and needs its own ADR.
 
 Production-facing since 2026-11-19 (T145): the sync protocol imports the
 zstd encoder and decoder for compressed batch upload frames
-([ADR 0014](0014-zstd-compressed-batch-upload.md)); the version stays
-pinned at v1.20.0 and the approval, bounds, and mixed-version rules are
+([ADR 0014](0014-zstd-compressed-batch-upload.md)); the version stayed
+pinned at v1.20.0 until the update of 2026-12-12 to v1.20.5
+(GO-2026-6865), and the approval, bounds, and mixed-version rules are
 recorded there.

@@ -202,6 +202,19 @@ join — and the shared dictionary is rejected: 0.1–5.3% additional reduction
 on real record distributions against the over-25% adoption threshold, not
 worth the hub-side versioning and pairing logistics named below.
 
+Update (2026-12-12): `github.com/klauspost/compress` is at v1.20.5.
+v1.20.0 broke the rule of "Decompression discipline" that a crash is not
+an accepted outcome: its decoder panicked on a two-block frame with a bad
+Huffman weight table (GO-2026-6865), so one crafted `Z` frame from a
+paired device ended the hub, and the same frame in a replica stream ended
+the device. No file of the binary calls `recover`. v1.20.2 closes the
+advisory; v1.20.5 also holds the decoder fixes of the later patch
+releases. `TestReadFrameRejectsBadHuffmanWeights` sends the saved frame
+through the hub path, `TestSyncStopsOnABadHuffmanWeightTable` sends it
+through a delta of the replica, and the frame is a seed of
+`FuzzReadFrame`. A later update of the module runs both tests against the
+old version first.
+
 Update (2026-12-06): "The hub-first upgrade window" above says that there
 is no flag and no configuration. `OHYA_UPLOAD_COMPRESSION=off` in the
 joining process removes the zstd bit from its `caps` offer for the lifetime
