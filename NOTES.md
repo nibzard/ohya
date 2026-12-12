@@ -22,10 +22,11 @@ How to use this file:
   `/notes/2026-12-11-ohya-walnut-recall.md`.
 
 
-- Bug and orphan audit (2026-12-11). The audit of `6f52f2a` is complete
-  in three parts. It lists 122 defects (3 high, 31 medium, 88 low), 53
-  dead symbols and values, and 34 functions, fields, and test hooks that
-  only tests use. The report with its evidence is
+- Bug and orphan audit (2026-12-12). The audit of `6f52f2a` and
+  `24543c0` is complete in four parts. It lists 228 defects (3 high,
+  42 medium, 183 low). It also lists 125 dead symbols and values. 51
+  functions and fields are test support, and 11 test hooks are set by
+  tests only. The report with its evidence is
   `/notes/2026-12-11-ohya-bug-and-orphan-audit.md` on the hub host,
   outside the repository. Open items by value:
   - `go.mod` pins `github.com/klauspost/compress` v1.20.0
@@ -51,7 +52,8 @@ How to use this file:
   - The unit template gives up after 5 starts in 60 seconds
     (`internal/setup/service.go:63`). On the hub host, a memory shortage
     of 3.5 minutes left `ohya.service` and `ohya-serve.service` in the
-    state `failed` for more than 7 hours.
+    state `failed` for more than 7 hours. They are active again since
+    2026-12-11 22:47 CET.
   - `ohya sessions` and `ohya show` print session fields with raw control
     bytes (`cmd/ohya/recall.go:1002`, `:1055`). A record can inject a
     terminal escape sequence.
@@ -60,7 +62,18 @@ How to use this file:
     (`internal/migrate/migrate.go:231`).
   - `ohya usage` prints `none found` and exits 0 when `usage.jsonl` is
     unreadable (`cmd/ohya/usage_server.go:34`).
-  The other 111 defects are in the report. Each entry names the line,
+  - Recall reports success while the ingest of a device is down. The
+    report answers the question of 2026-12-11 (M30). I recommend an
+    `ingest` field in each result and one warning line on stderr.
+  - Nine tests cannot fail, or they pass for the wrong reason (M31 to
+    M39). The report holds 53 test defects of low severity (L105 to
+    L157).
+  - A failed write of an observe snapshot is counted. Its cause is lost
+    while the process runs (`internal/observe/publisher.go:334`).
+    Six MCP instances on the hub host hold 14 such failures.
+  - `ohya status` exits 3 with `sources_stopped` for 2 sources on the
+    hub host (2026-12-12). The hint of the status names `ohya doctor`.
+  The other 213 defects are in the report. Each entry names the line,
   the cause, and a fix. The code was not changed.
 
 - Remote invites (2026-12-08). The Linux end-to-end test covers the

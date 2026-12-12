@@ -1,5 +1,48 @@
 # Project learnings
 
+## 2026-12-12 · Audit part 4
+
+- A test can run each line and still be unable to fail. Read a test with
+  a mutation: replace the line that it protects through `go test
+  -overlay`, and run the test. Part 4 found 9 such tests of medium
+  severity and 53 test defects of low severity.
+- Repeat each mutation alone, in its own overlay. Two changes in one
+  overlay do not show which one the test needs. A mutation that only the
+  finder ran is not a proof.
+- A verifier that stops on `[1302]` leaves no line in the journal of the
+  workflow. The digest then shows it as running. Read the last
+  `assistant` entry of its transcript. Then verify its findings
+  yourself.
+- Do not start a workflow while another one of the session runs. Both
+  share the limit of requests in flight. Two verifiers stopped when the
+  third workflow of part 4 began.
+- A dated record is not a defect when no reader relies on it today. A
+  plan that names a path that moved is a lead. A plan with the status
+  `implemented` that names a command flag that does not exist is a
+  defect.
+- Read the prompt of the demo before you report its fixture. A reader
+  reported `date.today()` in `demo/shopfront` against `utc_today()` of
+  the tests. That difference is the scene of the demo
+  (`demo/record.sh:10`).
+- A symmetry over the devices lets `AuthWide` end in TLC. `Symmetry ==
+  Permutations(Devices)` with model values found no error in 4 min 18 s
+  on 112.8 million generated states. My run without it did not finish.
+  `NOTES.md` records 59 minutes for it on the image of the CI. A
+  symmetry is sound only when each action and each property stays the
+  same under it. A finder showed that by reading. No tool proved it.
+- An experiment that reaches the service code needs a fake `systemctl`
+  first on `PATH`. The names `ohya.service` and `ohya-serve.service` are
+  the units that run on the hub host.
+- A script that writes a long list must give the same file on a second
+  run. The script of part 4 numbers the entries, wraps the lines, and
+  replaces one region of the report. Run it again on a copy, and compare
+  the two files.
+- `du -s .` prints one total when its other arguments are under `.`. Run
+  `du` once for each directory.
+- Read the counters of the live `ohya status` before you end. It showed
+  14 failures of a snapshot write on 6 instances. No command and no log
+  holds the cause while the process runs. No finder reported it.
+
 ## 2026-12-11 · Recall during an ingest outage
 
 - A successful query can return stale history after the ingest service
