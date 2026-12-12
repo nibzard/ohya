@@ -1,0 +1,25 @@
+# Context
+
+## Background
+Fourth commit of the bug and orphan audit. The report lives outside
+the repository, in /notes/2026-12-11-ohya-bug-and-orphan-audit.md on
+the hub host, next to its evidence. Part 4 ran at 24543c0. It covers
+the test files, the TLA+ modules, the documents, the files that no
+finder had read, and the limits of the first three parts.
+
+## Why This Way
+NOTES.md keeps the open items of the highest value and a pointer to
+the report. M30 answers the question of the owner about recall during
+an ingest outage, with three fix options. The report holds a proof for
+each entry of medium severity.
+
+## Gotchas
+- The identifiers of part 4 are M30 to M41 and L91 to L184. M18 is
+  low now.
+- H3 and M14 are reproduced with the built ohya mcp. The path of the
+  hub ran in a test process and against a fixture endpoint.
+- AuthWide is checked under a symmetry over the devices. The run
+  without the symmetry did not finish.
+- The Swift app was not built or run.
+- A verifier of a workflow that stops on the API limit [1302] leaves
+  no line in the journal of the workflow.
