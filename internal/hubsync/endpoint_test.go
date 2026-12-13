@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -1162,6 +1163,23 @@ func (d *deviceConn) greet() {
 	}
 }
 
+type holdingAuth struct {
+	greetingAuth
+	holdNext atomic.Bool
+	release  chan struct{}
+}
+
+func (a *holdingAuth) Authenticate(ctx context.Context, conn net.Conn) (string, error) {
+	if a.holdNext.Swap(false) {
+		select {
+		case <-a.release:
+		case <-ctx.Done():
+		}
+		return "", errors.New("hubsync test: the silent connection was released")
+	}
+	return a.greetingAuth.Authenticate(ctx, conn)
+}
+
 func awaitCondition(t *testing.T, what string, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
@@ -1412,7 +1430,8 @@ func TestEndpointLimitsConnectionsPerDevice(t *testing.T) {
 func TestEndpointPendingAuthLimitSparesAuthenticatedConnections(t *testing.T) {
 	db := newTestDB(t)
 	obs := observertest.New()
-	s := startEndpoint(t, db, greetingAuth{device: deviceA}, Options{
+	auth := &holdingAuth{greetingAuth: greetingAuth{device: deviceA}, release: make(chan struct{})}
+	s := startEndpoint(t, db, auth, Options{
 		MaxPendingAuth: 1, AuthTimeout: 150 * time.Millisecond, Observer: obs,
 	})
 
@@ -1420,6 +1439,7 @@ func TestEndpointPendingAuthLimitSparesAuthenticatedConnections(t *testing.T) {
 	holder.greet()
 	mustRegisterVia(t, holder, deviceA, "src-1", "/a.jsonl")
 
+	auth.holdNext.Store(true)
 	stranger := dial(t, s.addr)
 	awaitCondition(t, "the stranger to take the pending authentication slot", func() bool {
 		return len(s.ep.pending) == 1
@@ -1435,9 +1455,10 @@ func TestEndpointPendingAuthLimitSparesAuthenticatedConnections(t *testing.T) {
 	holder.send(fixtureBatch(deviceA, "src-1", fixtureRecords(t)))
 	holder.mustAck(Ack{Cursor: 6528, Inserted: 16})
 
-	_ = stranger.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
-	if _, err := stranger.conn.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
-		t.Fatalf("silent stranger read = %v; want io.EOF once the authentication timeout passes", err)
+	close(auth.release)
+	stranger.deadline()
+	if _, err := io.Copy(io.Discard, stranger.conn); err != nil {
+		t.Fatalf("the stranger's connection after its release = %v; want an end of file", err)
 	}
 
 	fresh := dial(t, s.addr)
