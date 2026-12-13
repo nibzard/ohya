@@ -56,7 +56,6 @@ var eventsSettledViewExpansion = []authStep{
 	{sqlite3.SQLITE_READ, "events", "ordinal"},
 	{sqlite3.SQLITE_READ, "events", "duplicate_of"},
 	{sqlite3.SQLITE_READ, "sessions", "last_event_at_ms"},
-	{sqlite3.SQLITE_READ, "sessions", "last_event_at_ms"},
 	{sqlite3.SQLITE_FUNCTION, "", "strftime"},
 	{sqlite3.SQLITE_READ, "sessions", "id"},
 	{sqlite3.SQLITE_READ, "events", "session_id"},

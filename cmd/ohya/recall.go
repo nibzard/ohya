@@ -35,7 +35,7 @@ const (
 	sessionsDefaultLim  = 20
 	sessionsMaxLimit    = 500
 	settledViewClause   = "EXISTS (SELECT 1 FROM sessions_settled v WHERE v.id = s.id)"
-	settledWindowClause = "(s.last_event_at_ms IS NULL OR s.last_event_at_ms <= (CAST(strftime('%s', 'now') AS INTEGER) - 600) * 1000)"
+	settledWindowClause = "((s.last_event_at_ms > (CAST(strftime('%s', 'now') AS INTEGER) - 600) * 1000) IS NOT 1)"
 )
 
 var sqlSpec = commandSpec{

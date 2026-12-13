@@ -113,6 +113,27 @@ takes 4.6 ms, against 0.03 ms on `sessions`, because it evaluates the
 cutoff on each session. `ohya sessions` reads the settled state of its
 20 rows from the view in 0.08 ms (0.06 ms with the cutoff computed in
 the query).
+[017_settled_views_without_or.sql](internal/store/migrations/017_settled_views_without_or.sql)
+defines the cutoff of `events_settled` and `sessions_settled` as
+`(last_event_at_ms > cutoff) IS NOT 1`. Before, each view used
+`last_event_at_ms IS NULL OR last_event_at_ms <= cutoff`. The new
+predicate is true for a NULL timestamp and for a timestamp that is not
+newer than the cutoff, so the two forms select the same rows.
+With the `OR`, the planner answered a read of a whole view or of a time
+window of `events_settled` with a multi-index OR over `sessions_recent`,
+then one seek into `events` for each settled session. Now the plan passes
+once over each table and has no multi-index OR. A query that names a
+session, a repository, or a device reads the same index with both forms.
+A time window without such a filter costs more: the plan scans
+`events_session_time` and looks up the session of each record in the
+window. On a synthetic hub with 2,000 sessions and 80,000 records
+(2026-12-13; warm, best of three), a window of 10 minutes with the text of
+the records took 2.7 ms, against 1.3 ms with the `OR`; a window of one day
+took 10.5 ms, against 1.3 ms. `count(*) FROM sessions_settled` took
+0.11 ms, against 0.17 ms. The migration runs two `CREATE VIEW` statements
+and reads no table. A writer of a release without migration 017, such as
+v0.10.0, fails to open a hub at schema 17 with `migration 017 is applied
+but missing from the binary`.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
 v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, v0.8.4 ships schema 11,
@@ -364,7 +385,9 @@ the fresh one, and its transcript is untrusted text — excluding it keeps a
 running agent from reading, and acting on, its own live context. The cutoff
 is fixed at 10 minutes so the view needs no parameters and stays
 deterministic for a given clock. `events` itself stays fully readable for
-queries that deliberately want the live tail.
+queries that deliberately want the live tail. Migration 017 writes the
+cutoff as `(last_event_at_ms > cutoff) IS NOT 1`, which holds for a NULL
+timestamp and for a timestamp up to the cutoff.
 
 `sessions_settled` applies the same cutoff to sessions and also hides the
 `ohya-synthetic:` companion sessions. A companion session holds the records
