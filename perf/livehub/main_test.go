@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -222,6 +223,86 @@ func TestCaptureReadsRotatedUsageFiles(t *testing.T) {
 	}
 	if len(usage) != 2 {
 		t.Fatalf("captured %d usage records from rotated files, want 2", len(usage))
+	}
+}
+
+func TestCaptureKeepsEachRecordOfOneMillisecond(t *testing.T) {
+	state := t.TempDir()
+	out := t.TempDir()
+	at := time.Date(2026, 11, 16, 11, 0, 0, 0, time.UTC).UnixMilli()
+	id := strings.Repeat("8", 32)
+	writeTestSnapshot(t, state, id, []string{"mcp"}, at)
+	writeTestUsage(t, state, id, "usage.jsonl.1", []observe.UsageRecord{
+		sqlUsage(id, at, 1.0, observe.UsageOutcomeOK),
+	})
+	writeTestUsage(t, state, id, "usage.jsonl", []observe.UsageRecord{
+		sqlUsage(id, at, 2.0, observe.UsageOutcomeOK),
+	})
+	logPath := filepath.Join(out, capturesFileName)
+	expectCaptured := func(wantLines, wantRecords int, wantTotalMS float64, step string) {
+		t.Helper()
+		if err := runCapture(state, out); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lines := bytes.Count(raw, []byte{'\n'}); lines != wantLines {
+			t.Fatalf("%s: the capture log holds %d lines, want %d", step, lines, wantLines)
+		}
+		_, usage, err := readCaptureLog(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var totalMS float64
+		for _, u := range usage {
+			totalMS += u.TotalMS
+		}
+		if len(usage) != wantRecords || totalMS != wantTotalMS {
+			t.Fatalf("%s: the log holds %d usage records that total %v ms, want %d and %v",
+				step, len(usage), totalMS, wantRecords, wantTotalMS)
+		}
+	}
+	expectCaptured(2, 2, 3.0, "first capture")
+	expectCaptured(2, 2, 3.0, "second capture with no new call")
+	writeTestUsage(t, state, id, "usage.jsonl", []observe.UsageRecord{
+		sqlUsage(id, at, 4.0, observe.UsageOutcomeOK),
+	})
+	expectCaptured(3, 3, 7.0, "third call in the same millisecond")
+	if err := os.Remove(filepath.Join(out, stateFileName)); err != nil {
+		t.Fatal(err)
+	}
+	writeTestUsage(t, state, id, "usage.jsonl", []observe.UsageRecord{
+		sqlUsage(id, at, 8.0, observe.UsageOutcomeOK),
+	})
+	expectCaptured(4, 4, 15.0, "fourth call after the loss of the capture state")
+}
+
+func TestCaptureLogKeepsDistinctRecordsOfOneMillisecond(t *testing.T) {
+	at := time.Date(2026, 11, 16, 12, 0, 0, 0, time.UTC).UnixMilli()
+	id := strings.Repeat("9", 32)
+	first := usageRecord{Kind: kindUsage, InstanceID: id, Role: "mcp", Tool: observe.UsageToolSQL, TimeMS: at, TotalMS: 1.0}
+	second := first
+	second.TotalMS = 2.0
+	var lines []string
+	for _, r := range []usageRecord{first, second, first} {
+		raw, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, string(raw))
+	}
+	path := filepath.Join(t.TempDir(), capturesFileName)
+	if err := appendLines(path, lines); err != nil {
+		t.Fatal(err)
+	}
+	_, usage, err := readCaptureLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(usage) != 2 || usage[0].TotalMS != 1.0 || usage[1].TotalMS != 2.0 {
+		t.Fatalf("the log holds %d distinct records, want both calls of the millisecond and one copy of each", len(usage))
 	}
 }
 

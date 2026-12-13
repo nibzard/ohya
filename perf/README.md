@@ -39,6 +39,10 @@ The capture log, capture state, and reports stay outside the repository
 (`<state>/perf/`, mode 0600); anything written under `perf/` in a
 checkout is already gitignored.
 
+Two sql calls in one millisecond give two usage records: the capture
+state lists the records it already holds at the last millisecond of each
+instance, and the log keeps each distinct record once.
+
 ## Paired instrumentation-overhead runs
 
 ```sh

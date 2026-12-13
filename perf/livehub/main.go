@@ -98,9 +98,10 @@ type usageRecord struct {
 }
 
 type captureState struct {
-	FormatVersion int              `json:"format_version"`
-	HistoryLastMS map[string]int64 `json:"history_last_ms"`
-	UsageLastMS   map[string]int64 `json:"usage_last_ms"`
+	FormatVersion int                      `json:"format_version"`
+	HistoryLastMS map[string]int64         `json:"history_last_ms"`
+	UsageLastMS   map[string]int64         `json:"usage_last_ms"`
+	UsageAtLastMS map[string][]usageRecord `json:"usage_at_last_ms"`
 }
 
 type metricStat struct {
@@ -234,8 +235,14 @@ func runCapture(stateDir, outDir string) error {
 		if err != nil {
 			return err
 		}
+		lastMS := st.UsageLastMS[view.InstanceID]
+		captured := map[usageRecord]int{}
+		for _, r := range st.UsageAtLastMS[view.InstanceID] {
+			captured[r]++
+		}
+		var atLast []usageRecord
 		for _, u := range usage {
-			if u.TimeMS <= st.UsageLastMS[view.InstanceID] {
+			if u.TimeMS < lastMS {
 				continue
 			}
 			record := usageRecord{
@@ -245,12 +252,22 @@ func runCapture(stateDir, outDir string) error {
 				IterationMS: u.PhaseMS.IterationMS, Rows: u.Rows,
 				ResultBytes: u.ResultBytes, FTS: u.FTS,
 			}
+			if u.TimeMS > lastMS {
+				lastMS, captured, atLast = u.TimeMS, nil, nil
+			} else if captured[record] > 0 {
+				captured[record]--
+				continue
+			}
 			line, err := json.Marshal(record)
 			if err != nil {
 				return fmt.Errorf("encode usage record: %w", err)
 			}
 			fresh = append(fresh, string(line))
-			st.UsageLastMS[view.InstanceID] = u.TimeMS
+			atLast = append(atLast, record)
+		}
+		if len(atLast) > 0 {
+			st.UsageLastMS[view.InstanceID] = lastMS
+			st.UsageAtLastMS[view.InstanceID] = atLast
 		}
 	}
 	if err := appendLines(logPath, fresh); err != nil {
@@ -271,7 +288,7 @@ func instanceLabels(view observe.InstanceView) (role, revision string) {
 }
 
 func loadCaptureState(statePath, logPath string) (captureState, error) {
-	st := captureState{FormatVersion: captureFormatVersion, HistoryLastMS: map[string]int64{}, UsageLastMS: map[string]int64{}}
+	st := captureState{FormatVersion: captureFormatVersion, HistoryLastMS: map[string]int64{}, UsageLastMS: map[string]int64{}, UsageAtLastMS: map[string][]usageRecord{}}
 	raw, err := os.ReadFile(statePath)
 	if err == nil {
 		if err := json.Unmarshal(raw, &st); err != nil {
@@ -282,6 +299,9 @@ func loadCaptureState(statePath, logPath string) (captureState, error) {
 		}
 		if st.UsageLastMS == nil {
 			st.UsageLastMS = map[string]int64{}
+		}
+		if st.UsageAtLastMS == nil {
+			st.UsageAtLastMS = map[string][]usageRecord{}
 		}
 		return st, nil
 	}
@@ -300,6 +320,11 @@ func loadCaptureState(statePath, logPath string) (captureState, error) {
 	for _, u := range usage {
 		if u.TimeMS > st.UsageLastMS[u.InstanceID] {
 			st.UsageLastMS[u.InstanceID] = u.TimeMS
+		}
+	}
+	for _, u := range usage {
+		if u.TimeMS == st.UsageLastMS[u.InstanceID] {
+			st.UsageAtLastMS[u.InstanceID] = append(st.UsageAtLastMS[u.InstanceID], u)
 		}
 	}
 	return st, nil
@@ -509,16 +534,13 @@ func dedupSamples(samples *[]sampleRecord) {
 }
 
 func dedupUsage(usage *[]usageRecord) {
-	seen := map[string]map[int64]bool{}
+	seen := map[usageRecord]bool{}
 	out := (*usage)[:0]
 	for _, u := range *usage {
-		if seen[u.InstanceID] == nil {
-			seen[u.InstanceID] = map[int64]bool{}
-		}
-		if seen[u.InstanceID][u.TimeMS] {
+		if seen[u] {
 			continue
 		}
-		seen[u.InstanceID][u.TimeMS] = true
+		seen[u] = true
 		out = append(out, u)
 	}
 	*usage = out
