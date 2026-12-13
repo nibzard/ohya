@@ -126,3 +126,33 @@ func TestQueryReplacesBidiControlsAndFlagsInjectionPhrasing(t *testing.T) {
 		t.Fatalf("redactions = %d, injection flags = %d, want 1 and 1", r.Redactions, r.InjectionFlags)
 	}
 }
+
+func TestQueryOutputBudgetHoldsAfterRedaction(t *testing.T) {
+	e := newTestEngine(t, Options{})
+	cell := strings.TrimSuffix(strings.Repeat("PASSWORD=abcdefgh ", 24), " ")
+	r := mustQuery(t, e, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 400)
+		SELECT '`+cell+`' AS text FROM c`)
+
+	limit := e.Options().MaxOutputBytes
+	if raw := 400 * (len(cell) + 2); raw >= limit {
+		t.Fatalf("the test needs %d unredacted bytes below the limit of %d", raw, limit)
+	}
+	if r.OutputBytes > limit {
+		t.Fatalf("output_bytes = %d after the redaction, want at most %d", r.OutputBytes, limit)
+	}
+	if !r.Truncated || r.TruncationReason != TruncationReasonBytes {
+		t.Fatalf("truncated = %v with reason %q, want the byte limit", r.Truncated, r.TruncationReason)
+	}
+	if r.RowCount == 0 || r.RowCount == 400 {
+		t.Fatalf("row_count = %d, want some of the 400 rows", r.RowCount)
+	}
+	if want := sumEncodedRowBytes(t, r.Rows); r.OutputBytes != want {
+		t.Fatalf("output_bytes = %d, want %d", r.OutputBytes, want)
+	}
+	if r.Redactions != 24*r.RowCount {
+		t.Fatalf("redactions = %d, want 24 in each of the %d rows", r.Redactions, r.RowCount)
+	}
+	if r.Hint != hintTruncatedBytes {
+		t.Fatalf("hint = %q, want the hint of the byte limit", r.Hint)
+	}
+}

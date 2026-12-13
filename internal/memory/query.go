@@ -283,6 +283,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 			break
 		}
 		row := encodeRowValues(rawValues)
+		redactions, injectionFlags := screenRow(row)
 		encoded, err := json.Marshal(row)
 		if err != nil {
 			return Result{}, fmt.Errorf("encode row: %w", err)
@@ -293,6 +294,8 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 		}
 		bytes += len(encoded)
 		result.Rows = append(result.Rows, row)
+		result.Redactions += redactions
+		result.InjectionFlags += injectionFlags
 	}
 	trace.phases.IterationMS = elapsedMS(time.Since(iterStart))
 	if err := rows.Err(); err != nil {
@@ -300,13 +303,6 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 		return Result{}, fail(err)
 	}
 	result.RowCount = len(result.Rows)
-	result.Redactions, result.InjectionFlags = screenCells(result.Rows)
-	if result.Redactions > 0 {
-		bytes, err = encodedRowsBytes(result.Rows)
-		if err != nil {
-			return Result{}, err
-		}
-	}
 	result.OutputBytes = bytes
 	result.Hint = reactiveResultHint(query, trace, result)
 	trace.resultBytes = int64(bytes)
@@ -342,32 +338,18 @@ func TruncateResultBytes(res Result, maxBytes int) Result {
 	return res
 }
 
-func encodedRowsBytes(rows [][]any) (int, error) {
-	total := 0
-	for _, row := range rows {
-		encoded, err := json.Marshal(row)
-		if err != nil {
-			return 0, fmt.Errorf("encode row: %w", err)
+func screenRow(row []any) (redactions, injectionFlags int) {
+	for i, v := range row {
+		s, ok := v.(string)
+		if !ok {
+			continue
 		}
-		total += len(encoded)
-	}
-	return total, nil
-}
-
-func screenCells(rows [][]any) (redactions, injectionFlags int) {
-	for _, row := range rows {
-		for i, v := range row {
-			s, ok := v.(string)
-			if !ok {
-				continue
-			}
-			r, n := secrets.Redact(s)
-			if n > 0 {
-				row[i] = r
-				redactions += n
-			}
-			injectionFlags += secrets.InjectionFlags(r)
+		r, n := secrets.Redact(s)
+		if n > 0 {
+			row[i] = r
+			redactions += n
 		}
+		injectionFlags += secrets.InjectionFlags(r)
 	}
 	return redactions, injectionFlags
 }

@@ -744,8 +744,11 @@ Slack, and Google token shapes, PEM, OPENSSH, and PGP private-key blocks,
 and secret-named `UPPER_SNAKE=VALUE`
 assignments become kind-labeled markers such as
 `[redacted:github-token]`, and the result counts replacements in
-`redactions`. Each token pattern needs a separator before its prefix, so
-an identifier such as `task-add-…` and encoded data stay unchanged.
+`redactions`. The row-byte limit applies to each row after its redaction,
+so a marker that is longer than the value it replaces can end a result
+with `truncation_reason: byte_limit`. Each token pattern needs a
+separator before its prefix, so an identifier such as `task-add-…` and
+encoded data stay unchanged.
 This is best-effort risk reduction, never a guarantee;
 stored records are never modified. By default (`--slim-schema`, on by
 default), the `sql` tool description publishes the concise schema,
