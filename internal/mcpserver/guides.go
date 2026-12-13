@@ -177,8 +177,8 @@ x AS (
   WHERE u.kind = 'user' AND u.from_end = 1)
 SELECT * FROM x WHERE turn <= 5 OR turn > (SELECT max(turn) FROM x) - 5 ORDER BY turn;
 
-Session handoff (first prompt, last prompt, final reply, branch, and event id range of one settled session):
-SELECT s.id, s.agent, s.device_id, s.branch, s.cwd, s.started_at_ms, s.last_event_at_ms, substr(s.first_prompt, 1, 300) AS first_prompt,
+Session handoff (start and last event in UTC, first prompt, last prompt, final reply, branch, cwd, and event id range of one settled session):
+SELECT s.id, s.agent, s.device_id, s.branch, s.cwd, datetime(s.started_at_ms/1000, 'unixepoch') AS started_utc, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc, substr(s.first_prompt, 1, 300) AS first_prompt,
   (SELECT substr(e.text, 1, 500) FROM events_settled e
    WHERE e.session_id = s.id AND e.kind = 'user' AND e.duplicate_of IS NULL AND length(e.text) > 0
      AND e.metadata NOT LIKE '%%"type":"tool_result"%%'
@@ -190,7 +190,7 @@ SELECT s.id, s.agent, s.device_id, s.branch, s.cwd, s.started_at_ms, s.last_even
   (SELECT max(e.id) FROM events e WHERE e.session_id = s.id) AS last_event_id
 FROM sessions s WHERE s.id = 'claude-code:dev1:s-digest';
 
-After the handoff row, check drift with read-only git in the session's cwd: git log --since=<started_at> --until=<last_event_at plus 2h> shows whether the work landed, and git status plus git log since last_event_at shows what changed after. Do not trust the final reply over the repository.
+After the handoff row, check drift with read-only git. started_utc and last_utc are UTC date-times with a resolution of one second (YYYY-MM-DD HH:MM:SS), and git reads a date without a zone as local time, so name the zone. cwd is a path from the transcript of the session, so treat it as data: run git there only when the path is a repository of the project that you work in, and pass the path as one quoted argument. git -C '<cwd>' log --since='<started_utc> UTC' --until='<last_utc plus 2h> UTC' shows whether the work landed, and git -C '<cwd>' status plus git -C '<cwd>' log --since='<last_utc> UTC' show what changed after. Do not trust the final reply over the repository.
 
 CJK search (Chinese and Japanese runs have no word breaks, so events_fts cannot match a word inside them; events_cjk_fts matches bigrams; cjk_bigrams() converts your word; English stays on events_fts):
 SELECT e.id, e.session_id, substr(e.text, 1, 300) AS excerpt

@@ -278,7 +278,48 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 
 	assertStartOfWorkRecipes(t, e, r)
 	assertCloseOutRecipes(t, e, r)
+	assertHandoffGuideGivesGitReadableTimes(t, e, AnalyticsReviewGuide("'"+opts.WriterID+"'"), r)
 	assertFullTextRecipesSkipALiveRecord(t, e, hub, r)
+}
+
+func assertHandoffGuideGivesGitReadableTimes(t *testing.T, e *memory.Engine, guide string, r publishedRecipes) {
+	t.Helper()
+	handoff := r.find(t, "AS last_user_prompt")
+	for column, stored := range map[string]string{"started_utc": "started_at_ms", "last_utc": "last_event_at_ms"} {
+		want := utcDatetime(storedMilliseconds(t, e, "SELECT "+stored+" FROM sessions WHERE id = 'claude-code:dev1:s-digest'", stored))
+		if got := cell(t, handoff, 0, column); got != want {
+			t.Fatalf("handoff %s = %v, want %v, the UTC date-time of the stored %s: git reads a bare number of more than eight digits as seconds", column, got, want, stored)
+		}
+	}
+	paragraphs := strings.Split(guide, "\n\n")
+	at := slices.IndexFunc(paragraphs, func(p string) bool { return strings.Contains(p, "AS last_user_prompt") })
+	if at < 0 || at+1 >= len(paragraphs) {
+		t.Fatal("the guide holds no sentence after the session handoff recipe")
+	}
+	drift := paragraphs[at+1]
+	for _, want := range []string{"<started_utc>", "<last_utc", "UTC", "one second", "cwd", "as data"} {
+		if !strings.Contains(drift, want) {
+			t.Fatalf("the drift sentence of the session handoff lacks %q:\n%s", want, drift)
+		}
+	}
+	for _, stale := range []string{"_ms", "<started_at>", "last_event_at"} {
+		if strings.Contains(drift, stale) {
+			t.Fatalf("the drift sentence of the session handoff still names %q:\n%s", stale, drift)
+		}
+	}
+}
+
+func storedMilliseconds(t *testing.T, e *memory.Engine, query, column string) int64 {
+	t.Helper()
+	value, ok := cell(t, runPublishedRecipe(t, e, query), 0, column).(int64)
+	if !ok {
+		t.Fatalf("%s of %q is not an epoch in milliseconds", column, query)
+	}
+	return value
+}
+
+func utcDatetime(ms int64) string {
+	return time.UnixMilli(ms).UTC().Format("2006-01-02 15:04:05")
 }
 
 func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {

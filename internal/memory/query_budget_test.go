@@ -84,7 +84,7 @@ x AS (
   FROM r u LEFT JOIN r a ON a.turn = u.turn AND a.kind = 'assistant' AND a.from_end = 1
   WHERE u.kind = 'user' AND u.from_end = 1)
 SELECT * FROM x WHERE turn <= 5 OR turn > (SELECT max(turn) FROM x) - 5 ORDER BY turn`},
-	{"session handoff", `SELECT s.id, s.agent, s.device_id, s.branch, s.cwd, s.started_at_ms, s.last_event_at_ms, substr(s.first_prompt, 1, 300) AS first_prompt,
+	{"session handoff", `SELECT s.id, s.agent, s.device_id, s.branch, s.cwd, datetime(s.started_at_ms/1000, 'unixepoch') AS started_utc, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc, substr(s.first_prompt, 1, 300) AS first_prompt,
   (SELECT substr(e.text, 1, 500) FROM events_settled e
    WHERE e.session_id = s.id AND e.kind = 'user' AND e.duplicate_of IS NULL AND length(e.text) > 0
      AND e.metadata NOT LIKE '%"type":"tool_result"%'
