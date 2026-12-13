@@ -103,12 +103,13 @@ type reallowJSONData struct {
 }
 
 var sourcesReconcilePurgeSpec = commandSpec{
-	name:        "ohya sources reconcile-purge",
-	synopsis:    "reconcile a source purge onto a restored hub",
-	usageLine:   "ohya sources reconcile-purge <source-id> [flags]",
-	description: "Idempotently deletes any events belonging to the source and records or advances its purged_sources tombstone.",
-	args:        "<source-id>  source ID to keep purged",
-	examples:    []string{"ohya sources reconcile-purge --db /srv/tenant/hub.db --device-id <dev> --agent claude-code --cursor 1024 <source-id>"},
+	name:      "ohya sources reconcile-purge",
+	synopsis:  "reconcile a source purge onto a restored hub",
+	usageLine: "ohya sources reconcile-purge <source-id> [flags]",
+	description: "Replays one purge decision onto this hub. It deletes the events of the source and of every other source that holds the same session, " +
+		"because a purge removes a session as a unit, and it tombstones each evicted source. The flags give the tombstone of the named source.",
+	args:     "<source-id>  source ID to keep purged",
+	examples: []string{"ohya sources reconcile-purge --db /srv/tenant/hub.db --device-id <dev> --agent claude-code --cursor 1024 <source-id>"},
 }
 
 func runSourcesReconcilePurge(args []string, stdout, stderr io.Writer) error {
@@ -132,6 +133,9 @@ func runSourcesReconcilePurge(args []string, stdout, stderr io.Writer) error {
 		return c.usageErrorf("reconcile-purge needs exactly one source ID")
 	}
 	sourceID := c.fs.Arg(0)
+	if *cursor < 0 {
+		return c.usageErrorf("--cursor must be 0 or more; it is the cursor of the purged source in bytes")
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	hub, err := store.Open(ctx, *db)

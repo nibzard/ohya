@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -92,5 +93,113 @@ func TestBackupWithOptionsAndReconcilePurgedSource(t *testing.T) {
 	var count int
 	if err := restored.writer.QueryRowContext(ctx, `SELECT count(*) FROM events WHERE source_id = 'src-live'`).Scan(&count); err != nil || count != 0 {
 		t.Fatalf("events remain after reconcile purge: count=%d err=%v", count, err)
+	}
+}
+
+func TestReconcilePurgedSourceRemovesTheSessionAsAUnit(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegisterAs(t, hub, "src-page-1", deviceHex, "codex", "/home/a/rollout.jsonl")
+	mustIngest(t, hub, batchOf("src-page-1", deviceHex, "thread-x", "page one", "page two"))
+	mustRegisterAs(t, hub, "src-page-2", deviceHex, "codex", "/home/a/rollout-resumed.jsonl")
+	pageThree := batchOf("src-page-2", deviceHex, "thread-x", "page three")
+	mustIngest(t, hub, pageThree)
+	mustRegisterAs(t, hub, "src-other", deviceHex, "codex", "/home/a/other-thread.jsonl")
+	mustIngest(t, hub, batchOf("src-other", deviceHex, "thread-y", "other thread"))
+	threadX := SessionID(deviceHex, "codex", "thread-x")
+	threadY := SessionID(deviceHex, "codex", "thread-y")
+	if _, err := hub.Writer().Exec(
+		`INSERT INTO session_token_usage(session_id,message_id,input_tokens,cache_creation_input_tokens,cache_read_input_tokens,output_tokens)
+		 VALUES(?, 'msg-1', 11, 7, 5, 23)`, threadX); err != nil {
+		t.Fatal(err)
+	}
+
+	info := PurgedSourceInfo{SourceID: "src-page-1", DeviceID: deviceHex, Agent: "codex",
+		Path: "/home/a/rollout.jsonl", Cursor: 512, Scope: "session=thread-x", PurgedAtMS: 2000}
+	if err := hub.ReconcilePurgedSource(ctx, info); err != nil {
+		t.Fatalf("reconcile the purge of src-page-1: %v", err)
+	}
+
+	if n := hubCount(t, hub, `SELECT count(*) FROM events WHERE session_id = ?`, threadX); n != 0 {
+		t.Fatalf("thread-x keeps %d events after the reconcile of src-page-1; a purge removes a session as a unit", n)
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM events WHERE session_id = ?`, threadY); n != 1 {
+		t.Fatalf("thread-y keeps %d events, want its one event: the reconcile of another session must not touch it", n)
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM sessions WHERE id = ?`, threadX); n != 0 {
+		t.Fatal("the row of thread-x survives its purge")
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM session_token_usage WHERE session_id = ?`, threadX); n != 0 {
+		t.Fatal("the token totals of thread-x survive its purge")
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM sources WHERE id IN ('src-page-1', 'src-page-2')`); n != 0 {
+		t.Fatalf("%d of the two sources of thread-x stay registered, want none", n)
+	}
+	tombstones, err := hub.ListPurgedSources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]PurgedSourceInfo{}
+	for _, p := range tombstones {
+		byID[p.SourceID] = p
+	}
+	wantCursor := map[string]int64{"src-page-1": info.Cursor, "src-page-2": pageThree.Events[len(pageThree.Events)-1].End}
+	for sourceID, cursor := range wantCursor {
+		p, ok := byID[sourceID]
+		if !ok {
+			t.Fatalf("source %s has no tombstone after the reconcile; tombstones = %+v", sourceID, tombstones)
+		}
+		if p.Cursor != cursor || p.Scope != info.Scope || p.PurgedAtMS != info.PurgedAtMS {
+			t.Fatalf("tombstone of %s = %+v; want cursor %d, scope %q, and the time of the record",
+				sourceID, p, cursor, info.Scope)
+		}
+	}
+}
+
+func TestReconcilePurgedSourceRefusesToLoseAnUnselectedSession(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegisterAs(t, hub, "src-shared", deviceHex, "claude-code", "/c/shared.jsonl")
+	first := mkEvent(0, rawUser("first session"))
+	first.NativeID = "real-1"
+	second := mkEvent(first.End, rawUser("second session"))
+	second.NativeID = "real-2"
+	mustIngest(t, hub, Batch{SourceID: "src-shared", DeviceID: deviceHex, Events: []Event{first, second}})
+	mustRegisterAs(t, hub, "src-page", deviceHex, "claude-code", "/c/page.jsonl")
+	page := mkEvent(0, rawUser("first session, second file"))
+	page.NativeID = "real-1"
+	mustIngest(t, hub, Batch{SourceID: "src-page", DeviceID: deviceHex, Events: []Event{page}})
+
+	err := hub.ReconcilePurgedSource(ctx, PurgedSourceInfo{SourceID: "src-page", DeviceID: deviceHex,
+		Agent: "claude-code", Path: "/c/page.jsonl", Cursor: page.End, Scope: "session=real-1", PurgedAtMS: 2000})
+	if !errors.Is(err, ErrBatchRejected) {
+		t.Fatalf("reconcile the purge of src-page = %v; want ErrBatchRejected, because src-shared also holds the unselected session real-2", err)
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM events`); n != 3 {
+		t.Fatalf("events left after the refusal = %d, want the 3 stored events", n)
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM purged_sources`); n != 0 {
+		t.Fatalf("the refused reconcile wrote %d tombstones", n)
+	}
+}
+
+func TestReconcilePurgedSourceRejectsACursorBelowZero(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegister(t, hub, "src-1", "/src-1.jsonl")
+	mustIngest(t, hub, batchOf("src-1", deviceHex, "sess-1", "one record"))
+	for _, sourceID := range []string{"src-1", "src-absent"} {
+		err := hub.ReconcilePurgedSource(ctx, PurgedSourceInfo{
+			SourceID: sourceID, DeviceID: deviceHex, Agent: "claude-code", Cursor: -1, Scope: "test", PurgedAtMS: 2000})
+		if !errors.Is(err, ErrBatchRejected) {
+			t.Fatalf("reconcile %s with cursor -1 = %v; want ErrBatchRejected", sourceID, err)
+		}
+		wantError(t, err, "cursor_bytes")
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM purged_sources`); n != 0 {
+		t.Fatalf("a reconcile with cursor -1 wrote %d tombstones", n)
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM events`); n != 1 {
+		t.Fatalf("a refused reconcile left %d events, want the stored record", n)
 	}
 }

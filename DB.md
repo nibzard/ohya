@@ -371,8 +371,11 @@ A purge plan selects real sessions (never the `ohya-synthetic:` companions,
 which follow their source; the prefix compares with case, as in
 `sessions_settled`) and evicts every source holding the selected
 sessions' events — each source holds at most one real session plus its own
-source-scoped synthetic session (verified on the whole deployed hub, guarded
-in both `PlanPurge` and `purgeOneSource`, and pinned by tests; see ADR 0013).
+source-scoped synthetic session (verified on the whole deployed hub and
+pinned by tests; see ADR 0013). The plan guards the rule before the first
+delete: when a source also holds an unselected real session, the plan refuses
+the purge with `ErrBatchRejected`. `ApplyPurge` and `ReconcilePurgedSource`
+both go through the plan, so the two paths follow one rule.
 Selectors are `--session`, `--repo`, `--agent`, `--before`, and `--marked
 <namespace.key>`: the marked selector takes the sessions whose events carry
 an agent-written annotation mark under that namespace and key, every writer
@@ -384,6 +387,21 @@ purge in one write transaction: it plans, detaches cross-source
 removes the empty selected sessions. An interrupted or failed run rolls
 back completely and deletes nothing, so rerun it with the same selectors.
 Freed pages stay in the database file; there is no VACUUM.
+
+`store.ReconcilePurgedSource` replays one recorded purge onto a hub, for
+example a hub that a restore brought back
+([ADR 0025](docs/adr/0025-hosted-hub-contracts.md), "Post-backup decision
+reconciliation"). The record names one source and the cursor that the source
+had committed at the purge; `ohya sources reconcile-purge` passes the record
+from its flags. The reconcile runs in one write transaction and removes each
+session that the source holds as a unit: it plans the session, evicts every
+other source that holds the session, and then evicts the named source. Each
+evicted source gets a tombstone. The tombstone of the named source takes its
+cursor, scope, and time from the record, and its cursor never falls below
+the cursor of the stored row. A named source without a stored row gets its
+tombstone from the record, and a tombstone that exists moves up to the
+larger cursor. The reconcile refuses a cursor below zero with
+`ErrBatchRejected`.
 
 Use Unix milliseconds; absent observations remain NULL. Ingestion JSON metadata contains
 only deterministic observations, not inferred outcomes. Raw JSON preserves the

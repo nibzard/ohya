@@ -227,3 +227,15 @@ interrupt.
 Update (2026-12-06): "Model assumptions" above says that the liveness
 configuration keeps `MaxPurges = 0`. `tla/SyncLiveness.cfg` sets
 `MaxPurges = 1`, so one purge is in the state space of the liveness check.
+
+Update (2026-12-13): `store.ReconcilePurgedSource` replays a recorded purge
+onto a restored hub ([ADR 0025](0025-hosted-hub-contracts.md), "Post-backup
+decision reconciliation"). It deleted the rows of the named source alone.
+A session that also held rows of a second source then stayed behind with a
+first prompt that pointed to a deleted event, which breaks "never less".
+The reconcile now follows the rule of "Execution": in one write transaction
+it plans each real session that the source holds, refuses when a source also
+holds an unselected real session, evicts every other source that holds the
+session, and then evicts the named source. Each evicted source gets a
+tombstone; the tombstone of the named source takes the cursor, the scope,
+and the time of the record.

@@ -27,6 +27,7 @@ make build
 ./bin/ohya purge               # plan a purge of stored sessions (dry run)
 ./bin/ohya purge --apply       # delete the planned sessions and sources
 ./bin/ohya sources reallow ID  # re-admit a purged source on the hub
+./bin/ohya sources reconcile-purge ID  # replay one recorded purge onto this hub
 ./bin/ohya rederive            # rebuild normalized rows after a parser upgrade
 ./bin/ohya doctor              # run read-only health checks and report findings
 ./bin/ohya status              # runtime state from published local snapshots
@@ -77,7 +78,7 @@ The commands that report facts also print machine-readable output:
 `ingest --once`, `sql`, `annotate`, `search`, `show`, `sessions`,
 `devices list`, `devices invite`, `devices invite-status`, `devices grant-invite`,
 `devices revoke-invite`, `devices revoke`,
-`purge`, `sources reallow`, `rederive`, `doctor`, `usage`, `fleet`,
+`purge`, `sources reallow`, `sources reconcile-purge`, `rederive`, `doctor`, `usage`, `fleet`,
 `secrets scan`, and `version`
 take `--json` (text stays the default)
 and print exactly one JSON object on stdout, for example
@@ -596,6 +597,18 @@ changes, or on the first poll after 30 seconds. Older joined builds may
 still need a restart. Re-admission reauthorizes nothing else.
 Freed pages stay in the database file (no VACUUM), and a recovery copy
 taken before a purge still holds the purged data.
+
+`ohya sources reconcile-purge <source-id>` (same `--db` flag) replays one
+recorded purge onto this hub, for example after a restore
+([ADR 0025](adr/0025-hosted-hub-contracts.md)). `--device-id` and `--agent`
+name the owner of the source. `--cursor` gives the cursor that the source
+had committed at the purge; a value below zero is a usage error. `--path`,
+`--scope`, and `--purged-at-ms` fill the tombstone. The command removes the
+session as a unit: it evicts every source that holds the same session as the
+named source, and it tombstones each of them. The named source takes its
+tombstone from the flags, and each other source takes its tombstone from its
+stored row. Run the command once for each recorded source. A second run
+moves the tombstone up to the larger cursor and deletes nothing more.
 
 Every stored row also names the parser output version that derived its
 normalized fields (`events.parser_version`), separate from the schema

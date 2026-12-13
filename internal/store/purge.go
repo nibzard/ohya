@@ -557,6 +557,9 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 	if info.SourceID == "" || info.DeviceID == "" || info.Agent == "" {
 		return fmt.Errorf("store: reconcile purged source: source_id, device_id, and agent are required: %w", ErrBatchRejected)
 	}
+	if info.Cursor < 0 {
+		return fmt.Errorf("store: reconcile purged source %s: cursor_bytes must be 0 or more: %w", info.SourceID, ErrBatchRejected)
+	}
 	if info.Path == "" {
 		info.Path = "/reconciled/" + info.SourceID
 	}
@@ -585,6 +588,9 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 	case err == nil:
 		if liveCursor > info.Cursor {
 			info.Cursor = liveCursor
+		}
+		if err := purgeSourcesSharingSessionsTx(ctx, tx, info); err != nil {
+			return err
 		}
 		if err := purgeOneSourceTx(ctx, tx, PurgeSource{
 			ID:       info.SourceID,
@@ -626,4 +632,42 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 		return fmt.Errorf("store: reconcile purged source %s: %w", info.SourceID, err)
 	}
 	return tx.Commit()
+}
+
+func purgeSourcesSharingSessionsTx(ctx context.Context, tx *sql.Tx, info PurgedSourceInfo) error {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT DISTINCT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id
+		 WHERE e.source_id = ? AND s.native_id NOT GLOB ? || '*'`, info.SourceID, syntheticNativePrefix)
+	if err != nil {
+		return fmt.Errorf("store: reconcile purged source %s: read sessions: %w", info.SourceID, err)
+	}
+	var natives []string
+	for rows.Next() {
+		var native string
+		if err := rows.Scan(&native); err != nil {
+			rows.Close()
+			return fmt.Errorf("store: reconcile purged source %s: read session: %w", info.SourceID, err)
+		}
+		natives = append(natives, native)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("store: reconcile purged source %s: read sessions: %w", info.SourceID, err)
+	}
+	rows.Close()
+	for _, native := range natives {
+		plan, err := planPurge(ctx, tx, PurgeSelector{Session: native})
+		if err != nil {
+			return fmt.Errorf("store: reconcile purged source %s: %w", info.SourceID, err)
+		}
+		for _, src := range plan.Sources {
+			if src.ID == info.SourceID {
+				continue
+			}
+			if err := purgeOneSourceTx(ctx, tx, src, info.Scope, info.PurgedAtMS); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
