@@ -364,7 +364,12 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   the checkpoint is a lost acknowledgment and is persisted. A hub cursor
   behind it is a regression, for example after a backup restore:
   `watch.Rewind` replays the retained file, or the uploader reports an
-  unrecoverable gap when the file is gone or changed. A `CodeRejected` gap
+  unrecoverable gap when the file is gone. A rewind over a file that no
+  longer holds the acknowledged bytes blocks the source with that gap. When
+  the watcher cannot read the file at that moment, for example for a
+  permission error, the source skips the pass: the failure counts in
+  `upload_failures{failure_kind="checkpoint"}`, the log reports it once per
+  source and cause, and the next pass tries again. A `CodeRejected` gap
   during a pass triggers a new probe before the uploader declares a conflict.
 - A file that moves keeps its source ID and its checkpoint. The uploader
   remembers the path of each source that it saw in its process. When the path

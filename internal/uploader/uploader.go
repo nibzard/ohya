@@ -88,6 +88,7 @@ type Uploader struct {
 	seen           map[string]int64
 	lossReported   map[string]bool
 	gapReported    map[string]int64
+	checkpointFail map[string]string
 	sourceTold     map[string]bool
 	registeredPath map[string]string
 	offline        bool
@@ -176,7 +177,8 @@ func New(w *watch.Watcher, cred device.Credential, dial Dialer, opts Options) (*
 		purged: map[string]purgedState{}, paused: map[string]time.Time{},
 		stops: map[string]stopMark{}, idle: map[string]stopMark{}, seen: map[string]int64{},
 		lossReported: map[string]bool{}, gapReported: map[string]int64{},
-		sourceTold: map[string]bool{}, registeredPath: map[string]string{},
+		checkpointFail: map[string]string{},
+		sourceTold:     map[string]bool{}, registeredPath: map[string]string{},
 		workspacesDue: true,
 	}, nil
 }
@@ -360,6 +362,7 @@ func (u *Uploader) noteLoss(o watch.Outcome) (missingAtStartup bool) {
 		delete(u.sourceTold, old)
 		delete(u.registeredPath, old)
 		delete(u.gapReported, old)
+		delete(u.checkpointFail, old)
 	case o.Missing:
 		if u.lossReported[o.SourceID] {
 			return false
@@ -753,9 +756,7 @@ func (u *Uploader) reconcile(o watch.Outcome, hub int64) (int64, bool) {
 	switch {
 	case hub > o.Cursor:
 		if err := u.watcher.Acknowledge(o.Path, o.SourceID, hub); err != nil {
-			u.observer.Add("upload_failures", 1, "checkpoint")
-			u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
-			u.block(o, hubsync.CodeRejected, fmt.Sprintf("hub cursor %d is ahead of the checkpoint %d but cannot be acknowledged: %v",
+			u.checkpointFailure(o, fmt.Sprintf("hub cursor %d is ahead of the checkpoint %d but cannot be acknowledged: %v",
 				hub, o.Cursor, err))
 			return 0, false
 		}
@@ -765,20 +766,36 @@ func (u *Uploader) reconcile(o watch.Outcome, hub int64) (int64, bool) {
 		u.observer.Add("upload_ack_bytes", uint64(hub-o.Cursor))
 		u.advanceBacklog(hub - o.Cursor)
 	case hub < o.Cursor:
-		u.logf("%s: hub cursor of source %s regressed from %d to %d (hub restored from a backup?); replaying the retained file",
-			o.Path, o.SourceID, o.Cursor, hub)
 		if err := u.watcher.Rewind(o.Path, o.SourceID, hub); err != nil {
-			u.block(o, hubsync.CodeRejected, fmt.Sprintf("unrecoverable gap: the hub lost bytes [%d, %d) and the retained file cannot replay them: %v",
-				hub, o.Cursor, err))
+			if errors.Is(err, watch.ErrReplayLost) {
+				u.block(o, hubsync.CodeRejected, fmt.Sprintf("unrecoverable gap: the hub lost bytes [%d, %d) and the retained file cannot replay them: %v",
+					hub, o.Cursor, err))
+				return 0, false
+			}
+			u.checkpointFailure(o, fmt.Sprintf("the hub cursor regressed from %d to %d (hub restored from a backup?) and the retained file cannot be read to replay it: %v",
+				o.Cursor, hub, err))
 			return 0, false
 		}
+		u.logf("%s: hub cursor of source %s regressed from %d to %d (hub restored from a backup?); replaying the retained file",
+			o.Path, o.SourceID, o.Cursor, hub)
 		delete(u.sourceTold, o.SourceID)
 		delete(u.stops, o.SourceID)
 		delete(u.idle, o.SourceID)
 	}
+	delete(u.checkpointFail, o.SourceID)
 	delete(u.purged, o.SourceID)
 	u.ready[o.SourceID] = true
 	return hub, true
+}
+
+func (u *Uploader) checkpointFailure(o watch.Outcome, reason string) {
+	u.observer.Add("upload_failures", 1, "checkpoint")
+	if u.checkpointFail[o.SourceID] == reason {
+		return
+	}
+	u.checkpointFail[o.SourceID] = reason
+	u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
+	u.logf("%s: source %s waits for the next pass: %s", o.Path, o.SourceID, reason)
 }
 
 func (u *Uploader) checkGap(ctx context.Context, o watch.Outcome) error {

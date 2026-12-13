@@ -528,8 +528,11 @@ func (w *Watcher) Rewind(path, sourceID string, cursor int64) error {
 	}
 	if entry.CursorBytes > 0 {
 		sum, err := w.fingerprint(p, entry.FileIdentity, entry.CursorBytes, entry.FingerprintWindow)
-		if err != nil || sum != entry.FingerprintSHA256 {
-			return fmt.Errorf("watch: %s no longer holds the acknowledged bytes; they cannot be replayed", p)
+		if err != nil {
+			return err
+		}
+		if sum != entry.FingerprintSHA256 {
+			return fmt.Errorf("%w: %s", ErrReplayLost, p)
 		}
 	}
 	if cursor == entry.CursorBytes {
@@ -630,6 +633,8 @@ func openVerified(path, identity string) (*os.File, fs.FileInfo, error) {
 }
 
 var errShortRead = errors.New("watch: short read")
+
+var ErrReplayLost = errors.New("watch: source no longer holds the acknowledged bytes; they cannot be replayed")
 
 func (w *Watcher) fingerprint(path, identity string, cursor, window int64) (string, error) {
 	window = min(window, cursor)
