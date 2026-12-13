@@ -316,7 +316,7 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 		_ = conn.SetReadDeadline(time.Now().Add(e.opts.IdleTimeout))
 		frame, err := ReadFrame(br)
 		if err != nil {
-			if !errors.Is(err, io.EOF) {
+			if ctx.Err() == nil && !errors.Is(err, io.EOF) {
 				e.observer.Add("hub_failures", 1, "read")
 			}
 			var ne net.Error
