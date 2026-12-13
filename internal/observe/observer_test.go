@@ -10,9 +10,8 @@ func TestDisabledObserverDiscardsCalls(t *testing.T) {
 	Disabled.Add("parse_bytes", 10)
 	Disabled.Set("watch_pending_complete_bytes", 5)
 	Disabled.Observe("parse_duration", time.Millisecond, "claude-code")
-	snapshot := testRecorder(t).Snapshot()
-	if len(snapshot.Counters) != 0 || len(snapshot.Gauges) != 0 || len(snapshot.Durations) != 0 {
-		t.Fatalf("disabled observer must not record: %v", snapshot)
+	if _, ok := Disabled.(disabledObserver); !ok {
+		t.Fatalf("Disabled must be the stateless disabledObserver, which holds no series; got %T", Disabled)
 	}
 }
 
