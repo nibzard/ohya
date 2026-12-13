@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Test audit/ablation/harness.py on temporary directories. Usage: python3 -m unittest audit.ablation.test_harness"""
 import contextlib
+import inspect
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -301,6 +303,34 @@ class ConditionTest(TempCase):
                 harness.apply_condition(repo, condition)
                 kept = {name for name in harness.INSTRUCTION_FILES if (repo / name).exists()}
                 self.assertEqual(sorted(harness.instruction_files(condition)), sorted(kept))
+
+
+def protocol_row(number):
+    match = re.search(r'(?m)^\| %d \|.*$' % number, (harness.HERE / 'PROTOCOL.md').read_text())
+    return match.group(0) if match else ''
+
+
+class ProtocolTest(unittest.TestCase):
+    def test_row_3_names_the_table_row_that_condition_c_leaves_out(self):
+        found = subprocess.run(['git', '-C', str(harness.WORKTREE), 'show', harness.BASE_COMMIT + ':AGENTS.md'],
+                               capture_output=True, text=True)
+        if found.returncode:
+            self.skipTest('commit %s is not in this repository' % harness.BASE_COMMIT)
+        base = found.stdout.splitlines()
+        table = (harness.WORKTREE / 'audit' / 'audit-2026-12-06.md').read_text().split('### 4.2')[1].split('###')[0]
+        rows = [line.split('|') for line in table.splitlines() if line.startswith('| L')]
+        judgment = {int(cells[1].strip().lstrip('L')) for cells in rows if 'judgment' in cells[3].lower()}
+        copied = (harness.HERE / 'conditions' / 'C' / 'AGENTS.md').read_text().splitlines()[1:-1]
+        self.assertEqual(len(judgment), 13)
+        self.assertEqual(len(copied), 12)
+        self.assertEqual(sorted(judgment - {base.index(line) + 1 for line in copied}), [3])
+        self.assertIn('leaves row L3 out', protocol_row(3))
+
+    def test_row_17_names_the_command_that_repeats_a_run(self):
+        command = re.search(r'`(harness\.py \w+) <run>`', protocol_row(17))
+        self.assertIsNotNone(command, 'row 17 names no command')
+        self.assertTrue(callable(getattr(harness, 'cmd_' + command.group(1).split()[1], None)))
+        self.assertIn(command.group(1) + ' <run>', inspect.getsource(harness.cmd_freeze))
 
 
 if __name__ == '__main__':

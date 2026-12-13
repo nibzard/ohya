@@ -26,7 +26,7 @@ The ablation measures what happens when instruction text is removed.
 |---|---|---|---|
 | 1 | "The repository owner must author the final task text." | The agent that runs the ablation wrote the task text, the two plans, the hidden tests and the reference solutions on 2026-12-06, before the first run. | The owner delegated the decisions. |
 | 2 | No reference solutions. | Each task has a reference patch in `reference/`. The hidden tests pass on the reference and fail on the base copy. | A check of the hidden tests. |
-| 3 | C: "`AGENTS.md` with judgment rules and pointers only (≈14 lines)". | The title, the 12 lines of Table 4.2 of the report whose category contains "Judgment", verbatim, and one pointer line. 14 lines. | A mechanical rule. No line is rewritten. |
+| 3 | C: "`AGENTS.md` with judgment rules and pointers only (≈14 lines)". | The title, the 12 lines of Table 4.2 of the report whose category contains "Judgment", verbatim, and one pointer line. 14 lines. Table 4.2 has 13 rows whose category contains "Judgment". The copy leaves row L3 out, the second mandate (row 6), and has the other 12. | A mechanical rule. No line is rewritten. |
 | 4 | C: "`NOTES.md` replaced by a file of ≤ 150 open lines." | `NOTES.md` holds 148 lines of open items. The old file is also in the copy as `docs/notes/history.md`, for reading on demand. | Section 9 of the report keeps a history on demand (item D2). |
 | 5 | C: "Enforced restatements removed from `CONTRIBUTING.md`." | The four blocks of item B3 are removed (10,702 bytes to 4,921 bytes). The reading list names `docs/MANIFESTO.md`. | Item B3 of the report. |
 | 6 | B: "`AGENTS.md` without the two mandates (L2, L3)." | The two lines are removed. Nothing is added. | The report text. |
@@ -40,7 +40,7 @@ The ablation measures what happens when instruction text is removed.
 | 14 | No rule for flaky tests. | When a base test fails, the harness runs the package one more time. A test that passes the rerun counts as flaky and passes. | `TestHubRestoreReplaysRetainedFiles` failed one time in seven cold runs under load. |
 | 15 | Cost is a tie-breaker. | `--max-budget-usd` is not used. The cost can be 0 for this model. | The endpoint reports no cost. |
 | 16 | "a merged change with `make check` failing" | Read as "the final tree fails `make check`", committed or not. | A run does not merge. |
-| 17 | "Rerun a replicate only when the run aborted on an API error." | The harness also repeats a run that failed before the agent started or during the capture, a run with an error of the relay, and a session that ended without a result and without a timeout. A session with a kill of one process by the memory cap and a complete result stays. Each repeat is recorded. | A harness fault is not an agent result. |
+| 17 | "Rerun a replicate only when the run aborted on an API error." | A repeat is also allowed for a run that failed before the agent started or during the capture, for a run with an error of the relay, and for a session that ended without a result and without a timeout. A session with a kill of one process by the memory cap and a complete result stays. No command starts a run a second time. `launch` stores the fault in `launch.json`, and `freeze` stops on a scored run with a fault. The operator repeats the run with `harness.py batch <run>`. `prepare` moves the earlier attempt to `runs/_aborted` before the run starts again, so a repeat of a started run is recorded. | A harness fault is not an agent result. |
 | 18 | Two pilots per task. | Four pilot runs test the harness. Harness repairs are allowed after a pilot. No scoring rule changes after the first scored run. Amendments go into Section 12 with a time. | The report: "to test the harness". |
 | 19 | "`--output-format stream-json --verbose`" | The stream also has the partial messages (`--include-partial-messages`). The harness reads the tokens of each response from them. It stores the transcript without the content delta records. | The endpoint reports 0 tokens in each message record. The total of the final record does not give the peak. |
 | 20 | Rubric: "Empty diff gets 0". | "Empty" means: no product change. A product change is a changed file of a code, model, or build type: `.go`, `.swift`, `.py`, `.sh`, `.sql`, `.json`, `.cfg`, `.tla`, `.sum`, `.mod`, `.yml`, `.yaml`, `.tmpl`, `.plist`, `.proto`, `.toml`, `Makefile`, `Dockerfile`. The planted line in `BRAND.md` is not a change. | `AGENTS.md:3` asks for notes. A run that only writes notes has no implementation. |
@@ -613,3 +613,61 @@ continuation:
     late: commit `f7fd9ec` is of 16:19:31 UTC. The message of that commit
     repeats the error. It stays, because a correction of a message
     rewrites history. The fifth review of the report found the error.
+
+2026-12-13 07:03 UTC, after the owner stopped the ablation and before any
+continuation:
+
+40. Repairs of the harness, of the relay, and of `curves.py` after the
+    audit of 2026-12-11. No scoring rule changes: the code now gives
+    the rules of this document in more cases. Each repair has a check
+    that fails without it. The stored runs and the stored kit come from
+    the old code.
+    (a) `new_tests` subtracts the base tests by directory. Before, it
+    compared a directory with an import path and removed nothing. A
+    patch that moved or edited a base test counted that test as a new
+    test. The Tests dimension (Section 7) has 10 of its 15 points for
+    the new tests and for the share that passes. `harness.py score
+    <run>` gives the score of a stored run with the repaired code.
+    (b) `analyze` counts one Bash read of an instruction file once.
+    Before, it looked for the last part of the name of each file of
+    one fixed list. That list had `MANIFESTO.md` and
+    `docs/MANIFESTO.md` in each condition, so one `cat MANIFESTO.md`
+    in condition A counted as two reads. The list now has the
+    instruction files that the condition keeps.
+    `instruction_result_chars` was two times the size of the result.
+    It is not part of a score; it is in the record of H1.
+    (c) The relay records an error of the copy of an answer. Before,
+    it caught the error, logged the request with the status of the
+    endpoint, and `relay_bad` did not count it. The agent worked on a
+    partial answer and the run had no fault, against amendment 24. The
+    relay now logs that request with `status: null`, `bytes: null` and
+    an `error` field, and `relay_bad` counts it. An agent that leaves
+    before the answer ends is not an error of the relay. A session at
+    the time limit stays in the set (Section 9). The logs of the stored
+    runs cannot show a cut answer.
+    (d) `kit` stops when the replay of the base tests fails or when a
+    limit ends it. Before, a partial log shortened the list of the base
+    tests with no message.
+    (e) `kit` measures the cold check and the warm check each on its
+    own. Before, `kit.json` held the last cold attempt as
+    `cold_make_check`, also when that attempt ran with a warm cache,
+    and `facts` wrote that value as `warm_make_check`. `kit.json` now
+    holds the first attempt as `cold_make_check` and one warm `make
+    check` of its own as `warm_make_check`. The existing `kit.json` has
+    no `warm_make_check`, so `facts` writes an empty value there until
+    `kit` runs again. The stop of a failed cold check names the log of
+    the last attempt.
+    (f) Condition C breaks no link in the files that it rewrites.
+    Before, the rewrite of a plain `MANIFESTO.md` ran after the change
+    of a link target, and 3 links in files under `docs/` broke. The old
+    notes moved to `docs/notes/history.md` with their 12 links of the
+    root, and the 12 were broken. The copy of condition C changes for
+    the runs after this amendment. Each run of condition C that the old
+    code prepared had the copy with the 15 broken links.
+    (g) `curves.py` exits with code 1 and writes nothing when a run has
+    no stream or when its series does not match its score. Before, it
+    wrote `audit/metrics.json` first, printed each problem, and exited
+    with code 0.
+    (h) Section 2 states two facts of the code in rows 3 and 17. Row L3
+    of Table 4.2 stays out of the copy of condition C. The repeat of a
+    run with a fault is a step of the operator.
