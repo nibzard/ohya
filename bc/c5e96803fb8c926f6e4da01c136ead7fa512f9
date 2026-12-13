@@ -1,0 +1,3 @@
+Fix of audit entry L118. The check of utc_time of the full-text recipe looked at the shape only: 19 characters and two separators. It now formats the stored time_ms of event 2 with time.UnixMilli in Go and requires the same text from the recipe. So the check does not trust the date function of SQLite that the recipe uses. The check is in assertRecipesThatDBMDRepeats, so it holds for the sql tool description and for DB.md.
+
+Proof with the mutation of the audit, datetime(e.time_ms/1000 + 86400,'unixepoch'): through a build overlay on internal/mcpserver/slim.go, TestPublishedRecipesRunVerbatim fails with a value that is one day late. With the same mutation in DB.md, TestDatabaseDocRecipesRunVerbatim fails in the same way. Without the mutation both tests pass.
