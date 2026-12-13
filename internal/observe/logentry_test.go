@@ -1,6 +1,11 @@
 package observe
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,22 +96,83 @@ func TestLogEntryValidateRejectsDegradedShapes(t *testing.T) {
 	}
 }
 
+var curatedLogFields = []string{
+	"format_version",
+	"time_ms",
+	"instance_id",
+	"component",
+	"level",
+	"event_code",
+	"outcome",
+	"duration_ms",
+	"counts",
+	"correlation_id",
+}
+
 func TestLogEntryCarriesNoErrorText(t *testing.T) {
-	entry := LogEntry{
-		FormatVersion: LogFormatVersion,
-		TimeMS:        1794840423123,
-		InstanceID:    "3f9b2c1d8e4a7f60b5d3c2a19e8f7b6d",
-		Component:     "ingest",
-		Level:         LevelError,
-		EventCode:     string(EventCommitFailed),
-		Counts:        map[string]int64{"attempts": 1},
+	dir := t.TempDir()
+	w, _, _ := testLogWriter(t, dir, nil)
+	events := []struct {
+		component string
+		level     Level
+		code      EventCode
+		outcome   string
+		counts    map[string]int64
+	}{
+		{"ingest", LevelError, EventCommitFailed, "register", map[string]int64{"attempts": 1}},
+		{"uploader", LevelWarn, EventTransportOffline, "connect", nil},
+		{"mcp", LevelWarn, EventAuthFailure, "rejected", map[string]int64{"peers": 2}},
+		{"hub", LevelError, EventDeviceRevoked, "", nil},
 	}
-	if err := entry.Validate(); err != nil {
-		t.Fatalf("validate: %v", err)
+	for _, e := range events {
+		if !w.Event(e.component, e.level, e.code, e.outcome, e.counts) {
+			t.Fatalf("event %s was dropped", e.code)
+		}
 	}
-	_, err := EventCommitFailed.Curated()
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(w.Dir(), logsFileName))
 	if err != nil {
-		t.Fatalf("curated: %v", err)
+		t.Fatalf("read events.jsonl: %v", err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != len(events)+1 {
+		t.Fatalf("events.jsonl holds %d lines, want %d events plus the final summary: %q", len(lines), len(events)+1, raw)
+	}
+	for i, line := range lines {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(line), &fields); err != nil {
+			t.Fatalf("decode line %d %q: %v", i, line, err)
+		}
+		for name := range fields {
+			if !slices.Contains(curatedLogFields, name) {
+				t.Errorf("events.jsonl holds the field %q outside the curated fields: %s", name, line)
+			}
+		}
+		var entry LogEntry
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Fatalf("decode line %d %q: %v", i, line, err)
+		}
+		if err := entry.Validate(); err != nil {
+			t.Errorf("line %d does not hold curated level and event code: %v", i, err)
+		}
+		if entry.InstanceID != w.cfg.Instance.InstanceID || entry.TimeMS <= 0 {
+			t.Errorf("line %d does not hold the instance and time of the writer: %s", i, line)
+		}
+		if i == len(events) {
+			if entry.EventCode != string(EventSummary) || entry.Outcome != "final" {
+				t.Errorf("last line = %s, want the final summary", line)
+			}
+			continue
+		}
+		want := events[i]
+		if entry.Component != want.component || entry.Level != want.level || entry.EventCode != string(want.code) || entry.Outcome != want.outcome {
+			t.Errorf("line %d = %s, want the values that the caller passed: %+v", i, line, want)
+		}
+		if !reflect.DeepEqual(entry.Counts, want.counts) {
+			t.Errorf("line %d counts = %v, want %v", i, entry.Counts, want.counts)
+		}
 	}
 }
 
