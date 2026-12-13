@@ -1,5 +1,58 @@
 # Project learnings
 
+## 2026-12-13 · Statement memory budget of the `sql` tool (H2)
+
+- One limit on one value does not bound a statement. SQLite multiplies
+  it: 128 columns of 4 MiB, a sorter that holds wide records, one node
+  for each element of a JSON document. Run `EXPLAIN` and count what the
+  statement holds at once ([ADR 0026](docs/adr/0026-statement-memory-budget.md)).
+- The plan costs time on each query. One scan for each call, each
+  transfer, or each writer makes the cost quadratic: 2.4 s for 4000
+  subqueries and 5.6 s for 20,000 rows of `VALUES`. Test the plan with
+  statements of 64 KiB, and make one pass for each item.
+- Read the case of an opcode in the interpreter, not its comment.
+  `EndCoroutine` has the comment `in1` and writes its register. A flag
+  of the control flow was dead for that reason, and a mutation showed it.
+- A mutation that no test detects has two causes: the test is weak, or
+  the code is dead. Find the cause before you add a test. My first edge
+  test put the jump target at the next address, so the fall-through hid
+  the edge.
+- `OP_ReleaseReg` exists in debug builds of SQLite only. The generator
+  emits it inside `#ifdef SQLITE_DEBUG`.
+- The sorter writes its array to a file when the array reaches the size
+  of the page cache. A reader with a cache of 2 MiB writes one small file
+  for each wide record.
+- Linux creates the temporary files of SQLite without a name
+  (`O_TMPFILE`). The directory lists nothing. Read their sizes through
+  `/proc/self/fd`.
+- SQLite 3.54.1 accepts `strftime('%s', 'now')` in a generated column.
+- A view with `UNION ALL` doubles the program of each query that reads
+  it: 117 instructions instead of 53 for one page of events.
+- Verify each number of a document again before you commit it. After a
+  context summary, several numbers of my first draft of the ADR were
+  wrong: the plan time of large statements, the items of the reserve,
+  and the rule for literal full-text patterns.
+- A register keeps a bound only while each writer keeps it. A column
+  that replaced a `char()` result in the same register removed the bound
+  in the program and not in my model. A synthetic test found it. Read
+  the write path of a state again when you add a transfer.
+- A test that builds its input from the constant that it checks cannot
+  see a change of the constant. Pin the boundary with a literal.
+- A mutation can break the end of a fixed-point loop. Give each
+  mutation run a short timeout, or one mutant holds the lock for the
+  whole timeout.
+- The compiler of SQLite reuses the number of a cursor: an ephemeral
+  table first, then a table cursor of the main loop. A number that the
+  program gives to a table cursor follows no record.
+- `OP_SorterData` writes the record to register P2 and points the
+  pseudo cursor P3 at it. `OP_OpenPseudo P1 P2` reads register P2.
+- SQLite checks the interrupt flag between two opcodes only.
+  `snippet()` on an event with 100,000 instances of a term runs for
+  52 s. The deadline and the heap limit cannot bound one call of a
+  function.
+- When the disk is full, put `GOCACHE` and `GOTMPDIR` on `/dev/shm`.
+  The cache of the two packages that I tested takes 283 MB there.
+
 ## 2026-12-12 · Audit part 4
 
 - A test can run each line and still be unable to fail. Read a test with

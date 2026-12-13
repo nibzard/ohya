@@ -764,3 +764,50 @@ func TestFTSConsistencyThroughReader(t *testing.T) {
 		t.Fatalf("indexed rowids = %v, want [4] (NULL and empty text are never indexed, id 1 deleted)", indexed)
 	}
 }
+
+func TestOpenCreatesAUTF8Database(t *testing.T) {
+	_, writer := openTestDB(t)
+	var encoding string
+	if err := writer.QueryRow(`PRAGMA encoding`).Scan(&encoding); err != nil || encoding != "UTF-8" {
+		t.Fatalf("PRAGMA encoding = %q, %v; want UTF-8, the encoding that the memory budget of a statement assumes", encoding, err)
+	}
+}
+
+func TestOpenAcceptsADatabaseInUTF16AndKeepsItsEncoding(t *testing.T) {
+	for _, encoding := range []string{"UTF-16le", "UTF-16be"} {
+		t.Run(encoding, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "hub.db")
+			db, err := sql.Open(writerDriverName, writerDSN(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, q := range []string{`PRAGMA encoding = '` + encoding + `'`, `CREATE TABLE before_ohya(x TEXT)`} {
+				if _, err := db.Exec(q); err != nil {
+					t.Fatalf("%s: %v", q, err)
+				}
+			}
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			hub, err := Open(context.Background(), path)
+			if err != nil {
+				t.Fatalf("Open on a database in %s: %v", encoding, err)
+			}
+			defer hub.Close()
+			writer := hub.Writer()
+			var got string
+			if err := writer.QueryRow(`PRAGMA encoding`).Scan(&got); err != nil || got != encoding {
+				t.Fatalf("PRAGMA encoding = %q, %v after Open; want %s", got, err, encoding)
+			}
+			want, err := SchemaVersion()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var applied int
+			if err := writer.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&applied); err != nil || applied != want {
+				t.Fatalf("Open applied %d migrations to the database in %s, %v; want all %d", applied, encoding, err, want)
+			}
+		})
+	}
+}

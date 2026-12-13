@@ -131,9 +131,16 @@ window. On a synthetic hub with 2,000 sessions and 80,000 records
 the records took 2.7 ms, against 1.3 ms with the `OR`; a window of one day
 took 10.5 ms, against 1.3 ms. `count(*) FROM sessions_settled` took
 0.11 ms, against 0.17 ms. The migration runs two `CREATE VIEW` statements
-and reads no table. A writer of a release without migration 017, such as
-v0.10.0, fails to open a hub at schema 17 with `migration 017 is applied
-but missing from the binary`.
+and reads no table. The `sql` tool refuses a statement whose plan has a
+multi-index OR, because SQLite then keeps the rowid of each visited row
+in memory ([ADR 0026](docs/adr/0026-statement-memory-budget.md)). The
+migration keeps the two views available to that tool. A writer of a
+release without migration 017, such as v0.10.0, fails to open a hub at
+schema 17 with `migration 017 is applied but missing from the binary`.
+A reader of this version that opens a hub below schema 17 refuses a read
+of a whole settled view or of a time window through `events_settled`,
+because the old views produce a multi-index OR. A writer of this version
+removes the cause when it applies the migration.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
 v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, v0.8.4 ships schema 11,
@@ -204,11 +211,39 @@ set `SQLITE_TMPDIR` to the directory before they open a connection. The
 removal keeps a directory of another user, a directory whose name holds
 no process number, and a directory of a process that still runs. SQLite
 removes a temporary file from its directory when it creates the file, so
-the directory holds no entry while the process runs. An existing
-directory of the same name is used again only when this user owns it and
-its mode is 0700. A directory with other permissions, a regular file, or a
+the directory holds no entry while the process runs. On Linux, SQLite
+creates the file without a name, and `/proc/self/fd` of the process
+still lists it. The memory budget of the `sql` tool reads the sizes of
+these files ([ADR 0026](docs/adr/0026-statement-memory-budget.md)). An
+existing directory of the same name is used again only when this user
+owns it and its mode is 0700. A directory with other permissions, a regular file, or a
 symbolic link is refused, and the next parent is tried. When every parent
 fails, the open fails.
+
+`store.SQLiteTempDir` gives the directory again to each statement of the
+memory budget that needs it, and it checks the directory each time
+(2026-12-13). When another process removed the directory, it creates the
+directory again under the same name and in the same parent. When a file
+or a directory of another user takes its place, it tries the next parent
+and sets `SQLITE_TMPDIR` again. When every parent fails, the statement
+fails with an error that names the directory. SQLite holds a temporary
+file open after it loses its name, so a sort in progress continues, and
+the memory budget reads the size of that file through `/proc`
+(`TestSQLiteTempDirIsCreatedAgainAfterRemoval`,
+`TestSQLiteTempDirMovesWhenAFileTakesItsPlace`).
+
+The removal by process number knows the processes of one PID namespace
+only. A directory of a process in another namespace, for example a
+container that shares this temporary directory, can hold the number of a
+process that no longer runs here. The removal then deletes a directory
+in use. That sort continues, because its file stays open.
+
+The text encoding of a database that `store.Open` creates is UTF-8.
+`store.Open` does not refuse a database in UTF-16: it applies the pending
+migrations and the encoding stays UTF-16. The memory budget of the `sql`
+tool still holds in such a database ([ADR 0026](docs/adr/0026-statement-memory-budget.md),
+"The text encoding of the database"): SQLite holds each value in memory
+in UTF-8, so its limits apply to that form.
 
 Every `store.DB` from `store.Open` holds one bounded read-only pool next to
 its writer: at most 8 connections are open and 4 stay idle, and a ninth

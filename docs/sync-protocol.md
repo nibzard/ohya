@@ -296,7 +296,9 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 - Query and annotate outcomes are always answered in band, and the connection
   stays open. Policy and input rejections map to `CodeRejected`, contention
   to `CodeBusy`, an expired execution deadline to `CodeDeadline`, and other
-  failures to `CodeInternal`. One input rejection maps to `CodeInternal`:
+  failures to `CodeInternal`. A statement that the memory budget of the hub
+  stops or refuses also maps to `CodeRejected`
+  ([ADR 0026](adr/0026-statement-memory-budget.md)). One input rejection maps to `CodeInternal`:
   a query above the input bound of the hub's engine, which only a hub
   built with a bound below the wire bound answers. An annotate request
   above that bound maps to `CodeRejected`

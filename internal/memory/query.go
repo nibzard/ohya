@@ -10,6 +10,7 @@ import (
 	"math"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
@@ -27,7 +28,7 @@ const (
 
 	DefaultMaxAnnotateRequestBytes = 1 << 20
 
-	minSQLiteLimitLength         = 4 << 20
+	maxSQLiteLimitLength         = 4 << 20
 	sqliteLimitExprDepth         = 64
 	sqliteLimitCompoundSelect    = 16
 	sqliteLimitLikePatternLength = 256
@@ -107,6 +108,8 @@ type Engine struct {
 	events     observe.EventSink
 	traced     bool
 	deniedTbls map[string]bool
+	spills     *spillWatcher
+	heapLimit  atomic.Bool
 	slots      chan struct{}
 	mu         sync.Mutex
 	active     int64
@@ -131,6 +134,7 @@ func New(readers *sql.DB, hub *store.DB, o Options) *Engine {
 		events:     o.Events,
 		traced:     o.Usage != nil || o.Observer != nil || o.Events != nil,
 		deniedTbls: denied,
+		spills:     newSpillWatcher(store.SQLiteTempDir),
 		slots:      make(chan struct{}, o.MaxConcurrency),
 	}
 }
@@ -188,28 +192,73 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	}
 	defer conn.Close()
 	trace.phases.ReaderWaitMS = elapsedMS(time.Since(readerStart))
+	execStart := time.Now()
 	authorize := trace.authorizer(e.authorize)
+	limit, planned := e.sqliteLengthCeiling(), statementLimit{}
+	var plan statementPlan
+	var run *spillRun
 	if err := conn.Raw(func(c any) error {
 		sqliteConn, ok := c.(*sqlite3.SQLiteConn)
 		if !ok {
 			return fmt.Errorf("reader connection is %T, want *sqlite3.SQLiteConn", c)
 		}
 		sqliteConn.RegisterAuthorizer(authorize)
-		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, e.sqliteLengthLimit())
+		if err := e.confirmHeapLimit(ctx, sqliteConn, authorize); err != nil {
+			return err
+		}
+		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, limit)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, sqliteLimitExprDepth)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, sqliteLimitCompoundSelect)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_LIKE_PATTERN_LENGTH, sqliteLimitLikePatternLength)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_COLUMN, sqliteLimitColumn)
+		if statementNeedsPlan(query) {
+			var err error
+			if plan, err = readStatementPlan(ctx, sqliteConn, query); err != nil {
+				return err
+			}
+			if planned, err = plan.limit(limit); err != nil {
+				return err
+			}
+			trace.reset()
+			limit = planned.bytes
+			sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, limit)
+		}
 		return nil
 	}); err != nil {
-		return Result{}, err
+		trace.phases.FirstRowMS = elapsedMS(time.Since(execStart))
+		return Result{}, e.queryError(ctx, conn, limit, planned, err, query, trace)
 	}
 
-	execStart := time.Now()
+	fail := func(err error) error {
+		return e.queryError(ctx, conn, limit, planned, e.spills.stopped(run, err), query, trace)
+	}
+	if plan.temporaries > 0 {
+		var err error
+		ctx, run, err = e.spills.watch(ctx, plan.dataBudget())
+		if err != nil {
+			return Result{}, fail(err)
+		}
+		defer func() {
+			e.spills.unwatch(run)
+			if plan.sortsWideRecords() {
+				_ = conn.Raw(func(c any) error {
+					return restoreReaderCache(context.Background(), c.(*sqlite3.SQLiteConn), authorize)
+				})
+			}
+		}()
+	}
+	if plan.sortsWideRecords() {
+		if err := conn.Raw(func(c any) error {
+			return setReaderPragma(ctx, c.(*sqlite3.SQLiteConn), authorize, fmt.Sprintf("PRAGMA cache_size = -%d", sorterCacheKiB))
+		}); err != nil {
+			return Result{}, fail(err)
+		}
+	}
+
 	rows, err := conn.QueryContext(ctx, query)
 	trace.phases.FirstRowMS = elapsedMS(time.Since(execStart))
 	if err != nil {
-		return Result{}, e.queryError(ctx, conn, err, query, trace)
+		return Result{}, fail(err)
 	}
 	defer rows.Close()
 
@@ -248,7 +297,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 	trace.phases.IterationMS = elapsedMS(time.Since(iterStart))
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return Result{}, e.queryError(ctx, conn, err, query, trace)
+		return Result{}, fail(err)
 	}
 	result.RowCount = len(result.Rows)
 	result.Redactions, result.InjectionFlags = screenCells(result.Rows)
@@ -426,14 +475,23 @@ func (t *queryTrace) deadlineHint(query string) string {
 	}
 }
 
-func (e *Engine) sqliteLengthLimit() int {
-	return max(e.options.MaxOutputBytes*2, minSQLiteLimitLength)
+func (e *Engine) sqliteLengthCeiling() int {
+	return max(e.options.MaxOutputBytes*2, maxSQLiteLimitLength)
 }
 
-func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, err error, query string, trace *queryTrace) error {
+func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, limit int, planned statementLimit, err error, query string, trace *queryTrace) error {
 	var sqliteErr sqlite3.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrNomem {
+		if planned.highlight {
+			return fmt.Errorf("%w: %w", ErrHighlightTooLarge, err)
+		}
+		return fmt.Errorf("%w: %w", ErrSQLiteHeapLimit, err)
+	}
 	if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrTooBig {
-		return fmt.Errorf("query failed: %w. SQLite limits values and encoded rows to %d bytes. Use substr(text, 1, 4000), select fewer columns, use octet_length(raw_json) to inspect stored sizes, or reduce computed values", err, e.sqliteLengthLimit())
+		return fmt.Errorf("query failed: %w. SQLite limits values and encoded rows to %d bytes for this statement%s. Use substr(text, 1, 4000), select fewer columns, use octet_length(raw_json) to inspect stored sizes, or reduce computed values", err, limit, planned.reason)
+	}
+	if IsStatementRefusal(err) {
+		return err
 	}
 	loadSchema := func() (queryableSchema, bool) {
 		if conn == nil {
@@ -459,15 +517,13 @@ func queryErrorWithSchema(err error, query string, deadline time.Duration, trace
 	if errors.Is(err, context.DeadlineExceeded) {
 		return fmt.Errorf("%w (%s per call): %w; %s", ErrDeadline, deadline, err, trace.deadlineHint(query))
 	}
-	var serr sqlite3.Error
-	if errors.As(err, &serr) && serr.Code == sqlite3.ErrAuth {
-		return fmt.Errorf("%w: %w", ErrDenied, err)
-	}
 	msg := err.Error()
+	var serr sqlite3.Error
 	if strings.Contains(msg, "not authorized") ||
 		strings.Contains(msg, "is prohibited") ||
-		strings.Contains(msg, "authorization denied") {
-		return fmt.Errorf("%w: %w", ErrDenied, err)
+		strings.Contains(msg, "authorization denied") ||
+		(errors.As(err, &serr) && serr.Code == sqlite3.ErrAuth) {
+		return fmt.Errorf("%w: %w%s", ErrDenied, err, deniedFunctionHint(trace))
 	}
 	if hint := ftsTermHint(query, msg); hint != "" {
 		return fmt.Errorf("query failed: %w\n%s", err, hint)
@@ -502,13 +558,21 @@ func (e *Engine) authorize(op int, arg1, arg2, _ string) int {
 		}
 		return sqlite3.SQLITE_DENY
 	case sqlite3.SQLITE_FUNCTION:
-		if deniedFunctions[strings.ToLower(arg2)] {
+		if _, denied := deniedFunctions[strings.ToLower(arg2)]; denied {
 			return sqlite3.SQLITE_DENY
 		}
 		return sqlite3.SQLITE_OK
 	default:
 		return sqlite3.SQLITE_DENY
 	}
+}
+
+func IsStatementRefusal(err error) bool {
+	return errors.Is(err, ErrTooManyValues) || errors.Is(err, ErrTooManyTemporaries) ||
+		errors.Is(err, ErrRowSet) || errors.Is(err, ErrTriggerProgram) ||
+		errors.Is(err, ErrUnknownOpcode) || errors.Is(err, ErrTooMuchTemporaryData) ||
+		errors.Is(err, ErrSQLiteHeapLimit) || errors.Is(err, ErrHighlightTooLarge) ||
+		errors.Is(err, ErrMatchPatternTooLong)
 }
 
 var allowedPragmas = map[string]bool{
@@ -527,7 +591,25 @@ var allowedPragmas = map[string]bool{
 	"table_xinfo":      true,
 }
 
-var deniedFunctions = map[string]bool{
-	"load_extension": true,
-	"fts3_tokenizer": true,
+var deniedFunctions = map[string]string{
+	"load_extension":     "",
+	"fts3_tokenizer":     "",
+	"json_group_array":   hintGrowingAggregates,
+	"json_group_object":  hintGrowingAggregates,
+	"jsonb_group_array":  hintGrowingAggregates,
+	"jsonb_group_object": hintGrowingAggregates,
+}
+
+const hintGrowingAggregates = "json_group_array(), json_group_object(), jsonb_group_array(), and jsonb_group_object() keep every input row in memory until the statement ends, so the sql tool does not allow them. Collect the rows in the caller, or collect bounded pieces: SELECT group_concat(json_quote(x)) FROM (SELECT x FROM events WHERE session_id = 'id' LIMIT 100)"
+
+func deniedFunctionHint(trace *queryTrace) string {
+	if trace == nil {
+		return ""
+	}
+	for name, hint := range deniedFunctions {
+		if hint != "" && trace.usedFunction(name) {
+			return "\n" + hint
+		}
+	}
+	return ""
 }

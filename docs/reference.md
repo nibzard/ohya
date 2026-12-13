@@ -663,9 +663,31 @@ and 44 KiB (45,056 bytes) of row JSON by default on `ohya mcp` (configurable
 via `--max-bytes` to stay below Claude Code's ~50 KB inline MCP spill
 ceiling, while the underlying engine and `ohya sql` keep 256 KiB), and
 report truncation explicitly instead of
-silently. SQLite also limits values and encoded rows to 4 MiB by default.
-A value above this limit returns an error. Use `octet_length(raw_json)`
-to inspect stored byte counts without reading the full record. When a query
+silently. Each statement also has a memory budget of 96 MiB
+([ADR 0026](adr/0026-statement-memory-budget.md)). Before a statement
+runs, the engine reads the program that SQLite made for it and sets the
+limit for one value or one encoded row. The limit is 4 MiB when the
+statement holds few values, and lower when it holds more. It is never
+below 64 KiB. A value above this limit returns an error that names the
+limit and the cause. Use `octet_length(raw_json)`
+to inspect stored byte counts without reading the full record, or
+`substr(text, 1, 4000)` to read a part of a long value. The engine
+refuses a statement before it runs when the statement opens more than
+three sorters of wide values, opens more temporary tables and sorters
+than the reserve of the budget allows (seventeen IN terms over a
+subquery with `DISTINCT`, for example), holds more wide values than the
+budget allows, uses OR
+terms that each use an index, or has a full-text pattern above 1024
+bytes. The error names the cause and a remedy. SQLite stops a statement
+at 1 GiB of heap memory. A watchdog stops a statement that writes more
+than 256 MiB of temporary data (64 MiB for a sort of wide values). The
+watchdog measures the temporary data of the whole process from the
+start of the statement, and it reads the sizes on Linux only. The
+deadline ends a statement between two steps of SQLite. One step can
+take longer: `snippet()` takes 52 s on an event that holds 100,000
+instances of a term
+([ADR 0026](adr/0026-statement-memory-budget.md), Section 13). When a
+query
 exceeds the deadline, the error names the cause
 that the authorizer saw: a direct `raw_json` read
 (excluding `events_settled` view expansion), an `events_fts` sort or join
@@ -886,7 +908,9 @@ the returned row count, and the outcome as the client saw it. On the device
 side, a deadline that ends the call is `timeout`: the execution deadline
 of the hub, or the deadline of the caller. A hub refusal is `busy` or
 `rejected`, a failed or stalled transport is `transport_error`, and a call
-that the caller cancels is `cancelled`. A request that the device refuses
+that the caller cancels is `cancelled`. A statement that the memory budget
+of the hub stops or refuses ([ADR 0026](adr/0026-statement-memory-budget.md))
+is `rejected` on the hub and on the device. A request that the device refuses
 is `rejected`, also when the caller canceled the call. Before
 `transport_error` existed, the device could not tell a stall from a
 deadline, so an older device-side record can show a stalled call as

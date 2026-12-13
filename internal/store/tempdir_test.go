@@ -318,6 +318,50 @@ func TestSQLiteTempDirIsOnePrivateDirectoryOfThisProcess(t *testing.T) {
 	}
 }
 
+func TestSQLiteTempDirIsCreatedAgainAfterRemoval(t *testing.T) {
+	dir, err := SQLiteTempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Skipf("remove %s: %v", dir, err)
+	}
+	again, err := SQLiteTempDir()
+	if err != nil || again != dir {
+		t.Fatalf("SQLiteTempDir returned %s, %v after the removal of %s; want the same path again", again, err, dir)
+	}
+	assertPrivateTempDir(t, dir)
+	if got := os.Getenv("SQLITE_TMPDIR"); got != dir {
+		t.Fatalf("SQLITE_TMPDIR = %q; want the SQLite temporary directory %s", got, dir)
+	}
+}
+
+func TestSQLiteTempDirMovesWhenAFileTakesItsPlace(t *testing.T) {
+	dir, err := SQLiteTempDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(dir); err != nil {
+		t.Skipf("remove %s: %v", dir, err)
+	}
+	writeFile(t, dir, 0600)
+	t.Cleanup(func() { _ = os.Remove(dir) })
+	moved, err := SQLiteTempDir()
+	if err != nil {
+		t.Fatalf("a file takes the place of %s: %v; want the directory under the next parent", dir, err)
+	}
+	if moved == dir || filepath.Dir(moved) == filepath.Dir(dir) {
+		t.Fatalf("a file takes the place of %s and SQLiteTempDir returns %s; want a directory under another parent", dir, moved)
+	}
+	assertPrivateTempDir(t, moved)
+	if got := os.Getenv("SQLITE_TMPDIR"); got != moved {
+		t.Fatalf("SQLITE_TMPDIR = %q; want the SQLite temporary directory %s", got, moved)
+	}
+	if again, err := SQLiteTempDir(); err != nil || again != moved {
+		t.Fatalf("SQLiteTempDir returned %s, %v after %s; want the same path", again, err, moved)
+	}
+}
+
 func openFilesUnder(dir string) ([]string, error) {
 	entries, err := os.ReadDir("/proc/self/fd")
 	if err != nil {

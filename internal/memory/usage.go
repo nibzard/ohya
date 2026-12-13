@@ -129,6 +129,19 @@ func (t *queryTrace) advanceSettledView(step authStep) {
 	t.settledMatchPos = 0
 }
 
+func (t *queryTrace) reset() {
+	t.mu.Lock()
+	clear(t.reads)
+	clear(t.tables)
+	clear(t.functions)
+	t.fts = false
+	t.eventsRawJSONReads = 0
+	t.settledRawJSONReads = 0
+	t.settledExpansions = 0
+	t.settledMatchPos = 0
+	t.mu.Unlock()
+}
+
 func (t *queryTrace) finish() {
 	t.mu.Lock()
 	t.closed = true
@@ -243,7 +256,8 @@ func usageOutcome(err error, result Result) string {
 		errors.Is(err, ErrEmptyQuery),
 		errors.Is(err, ErrQueryTooLarge),
 		errors.Is(err, ErrAnnotateRejected),
-		errors.Is(err, store.ErrAnnotationRejected):
+		errors.Is(err, store.ErrAnnotationRejected),
+		IsStatementRefusal(err):
 		return observe.UsageOutcomeRejected
 	default:
 		return observe.UsageOutcomeSQLError

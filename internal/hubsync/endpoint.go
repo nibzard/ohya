@@ -680,7 +680,8 @@ func queryErrorCode(err error) ErrorCode {
 	case errors.Is(err, memory.ErrDenied),
 		errors.Is(err, memory.ErrMultipleStatements),
 		errors.Is(err, memory.ErrEmptyQuery),
-		errors.Is(err, context.Canceled):
+		errors.Is(err, context.Canceled),
+		memory.IsStatementRefusal(err):
 		return CodeRejected
 	default:
 		return CodeInternal

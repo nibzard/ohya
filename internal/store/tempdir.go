@@ -16,23 +16,44 @@ import (
 const sqliteTempDirPrefix = "ohya-sqlite-"
 
 var (
-	sqliteTempDirOnce sync.Once
+	sqliteTempDirMu   sync.Mutex
 	sqliteTempDirPath string
 	sqliteTempDirErr  error
 )
 
 func SQLiteTempDir() (string, error) {
-	sqliteTempDirOnce.Do(func() {
+	sqliteTempDirMu.Lock()
+	defer sqliteTempDirMu.Unlock()
+	if sqliteTempDirPath == "" && sqliteTempDirErr == nil {
 		removeStaleSQLiteTempDirs()
-		name := fmt.Sprintf("%s%d", sqliteTempDirPrefix, os.Getpid())
-		sqliteTempDirPath, sqliteTempDirErr = createSQLiteTempDir(name, sqliteTempDirParents())
-		if sqliteTempDirErr == nil {
-			if err := os.Setenv("SQLITE_TMPDIR", sqliteTempDirPath); err != nil {
-				sqliteTempDirErr = fmt.Errorf("store: select the SQLite temporary directory: %w", err)
-			}
+		sqliteTempDirPath, sqliteTempDirErr = selectSQLiteTempDir()
+	}
+	if sqliteTempDirErr != nil || reuseSQLiteTempDir(sqliteTempDirPath) == nil {
+		return sqliteTempDirPath, sqliteTempDirErr
+	}
+	previous := sqliteTempDirPath
+	path, err := createSQLiteTempDir(filepath.Base(previous), sqliteTempDirParents())
+	if err != nil {
+		return "", fmt.Errorf("store: create the SQLite temporary directory again: %w", err)
+	}
+	if path != previous {
+		if err := os.Setenv("SQLITE_TMPDIR", path); err != nil {
+			return "", fmt.Errorf("store: select the SQLite temporary directory again: %w", err)
 		}
-	})
-	return sqliteTempDirPath, sqliteTempDirErr
+	}
+	sqliteTempDirPath = path
+	return path, nil
+}
+
+func selectSQLiteTempDir() (string, error) {
+	path, err := createSQLiteTempDir(fmt.Sprintf("%s%d", sqliteTempDirPrefix, os.Getpid()), sqliteTempDirParents())
+	if err != nil {
+		return "", err
+	}
+	if err := os.Setenv("SQLITE_TMPDIR", path); err != nil {
+		return "", fmt.Errorf("store: select the SQLite temporary directory: %w", err)
+	}
+	return path, nil
 }
 
 func createSQLiteTempDir(name string, parents []string) (string, error) {

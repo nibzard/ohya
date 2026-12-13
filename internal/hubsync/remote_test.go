@@ -509,6 +509,14 @@ func TestHubAnswersEveryDeadlineWithItsOwnCode(t *testing.T) {
 		{"a denied query", memory.ErrDenied, CodeRejected},
 		{"an empty query", memory.ErrEmptyQuery, CodeRejected},
 		{"contention", memory.ErrBusy, CodeBusy},
+		{"a statement that keeps too many wide values", fmt.Errorf("%w: query keeps too many wide values", memory.ErrTooManyValues), CodeRejected},
+		{"a statement that opened too many sorters", memory.ErrTooManyTemporaries, CodeRejected},
+		{"a statement with OR terms that use an index", memory.ErrRowSet, CodeRejected},
+		{"a computed full-text pattern that is too long", fmt.Errorf("%w: more than 1024 bytes", memory.ErrMatchPatternTooLong), CodeRejected},
+		{"a statement that the heap limit stopped", fmt.Errorf("%w: %w", memory.ErrSQLiteHeapLimit, errors.New("out of memory")), CodeRejected},
+		{"a statement that highlight() stopped", memory.ErrHighlightTooLarge, CodeRejected},
+		{"a statement that wrote too much temporary data", fmt.Errorf("%w 256 MiB; add WHERE", memory.ErrTooMuchTemporaryData), CodeRejected},
+		{"a statement that this ohya version cannot measure", fmt.Errorf("%w: Noop", memory.ErrUnknownOpcode), CodeRejected},
 		{"a failed query", errors.New("boom"), CodeInternal},
 	}
 	for _, tc := range queryCodes {

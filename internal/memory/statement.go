@@ -16,16 +16,9 @@ func CheckStatement(query string) error {
 		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f':
 			i++
 		case c == '-' && i+1 < n && query[i+1] == '-':
-			i += 2
-			for i < n && query[i] != '\n' {
-				i++
-			}
+			i = lineCommentEnd(query, i)
 		case c == '/' && i+1 < n && query[i+1] == '*':
-			if end := strings.Index(query[i+2:], "*/"); end >= 0 {
-				i += 2 + end + 2
-			} else {
-				i = n
-			}
+			i = blockCommentEnd(query, i)
 		case c == '\'' || c == '"' || c == '`':
 			quote := c
 			i++
@@ -77,4 +70,19 @@ func mark(sawStatement, terminated, sawAfterTerminator bool) (bool, bool) {
 		return sawStatement, true
 	}
 	return true, sawAfterTerminator
+}
+
+func lineCommentEnd(query string, i int) int {
+	i += 2
+	for i < len(query) && query[i] != '\n' {
+		i++
+	}
+	return i
+}
+
+func blockCommentEnd(query string, i int) int {
+	if end := strings.Index(query[i+2:], "*/"); end >= 0 {
+		return i + 2 + end + 2
+	}
+	return len(query)
 }

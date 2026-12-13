@@ -28,17 +28,10 @@ How to use this file:
   functions and fields are test support, and 11 test hooks are set by
   tests only. The report with its evidence is
   `/notes/2026-12-11-ohya-bug-and-orphan-audit.md` on the hub host,
-  outside the repository. Open items by value:
-  - `go.mod` pins `github.com/klauspost/compress` v1.20.0
-    (GO-2026-6865).
-    One crafted z-batch frame panics the hub at
-    `internal/hubsync/batch.go:207` and a device at
-    `internal/replica/applier.go:60`. v1.20.2 returns an error.
-  - The SQL engine copies each result row into memory before it checks
-    the byte limit (`internal/memory/query.go:228`). One query of
-    5.5 KB makes the hub allocate 2.3 GB.
-  - The hint for a query deadline panics on `"" LIKE` and stops the
-    process (`internal/memory/hints.go:709`).
+  outside the repository. The three defects of high severity (H1, H2,
+  H3) and M28 are fixed on `main` (2026-12-12 and 2026-12-13). The
+  installed binary on the hub host is still v0.10.0. The fix log is
+  `/notes/2026-12-12-ohya-fix-log.md`. Open items by value:
   - A hub in `--read-only` mode makes the uploader block each source
     for the rest of the process (`internal/uploader/uploader.go:887`).
   - `applyPageDelta` multiplies the page count by the page size with no
@@ -65,6 +58,14 @@ How to use this file:
   - Recall reports success while the ingest of a device is down. The
     report answers the question of 2026-12-11 (M30). I recommend an
     `ingest` field in each result and one warning line on stderr.
+  - The memory budget of `sql` cannot see the text of an event.
+    `snippet()` takes 52 s on an event with 100,000 instances of a
+    term, and a full-text match with 512 terms adds 127 MiB on one
+    event ([ADR 0026](docs/adr/0026-statement-memory-budget.md),
+    Section 13). The schema can close the gap: index only the first N
+    bytes of `text`. That needs a decision on N and a rebuild of the
+    index of each hub. Until then, the deadline ends these statements
+    when the function returns.
   - Nine tests cannot fail, or they pass for the wrong reason (M31 to
     M39). The report holds 53 test defects of low severity (L105 to
     L157).
@@ -73,8 +74,9 @@ How to use this file:
     Six MCP instances on the hub host hold 14 such failures.
   - `ohya status` exits 3 with `sources_stopped` for 2 sources on the
     hub host (2026-12-12). The hint of the status names `ohya doctor`.
-  The other 213 defects are in the report. Each entry names the line,
-  the cause, and a fix. The code was not changed.
+  The other defects are in the report. Each entry names the line,
+  the cause, and a fix. The fixed binary is not installed on the hub
+  host: the live services still run the code with H1, H2, and H3.
 
 - Remote invites (2026-12-08). The Linux end-to-end test covers the
   grant, remote invite, new device pairing, status, and withdrawal.
