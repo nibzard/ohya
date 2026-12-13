@@ -90,7 +90,12 @@ func recalibrateWith(ctx context.Context, hub hubCounter, paths, roots []string)
 				if total < q.ExpectedSessions {
 					fmt.Printf("  warning: hub matches decreased; sessions were deleted or the hub lost data\n")
 				}
-				q.ExpectedSessions, q.ExpectedSettled, q.ExpectedFiles = total, settled, files
+				recalibrated := *q
+				recalibrated.ExpectedSessions, recalibrated.ExpectedSettled, recalibrated.ExpectedFiles = total, settled, files
+				if err := validateQuestion(recalibrated); err != nil {
+					return fmt.Errorf("%s: the recalibrated counts break a rule of the question file (%v); regenerate the question instead of recalibrating", q.Key, err)
+				}
+				*q = recalibrated
 				changed = true
 				updated++
 			}

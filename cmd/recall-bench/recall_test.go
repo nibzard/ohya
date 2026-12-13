@@ -150,6 +150,43 @@ func TestRecalibrateRefusesCollidedNegative(t *testing.T) {
 	}
 }
 
+func TestRecalibrateRefusesCountsThatFailValidation(t *testing.T) {
+	const question = `[{"key":"k","tier":"needle","prompt":"p","answer_contains":["a"],"evidence_marker":"m m m","expected_sessions":1,"expected_files":1}]`
+	cases := []struct {
+		name  string
+		hub   fakeCounter
+		files int
+		rule  string
+	}{
+		{"marker matches nothing", fakeCounter{}, 0, "expected_sessions"},
+		{"local transcripts are gone", fakeCounter{counts: map[string]int{"m m m": 1, "m m m/settled": 1}}, 0, "expected_files"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "curated.json")
+			if err := os.WriteFile(path, []byte(question), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			oldFiles := filesWithText
+			defer func() { filesWithText = oldFiles }()
+			files := tc.files
+			filesWithText = func(string, []string) (int, error) { return files, nil }
+
+			err := recalibrateWith(context.Background(), tc.hub, []string{path}, nil)
+			if err == nil || !strings.Contains(err.Error(), tc.rule) || !strings.Contains(err.Error(), "regenerate") {
+				t.Fatalf("want a refusal that names the rule %q, got %v", tc.rule, err)
+			}
+			after, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(after) != question {
+				t.Fatalf("the question file changed:\n%s", after)
+			}
+		})
+	}
+}
+
 func TestPreflightRowClassification(t *testing.T) {
 	cases := []struct {
 		name             string
