@@ -10,7 +10,7 @@
   "device_id": "fedcba9876543210fedcba9876543210",
   "session_hint": "",
   "outcome": "rejected",
-  "sqlite_code": 1299,
+  "sqlite_code": 19,
   "phase_ms": {
     "admission_wait_ms": 0.0,
     "reader_wait_ms": 0.0,

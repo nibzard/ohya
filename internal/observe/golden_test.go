@@ -136,6 +136,9 @@ func TestGoldenUsageRecordAnnotateDecodes(t *testing.T) {
 	if record.Client != UsageClientCodex || record.Path != UsagePathRemote {
 		t.Errorf("remote annotate provenance wrong: %s/%s", record.Client, record.Path)
 	}
+	if record.SQLiteCode != 19 {
+		t.Errorf("sqlite_code = %d, want primary code SQLITE_CONSTRAINT (19) as the writer emits it", record.SQLiteCode)
+	}
 }
 
 func TestUnsupportedVersionFailsClearly(t *testing.T) {
