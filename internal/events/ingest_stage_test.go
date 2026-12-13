@@ -14,6 +14,14 @@ import (
 	"github.com/nibzard/ohya/internal/store"
 )
 
+const (
+	defaultStageMiB = 4
+	ratedStageMiB   = 32
+
+	minParseMiBPerSec    = 10
+	minUnsyncedMiBPerSec = 2
+)
+
 type stageRun struct {
 	name       string
 	open       time.Duration
@@ -23,6 +31,9 @@ type stageRun struct {
 	ingest     time.Duration
 	wall       time.Duration
 	bytes      int64
+	consumed   int64
+	parsed     int
+	stored     int
 	inserted   int
 	sources    int
 	batches    int
@@ -221,6 +232,7 @@ func runStagedIngest(t *testing.T, name string, corpora []fixgen.AgentFiles,
 				}
 				run.parse += time.Since(t3)
 				run.parseCalls++
+				run.parsed += len(res.Events)
 				if len(res.Events) > 0 {
 					t4 := time.Now()
 					result, err := hub.Ingest(ctx, store.Batch{
@@ -239,11 +251,15 @@ func runStagedIngest(t *testing.T, name string, corpora []fixgen.AgentFiles,
 					break
 				}
 			}
+			run.consumed += cursor
 		}
 	}
 	run.wall = time.Since(wallStart)
 	close(walDone)
 	run.walPeak = <-walPeakCh
+	if err := hub.Writer().QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&run.stored); err != nil {
+		t.Fatal(err)
+	}
 	if err := hub.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -251,6 +267,34 @@ func runStagedIngest(t *testing.T, name string, corpora []fixgen.AgentFiles,
 		run.dbBytes = fi.Size()
 	}
 	return run
+}
+
+func (r stageRun) requireFullImport(t *testing.T) {
+	t.Helper()
+	staged := r.register + r.state + r.parse + r.ingest
+	switch {
+	case r.parsed == 0:
+		t.Fatalf("%s: the corpus yielded no event; raise OHYA_STAGE_MIB", r.name)
+	case r.consumed != r.bytes:
+		t.Fatalf("%s: the staged loop consumed %d of %d bytes", r.name, r.consumed, r.bytes)
+	case r.stored != r.parsed:
+		t.Fatalf("%s: the hub stores %d events for %d parsed events", r.name, r.stored, r.parsed)
+	case staged > r.wall:
+		t.Fatalf("%s: the stage timers sum to %s, above the wall time of %s", r.name, staged, r.wall)
+	}
+}
+
+func requireSameWork(t *testing.T, run, baseline stageRun) {
+	t.Helper()
+	if run.verifyNote == "" {
+		t.Fatalf("%s: the diagnostic read back no setting", run.name)
+	}
+	if run.bytes != baseline.bytes || run.sources != baseline.sources ||
+		run.parsed != baseline.parsed || run.stored != baseline.stored {
+		t.Fatalf("%s: stored %d of %d parsed events from %d sources over %d bytes; %s stored %d of %d from %d sources over %d bytes",
+			run.name, run.stored, run.parsed, run.sources, run.bytes,
+			baseline.name, baseline.stored, baseline.parsed, baseline.sources, baseline.bytes)
+	}
 }
 
 func logStageRun(t *testing.T, r stageRun) {
@@ -270,10 +314,7 @@ func logStageRun(t *testing.T, r stageRun) {
 }
 
 func TestIngestStageAttribution(t *testing.T) {
-	if os.Getenv("OHYA_STAGE_MIB") == "" {
-		t.Skip("set OHYA_STAGE_MIB to run the ingestion stage attribution harness")
-	}
-	mib := stageEnvInt(t, "OHYA_STAGE_MIB", 32)
+	mib := stageEnvInt(t, "OHYA_STAGE_MIB", defaultStageMiB)
 	agent := os.Getenv("OHYA_STAGE_AGENT")
 	if agent == "" {
 		agent = "claude-code"
@@ -292,6 +333,7 @@ func TestIngestStageAttribution(t *testing.T) {
 	for i := 0; i < repeat; i++ {
 		name := fmt.Sprintf("baseline #%d", i+1)
 		run := runStagedIngest(t, name, corpora, nil)
+		run.requireFullImport(t)
 		logStageRun(t, run)
 		baseline = run
 	}
@@ -300,6 +342,8 @@ func TestIngestStageAttribution(t *testing.T) {
 
 	for _, diag := range stageDiagnosticsFor(stageEnvList("OHYA_STAGE_DIAG", "sync-off,fts-off,no-checkpoint")) {
 		run := runStagedIngest(t, diag.label, corpora, diag.apply)
+		run.requireFullImport(t)
+		requireSameWork(t, run, baseline)
 		logStageRun(t, run)
 		runs[diag.key] = run
 		t.Logf("%s: delta vs baseline: wall %+.2fs", run.name, run.wall.Seconds()-base.Seconds())
@@ -315,6 +359,20 @@ func TestIngestStageAttribution(t *testing.T) {
 		} else {
 			t.Logf("derived: durable-sync wait (baseline - sync-off) = %.2fs",
 				base.Seconds()-syncOff.wall.Seconds())
+		}
+	}
+
+	if mib < ratedStageMiB {
+		t.Logf("no rate floor below %d MiB", ratedStageMiB)
+		return
+	}
+	if rate := baseline.mibPerSec(baseline.parse); rate < minParseMiBPerSec {
+		t.Errorf("%s: parse runs at %.1f MiB/s, below %d MiB/s", baseline.name, rate, minParseMiBPerSec)
+	}
+	if unsynced, ok := runs["sync-off"]; ok {
+		if rate := unsynced.mibPerSec(unsynced.wall); rate < minUnsyncedMiBPerSec {
+			t.Errorf("%s: the import without durability syncs runs at %.1f MiB/s, below %d MiB/s",
+				unsynced.name, rate, minUnsyncedMiBPerSec)
 		}
 	}
 }

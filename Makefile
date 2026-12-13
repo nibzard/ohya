@@ -1,4 +1,4 @@
-.PHONY: build check check-race check-packaging check-macos bench bench-save bench-diff memory-e2e recall-bench tla
+.PHONY: build check check-race check-packaging check-macos bench bench-save bench-diff memory-e2e ingest-stages recall-bench tla
 
 build:
 	go build -tags sqlite_fts5 -o bin/ohya ./cmd/ohya
@@ -40,6 +40,12 @@ bench-diff:
 
 memory-e2e: build
 	go run ./cmd/memory-e2e -ohya bin/ohya
+
+STAGE_MIB ?= 32
+
+ingest-stages:
+	OHYA_STAGE_MIB=$(STAGE_MIB) go test -tags sqlite_fts5 -run '^TestIngestStageAttribution$$' \
+		-v -count=1 ./internal/events
 
 # Full recall exercise against the local production hub: plant canaries
 # through the real agents, wait out the settle gate, run both arms, and
