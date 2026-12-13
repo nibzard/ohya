@@ -234,40 +234,39 @@ func loadQuestionsForRun(outDir string, extraPaths []string) ([]Question, error)
 	return loadQuestions(paths)
 }
 
-func loadRecords(outDir string) ([]runRecord, error) {
-	traces, err := traceDirsOf(outDir)
+func loadRecords(outDir string) ([]runRecord, int, error) {
+	traces, unfinished, err := traceDirsOf(outDir)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var records []runRecord
 	for _, dir := range traces {
 		data, err := os.ReadFile(filepath.Join(dir, "meta.json"))
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		var rec runRecord
 		if err := json.Unmarshal(data, &rec); err != nil {
-			return nil, fmt.Errorf("%s: %w", filepath.Join(dir, "meta.json"), err)
+			return nil, 0, fmt.Errorf("%s: %w", filepath.Join(dir, "meta.json"), err)
 		}
 		records = append(records, rec)
 	}
-	return records, nil
+	return records, unfinished, nil
 }
 
-func traceDirsOf(outDir string) ([]string, error) {
+func traceDirsOf(outDir string) (dirs []string, unfinished int, err error) {
 	runsDir := filepath.Join(outDir, "runs")
 	armDirs, err := os.ReadDir(runsDir)
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", runsDir, err)
+		return nil, 0, fmt.Errorf("read %s: %w", runsDir, err)
 	}
-	var dirs []string
 	for _, armDir := range armDirs {
 		if !armDir.IsDir() {
 			continue
 		}
 		qDirs, err := os.ReadDir(filepath.Join(runsDir, armDir.Name()))
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for _, qDir := range qDirs {
 			if !qDir.IsDir() {
@@ -275,15 +274,17 @@ func traceDirsOf(outDir string) ([]string, error) {
 			}
 			repDirs, err := os.ReadDir(filepath.Join(runsDir, armDir.Name(), qDir.Name()))
 			if err != nil {
-				return nil, err
+				return nil, 0, err
 			}
 			for _, repDir := range repDirs {
 				dir := filepath.Join(runsDir, armDir.Name(), qDir.Name(), repDir.Name())
-				if _, err := os.Stat(filepath.Join(dir, "stream.jsonl")); err == nil {
+				if _, err := os.Stat(filepath.Join(dir, "meta.json")); err == nil {
 					dirs = append(dirs, dir)
+				} else if _, err := os.Stat(filepath.Join(dir, "stream.jsonl")); err == nil {
+					unfinished++
 				}
 			}
 		}
 	}
-	return dirs, nil
+	return dirs, unfinished, nil
 }

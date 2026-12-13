@@ -298,9 +298,12 @@ func regrade(ctx context.Context, opts benchOptions) error {
 		}
 	}
 
-	traces, err := traceDirsOf(opts.out)
+	traces, unfinished, err := traceDirsOf(opts.out)
 	if err != nil {
 		return err
+	}
+	if unfinished > 0 {
+		fmt.Printf("skipped %d run directories that have a stream and no meta.json (stopped or still running)\n", unfinished)
 	}
 	var records []runRecord
 	for _, dir := range traces {

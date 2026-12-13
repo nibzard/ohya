@@ -16,11 +16,11 @@ func compareRuns(aDir, bDir string, extraQuestions []string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("run B: %w", err)
 	}
-	aRecords, err := loadRecords(aDir)
+	aRecords, aSkipped, err := loadRecords(aDir)
 	if err != nil {
 		return "", fmt.Errorf("run A: %w", err)
 	}
-	bRecords, err := loadRecords(bDir)
+	bRecords, bSkipped, err := loadRecords(bDir)
 	if err != nil {
 		return "", fmt.Errorf("run B: %w", err)
 	}
@@ -29,6 +29,9 @@ func compareRuns(aDir, bDir string, extraQuestions []string) (string, error) {
 	fmt.Fprintf(&b, "# Recall bench comparison\n\n")
 	describeSide(&b, "A", aDir, aRecords)
 	describeSide(&b, "B", bDir, bRecords)
+	if aSkipped > 0 || bSkipped > 0 {
+		fmt.Fprintf(&b, "\nskipped run directories that have a stream and no meta.json (stopped or still running): A %d, B %d\n", aSkipped, bSkipped)
+	}
 
 	tierOf := map[string]string{}
 	for _, q := range aQuestions {

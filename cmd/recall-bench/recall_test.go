@@ -409,7 +409,7 @@ func TestMultiArmReportAndModelTaggedCompare(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	recsA, err := loadRecords(dirA)
+	recsA, _, err := loadRecords(dirA)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -449,6 +449,37 @@ func TestMultiArmReportAndModelTaggedCompare(t *testing.T) {
 		if !strings.Contains(cmp, want) {
 			t.Fatalf("multi-arm compare missing %q:\n%s", want, cmp)
 		}
+	}
+}
+
+func TestLoadRecordsSkipsARunWithoutMeta(t *testing.T) {
+	q := Question{Key: "q1", Tier: "needle", Prompt: "p", AnswerContains: []string{"a"}, EvidenceMarker: "m m m", ExpectedSessions: 1, ExpectedFiles: 1}
+	dir := t.TempDir()
+	writeRunTree(t, dir, []Question{q}, []runRecord{
+		{Question: "q1", Arm: armRaw, Verdict: "correct", WallSeconds: 10},
+		{Question: "q1", Arm: armOhya, Verdict: "correct", WallSeconds: 5},
+	})
+	if err := os.Remove(filepath.Join(dir, "runs", armOhya, "q1", "r1", "meta.json")); err != nil {
+		t.Fatal(err)
+	}
+
+	records, skipped, err := loadRecords(dir)
+	if err != nil {
+		t.Fatalf("a run directory with a stream and no meta.json must not stop the load: %v", err)
+	}
+	if skipped != 1 || len(records) != 1 || records[0].Arm != armRaw {
+		t.Fatalf("records = %+v, skipped = %d; want the raw run and one skipped directory", records, skipped)
+	}
+
+	report, err := compareRuns(dir, dir, nil)
+	if err != nil {
+		t.Fatalf("compare with an unfinished run: %v", err)
+	}
+	if !strings.Contains(report, "| needle | raw | 1/1 | 1/1 |") {
+		t.Errorf("compare lost the finished run:\n%s", report)
+	}
+	if !strings.Contains(report, "no meta.json (stopped or still running): A 1, B 1") {
+		t.Errorf("compare does not state the skipped run:\n%s", report)
 	}
 }
 
