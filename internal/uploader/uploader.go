@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"slices"
 	"strings"
@@ -1349,7 +1350,7 @@ func (u *Uploader) reportBacklog(now time.Time, done bool) {
 		u.observer.Set("upload_backlog_rate_bytes", 0, u.opts.Agent)
 		u.observer.Set("upload_backlog_eta_ms", 0, u.opts.Agent)
 	} else {
-		eta := time.Duration(float64(left) / rate * float64(time.Second))
+		eta := backlogETA(left, rate)
 		u.observer.Set("upload_backlog_rate_bytes", rate, u.opts.Agent)
 		u.observer.Set("upload_backlog_eta_ms", eta.Seconds()*1000, u.opts.Agent)
 	}
@@ -1371,10 +1372,18 @@ func (u *Uploader) reportBacklog(now time.Time, done bool) {
 	case !rateKnown:
 		u.logf("upload backlog for %s: %d of %d bytes acknowledged", agent, sent, d.total)
 	case left > 0:
-		eta := time.Duration(float64(left) / rate * float64(time.Second))
+		eta := backlogETA(left, rate)
 		u.logf("upload backlog for %s: %d of %d bytes acknowledged, %.0f bytes/s, about %s left",
 			agent, sent, d.total, rate, eta.Round(time.Second))
 	default:
 		u.logf("upload backlog for %s: %d of %d bytes acknowledged, %.0f bytes/s", agent, sent, d.total, rate)
 	}
+}
+
+func backlogETA(left int64, rate float64) time.Duration {
+	nanos := float64(left) / rate * float64(time.Second)
+	if nanos >= math.MaxInt64 {
+		return math.MaxInt64
+	}
+	return time.Duration(nanos)
 }
