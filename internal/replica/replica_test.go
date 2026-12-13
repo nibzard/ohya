@@ -32,6 +32,7 @@ var emptyZstdFrame = func() []byte {
 	if err != nil {
 		panic(err)
 	}
+	defer enc.Close()
 	return enc.EncodeAll(nil, nil)
 }()
 
@@ -128,14 +129,17 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Schema-Version", "1")
 		w.Header().Set("X-Position", strconv.FormatUint(f.position, 10))
 		w.Header().Set("X-Committed-At-MS", strconv.FormatInt(f.committedMS, 10))
-		w.Header().Set("X-Payload-SHA256", f.seedSHA)
+		payloadSHA := f.seedSHA
+		if f.duringSeed != nil {
+			sum := sha256.Sum256(append(append([]byte{}, f.seedComp...), emptyZstdFrame...))
+			payloadSHA = hex.EncodeToString(sum[:])
+		}
+		w.Header().Set("X-Payload-SHA256", payloadSHA)
 		w.Header().Set("X-DB-SHA256", f.dbSHA)
 		if f.duringSeed == nil {
 			_, _ = w.Write(f.seedComp)
 			return
 		}
-		sum := sha256.Sum256(append(append([]byte{}, f.seedComp...), emptyZstdFrame...))
-		w.Header().Set("X-Payload-SHA256", hex.EncodeToString(sum[:]))
 		_, _ = w.Write(f.seedComp)
 		w.(http.Flusher).Flush()
 		hook := f.duringSeed
@@ -462,14 +466,20 @@ func TestReplicaSeedDeltaOfflineReseed410Conflict409AndCrashRecovery(t *testing.
 			t.Fatal(err)
 		}
 	}
-	var liveDuringDownload error
+	liveDuringDownload := make(chan error, 1)
 	fakeSrv.duringSeed = func() {
-		liveDuringDownload = readLiveReplica(repDir, "gamma")
+		liveDuringDownload <- readLiveReplica(repDir, "gamma")
 	}
 	res410, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(35 * time.Second) }})
 	fakeSrv.duringSeed = nil
-	if err != nil || res410.Action != "reseeded" || liveDuringDownload != nil {
-		t.Fatalf("expected staged reseed after 410 Gone with readable prior db, got (%+v, read during the download=%v, err=%v)", res410, liveDuringDownload, err)
+	var live error
+	select {
+	case live = <-liveDuringDownload:
+	default:
+		t.Fatal("the server did not read the live replica during the download")
+	}
+	if err != nil || res410.Action != "reseeded" || live != nil {
+		t.Fatalf("expected staged reseed after 410 Gone with readable prior db, got (%+v, read during the download=%v, err=%v)", res410, live, err)
 	}
 	if cnt := queryReplicaCount(t, repDir, "e6"); cnt != 1 {
 		t.Fatalf("expected reseeded record e6, got %d", cnt)
