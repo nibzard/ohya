@@ -1300,7 +1300,7 @@ source and are never selectable:
 ```sql
 SELECT s.id, s.agent, s.device_id, s.last_event_at_ms, s.event_count
 FROM sessions s
-WHERE s.native_id NOT LIKE 'ohya-synthetic:%' AND s.event_count <= 1
+WHERE s.native_id NOT GLOB 'ohya-synthetic:*' AND s.event_count <= 1
 ORDER BY s.event_count, s.last_event_at_ms DESC, s.id LIMIT 50;
 ```
 
