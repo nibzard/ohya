@@ -676,38 +676,75 @@ func TestResolveUnreadableLinkToAnExternalGitDirectoryIsTransient(t *testing.T) 
 	}
 }
 
+func symlinkTo(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestResolveRejectsSymlinkedGitFiles(t *testing.T) {
 	root := t.TempDir()
 	private, privateWorktree := writePrivateRepository(t, root)
-	for _, name := range []string{"config", "HEAD", "commondir", "gitdir"} {
-		repo := filepath.Join(root, "symlinked-"+name)
+	privateAdmin := filepath.Join(private, ".git", "worktrees", "task")
+	privateConfig := repoConfig("[remote \"origin\"]\n\turl = https://github.com/nibzard/private.git\n")
+
+	t.Run("config", func(t *testing.T) {
+		repo := filepath.Join(root, "symlinked-config")
 		if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		source := filepath.Join(private, ".git", "config")
-		switch name {
-		case "HEAD", "commondir":
-			source = filepath.Join(private, ".git", "worktrees", "task", name)
-		case "gitdir":
-			source = filepath.Join(private, ".git", "worktrees", "task", name)
+		symlinkTo(t, filepath.Join(private, ".git", "config"), filepath.Join(repo, ".git", "config"))
+		if got := resolve(t, repo); got != "" {
+			t.Errorf("a repository whose config is a symlink resolves to %q, want no repository", got)
 		}
-		if err := os.Symlink(source, filepath.Join(repo, ".git", name)); err != nil {
+	})
+
+	t.Run("HEAD", func(t *testing.T) {
+		repo := filepath.Join(root, "symlinked-HEAD")
+		gitDir := filepath.Join(repo, "git", "admin")
+		writeFile(t, filepath.Join(repo, ".git"), "gitdir: git/admin\n")
+		writeFile(t, filepath.Join(gitDir, "config"), privateConfig)
+		symlinkTo(t, filepath.Join(privateAdmin, "HEAD"), filepath.Join(gitDir, "HEAD"))
+		if got := resolve(t, repo); got != "" {
+			t.Errorf("a worktree whose HEAD is a symlink resolves to %q, want no repository", got)
+		}
+	})
+
+	t.Run("commondir", func(t *testing.T) {
+		repo := filepath.Join(root, "symlinked-commondir")
+		gitDir := filepath.Join(repo, "git", "admin")
+		writeFile(t, filepath.Join(repo, ".git"), "gitdir: git/admin\n")
+		writeFile(t, filepath.Join(gitDir, "HEAD"), "ref: refs/heads/main\n")
+		writeFile(t, filepath.Join(repo, "config"), privateConfig)
+		symlinkTo(t, filepath.Join(privateAdmin, "commondir"), filepath.Join(gitDir, "commondir"))
+		if got := resolve(t, repo); got != "" {
+			t.Errorf("a worktree whose commondir is a symlink resolves to %q, want no repository", got)
+		}
+	})
+
+	t.Run("gitdir", func(t *testing.T) {
+		gitDir := filepath.Join(root, "outside", "admin")
+		writeFile(t, filepath.Join(gitDir, "HEAD"), "ref: refs/heads/main\n")
+		writeFile(t, filepath.Join(gitDir, "config"), privateConfig)
+		symlinkTo(t, filepath.Join(privateAdmin, "gitdir"), filepath.Join(gitDir, "gitdir"))
+		writeFile(t, filepath.Join(privateWorktree, ".git"), "gitdir: "+gitDir+"\n")
+		if got := resolve(t, privateWorktree); got != "" {
+			t.Errorf("a worktree whose git directory holds a symlinked gitdir resolves to %q, want no repository", got)
+		}
+	})
+
+	t.Run("pointer", func(t *testing.T) {
+		repo := filepath.Join(root, "symlinked-pointer")
+		if err := os.MkdirAll(repo, 0o755); err != nil {
 			t.Fatal(err)
 		}
+		symlinkTo(t, filepath.Join(privateWorktree, ".git"), filepath.Join(repo, ".git"))
 		if got := resolve(t, repo); got != "" {
-			t.Errorf("a repository whose %s is a symlink resolves to %q, want no repository", name, got)
+			t.Errorf("a repository whose .git pointer is a symlink resolves to %q, want no repository", got)
 		}
-	}
-	pointer := filepath.Join(root, "symlinked-pointer")
-	if err := os.MkdirAll(pointer, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(filepath.Join(privateWorktree, ".git"), filepath.Join(pointer, ".git")); err != nil {
-		t.Fatal(err)
-	}
-	if got := resolve(t, pointer); got != "" {
-		t.Errorf("a repository whose .git pointer is a symlink resolves to %q, want no repository", got)
-	}
+	})
+
 	if got := resolve(t, private); got != "github.com/nibzard/private" {
 		t.Errorf("the private repository itself resolves to %q", got)
 	}
