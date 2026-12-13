@@ -36,8 +36,8 @@ done
 read_join_code() {
     command -v stty >/dev/null 2>&1 || fail 'stty is required to read the join code without echo; pass --join-code-env NAME'
     (exec 3</dev/tty) 2>/dev/null || fail 'install.sh --join found no terminal for the join code; pass --join-code-env NAME with the code in that variable'
-    printf 'ohya join code: ' >/dev/tty
     stty -echo </dev/tty 2>/dev/null || fail 'cannot turn off terminal echo; pass --join-code-env NAME'
+    printf 'ohya join code: ' >/dev/tty
     trap 'stty echo </dev/tty 2>/dev/null || true; trap - INT TERM HUP; exit 130' INT TERM HUP
     IFS= read -r join_code </dev/tty || join_code=
     stty echo </dev/tty 2>/dev/null || true

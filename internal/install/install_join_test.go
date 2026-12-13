@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,10 +16,34 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 )
+
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) Bytes() []byte {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Bytes()
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func startFixtureRelease(t *testing.T) (root, caFile string) {
 	t.Helper()
@@ -204,17 +229,53 @@ func TestInstallerJoinReadsTerminalWithoutEcho(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	go func() {
-		time.Sleep(4 * time.Second)
-		_, _ = stdin.Write([]byte("ohya1.invitation.tcsecret\n"))
-		_ = stdin.Close()
-	}()
-	output, err := cmd.CombinedOutput()
+	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		t.Fatalf("pty installer: %v; output:\n%s", err, output)
+		t.Fatal(err)
 	}
-	text := strings.ReplaceAll(string(output), "\r", "")
-	if !strings.Contains(text, "join code") {
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var output lockedBuffer
+	prompted := make(chan struct{})
+	var promptOnce sync.Once
+	readerDone := make(chan struct{})
+	go func() {
+		defer close(readerDone)
+		buf := make([]byte, 4096)
+		for {
+			n, err := stdout.Read(buf)
+			output.Write(buf[:n])
+			if bytes.Contains(output.Bytes(), []byte("ohya join code: ")) {
+				promptOnce.Do(func() { close(prompted) })
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	select {
+	case <-prompted:
+	case <-readerDone:
+		_ = cmd.Wait()
+		t.Fatalf("the installer ended before it prompted for the join code; output:\n%s%s", output.String(), stderr.String())
+	case <-ctx.Done():
+		t.Fatalf("the installer did not prompt for the join code in time; output:\n%s%s", output.String(), stderr.String())
+	}
+	if _, err := io.WriteString(stdin, "ohya1.invitation.tcsecret\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	<-readerDone
+	if err := cmd.Wait(); err != nil {
+		t.Fatalf("pty installer: %v; output:\n%s%s", err, output.String(), stderr.String())
+	}
+	text := strings.ReplaceAll(output.String(), "\r", "")
+	if !strings.Contains(text, "ohya join code: ") {
 		t.Fatalf("output = %s; want the code prompt", text)
 	}
 	if !strings.Contains(text, "install\n") || !strings.Contains(text, "--join-code-env\n") || !strings.Contains(text, "OHYA_JOIN_CODE\n") {
