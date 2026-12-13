@@ -1,12 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nibzard/ohya/internal/setup"
 )
@@ -166,4 +171,109 @@ func TestServiceCLIUsageErrors(t *testing.T) {
 	if code != 2 || !strings.Contains(stderr, "unexpected argument") {
 		t.Fatalf("code=%d stderr=%q", code, stderr)
 	}
+}
+
+func runChildRotateStderr() error {
+	path := os.Getenv(setup.StderrLogEnv)
+	stderrRotationInterval = 10 * time.Millisecond
+	startStderrRotation()
+	for i := 0; ; i++ {
+		if info, err := os.Stat(path); err == nil && info.Size() > 0 && info.Size() <= setup.StderrLogMaxBytes {
+			fmt.Fprintln(os.Stderr, "final")
+			return nil
+		}
+		if i == 1000 {
+			return errors.New("the service log was not rotated")
+		}
+		fmt.Fprintf(os.Stderr, "line %d\n", i)
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestServiceLogRotatesWhileTheServiceRuns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "com.nibzard.ohya.stderr.log")
+	log, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	old := bytes.Repeat([]byte("o"), int(setup.StderrLogMaxBytes+1))
+	if _, err := log.Write(old); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "child-rotate-stderr")
+	cmd.Env = append(os.Environ(), setup.StderrLogEnv+"="+path)
+	cmd.Stderr = log
+	if err := cmd.Run(); err != nil {
+		rotated, _ := os.ReadFile(path + ".1")
+		current, _ := os.ReadFile(path)
+		t.Fatalf("service child: %v; rotated log %d bytes, current log %q", err, len(rotated), current)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasSuffix(string(current), "final\n") {
+		t.Fatalf("log after the rotation = %q; want the lines that the service wrote after it", current)
+	}
+	rotated, err := os.ReadFile(path + ".1")
+	if err != nil || !bytes.HasPrefix(rotated, old) {
+		t.Fatalf("rotated log = %d bytes, %v; want the oversize file first", len(rotated), err)
+	}
+	var numbers []int
+	for _, raw := range [][]byte{rotated[len(old):], current} {
+		for _, line := range strings.Split(string(raw), "\n") {
+			if line == "" || line == "final" {
+				continue
+			}
+			var n int
+			if _, err := fmt.Sscanf(line, "line %d", &n); err != nil {
+				t.Fatalf("unexpected log line %q", line)
+			}
+			numbers = append(numbers, n)
+		}
+	}
+	for i, n := range numbers {
+		if n != i {
+			t.Fatalf("line numbers = %v; want 0 to %d with no line lost or repeated", numbers, len(numbers)-1)
+		}
+	}
+}
+
+func TestMainStartsTheStderrRotation(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "com.nibzard.ohya.stderr.log")
+	log, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	if _, err := log.Write(bytes.Repeat([]byte("o"), int(setup.StderrLogMaxBytes+1))); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(os.Args[0], "child-main", "mcp", "--db", filepath.Join(dir, "hub.db"), "--state", filepath.Join(dir, "state"), "--observe", "off")
+	cmd.Env = append(os.Environ(), setup.StderrLogEnv+"="+path)
+	cmd.Stderr = log
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = cmd.Process.Kill() }()
+	until := time.Now().Add(10 * time.Second)
+	for {
+		if _, err := os.Stat(path + ".1"); err == nil {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatal("main did not start the rotation of the service log")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := stdin.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
 }

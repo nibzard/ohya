@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"context"
 	"encoding/xml"
 	"errors"
@@ -141,6 +142,103 @@ func TestPrepareStderrLogCreatesPrivateDirAndRotatesOversizeFiles(t *testing.T) 
 	}
 	if err := PrepareStderrLog(path); err == nil {
 		t.Fatal("a symlink log path must be rejected")
+	}
+}
+
+func TestDarwinServicePlanPassesTheStderrLogToTheService(t *testing.T) {
+	home, state := "/Users/dev", "/Users/dev/.ohya"
+	memory, err := ServicePlan("darwin", home, state, "/Users/dev/bin/ohya", []string{"ingest", "--state", state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub, err := HubServicePlan("darwin", home, state, "/Users/dev/bin/ohya", []string{"serve", "--state", state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []Service{memory, hub} {
+		if got := plistStrings(t, s.Content)[StderrLogEnv]; len(got) != 1 || got[0] != s.StderrPath {
+			t.Fatalf("%s = %v; want the path that StandardErrorPath names", StderrLogEnv, got)
+		}
+	}
+	linux, err := ServicePlan("linux", home, state, "/Users/dev/bin/ohya", []string{"ingest", "--state", state})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(linux.Content), StderrLogEnv) {
+		t.Fatal("the Linux unit keeps the journal and needs no service log path")
+	}
+}
+
+func TestRotateStderrLogMovesAnOversizeFileAndKeepsTheTargetWritable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "com.nibzard.ohya.stderr.log")
+	target, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	old := bytes.Repeat([]byte("o"), int(StderrLogMaxBytes+1))
+	if _, err := target.Write(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".1", []byte("older"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rotated, err := RotateStderrLog(target, path); err != nil || !rotated {
+		t.Fatalf("rotate = %v, %v; want a rotation of an oversize file", rotated, err)
+	}
+	if _, err := target.Write([]byte("new\n")); err != nil {
+		t.Fatal(err)
+	}
+	if rotated, err := RotateStderrLog(target, path); err != nil || rotated {
+		t.Fatalf("rotate again = %v, %v; want no rotation of a small file", rotated, err)
+	}
+	current, err := os.ReadFile(path)
+	if err != nil || string(current) != "new\n" {
+		t.Fatalf("log after the rotation = %q, %v; want the text that the target wrote after it", current, err)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Fatalf("new log mode = %o, want 600", got)
+	}
+	rotated, err := os.ReadFile(path + ".1")
+	if err != nil || !bytes.Equal(rotated, old) {
+		t.Fatalf("rotated log = %d bytes, %v; want the %d bytes of the oversize file", len(rotated), err, len(old))
+	}
+}
+
+func TestRotateStderrLogLeavesOtherFilesAlone(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "com.nibzard.ohya.stderr.log")
+	old := bytes.Repeat([]byte("o"), int(StderrLogMaxBytes+1))
+	if err := os.WriteFile(path, old, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	target, err := os.CreateTemp(dir, "other")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	if rotated, err := RotateStderrLog(target, path); err != nil || rotated {
+		t.Fatalf("rotate = %v, %v; want no change when the target is not the log", rotated, err)
+	}
+	if rotated, err := RotateStderrLog(target, filepath.Join(dir, "absent.log")); err != nil || rotated {
+		t.Fatalf("rotate an absent log = %v, %v", rotated, err)
+	}
+	link := filepath.Join(dir, "link.log")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RotateStderrLog(target, link); err == nil {
+		t.Fatal("a symlink log path must be refused")
+	}
+	if raw, err := os.ReadFile(path); err != nil || !bytes.Equal(raw, old) {
+		t.Fatalf("the log changed: %v", err)
+	}
+	if _, err := os.Lstat(path + ".1"); !os.IsNotExist(err) {
+		t.Fatalf("a rotated log appeared: %v", err)
 	}
 }
 

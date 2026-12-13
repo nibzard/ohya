@@ -42,6 +42,12 @@ func TestMain(m *testing.M) {
 			err = runJoinCommand(os.Args[2:], os.Stdout, os.Stderr)
 		case "child-mcp":
 			err = runMcpCommand(os.Args[2:], os.Stdout, os.Stderr)
+		case "child-rotate-stderr":
+			err = runChildRotateStderr()
+		case "child-main":
+			os.Args = append([]string{os.Args[0]}, os.Args[2:]...)
+			stderrRotationInterval = 10 * time.Millisecond
+			main()
 		default:
 			fmt.Fprintln(os.Stderr, "ohya test child: unknown role", os.Args[1])
 			os.Exit(2)

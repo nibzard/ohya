@@ -1452,10 +1452,13 @@ two delay keys and restarts every 5 s
 ([ADR 0008](adr/0008-integrated-setup.md), "Service files"). On macOS the
 launchd template
 owns a private stderr startup file under `<state>/logs/` that setup creates
-and rotates at 8 MiB, so startup failures stay discoverable without an
-unbounded stdout file. Application events go to the `observe/` log files read
-by `ohya logs`; the service stderr files only carry what the process prints
-before its own logging starts. Setup also prunes stale `observe/` instances
+and rotates at 8 MiB before the service starts, so startup failures stay
+discoverable without an unbounded stdout file. While the service runs, it
+moves that file to `.1` when it passes 8 MiB, so the file stays bounded.
+Application events go to the `observe/` log files read
+by `ohya logs`; the service stderr files carry what the process prints to
+standard error, such as a wait for the database lock or a write failure.
+Setup also prunes stale `observe/` instances
 under the retention rules above and never touches a live instance. Uninstall
 preserves memory, credentials, sessions, entries edited after setup, and the
 diagnostic files: `observe/` and the stderr startup logs survive an uninstall.

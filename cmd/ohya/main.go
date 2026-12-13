@@ -13,6 +13,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/setup"
 )
 
 var rootSpec = commandSpec{
@@ -56,7 +57,28 @@ version    print the build, parser, and schema versions`,
 }
 
 func main() {
+	startStderrRotation()
 	os.Exit(cliMain(os.Args[1:], os.Stdout, os.Stderr))
+}
+
+var stderrRotationInterval = time.Minute
+
+func startStderrRotation() {
+	path := os.Getenv(setup.StderrLogEnv)
+	if path == "" {
+		return
+	}
+	_ = os.Unsetenv(setup.StderrLogEnv)
+	go func() {
+		ticker := time.NewTicker(stderrRotationInterval)
+		defer ticker.Stop()
+		for range ticker.C {
+			if _, err := setup.RotateStderrLog(os.Stderr, path); err != nil {
+				fmt.Fprintf(os.Stderr, "ohya: service log rotation stopped: %v\n", err)
+				return
+			}
+		}
+	}()
 }
 
 func run(args []string, stdout, stderr io.Writer) error {

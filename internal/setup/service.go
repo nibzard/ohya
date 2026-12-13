@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -24,6 +25,7 @@ type Service struct {
 }
 
 const StderrLogMaxBytes int64 = 8 << 20
+const StderrLogEnv = "OHYA_STDERR_LOG"
 
 func systemdQuote(value string) string {
 	value = strings.ReplaceAll(value, "%", "%%")
@@ -77,7 +79,11 @@ func planService(t serviceTemplate, platform, home, state, binary string, args [
 		if err := xml.EscapeText(&b, []byte(stderrPath)); err != nil {
 			return Service{}, err
 		}
-		b.WriteString("</string></dict></plist>\n")
+		b.WriteString("</string><key>EnvironmentVariables</key><dict><key>" + StderrLogEnv + "</key><string>")
+		if err := xml.EscapeText(&b, []byte(stderrPath)); err != nil {
+			return Service{}, err
+		}
+		b.WriteString("</string></dict></dict></plist>\n")
 		path := filepath.Join(home, "Library", "LaunchAgents", t.label+".plist")
 		domain := "gui/" + strconv.Itoa(os.Getuid())
 		return Service{Path: path, Content: []byte(b.String()), StderrPath: stderrPath, Start: [][]string{{"launchctl", "bootstrap", domain, path}, {"launchctl", "kickstart", "-k", domain + "/" + t.label}}, Stop: [][]string{{"launchctl", "bootout", domain + "/" + t.label}}, Loaded: []string{"launchctl", "print", domain + "/" + t.label}, Check: []string{"launchctl", "print", domain + "/" + t.label}}, nil
@@ -94,19 +100,31 @@ func PrepareStderrLog(path string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create service log directory: %w", err)
 	}
-	info, err := os.Lstat(path)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
+	oversize, err := oversizeStderrLog(path)
+	if err != nil || oversize == nil {
 		return err
 	}
+	return rotateStderrFile(path)
+}
+
+func oversizeStderrLog(path string) (os.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
 	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-		return fmt.Errorf("service log %s is not a regular file", path)
+		return nil, fmt.Errorf("service log %s is not a regular file", path)
 	}
 	if info.Size() <= StderrLogMaxBytes {
-		return nil
+		return nil, nil
 	}
+	return info, nil
+}
+
+func rotateStderrFile(path string) error {
 	rotated := path + ".1"
 	if old, err := os.Lstat(rotated); err == nil && old.Mode()&os.ModeSymlink != 0 {
 		return fmt.Errorf("service log rotation target %s is a symlink", rotated)
@@ -118,6 +136,32 @@ func PrepareStderrLog(path string) error {
 		return fmt.Errorf("rotate service log: %w", err)
 	}
 	return nil
+}
+
+func RotateStderrLog(target *os.File, path string) (bool, error) {
+	oversize, err := oversizeStderrLog(path)
+	if err != nil || oversize == nil {
+		return false, err
+	}
+	opened, err := target.Stat()
+	if err != nil {
+		return false, err
+	}
+	if !os.SameFile(opened, oversize) {
+		return false, nil
+	}
+	if err := rotateStderrFile(path); err != nil {
+		return false, err
+	}
+	next, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return false, fmt.Errorf("create service log: %w", err)
+	}
+	defer next.Close()
+	if err := syscall.Dup2(int(next.Fd()), int(target.Fd())); err != nil {
+		return false, fmt.Errorf("redirect service log: %w", err)
+	}
+	return true, nil
 }
 
 func serviceOutput(ctx context.Context, args []string) (string, error) {

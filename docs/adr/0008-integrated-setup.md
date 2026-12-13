@@ -97,6 +97,19 @@ more than seven hours. The unit keeps `Restart=on-failure` and `RestartSec=5`.
 systemd 254 introduced the two delay keys. An older systemd ignores both keys
 with a warning in the journal and restarts every 5 s without a limit.
 
+On macOS, launchd connects the standard error of a service to one file under
+`<state>/logs/`. Setup rotates that file when it is above 8 MiB before the
+service starts. While the service ran, the file had no limit (2026-12-13).
+The template now also passes the path to the service in the environment
+variable `OHYA_STDERR_LOG`. Once a minute, the service moves a file above
+8 MiB to `.1` and points its standard error at a new file. A line that is
+written between these two steps lands in `.1`, and no line is lost. The
+service removes the variable from its environment, so a child process does
+not inherit it. A rotation error stops the checks and prints one line.
+launchd was not run for this change, because the build host runs Linux. The
+tests start a child process with the file as its standard error, in the way
+launchd starts a service.
+
 Service and other complete files have separate ownership receipts. Prepared
 updates retain the prior owned bytes. Removal refuses a file edited after
 setup. A nonblocking file lock serializes setup processes using one state
