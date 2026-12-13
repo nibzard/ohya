@@ -198,6 +198,36 @@ func TestSyncReportsUnsupportedAndUnsafeInput(t *testing.T) {
 	}
 }
 
+func TestSyncAcceptsARelativeDatabasePath(t *testing.T) {
+	f := newFixtureDB(t)
+	f.session("ses_a", "/repo", 900)
+	f.message("ses_a", 0, "user", userData)
+	dir := filepath.Dir(f.path)
+	if err := os.Mkdir(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name, workdir, dbPath, mirror string
+	}{
+		{name: "file name", workdir: dir, dbPath: "opencode.db", mirror: "mirror-a"},
+		{name: "dot segment", workdir: dir, dbPath: "./opencode.db", mirror: "mirror-b"},
+		{name: "parent segment", workdir: filepath.Join(dir, "sub"), dbPath: "../opencode.db", mirror: "mirror-c"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Chdir(tc.workdir)
+			x := &Exporter{DBPath: tc.dbPath, MirrorDir: filepath.Join(dir, tc.mirror)}
+			stats, err := x.Sync(context.Background())
+			if err != nil || stats.Sessions != 1 {
+				t.Fatalf("sync of %s from %s = %+v, %v; want one exported session", tc.dbPath, tc.workdir, stats, err)
+			}
+			if got := recordCount(t, x, "ses_a"); got != 2 {
+				t.Fatalf("mirror holds %d records; want the session header and one message", got)
+			}
+		})
+	}
+}
+
 func TestSyncNeverOpensCredentialTables(t *testing.T) {
 	f := newFixtureDB(t)
 	f.exec(`CREATE TABLE credential (id text PRIMARY KEY, value text NOT NULL)`)
