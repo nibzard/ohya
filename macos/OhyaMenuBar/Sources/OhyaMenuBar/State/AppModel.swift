@@ -464,7 +464,8 @@ final class AppModel {
         if let doctorResp: CLIResponse<DoctorData> = try? await runner.runJSON(
             binaryPath: binary,
             arguments: ["doctor", "--json"],
-            timeout: 15
+            timeout: 15,
+            acceptReportOnFailure: true
         ) {
             doctor = doctorResp.data
         }
