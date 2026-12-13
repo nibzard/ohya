@@ -55,15 +55,20 @@ stale statement, a subagent finding, facts that exist only in tool outputs
 (a Codex `function_call_output` and a Claude Code `tool_result`), and a
 repository-scoped query. Several questions match more than the answer (the
 failed test, the stale bound, the related decision), so BM25 ordering is
-exercised, not just term presence. `server-repo-locked` also guards the
+exercised, not just term presence. The test also pins the rank of each
+answer: first for every question except `batch-bound`, whose correction
+ranks third behind the stale statement and the question that repeats it.
+No question has more than three candidates, so the limit of 10 never cuts
+a result of this set.
+`server-repo-locked` also guards the
 `sessions.repo` derivation, because a broken derivation empties the scoped
 result.
 
 ## Measuring an index or storage change
 
-Baseline recall is 9/9 at top 10. To measure a proposed change, build a hub
-with `recalleval.Ingest`, apply the change, and compare `recalleval.Run`
-before and after.
+Baseline recall is 9/9 at top 10 at the pinned ranks. To measure a proposed
+change, build a hub with `recalleval.Ingest`, apply the change, and compare
+`recalleval.Run` before and after.
 
 `TestRecallMeasuresUnindexedToolOutputs` demonstrates the recipe for plan 004
 O6 (index fewer bytes): it removes the tool-output rows of both agents from

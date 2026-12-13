@@ -31,18 +31,47 @@ func buildHub(t *testing.T) (*store.DB, *memory.Engine) {
 		memory.Options{WriterID: DeviceID})
 }
 
+var answerRank = map[string]int{
+	"uploader-backoff":      1,
+	"cursor-diagnosis":      1,
+	"batch-bound":           3,
+	"invitation-ttl":        1,
+	"registry-locked":       1,
+	"registry-txlock":       1,
+	"server-repo-locked":    1,
+	"uploader-test-failure": 1,
+	"pi-usage-key":          1,
+}
+
+func assertAnswerRanks(t *testing.T, report Report, expectMiss map[string]bool) {
+	t.Helper()
+	for _, res := range report.Results {
+		want, ok := answerRank[res.Question.Key]
+		if !ok {
+			t.Errorf("question %s has no pinned rank of its answer", res.Question.Key)
+			continue
+		}
+		if expectMiss[res.Question.Key] {
+			if res.Hit {
+				t.Errorf("question %s still hit after its tool-output answer left the index",
+					res.Question.Key)
+			}
+			continue
+		}
+		if res.Rank != want {
+			t.Errorf("question %s ranks its answer event %d at %d, want %d",
+				res.Question.Key, res.AnswerID, res.Rank, want)
+		}
+	}
+}
+
 func TestRecallSetHitsEveryKnownAnswer(t *testing.T) {
 	_, engine := buildHub(t)
 	report, err := Run(context.Background(), engine)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, res := range report.Results {
-		if !res.Hit {
-			t.Errorf("question %s missed: answer event %d not in top %d for MATCH %q",
-				res.Question.Key, res.AnswerID, TopK, res.Question.Match)
-		}
-	}
+	assertAnswerRanks(t, report, nil)
 	if report.Hits != len(Questions) {
 		t.Fatalf("recall %d/%d, want %d/%d", report.Hits, len(Questions),
 			len(Questions), len(Questions))
@@ -108,15 +137,7 @@ WHERE (kind = 'response_item' AND tool_name IS NULL
 		"server-repo-locked":    true,
 		"uploader-test-failure": true,
 	}
-	for _, res := range after.Results {
-		if toolOutputAnswers[res.Question.Key] && res.Hit {
-			t.Errorf("question %s still hit after its tool-output answer left the index",
-				res.Question.Key)
-		}
-		if !toolOutputAnswers[res.Question.Key] && !res.Hit {
-			t.Errorf("question %s missed, want hit", res.Question.Key)
-		}
-	}
+	assertAnswerRanks(t, after, toolOutputAnswers)
 	wantHits := len(Questions) - len(toolOutputAnswers)
 	if after.Misses != len(toolOutputAnswers) || after.Hits != wantHits {
 		t.Fatalf("recall after cut %d/%d, want %d/%d", after.Hits, len(Questions),
