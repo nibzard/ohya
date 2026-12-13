@@ -176,9 +176,13 @@ host of the hub, because a restore also replaces what the hub stored later:
 
 1. After each `ohya devices revoke`, save the list of the devices with the
    backups, off the host of the hub:
-   `ohya devices list --json > <private-archive>/devices-<date>.json`. A
-   revoked device has `"state": "revoked"` in that file, and the time of the
-   revocation in `revoked_at`.
+
+   ```sh
+   ohya devices list --state <state-dir> --json > <private-archive>/devices-<date>.json
+   ```
+
+   A revoked device has `"state": "revoked"` in that file, and the time of
+   the revocation in `revoked_at`.
 2. Save the newest list with each backup of the state directory.
 3. After a restore, before the hub serves, run this command for each device
    that the newest saved list shows as revoked:
@@ -192,8 +196,8 @@ host of the hub, because a restore also replaces what the hub stored later:
    `--revoked-at-ms`, the registry records the time of the command. The
    command marks a device of the restored registry as revoked. It adds a
    revoked record for a device that was paired after the backup.
-4. Run `ohya devices list`. Each of these devices shows `revoked`. Then start
-   the hub.
+4. Run `ohya devices list --state <state-dir>`. Each of these devices shows
+   `revoked`. Then start the hub.
 
 ### Re-derive rehearsal
 
