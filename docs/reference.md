@@ -727,8 +727,9 @@ name, or index `0` for `events_fts`) while keeping the original SQLite
 error text unchanged. String values
 in every result also pass a fixed secret pattern table at egress
 ([ADR 0015](adr/0015-egress-secret-redaction.md)): AWS access key ids,
-GitHub, Anthropic, OpenAI, Slack, and Google token shapes, PEM and
-OPENSSH private-key blocks, and secret-named `UPPER_SNAKE=VALUE`
+GitHub (classic, fine-grained, OAuth, and App tokens), Anthropic, OpenAI,
+Slack, and Google token shapes, PEM, OPENSSH, and PGP private-key blocks,
+and secret-named `UPPER_SNAKE=VALUE`
 assignments become kind-labeled markers such as
 `[redacted:github-token]`, and the result counts replacements in
 `redactions`. Each token pattern needs a separator before its prefix, so
