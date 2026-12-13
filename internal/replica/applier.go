@@ -359,7 +359,16 @@ func (s *stagedFile) publish(st State, hook func() error) error {
 }
 
 func VerifySQLiteAndFTS(ctx context.Context, dbPath string) error {
-	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(dbPath)+"?_busy_timeout=5000")
+	path, err := filepath.Abs(dbPath)
+	if err != nil {
+		return err
+	}
+	u := url.URL{
+		Scheme:   "file",
+		Path:     filepath.ToSlash(path),
+		RawQuery: "_busy_timeout=5000",
+	}
+	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return err
 	}
