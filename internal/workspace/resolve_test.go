@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -324,6 +326,108 @@ func TestResolveDoesNotHangOnFIFOConfigOrCommonDir(t *testing.T) {
 	if got := resolve(t, repo); got != "" {
 		t.Fatalf("FIFO git metadata resolved to %q, want empty", got)
 	}
+}
+
+func TestWaitWithinEndsWhileAReadIsBlocked(t *testing.T) {
+	fifo := filepath.Join(t.TempDir(), "stalled")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	const wait = 200 * time.Millisecond
+	var starts atomic.Int32
+	work := func() (Observation, error) {
+		starts.Add(1)
+		f, err := os.Open(fifo)
+		if err != nil {
+			return Observation{}, err
+		}
+		f.Close()
+		return Observation{Path: fifo, Repo: "github.com/x/stalled"}, nil
+	}
+	type outcome struct {
+		obs Observation
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		o, err := waitWithin(fifo, wait, work)
+		done <- outcome{o, err}
+	}()
+	for starts.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	select {
+	case got := <-done:
+		if !errors.Is(got.err, ErrStalled) || got.obs != (Observation{Path: fifo}) {
+			t.Fatalf("a blocked read = %+v, %v; want the stalled error", got.obs, got.err)
+		}
+	case <-time.After(60 * wait):
+		t.Fatal("the blocked open held its caller for 60 times the wait")
+	}
+	if _, err := waitWithin(fifo, wait, work); !errors.Is(err, ErrStalled) || !strings.Contains(err.Error(), "still blocked") {
+		t.Fatalf("a second read of the blocked path = %v; want the error that names the earlier read", err)
+	}
+	if starts.Load() != 1 {
+		t.Fatalf("the work started %d times; a path with a blocked read gets no second read", starts.Load())
+	}
+
+	writer, err := os.OpenFile(fifo, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		inflight.Lock()
+		pending := len(inflight.calls)
+		inflight.Unlock()
+		if pending == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the path stayed in flight after its read returned")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	go func() {
+		if w, err := os.OpenFile(fifo, os.O_WRONLY, 0); err == nil {
+			w.Close()
+		}
+	}()
+	if obs, err := waitWithin(fifo, wait, work); err != nil || obs.Repo != "github.com/x/stalled" {
+		t.Fatalf("a read after the block ended = %+v, %v; want the result of the work", obs, err)
+	}
+}
+
+func TestResolveStopsWaitingWhenTheFileSystemStalls(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		inspectPath = func(string) (Observation, error) {
+			<-release
+			return Observation{}, nil
+		}
+		t.Cleanup(func() { inspectPath = inspect })
+		path := t.TempDir()
+		started := time.Now()
+		o, err := Resolve(path)
+		if !errors.Is(err, ErrStalled) || o != (Observation{Path: path}) {
+			t.Fatalf("Resolve = %+v, %v; want the stalled error", o, err)
+		}
+		if elapsed := time.Since(started); elapsed != ResolveWait {
+			t.Fatalf("Resolve returned after %v; want %v", elapsed, ResolveWait)
+		}
+		if _, err := Resolve(path); !errors.Is(err, ErrStalled) || time.Since(started) != ResolveWait {
+			t.Fatalf("a second Resolve = %v after %v; want the stalled error at once", err, time.Since(started))
+		}
+		close(release)
+		synctest.Wait()
+		inspectPath = inspect
+		if o, err := Resolve(path); err != nil || o != (Observation{Path: path}) {
+			t.Fatalf("Resolve after the read returned = %+v, %v; want a fresh read", o, err)
+		}
+	})
 }
 
 func TestResolveFollowsSymlinkedDotGit(t *testing.T) {

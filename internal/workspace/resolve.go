@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 	"unicode/utf8"
 )
 
@@ -43,6 +45,12 @@ func PathProblem(path string) error {
 	return nil
 }
 
+const ResolveWait = 5 * time.Second
+
+var ErrStalled = errors.New("workspace: the file system is stalled")
+
+var inspectPath = inspect
+
 func Resolve(path string) (Observation, error) {
 	none := Observation{Path: path}
 	if problem := PathProblem(path); problem != nil {
@@ -51,6 +59,52 @@ func Resolve(path string) (Observation, error) {
 	if !filepath.IsAbs(path) {
 		return none, nil
 	}
+	return waitWithin(path, ResolveWait, func() (Observation, error) { return inspectPath(path) })
+}
+
+type readCall struct {
+	done chan struct{}
+	obs  Observation
+	err  error
+}
+
+var inflight struct {
+	sync.Mutex
+	calls map[string]*readCall
+}
+
+func waitWithin(path string, wait time.Duration, work func() (Observation, error)) (Observation, error) {
+	stalled := Observation{Path: path}
+	inflight.Lock()
+	if inflight.calls[path] != nil {
+		inflight.Unlock()
+		return stalled, fmt.Errorf("workspace: resolve %q: %w: an earlier read is still blocked", path, ErrStalled)
+	}
+	call := &readCall{done: make(chan struct{})}
+	if inflight.calls == nil {
+		inflight.calls = map[string]*readCall{}
+	}
+	inflight.calls[path] = call
+	inflight.Unlock()
+	go func() {
+		call.obs, call.err = work()
+		inflight.Lock()
+		delete(inflight.calls, path)
+		inflight.Unlock()
+		close(call.done)
+	}()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
+	select {
+	case <-call.done:
+		return call.obs, call.err
+	case <-timer.C:
+		return stalled, fmt.Errorf("workspace: resolve %q: %w: no answer within %s", path, ErrStalled, wait)
+	}
+}
+
+func inspect(path string) (Observation, error) {
+	none := Observation{Path: path}
 	if _, err := os.Stat(path); err != nil {
 		if gone(err) {
 			return none, nil
