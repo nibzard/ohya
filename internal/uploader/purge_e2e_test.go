@@ -266,8 +266,19 @@ func TestPurgeReallowResumesCodexHeaderFirstSourceAndReDerives(t *testing.T) {
 	if _, err := hub.Writer().Exec(`UPDATE events SET parser_version = 1`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hub.ReDerive(ctx, events.Derivers()); err != nil {
+	res, err := hub.ReDerive(ctx, events.Derivers())
+	if err != nil {
 		t.Fatalf("ReDerive after codex purge+reallow: %v", err)
+	}
+	if res.Events != 1 {
+		t.Fatalf("ReDerive reports %d events, want the 1 event that the purge kept", res.Events)
+	}
+	var version int
+	if err := hub.Writer().QueryRow(`SELECT parser_version FROM events`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if version != codex.OutputVersion {
+		t.Fatalf("parser_version of the kept event = %d after ReDerive; want %d", version, codex.OutputVersion)
 	}
 	if err := hub.FTSIndexConsistent(ctx); err != nil {
 		t.Fatalf("FTS integrity after codex purge+reallow+rederive: %v", err)
