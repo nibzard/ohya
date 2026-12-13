@@ -314,6 +314,47 @@ func TestWantSettledOf(t *testing.T) {
 	}
 }
 
+func TestCountFilesWithTextReportsAMissingRoot(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "claude")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "s.jsonl"), []byte("HeapHelper marker\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(dir, "missing")
+	for _, marker := range []string{"HeapHelper", "AbsentTerm"} {
+		_, err := countFilesWithText(marker, []string{root, missing})
+		if err == nil || !strings.Contains(err.Error(), missing) {
+			t.Errorf("marker %q with a missing root: want an error that names %s, got %v", marker, missing, err)
+		}
+	}
+	if n, err := countFilesWithText("HeapHelper", []string{root}); err != nil || n != 1 {
+		t.Fatalf("one match = %d, %v; want 1", n, err)
+	}
+	if n, err := countFilesWithText("AbsentTerm", []string{root}); err != nil || n != 0 {
+		t.Fatalf("no match = %d, %v; want 0 and no error", n, err)
+	}
+}
+
+func TestCountFilesWithTextReportsAGrepFailure(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\necho 'grep: simulated read failure' >&2\nexit 2\n"
+	if err := os.WriteFile(filepath.Join(bin, "grep"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	_, err := countFilesWithText("x", []string{dir})
+	if err == nil || !strings.Contains(err.Error(), "simulated read failure") {
+		t.Fatalf("want the stderr of grep in the error, got %v", err)
+	}
+}
+
 func TestReportAndCompareFlagUnbilledTimedOutCost(t *testing.T) {
 	q := Question{Key: "q1", Tier: "crossdevice", Scope: "remote-only", Prompt: "p", AnswerContains: []string{"301"}, EvidenceMarker: "m m m", ExpectedSessions: 1}
 	recs := []runRecord{

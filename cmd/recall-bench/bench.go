@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -837,11 +838,22 @@ func preflightWithSettle(ctx context.Context, res *resolver, questions []Questio
 }
 
 func countFilesWithText(marker string, roots []string) (int, error) {
+	for _, root := range roots {
+		if _, err := os.Stat(root); err != nil {
+			return 0, fmt.Errorf("transcript root %s: %w; pass -roots with three directories that exist", root, err)
+		}
+	}
 	cmd := exec.Command("grep", append([]string{"-rlF", "--", marker}, roots...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		if _, ok := err.(*exec.ExitError); ok && len(out) == 0 {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return 0, nil
+		}
+		if detail := strings.TrimSpace(stderr.String()); detail != "" {
+			return 0, fmt.Errorf("%w: %s", err, detail)
 		}
 		return 0, err
 	}
