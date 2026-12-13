@@ -26,8 +26,13 @@ type runResult struct {
 func (g *gate) runClaudeCase(ctx context.Context, c caseDef) *runResult {
 	dir := filepath.Join(g.tracesDir, "claude-code-"+c.key)
 	res := &runResult{traceDir: dir}
-	if err := os.MkdirAll(filepath.Join(dir, "cwd"), 0o700); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		res.problems = append(res.problems, "prepare case dir: "+err.Error())
+		return res
+	}
+	cwd, err := g.claudeCaseDir(c.key)
+	if err != nil {
+		res.problems = append(res.problems, "prepare claude working dir: "+err.Error())
 		return res
 	}
 	streamPath := filepath.Join(dir, "stream.jsonl")
@@ -54,7 +59,7 @@ func (g *gate) runClaudeCase(ctx context.Context, c caseDef) *runResult {
 		"--output-format", "stream-json",
 		"--verbose",
 	)
-	cmd.Dir = filepath.Join(dir, "cwd")
+	cmd.Dir = cwd
 	cmd.Env = g.claudeEnv()
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = devnull, stream, stderr
 	cmd.WaitDelay = 15 * time.Second
@@ -163,6 +168,11 @@ func (g *gate) codexEnv() []string {
 		"LANG=C.UTF-8",
 		"CODEX_HOME=" + g.codexHome,
 	}
+}
+
+func (g *gate) claudeCaseDir(key string) (string, error) {
+	dir := filepath.Join(g.workDir, "claude-code-"+key, "cwd")
+	return dir, os.MkdirAll(dir, 0o700)
 }
 
 func (g *gate) codexCaseDir(key string) (string, error) {

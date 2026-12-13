@@ -292,6 +292,86 @@ func TestChooseCodexWorkFailsWithoutCleanFallback(t *testing.T) {
 	}
 }
 
+func writeFakeClient(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestClientsWorkOutsideTheCheckout(t *testing.T) {
+	skipWhenTempDirty(t, os.TempDir())
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkout := filepath.Join(root, "checkout")
+	if err := os.MkdirAll(filepath.Join(checkout, ".claude", "skills"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"CLAUDE.md", "AGENTS.md"} {
+		if err := os.WriteFile(filepath.Join(checkout, name), []byte("instructions of the checkout under test\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bin := filepath.Join(root, "bin")
+	if err := os.MkdirAll(bin, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	claude := writeFakeClient(t, bin, "claude", `printf '{"type":"result","subtype":"success","result":"cwd=%s"}\n' "$PWD"`)
+	codex := writeFakeClient(t, bin, "codex",
+		`printf '{"type":"item.completed","item":{"type":"agent_message","text":"cwd=%s"}}\n{"type":"turn.completed"}\n' "$PWD"`)
+
+	g, err := newGate(filepath.Join(checkout, "memory-e2e"), "", claude, codex, time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(g.close)
+	if err := g.prepareCodexWork(); err != nil {
+		t.Fatal(err)
+	}
+
+	probe := caseDef{key: "cwd-probe", prompt: "p"}
+	for _, tc := range []struct {
+		name string
+		run  *runResult
+	}{
+		{"claude-code", g.runClaudeCase(t.Context(), probe)},
+		{"codex", g.runCodexCase(t.Context(), probe)},
+	} {
+		if len(tc.run.problems) > 0 {
+			t.Errorf("%s: %v", tc.name, tc.run.problems)
+			continue
+		}
+		cwd, err := filepath.EvalSymlinks(strings.TrimPrefix(tc.run.answer, "cwd="))
+		if err != nil {
+			t.Errorf("%s working directory: %v", tc.name, err)
+			continue
+		}
+		if cwd == checkout || strings.HasPrefix(cwd, checkout+string(os.PathSeparator)) {
+			t.Errorf("%s ran with its working directory inside the checkout: %s", tc.name, cwd)
+		}
+		for d := cwd; ; d = filepath.Dir(d) {
+			for _, name := range []string{"CLAUDE.md", "AGENTS.md", filepath.Join(".claude", "skills")} {
+				if _, err := os.Stat(filepath.Join(d, name)); err == nil {
+					t.Errorf("%s working directory %s has an instruction file or skill tree above it: %s", tc.name, cwd, filepath.Join(d, name))
+				}
+			}
+			if filepath.Dir(d) == d {
+				break
+			}
+		}
+	}
+
+	work := filepath.Dir(filepath.Dir(strings.TrimPrefix(g.runClaudeCase(t.Context(), probe).answer, "cwd=")))
+	g.close()
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Errorf("agent working root %s is still there after close: %v", work, err)
+	}
+}
+
 func TestCheckCase(t *testing.T) {
 	decision := caseDef{
 		key:            "explicit-decision",

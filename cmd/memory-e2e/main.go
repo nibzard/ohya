@@ -67,7 +67,8 @@ func run(args []string) error {
 	defer func() { g.close() }()
 
 	g.log.line("memory-e2e: ohya=%s claude=%s codex=%s timeout=%s", g.ohya, g.claude, g.codex, g.timeout)
-	g.log.line("output directory: %s (all state and traces stay here)", g.out)
+	g.log.line("output directory: %s (the database, the client state, and the traces)", g.out)
+	g.log.line("agent working root: %s (outside the checkout; removed at exit)", g.workDir)
 
 	if err := g.seedAndVerify(ctx); err != nil {
 		return err
@@ -134,6 +135,7 @@ type gate struct {
 	claudeConfig string
 	claudeHome   string
 	codexHome    string
+	workDir      string
 	codexWork    string
 	tracesDir    string
 
@@ -167,6 +169,11 @@ func newGate(out, ohya, claude, codex string, timeout time.Duration) (*gate, err
 	if err != nil {
 		return nil, err
 	}
+	workDir, err := os.MkdirTemp("", "memory-e2e-work-")
+	if err != nil {
+		reportFile.Close()
+		return nil, fmt.Errorf("create agent working root: %w", err)
+	}
 	g := &gate{
 		out:          abs,
 		ohya:         ohya,
@@ -180,15 +187,17 @@ func newGate(out, ohya, claude, codex string, timeout time.Duration) (*gate, err
 		claudeConfig: filepath.Join(abs, "claude", "config"),
 		claudeHome:   filepath.Join(abs, "claude", "home"),
 		codexHome:    filepath.Join(abs, "codex", "home"),
+		workDir:      workDir,
 		tracesDir:    filepath.Join(abs, "traces"),
 		log:          report{w: io.MultiWriter(os.Stdout, reportFile)},
-		close:        func() { reportFile.Close() },
+		close:        func() { os.RemoveAll(workDir); reportFile.Close() },
 	}
 	for _, dir := range []string{
 		filepath.Dir(g.dbPath), g.stateDir, g.claudeRoot, g.claudeConfig, g.claudeHome,
 		filepath.Join(g.codexHome, "sessions"), g.tracesDir,
 	} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
+			g.close()
 			return nil, fmt.Errorf("create %s: %w", dir, err)
 		}
 	}
@@ -226,7 +235,7 @@ func (g *gate) prepareCodexWork() error {
 	if fallbacks[0] != "/tmp" {
 		fallbacks = append(fallbacks, "/tmp")
 	}
-	base, relocated, err := chooseCodexWork(g.tracesDir, fallbacks)
+	base, relocated, err := chooseCodexWork(g.workDir, fallbacks)
 	if err != nil {
 		return err
 	}
@@ -237,8 +246,8 @@ func (g *gate) prepareCodexWork() error {
 	}
 	inner := g.close
 	g.close = func() { os.RemoveAll(base); inner() }
-	g.log.line("codex working root: %s (relocated: the output tree sits under %s, which codex merges over the sandbox CODEX_HOME)",
-		base, strings.Join(ancestorCodexConfigs(g.tracesDir), ", "))
+	g.log.line("codex working root: %s (relocated: the agent working root sits under %s, which codex merges over the sandbox CODEX_HOME)",
+		base, strings.Join(ancestorCodexConfigs(g.workDir), ", "))
 	return nil
 }
 
