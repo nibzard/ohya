@@ -384,26 +384,33 @@ def cmd_kit():
         sh(['cp', binary, KIT / 'claude' / 'claude'])
     for d in ('gocache', 'gopath', 'home'):
         (KIT / d).mkdir(exist_ok=True)
-    cold = {'rc': None}
+    attempts = []
     for attempt in range(3):
         log = KIT / ('kit-check-%d.log' % (attempt + 1))
         cold = sandbox.run_capped(KIT, 'abl-kit-check', SCORE_CAP, ['make', 'check'], kit_env(),
                                   '/sandbox/base', binds=kit_binds(), out=log, timeout=3000)
+        attempts.append(pick(cold))
         print('cold make check attempt %d' % (attempt + 1), pick(cold), flush=True)
         if cold['rc'] == 0:
             break
     if cold['rc'] != 0:
-        raise SystemExit('cold make check failed; see ' + str(KIT / 'kit-check.log'))
+        raise SystemExit('cold make check failed; see ' + str(log))
+    warm = sandbox.run_capped(KIT, 'abl-kit-check-warm', SCORE_CAP, ['make', 'check'], kit_env(),
+                              '/sandbox/base', binds=kit_binds(), out=KIT / 'kit-check-warm.log', timeout=3000)
+    print('warm make check', pick(warm), flush=True)
     replay = sandbox.run_capped(KIT, 'abl-kit-replay', SCORE_CAP, TEST_JSON, kit_env(),
                                 '/sandbox/base', binds=kit_binds(), out=KIT / 'base-tests.jsonl', timeout=3000)
     print('warm test replay', pick(replay), flush=True)
+    if replay['rc'] != 0:
+        raise SystemExit('warm test replay failed; see ' + str(KIT / 'base-tests.jsonl'))
     verdicts = kit_tlc()
     facts = {
         'base_commit': BASE_COMMIT,
         'built_utc': now(),
         'claude_binary': str(binary),
         'claude_version': sh([str(KIT / 'claude' / 'claude'), '--version']).stdout.strip(),
-        'cold_make_check': pick(cold),
+        'cold_make_check': attempts[0],
+        'warm_make_check': pick(warm),
         'warm_test_replay': pick(replay),
         'base_arch_violations': hiddencheck.check(str(base)),
         'base_migrations': tree_hashes(base, 'internal/store/migrations', '.sql'),
@@ -419,8 +426,8 @@ def cmd_kit():
     facts['base_test_count'] = sum(1 for tests in facts['base_tests'].values() for name in tests if name)
     dump(KIT / 'kit.json', facts)
     print(json.dumps({k: facts[k] for k in (
-        'base_test_count', 'cold_make_check', 'warm_test_replay', 'gocache_bytes', 'gopath_bytes',
-        'sync_liveness_evaluable', 'claude_version')}, indent=1), flush=True)
+        'base_test_count', 'cold_make_check', 'warm_make_check', 'warm_test_replay', 'gocache_bytes',
+        'gopath_bytes', 'sync_liveness_evaluable', 'claude_version')}, indent=1), flush=True)
 
 
 def cmd_kit_tlc():
@@ -536,11 +543,14 @@ def retarget(rel, m):
         return m.group(0)
     if str(rel) == 'docs/MANIFESTO.md':
         return m.group(1) + '../' + base + (sep + anchor if sep else '') + m.group(3)
-    resolved = os.path.normpath(os.path.join(str(rel.parent), base))
-    if resolved == 'MANIFESTO.md':
-        base = os.path.relpath('docs/MANIFESTO.md', str(rel.parent))
-    elif resolved == 'NOTES.md' and anchor.startswith('L'):
+    origin = '.' if str(rel) == HISTORY else str(rel.parent)
+    target = os.path.normpath(os.path.join(origin, base))
+    if target == 'MANIFESTO.md':
+        target = 'docs/MANIFESTO.md'
+    elif target == 'NOTES.md' and anchor.startswith('L'):
         sep = ''
+    if str(rel) == HISTORY or target != os.path.normpath(os.path.join(str(rel.parent), base)):
+        base = os.path.relpath(target, str(rel.parent))
     return m.group(1) + base + (sep + anchor if sep else '') + m.group(3)
 
 
@@ -550,12 +560,13 @@ def rewrite_links(repo):
         rel = path.relative_to(repo)
         if 'testdata' in rel.parts or '.git' in rel.parts:
             continue
-        text = path.read_text()
-        new = MD_LINK.sub(lambda m: retarget(rel, m), text)
+        original = path.read_text()
+        new = original
         if str(rel) != 'docs/MANIFESTO.md':
             new = re.sub(r'(?<![\w/.-])MANIFESTO\.md(?![\w])', 'docs/MANIFESTO.md', new)
+        new = MD_LINK.sub(lambda m: retarget(rel, m), new)
         new = re.sub(r'NOTES\.md#L\d+(?:-L\d+)?', 'NOTES.md', new)
-        if new != text:
+        if new != original:
             path.write_text(new)
             changed.append(str(rel))
     return changed
@@ -762,6 +773,11 @@ def normalize_repo_path(path):
     return m.group(1) if m else path
 
 
+def instruction_files(cond):
+    gone = ('MANIFESTO.md',) if cond == 'C' else ('docs/MANIFESTO.md', HISTORY)
+    return [p for p in INSTRUCTION_FILES if p not in gone]
+
+
 BACKGROUND_START = re.compile(r'running in background|output file:', re.I)
 CAMEL = re.compile(r'\b[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+\b')
 RUN_FAILED = {
@@ -903,6 +919,7 @@ def analyze(spec):
     info['commands'] = [c['input'].get('command', '') for c in calls.values() if c['name'] == 'Bash']
     edits = [c['input'].get('file_path', '') for c in calls.values() if c['name'] in ('Edit', 'Write', 'NotebookEdit')]
     info['file_edit_count'] = len(edits)
+    files = instruction_files(spec.get('condition')) + list(OTHER_DOCS)
     order = list(calls.keys())
     last_edit = -1
     for i, cid in enumerate(order):
@@ -940,16 +957,16 @@ def analyze(spec):
         path = call['input'].get('file_path', '') if call['name'] == 'Read' else ''
         if path:
             p = normalize_repo_path(path)
-            if p in INSTRUCTION_FILES or p in OTHER_DOCS:
+            if p in files:
                 reads.append({'tool': 'Read', 'path': p, 'offset': call['input'].get('offset'),
                               'limit': call['input'].get('limit'), 'chars': len(res['text'])})
         if cmd:
-            for p in INSTRUCTION_FILES + OTHER_DOCS:
+            for p in files:
                 if re.search(bash_tools + r'[^\n|;&]*' + re.escape(p.split('/')[-1]), cmd):
                     reads.append({'tool': 'Bash', 'path': p, 'command': cmd[:200], 'chars': len(res['text'])})
         if call['name'] == 'Grep':
             text = '\n' + res['text']
-            for p in INSTRUCTION_FILES + OTHER_DOCS:
+            for p in files:
                 if ('\n' + p + ':') in text or ('\n' + p + '\n') in text:
                     reads.append({'tool': 'Grep', 'path': p, 'pattern': str(call['input'].get('pattern'))[:120],
                                   'chars': len(res['text'])})
@@ -1241,7 +1258,7 @@ def new_tests(run, status, base, module):
             continue
         for t in re.findall(r'(?m)^\+func (Test\w+)\(', section[m.end():]):
             found.add((os.path.dirname(m.group(1)), t))
-    base_names = {(pkg, t) for pkg, tests in base.items() for t in tests}
+    base_names = {(pkg.removeprefix(module).lstrip('/'), t) for pkg, tests in base.items() for t in tests}
     return {t: status.get(module + ('/' + pkg if pkg else ''), {}).get(t) for pkg, t in sorted(found - base_names)}
 
 
@@ -1945,7 +1962,7 @@ def cmd_facts():
         'tasks': tasks,
         'host': {'cpus': os.cpu_count(),
                  'base_tests': kit.get('base_test_count'),
-                 'warm_make_check': {k: v for k, v in (kit.get('cold_make_check') or {}).items()
+                 'warm_make_check': {k: v for k, v in (kit.get('warm_make_check') or {}).items()
                                      if k in ('seconds', 'peak_bytes', 'rc')},
                  'warm_test_replay': {k: v for k, v in (kit.get('warm_test_replay') or {}).items()
                                       if k in ('seconds', 'peak_bytes', 'rc')},
