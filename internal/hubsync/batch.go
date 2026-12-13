@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"sync"
 
 	"github.com/klauspost/compress/zstd"
@@ -206,7 +207,7 @@ func readZBatch(fr *frameReader) (*Batch, error) {
 func decompressBatch(payload []byte, rawLen int64) ([]byte, error) {
 	section, err := batchDecoder().DecodeAll(payload, make([]byte, 0, rawLen))
 	if err != nil {
-		if errors.Is(err, zstd.ErrDecoderSizeExceeded) {
+		if outputTooLarge(err) {
 			return nil, fmt.Errorf("%w: compressed batch expands past its declared %d payload bytes", ErrTooLarge, rawLen)
 		}
 		return nil, fmt.Errorf("hubsync: decompress batch payload: %w", err)
@@ -215,6 +216,11 @@ func decompressBatch(payload []byte, rawLen int64) ([]byte, error) {
 		return nil, fmt.Errorf("hubsync: compressed batch decodes to %d bytes, but declares %d", len(section), rawLen)
 	}
 	return section, nil
+}
+
+func outputTooLarge(err error) bool {
+	return errors.Is(err, zstd.ErrDecoderSizeExceeded) ||
+		strings.Contains(err.Error(), "output bigger than max block size")
 }
 
 func ReadReply(r io.Reader) (Ack, *Error, error) {

@@ -114,7 +114,12 @@ one, and every limit is enforced before or at a capped allocation:
   expands past its declared length fails with a deterministic error, no
   matter how large its expansion would be. A zstd bomb therefore costs at
   most the declared bound — the same 64 MiB class a plain batch can already
-  claim — never a growing buffer.
+  claim — never a growing buffer. The decoder reports that failure in two
+  shapes: `ErrDecoderSizeExceeded`, and for a stream that declares no
+  content size the error "output bigger than max block size" of its block
+  decoder. Both answer `CodeTooLarge`; a regression test builds a stream of
+  that second shape, so a change of the wording fails there and not on the
+  wire.
 - The declared and decoded lengths must match, and the decoded record
   section is then parsed by the same reader as a plain batch: per-record
   32 MiB bound, 64 MiB total, exact consumption with no trailing bytes.

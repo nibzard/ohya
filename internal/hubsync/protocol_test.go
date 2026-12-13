@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/klauspost/compress/zstd"
+
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
@@ -253,6 +255,27 @@ func compressedPayload(t *testing.T, b Batch) ([]byte, []byte) {
 	return section, batchEncoder().EncodeAll(section, nil)
 }
 
+func streamedZstd(t *testing.T, size int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	enc, err := zstd.NewWriter(&buf, zstd.WithEncoderConcurrency(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	block := bytes.Repeat(pseudoRandom(4096, 3), (128<<10)/4096)
+	for left := size; left > 0; {
+		n := min(left, len(block))
+		if _, err := enc.Write(block[:n]); err != nil {
+			t.Fatal(err)
+		}
+		left -= n
+	}
+	if err := enc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
 func rawZBatch(b Batch, rawLen int64, payload []byte) []byte {
 	out := []byte{markerZBatch, ProtocolVersion}
 	out = appendLen16(out, b.DeviceID)
@@ -343,6 +366,7 @@ func TestReadFrameRejectsBrokenCompressedBatches(t *testing.T) {
 		{"truncated compressed stream", nil, "decompress"},
 		{"corrupt compressed stream", nil, "decompress"},
 		{"expansion past the declared length", ErrTooLarge, "expands past"},
+		{"stream with no content size past the declared length", ErrTooLarge, "expands past"},
 		{"oversized compressed payload", ErrTooLarge, "compressed batch payload"},
 		{"trailing record-section bytes", nil, "trailing bytes"},
 	} {
@@ -364,6 +388,8 @@ func TestReadFrameRejectsBrokenCompressedBatches(t *testing.T) {
 		case "expansion past the declared length":
 			bomb := batchEncoder().EncodeAll(bytes.Repeat([]byte{0}, 1<<20), nil)
 			frame = rawZBatch(batch, 1<<19, bomb)
+		case "stream with no content size past the declared length":
+			frame = rawZBatch(batch, int64(len(batch.Records))*batchRecordFrameBytes, streamedZstd(t, 1<<20))
 		case "oversized compressed payload":
 			head := rawZBatch(batch, int64(len(section)), nil)
 			head = head[:len(head)-4]
