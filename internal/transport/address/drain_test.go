@@ -51,10 +51,17 @@ func TestDeviceDrainAfterFailedDial(t *testing.T) {
 	if err := hub.Close(); err != nil {
 		t.Fatalf("close hub: %v", err)
 	}
-	failCtx, failCancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-	defer failCancel()
-	if _, err := device.Dial(failCtx, addr); err == nil {
+	if _, err := device.Dial(ctx, addr); err == nil {
 		t.Fatalf("dial after the hub closed must fail")
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("the context of the dial ended before the ping of the dial failed: %v", ctx.Err())
+	}
+	device.mu.Lock()
+	started := device.started
+	device.mu.Unlock()
+	if started {
+		t.Fatal("a failed dial under a live context must reset the device before Drain")
 	}
 	resetCtx, resetCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer resetCancel()
