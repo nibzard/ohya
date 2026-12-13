@@ -259,9 +259,9 @@ func runShape(ctx context.Context, engine *memory.Engine, s *sink, query string,
 func s0Join(table string) func(string) string {
 	return func(cwd string) string {
 		return fmt.Sprintf(`SELECT e.id, e.session_id, e.time_ms, e.kind, e.role, e.tool_name, substr(e.text, 1, 300) AS text_preview
-FROM events e JOIN sessions s ON e.session_id = s.id
+FROM %s e JOIN sessions s ON e.session_id = s.id
 WHERE s.cwd = '%s'
-ORDER BY e.time_ms DESC LIMIT 5`, cwd)
+ORDER BY e.time_ms DESC LIMIT 5`, table, cwd)
 	}
 }
 
