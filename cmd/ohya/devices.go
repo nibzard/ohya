@@ -126,8 +126,8 @@ func runDevicesInvite(args []string, stdout, stderr io.Writer) error {
 	if flags.c.fs.NArg() > 0 {
 		return flags.c.usageErrorf("unexpected argument %q", flags.c.fs.Arg(0))
 	}
-	if *ttl <= 0 {
-		return flags.c.usageErrorf("--ttl must be positive")
+	if *ttl < time.Millisecond {
+		return flags.c.usageErrorf("--ttl must be at least 1ms")
 	}
 
 	var data inviteJSONData

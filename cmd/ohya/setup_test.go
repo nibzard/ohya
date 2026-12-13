@@ -44,7 +44,8 @@ func TestSetupHubFlagValidation(t *testing.T) {
 		{"remote", []string{"setup", "--hub", "--remote", "--state", state}, "cannot be combined with remote setup"},
 		{"code env", []string{"setup", "--hub", "--join-code-env", "OHYA_X", "--state", state}, "cannot be combined with remote setup"},
 		{"no service", []string{"setup", "--hub", "--no-service", "--state", state}, "omit --no-service"},
-		{"bad ttl", []string{"setup", "--hub", "--ttl", "0s", "--state", state}, "--ttl must be positive"},
+		{"zero ttl", []string{"setup", "--hub", "--ttl", "0s", "--state", state}, "--ttl must be at least 1ms"},
+		{"short ttl", []string{"setup", "--hub", "--ttl", "500us", "--state", state}, "--ttl must be at least 1ms"},
 	}
 	for _, tc := range cases {
 		var stdout, stderr bytes.Buffer

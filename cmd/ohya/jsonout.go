@@ -121,7 +121,7 @@ func jsonClassOf(err error) (code, hint string) {
 		return "migration_stale_delta", "run ohya cloud migrate --abort, then start the migration again without --resume"
 	case errors.Is(err, registry.ErrDeviceUnknown):
 		return "device_unknown", "run ohya devices list to see every paired device ID"
-	case errors.Is(err, registry.ErrAlreadyRevoked):
+	case errors.Is(err, registry.ErrAlreadyRevoked), errors.Is(err, registry.ErrDeviceRevoked):
 		return "device_already_revoked", "revocation is final for the identity; re-admission needs a new device identity"
 	}
 	return "internal_error", ""

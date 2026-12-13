@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -115,8 +116,53 @@ func TestDevicesLifecycle(t *testing.T) {
 		t.Fatal("revoke without a device ID succeeded")
 	}
 	_, err = runDevices(t, state, "invite", "--ttl", "-1m")
-	if err == nil {
-		t.Fatal("a negative TTL was accepted")
+	if err == nil || !strings.Contains(err.Error(), "--ttl must be at least 1ms") {
+		t.Fatalf("negative TTL err = %v; want the usage error", err)
+	}
+	_, err = runDevices(t, state, "invite", "--ttl", "500us")
+	if err == nil || !strings.Contains(err.Error(), "--ttl must be at least 1ms") {
+		t.Fatalf("sub-millisecond TTL err = %v; want the usage error", err)
+	}
+}
+
+func TestDevicesCommandsNameARevokedDevice(t *testing.T) {
+	state := t.TempDir()
+	reg, err := registry.Open(filepath.Join(state, registry.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	inv, err := reg.Issue(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const deviceID = "0123456789abcdef0123456789abcdef"
+	if _, err := reg.Consume(ctx, inv.Secret, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Revoke(ctx, deviceID); err != nil {
+		t.Fatal(err)
+	}
+	if err := reg.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, command := range []string{"grant-invite", "revoke-invite"} {
+		_, err := runDevices(t, state, command, deviceID)
+		if err == nil || strings.Contains(err.Error(), "not paired") || !strings.Contains(err.Error(), "revoked") {
+			t.Fatalf("%s of a revoked device = %v; want the revoked refusal", command, err)
+		}
+		var stdout bytes.Buffer
+		if err := runDevicesCommand([]string{command, deviceID, "--state", state, "--json"}, &stdout, io.Discard); err == nil {
+			t.Fatalf("%s of a revoked device succeeded in JSON mode", command)
+		}
+		var env jsonEnvelope
+		if err := json.Unmarshal(stdout.Bytes(), &env); err != nil {
+			t.Fatal(err)
+		}
+		if env.Error == nil || env.Error.Code != "device_already_revoked" || !strings.Contains(env.Error.Hint, "revocation is final") {
+			t.Fatalf("%s of a revoked device answers %+v; want device_already_revoked", command, env.Error)
+		}
 	}
 }
 

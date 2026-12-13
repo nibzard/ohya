@@ -151,8 +151,8 @@ func runSetupCommandWith(args []string, stdout, stderr io.Writer, rt setupRuntim
 	if c.fs.NArg() != 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
-	if *flags.ttl <= 0 {
-		return c.usageErrorf("--ttl must be positive")
+	if *flags.ttl < time.Millisecond {
+		return c.usageErrorf("--ttl must be at least 1ms")
 	}
 	if *flags.hubMode && (*flags.remote || *flags.codeEnv != "") {
 		return c.usageErrorf("--hub cannot be combined with remote setup; the hub machine runs local memory")
