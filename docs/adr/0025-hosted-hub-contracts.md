@@ -102,7 +102,11 @@ Before a restored hub serves traffic on a replacement host, the restore workflow
 replays every post-backup revocation (`registry.ReconcileRevocation`) and purge
 (`store.ReconcilePurgedSource`) against the restored databases. A revoked device
 never regains access, even if it was paired after the backup snapshot was taken,
-and purged source data is deleted and tombstoned before serving.
+and purged source data is deleted and tombstoned before serving. A self-hosted
+hub has no decision log. Its restore procedure keeps the list of the
+revocations off the host of the hub and replays it with
+`ohya devices reconcile-revocation` before the hub serves
+(`docs/release-operations.md`).
 
 ### 7. Tenant isolation
 

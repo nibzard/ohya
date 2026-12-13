@@ -167,6 +167,34 @@ isolated directory unless you also have matching state and a verified restore
 procedure. Keep the failed database and its WAL files together for diagnosis.
 A binary downgrade cannot undo a schema migration or newer parser output.
 
+### Revoked devices after a restore
+
+A revocation is one row of `registry.db` on the hub. A restore brings back the
+registry of the backup. A device that the owner revoked after that backup is
+active again on the restored hub. Keep a record of each revocation off the
+host of the hub, because a restore also replaces what the hub stored later:
+
+1. After each `ohya devices revoke`, save the list of the devices with the
+   backups, off the host of the hub:
+   `ohya devices list --json > <private-archive>/devices-<date>.json`. A
+   revoked device has `"state": "revoked"` in that file, and the time of the
+   revocation in `revoked_at`.
+2. Save the newest list with each backup of the state directory.
+3. After a restore, before the hub serves, run this command for each device
+   that the newest saved list shows as revoked:
+
+   ```sh
+   ohya devices reconcile-revocation --state <state-dir> \
+     --revoked-at-ms <ms> <device-id>
+   ```
+
+   `<ms>` is the time of the revocation in Unix milliseconds. Without
+   `--revoked-at-ms`, the registry records the time of the command. The
+   command marks a device of the restored registry as revoked. It adds a
+   revoked record for a device that was paired after the backup.
+4. Run `ohya devices list`. Each of these devices shows `revoked`. Then start
+   the hub.
+
 ### Re-derive rehearsal
 
 On 2026-12-05, a 1.62 GB sample from the v0.8.6 recovery point contained
