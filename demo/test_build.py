@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Test demo/build.py without its tools and without an output. Usage: python3 -m unittest demo.test_build"""
+"""Test demo/build.py without a recording and without its video tools. Usage: python3 -m unittest demo.test_build"""
 import json
 import os
 import shutil
@@ -21,7 +21,11 @@ def cast(*marks):
 
 
 CLAUDE = cast((0.5, "esc to interrupt"), (2.0, "· done"))
-CODEX = cast((0.5, "Ask Codex"), (1.0, "Working"), (2.0, "Worked for 1m"))
+CODEX = cast((0.5, "Ask Codex"), (1.0, "Working\r\n\r\n\r\n  Called ohya.sql (sql tool)\r\n"), (2.0, "Worked for 1m"))
+
+
+def plain_screen(events, tmp):
+    return "".join(data for _, _, data in events).splitlines()
 
 
 class TempCase(unittest.TestCase):
@@ -37,11 +41,18 @@ class ScenesTest(TempCase):
         (self.root / "codex.cast").write_text(CODEX)
 
     def test_scenes_find_the_row_of_the_zoom_target(self):
-        screen = [""] * 4 + ["  Called ohya.sql (sql tool)"] + [""] * 25
-        with mock.patch.object(build, "screen_lines", return_value=screen):
+        with mock.patch.object(build, "screen_lines", plain_screen):
             parts = build.scenes(self.root)
-        self.assertEqual([len(part) for part in parts if part[0] == "scene"], [4, 4])
-        self.assertEqual([part[3] for part in parts if part[0] == "scene"], [None, 4])
+        self.assertEqual([len(part[1][0]) for part in parts if part[0] == "scene"], [2, 3])
+        self.assertEqual([part[3] for part in parts if part[0] == "scene"], [None, 3])
+
+    def test_scenes_read_the_zoom_row_from_a_real_screen(self):
+        if not shutil.which("tmux"):
+            self.skipTest("tmux is not on PATH")
+        parts = build.scenes(self.root)
+        self.assertEqual(parts[4][3], 3)
+        build.build_cast(parts, self.root / "final.cast")
+        self.assertEqual(json.loads((self.root / "final.cast").read_text().splitlines()[0])["version"], 2)
 
     def test_a_missing_zoom_target_stops_the_build_before_the_outputs(self):
         final = self.root / "final.cast"

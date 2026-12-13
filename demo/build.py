@@ -84,7 +84,7 @@ def scenes(work):
     codex_idle = first(codex, r"Ask\s*Codex")
     codex_sent = first(codex, r"Working")
     codex_done = first(codex, r"Worked\s*for")
-    codex_scene = retime(codex, [
+    codex_moved, codex_length = retime(codex, [
         (0, codex_idle, 1000),
         (codex_idle, codex_sent, TYPING_SPEED),
         (codex_sent, codex_done, WORK_SPEED),
@@ -99,7 +99,7 @@ def scenes(work):
             (claude_done, claude_done + 0.5, 1),
         ]), 2.0, None),
         ("card", "codex"),
-        ("scene", codex_scene, 4.0, zoom_row(codex_scene)),
+        ("scene", (codex_moved, codex_length), 4.0, zoom_row(codex_moved)),
         ("card", "closing"),
     ]
 
