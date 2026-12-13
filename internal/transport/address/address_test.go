@@ -126,23 +126,18 @@ func TestHubKeepsAddressAcrossRestart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewHub: %v", err)
 	}
-	hostPort9027, err := net.Listen("tcp", "127.0.0.1:9027")
+	hostPort, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", HubPort))
 	if err != nil {
-		t.Fatalf("preflight bind of host port 9027: %v", err)
+		t.Skipf("another process holds host port %d, which this test holds to prove that the hub leaves it free: %v", HubPort, err)
 	}
-	hostPort9027.Close()
+	defer hostPort.Close()
 	ln, err := hub.Listen(context.Background())
 	if err != nil {
-		t.Fatalf("Listen: %v", err)
+		t.Fatalf("Listen with host port %d held by the test: %v", HubPort, err)
 	}
 	if port := ln.Addr().(*net.TCPAddr).Port; port != HubPort {
 		t.Fatalf("listener port = %d, want %d", port, HubPort)
 	}
-	stillFree, err := net.Listen("tcp", "127.0.0.1:9027")
-	if err != nil {
-		t.Fatalf("hub Listen must not bind host port 9027: %v", err)
-	}
-	stillFree.Close()
 	addr := hub.Addr()
 	if !strings.HasPrefix(addr, "tc") {
 		t.Fatalf("address %q must be a tailcat address", addr)
