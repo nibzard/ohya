@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"syscall"
 	"testing"
 )
 
@@ -65,5 +66,34 @@ func TestSelfStatsOnLinux(t *testing.T) {
 	}
 	if rss, ok := SelfRSSBytes(); !ok || rss <= 0 {
 		t.Errorf("rss bytes = %v %t, want a supported positive value", rss, ok)
+	}
+}
+
+func TestSelfRSSBytesReportsTheCurrentResidentSet(t *testing.T) {
+	const block = 128 << 20
+	before, ok := SelfRSSBytes()
+	if !ok {
+		t.Fatal("rss bytes must be a supported reading")
+	}
+	data, err := syscall.Mmap(-1, 0, block, syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+	if err != nil {
+		t.Skipf("cannot map %d bytes: %v", block, err)
+	}
+	for i := range data {
+		data[i] = 1
+	}
+	grown, grownOK := SelfRSSBytes()
+	if err := syscall.Munmap(data); err != nil {
+		t.Fatalf("release the mapped block: %v", err)
+	}
+	released, releasedOK := SelfRSSBytes()
+	if !grownOK || !releasedOK {
+		t.Fatalf("rss bytes must stay supported around the release: %t %t", grownOK, releasedOK)
+	}
+	if grown < before+block/2 {
+		t.Errorf("rss bytes rose from %v to %v after %d mapped bytes were touched; want a rise of at least %d", before, grown, block, block/2)
+	}
+	if released+block/2 > grown {
+		t.Errorf("rss bytes = %v after the release of %d mapped bytes that raised it to %v; want the current resident size, not the peak since start", released, block, grown)
 	}
 }
