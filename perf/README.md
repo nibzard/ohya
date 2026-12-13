@@ -52,7 +52,8 @@ stop fixtures (a malformed record and an oversized one), observation on
 and off in alternating order, and reports import wall time, steady RSS,
 idle write bytes, retained telemetry, and the `status --json` read
 latency against the plan 001 budgets (docs/performance.md,
-"Instrumentation overhead baseline"). The in-process counterpart is
+"Instrumentation overhead baseline"). Each daemon stops before its
+sample ends, also when a probe fails. The in-process counterpart is
 `OHYA_BENCH_OBSERVE=off|metrics|on` on the benchmark suites, compared
 with benchstat. Unlike the programs above, this one starts the real
 binary as child processes; it needs no build tag.

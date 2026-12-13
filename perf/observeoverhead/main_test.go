@@ -1,12 +1,17 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func TestPercentile(t *testing.T) {
@@ -65,6 +70,77 @@ func TestProcReadingsOnSelf(t *testing.T) {
 	sample := procSnapshot(os.Getpid())
 	if sample.writeBytes < 0 || sample.cpuSec < 0 {
 		t.Fatalf("procSnapshot(self) = %+v, want non-negative fields", sample)
+	}
+}
+
+func writeStandInDaemon(t *testing.T, dir, pidFile string, probeExit int, stays bool) string {
+	t.Helper()
+	script := "#!/bin/sh\ncase \"$1\" in status|version) exit " + strconv.Itoa(probeExit) + " ;; esac\n" +
+		"echo $$ > " + shellQuote(pidFile) + "\n"
+	if stays {
+		script += "while :; do sleep 1; done\n"
+	} else {
+		script += "exit 0\n"
+	}
+	path := filepath.Join(dir, "ohya")
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func standInRoot(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	hubDir := filepath.Join(root, "rep01-on", "hub")
+	if err := os.MkdirAll(hubDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	hub, err := store.Open(ctx, filepath.Join(hubDir, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	const device = "0123456789abcdef0123456789abcdef"
+	if err := hub.RegisterSource(ctx, "stand-in", device, "claude-code", "/stand-in.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"type":"user","sessionId":"stand-in-session"}`
+	event := store.Event{Offset: 0, End: int64(len(raw) + 1), NativeID: "stand-in-session", Kind: "user", Role: "user", Text: "stand in", RawJSON: raw, ParserVersion: 1}
+	if _, err := hub.Ingest(ctx, store.Batch{SourceID: "stand-in", DeviceID: device, Events: []store.Event{event}}); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func standInOptions() options {
+	return options{interval: time.Second, idle: time.Millisecond, statusRuns: 1}
+}
+
+func TestRunOnceStopsTheDaemonWhenAProbeFails(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("runOnce reads /proc/<pid> of the daemon")
+	}
+	root := t.TempDir()
+	pidFile := filepath.Join(root, "daemon.pid")
+	bin := writeStandInDaemon(t, root, pidFile, 1, true)
+
+	_, err := runOnce(standInOptions(), bin, standInRoot(t), 1, "on", "", 1)
+	if err == nil || !strings.Contains(err.Error(), "status") {
+		t.Fatalf("want the error of the status probe, got %v", err)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+	if err := syscall.Kill(pid, 0); err == nil {
+		t.Fatalf("the ingest daemon %d still runs after runOnce returned its error", pid)
 	}
 }
 

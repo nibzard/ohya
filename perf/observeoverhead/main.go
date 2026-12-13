@@ -164,11 +164,19 @@ func runOnce(opts options, bin, root string, rep int, side, corpusDir string, ex
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	stopped := false
+	stop := func() {
+		if !stopped {
+			_ = cmd.Process.Kill()
+			<-done
+			stopped = true
+		}
+	}
+	defer stop()
 
 	counts, err := pollEvents(dbPath, expected, importTimeout)
 	if err != nil {
-		_ = cmd.Process.Kill()
-		<-done
+		stop()
 		return res, fmt.Errorf("%w; daemon stderr:\n%s", err, stderr.String())
 	}
 	res.importMS = time.Since(start).Milliseconds()
@@ -209,6 +217,7 @@ func runOnce(opts options, bin, root string, rep int, side, corpusDir string, ex
 	}
 	select {
 	case err := <-done:
+		stopped = true
 		if err != nil {
 			if ee, ok := err.(*exec.ExitError); ok {
 				res.exitCode = ee.ExitCode()
@@ -217,8 +226,7 @@ func runOnce(opts options, bin, root string, rep int, side, corpusDir string, ex
 			}
 		}
 	case <-time.After(30 * time.Second):
-		_ = cmd.Process.Kill()
-		<-done
+		stop()
 		res.err = "daemon ignored SIGTERM"
 	}
 
