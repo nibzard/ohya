@@ -22,6 +22,7 @@ import (
 	"github.com/nibzard/ohya/internal/antigravity"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
+	"github.com/nibzard/ohya/internal/workspace"
 )
 
 func claudeDeriver(version int, mutate func(*Event)) ParserDeriver {
@@ -303,6 +304,11 @@ func TestReDeriveRewritesTextSessionsAndFTS(t *testing.T) {
 func TestReDeriveMovesSessions(t *testing.T) {
 	hub, _ := ingestFixtureHub(t)
 	old := SessionID(deviceHex, "claude-code", "00000000-0000-4000-8000-0000000000a1")
+	if _, err := hub.ObserveWorkspaces(context.Background(), deviceHex, []workspace.Observation{
+		{Path: "/home/dev/fixture-project", Repo: "github.com/org/fixture"},
+	}); err != nil {
+		t.Fatal(err)
+	}
 
 	res, err := hub.ReDerive(context.Background(), []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, func(ev *Event) {
 		ev.NativeID = "thread-renamed"
@@ -323,8 +329,61 @@ func TestReDeriveMovesSessions(t *testing.T) {
 		row.Cwd.String != "/home/dev/fixture-project" || row.Model.String != "fixture-model-v1" {
 		t.Fatalf("moved session = %+v", row)
 	}
+	if row.Repo.String != "github.com/org/fixture" {
+		t.Fatalf("repository of the moved session = %q; the renamed session still uses the observed directory", row.Repo.String)
+	}
+	if got := hubCount(t, hub, `SELECT count(*) FROM workspaces WHERE path = '/home/dev/fixture-project'`); got != 1 {
+		t.Fatalf("workspaces rows for the directory of the renamed session = %d, want 1", got)
+	}
 	if u := tokenTotals(t, hub, SessionID(deviceHex, "claude-code", "thread-renamed")); u.InputTokens != 180 {
 		t.Fatalf("moved token totals = %+v", u)
+	}
+}
+
+func TestReDerivePrunesTheWorkspaceOfADroppedSession(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	for _, src := range []struct{ id, native, cwd string }{
+		{"src-w1", "ws-1", "/work/secret"},
+		{"src-w2", "ws-2", "/work/shared"},
+		{"src-w3", "ws-3", "/work/shared"},
+	} {
+		mustRegisterAs(t, hub, src.id, deviceHex, "claude-code", "/c/"+src.id+".jsonl")
+		raw := fmt.Sprintf(`{"type":"user","cwd":%q,"sessionId":%q,"message":{"role":"user","content":"one record of %s"}}`,
+			src.cwd, src.native, src.native)
+		event := mkEvent(0, raw)
+		event.NativeID, event.Cwd = src.native, src.cwd
+		mustIngest(t, hub, Batch{SourceID: src.id, DeviceID: deviceHex, Events: []Event{event}})
+	}
+	if _, err := hub.ObserveWorkspaces(ctx, deviceHex, []workspace.Observation{
+		{Path: "/work/secret", Repo: "github.com/org/secret"},
+		{Path: "/work/shared", Repo: "github.com/org/shared"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, func(ev *Event) {
+		switch ev.NativeID {
+		case "ws-1":
+			ev.NativeID, ev.Cwd = "ws-1-renamed", "/work/moved"
+		case "ws-3":
+			ev.NativeID, ev.Cwd = "ws-3-renamed", "/work/moved"
+		}
+	})}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := hubCount(t, hub, `SELECT count(*) FROM sessions WHERE native_id IN ('ws-1', 'ws-3')`); got != 0 {
+		t.Fatalf("the sessions that lost all their rows survive the re-derive: %d", got)
+	}
+	if got := hubCount(t, hub, `SELECT count(*) FROM sessions WHERE native_id IN ('ws-1-renamed', 'ws-2', 'ws-3-renamed')`); got != 3 {
+		t.Fatalf("%d of the three rebuilt sessions exist, want 3", got)
+	}
+	if got := hubCount(t, hub, `SELECT count(*) FROM workspaces WHERE path = '/work/secret'`); got != 0 {
+		t.Fatalf("the workspace of the dropped session ws-1 survives the re-derive: %d rows; no session uses the directory now", got)
+	}
+	if got := hubCount(t, hub, `SELECT count(*) FROM workspaces WHERE path = '/work/shared'`); got != 1 {
+		t.Fatalf("workspaces rows for /work/shared = %d, want 1: session ws-2 still uses the directory", got)
 	}
 }
 

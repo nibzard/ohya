@@ -762,8 +762,13 @@ it. Each chunk is one `BEGIN IMMEDIATE` transaction:
    count the rows of a current source again. An expansion that adds no source
    of the bound agent stops the pass with an error, because the next attempt
    would repeat the same walk.
-5. It deletes each session that lost all its rows, writes the aggregates of
-   the other touched sessions, and commits.
+5. It writes the aggregates of the sessions that kept rows, then deletes
+   each session that lost all its rows, and commits. The deletion is the
+   deletion of a purge: the token totals go with the session, and so does a
+   `workspaces` row that no other session of the device uses. The
+   aggregates come first, because a session that the walk moved to another
+   session ID must carry its directory before the directory of the dropped
+   session is checked.
 
 A row rewrite uses one of two statements. A row that keeps its session and
 its replay original gets an `UPDATE` of the derived columns only. A row that

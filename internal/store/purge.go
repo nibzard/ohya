@@ -404,7 +404,7 @@ func purgeOneSourceTx(ctx context.Context, tx *sql.Tx, src PurgeSource, scope st
 		return fmt.Errorf("store: purge source %s: delete events: %w", src.ID, err)
 	}
 	for _, sid := range sessions {
-		if err := dropSessionIfEmpty(ctx, tx, sid); err != nil {
+		if _, err := dropSessionIfEmpty(ctx, tx, sid); err != nil {
 			return fmt.Errorf("store: purge source %s: %w", src.ID, err)
 		}
 	}
@@ -431,32 +431,32 @@ func purgeOneSourceTx(ctx context.Context, tx *sql.Tx, src PurgeSource, scope st
 	return nil
 }
 
-func dropSessionIfEmpty(ctx context.Context, tx *sql.Tx, sid string) error {
+func dropSessionIfEmpty(ctx context.Context, tx *sql.Tx, sid string) (bool, error) {
 	var hasEvents bool
 	if err := tx.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM events WHERE session_id = ?)`, sid).Scan(&hasEvents); err != nil {
-		return fmt.Errorf("read session %s events: %w", sid, err)
+		return false, fmt.Errorf("read session %s events: %w", sid, err)
 	}
 	if hasEvents {
-		return nil
+		return false, nil
 	}
 	var deviceID string
 	var cwd sql.NullString
 	err := tx.QueryRowContext(ctx,
 		`SELECT device_id, cwd FROM sessions WHERE id = ?`, sid).Scan(&deviceID, &cwd)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("read session %s workspace: %w", sid, err)
+		return false, fmt.Errorf("read session %s workspace: %w", sid, err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM session_token_usage WHERE session_id = ?`, sid); err != nil {
-		return fmt.Errorf("delete token usage of session %s: %w", sid, err)
+		return false, fmt.Errorf("delete token usage of session %s: %w", sid, err)
 	}
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM sessions WHERE id = ?`, sid); err != nil {
-		return fmt.Errorf("delete session %s: %w", sid, err)
+		return false, fmt.Errorf("delete session %s: %w", sid, err)
 	}
 	if cwd.Valid && cwd.String != "" {
 		if _, err := tx.ExecContext(ctx,
@@ -464,15 +464,15 @@ func dropSessionIfEmpty(ctx context.Context, tx *sql.Tx, sid string) error {
 			 WHERE device_id = ? AND path = ?
 			   AND NOT EXISTS (SELECT 1 FROM sessions WHERE device_id = ? AND cwd = ?)`,
 			deviceID, cwd.String, deviceID, cwd.String); err != nil {
-			return fmt.Errorf("prune workspace for session %s: %w", sid, err)
+			return false, fmt.Errorf("prune workspace for session %s: %w", sid, err)
 		}
 	}
-	return nil
+	return true, nil
 }
 
 func dropEmptySelectedSessionsTx(ctx context.Context, tx *sql.Tx, plan PurgePlan) error {
 	for _, ps := range plan.Sessions {
-		if err := dropSessionIfEmpty(ctx, tx, ps.ID); err != nil {
+		if _, err := dropSessionIfEmpty(ctx, tx, ps.ID); err != nil {
 			return fmt.Errorf("store: purge: %w", err)
 		}
 	}

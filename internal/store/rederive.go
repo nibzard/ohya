@@ -1024,21 +1024,23 @@ func (w *rederiveWriter) outsideSources(ctx context.Context, walked []rederiveSo
 func (w *rederiveWriter) finishSessions(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	var done []string
 	for _, sid := range slices.Sorted(maps.Keys(w.sessions)) {
-		st := w.sessions[sid]
-		if st.written == 0 {
-			res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sid)
-			if err != nil {
-				return nil, fmt.Errorf("store: re-derive session %s: drop the emptied session: %w", sid, err)
+		if st := w.sessions[sid]; st.written > 0 {
+			if err := finalizeSession(ctx, tx, st.state); err != nil {
+				return nil, err
 			}
-			if n, err := res.RowsAffected(); err == nil && n > 0 {
+			done = append(done, sid)
+		}
+	}
+	for _, sid := range slices.Sorted(maps.Keys(w.sessions)) {
+		if st := w.sessions[sid]; st.written == 0 {
+			dropped, err := dropSessionIfEmpty(ctx, tx, sid)
+			if err != nil {
+				return nil, fmt.Errorf("store: re-derive: %w", err)
+			}
+			if dropped {
 				done = append(done, sid)
 			}
-			continue
 		}
-		if err := finalizeSession(ctx, tx, st.state); err != nil {
-			return nil, err
-		}
-		done = append(done, sid)
 	}
 	return done, nil
 }
