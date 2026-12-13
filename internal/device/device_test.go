@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -65,6 +66,40 @@ func TestLoadOrCreateMakesStableID(t *testing.T) {
 	}
 	if !strings.Contains(string(after), `"device_id": "`+id+`"`) {
 		t.Fatalf("identity file does not record the ID:\n%s", after)
+	}
+}
+
+func TestLoadOrCreateConcurrentStartersKeepOneIdentity(t *testing.T) {
+	const trials, starters = 40, 8
+	for trial := range trials {
+		dir := t.TempDir()
+		ids := make([]string, starters)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for g := range starters {
+			wg.Add(1)
+			go func(g int) {
+				defer wg.Done()
+				<-start
+				id, err := LoadOrCreate(dir)
+				if err != nil {
+					t.Errorf("trial %d, starter %d: %v", trial, g, err)
+					return
+				}
+				ids[g] = id
+			}(g)
+		}
+		close(start)
+		wg.Wait()
+		stored, err := Load(dir)
+		if err != nil {
+			t.Fatalf("trial %d: Load: %v", trial, err)
+		}
+		for g, id := range ids {
+			if id != stored {
+				t.Fatalf("trial %d: starter %d keeps identity %s, but %s holds %s", trial, g, id, FileName, stored)
+			}
+		}
 	}
 }
 

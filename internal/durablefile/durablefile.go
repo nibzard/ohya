@@ -1,7 +1,9 @@
 package durablefile
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -46,6 +48,38 @@ func WriteMode(path string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	return nil
+}
+
+func CreateExclusive(path string, data []byte) (bool, error) {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return false, fmt.Errorf("durablefile: create temporary file in %s: %w", dir, err)
+	}
+	name := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return false, fmt.Errorf("durablefile: write %s: %w", name, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return false, fmt.Errorf("durablefile: flush %s: %w", name, err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return false, fmt.Errorf("durablefile: close %s: %w", name, err)
+	}
+	if err := os.Link(name, path); err != nil {
+		_ = os.Remove(name)
+		if errors.Is(err, fs.ErrExist) {
+			return false, nil
+		}
+		return false, fmt.Errorf("durablefile: create %s: %w", path, err)
+	}
+	_ = os.Remove(name)
+	return true, syncDir(dir)
 }
 
 func syncDir(dir string) error {

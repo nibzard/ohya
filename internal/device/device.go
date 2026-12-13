@@ -27,7 +27,10 @@ type identityFile struct {
 }
 
 func Load(dir string) (string, error) {
-	path := filepath.Join(dir, FileName)
+	return load(filepath.Join(dir, FileName))
+}
+
+func load(path string) (string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return "", err
@@ -53,8 +56,15 @@ func LoadOrCreate(dir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := durablefile.Write(path, data); err != nil {
+	created, err := durablefile.CreateExclusive(path, data)
+	if err != nil {
 		return "", err
+	}
+	if !created {
+		id, err = load(path)
+		if err != nil {
+			return "", fmt.Errorf("device: read %s: %w", path, err)
+		}
 	}
 	return id, nil
 }
