@@ -221,7 +221,10 @@ func ApplyTOMLEntry(path, receiptPath string, command Command) (bool, error) {
 	if err := durablefile.Write(receiptPath, encoded); err != nil {
 		return false, err
 	}
-	return true, replaceTOML(path, raw, append(bytes.Clone(base), []byte(block)...))
+	if err := replaceTOML(path, raw, append(bytes.Clone(base), []byte(block)...)); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func RemoveTOMLEntry(receiptPath string) (bool, error) {

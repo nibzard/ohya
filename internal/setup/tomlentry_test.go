@@ -33,6 +33,40 @@ func TestTOMLEntryPreservesConfiguration(t *testing.T) {
 	}
 }
 
+func TestTOMLEntryReportsAFailedWriteAsUnchanged(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes to a directory regardless of its mode")
+	}
+	dir := t.TempDir()
+	configDir := filepath.Join(dir, "codex")
+	path, r := filepath.Join(configDir, "config.toml"), filepath.Join(dir, "receipt.json")
+	original := "model = 'custom'\n"
+	if err := os.Mkdir(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(configDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(configDir, 0o700) })
+	c := Command{Command: "/bin/ohya", Args: []string{"mcp"}}
+	changed, err := ApplyTOMLEntry(path, r, c)
+	if err == nil || changed {
+		t.Fatalf("a failed write reports a change: apply = %v, %v", changed, err)
+	}
+	if raw, err := os.ReadFile(path); err != nil || string(raw) != original {
+		t.Fatalf("config = %q, %v", raw, err)
+	}
+	if err := os.Chmod(configDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := ApplyTOMLEntry(path, r, c); err != nil || !changed {
+		t.Fatalf("apply after the directory is writable = %v, %v", changed, err)
+	}
+}
+
 func TestTOMLEntryRejectsForeignAndEdited(t *testing.T) {
 	for _, owned := range []bool{false, true} {
 		dir := t.TempDir()
