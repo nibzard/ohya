@@ -111,6 +111,8 @@ func jsonClassOf(err error) (code, hint string) {
 		return "replica_server_error", "the message has the status and the code of the server; check the server, then run the sync again"
 	case errors.Is(err, migrate.ErrStagingIncomplete):
 		return "migration_staging_incomplete", "run ohya cloud migrate --abort, then start the migration again without --resume"
+	case errors.Is(err, migrate.ErrStagingShared):
+		return "migration_staging_shared", "pass --staging-dir a directory that holds the staged files of the migration only; the state directory is not one"
 	case errors.Is(err, migrate.ErrNothingToResume):
 		return "migration_not_found", "run ohya cloud migrate without --resume to start a migration"
 	case errors.Is(err, migrate.ErrDeltaTooLarge):

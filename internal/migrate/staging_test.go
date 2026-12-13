@@ -436,32 +436,80 @@ func TestPageDeltaRefusesAnotherPageSize(t *testing.T) {
 	}
 }
 
-func TestRemoveStagedFilesKeepsOtherFiles(t *testing.T) {
-	dir := t.TempDir()
-	names := []string{"seed.db", seedCompName, seedIndexName, "catchup.db", "final.db", "registry.db",
-		deltaName(1), indexName(1), listName(1), deltaName(2) + tmpSuffix, seedCompName + tmpSuffix}
+func writeStagedFiles(t *testing.T, dir string, names []string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range names {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+func TestRemoveStagedFilesKeepsOtherFiles(t *testing.T) {
+	dir := t.TempDir()
+	names := []string{"seed.db", seedCompName, seedIndexName, "catchup.db", "final.db", registrySnapName,
+		deltaName(1), indexName(1), listName(1), deltaName(2) + tmpSuffix, seedCompName + tmpSuffix}
+	writeStagedFiles(t, dir, names)
 	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("keep"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := removeStagedFiles(dir); err != nil {
-		t.Fatal(err)
+	kept := append(slices.Clone(names), "notes.txt")
+	slices.Sort(kept)
+	err := removeStagedFiles(dir)
+	if !errors.Is(err, ErrStagingShared) || !strings.Contains(err.Error(), "notes.txt") {
+		t.Fatalf("a directory with another file returned %v; want ErrStagingShared with the name of that file", err)
 	}
-	if got := dirNames(t, dir); !slices.Equal(got, []string{"notes.txt"}) {
-		t.Fatalf("the staging directory holds %v; it must hold notes.txt only", got)
+	if got := dirNames(t, dir); !slices.Equal(got, kept) {
+		t.Fatalf("the staging directory holds %v; a refused removal must keep every file", got)
 	}
-	if err := removeStagingDir(dir); err == nil {
-		t.Fatal("removeStagingDir must report a directory that keeps other files")
+	if err := removeStagingDir(dir); !errors.Is(err, ErrStagingShared) {
+		t.Fatalf("removeStagingDir returned %v; want ErrStagingShared", err)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "notes.txt")); err != nil {
-		t.Fatalf("the other file is gone: %v", err)
+	if got := dirNames(t, dir); !slices.Equal(got, kept) {
+		t.Fatalf("the staging directory holds %v after the refused removal; want every file", got)
+	}
+	if raw, err := os.ReadFile(filepath.Join(dir, "notes.txt")); err != nil || string(raw) != "keep" {
+		t.Fatalf("the other file changed: %q, %v", raw, err)
 	}
 	if err := removeStagedFiles(filepath.Join(dir, "missing")); err != nil {
 		t.Fatalf("a missing staging directory returned %v", err)
+	}
+	clean := t.TempDir()
+	writeStagedFiles(t, clean, names)
+	if err := removeStagingDir(clean); err != nil {
+		t.Fatalf("a directory with staged files only returned %v", err)
+	}
+	if _, err := os.Stat(clean); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the staging directory stays after the removal: %v", err)
+	}
+}
+
+func TestRemoveStagedFilesReadsTheNamedDirectory(t *testing.T) {
+	base := t.TempDir()
+	names := []string{deltaName(1), seedCompName, seedIndexName}
+	literal := filepath.Join(base, "bracket[1]")
+	sibling := filepath.Join(base, "bracket1")
+	writeStagedFiles(t, literal, names)
+	writeStagedFiles(t, sibling, names)
+	if err := removeStagedFiles(literal); err != nil {
+		t.Fatalf("removeStagedFiles returned %v for a directory with glob characters in its name", err)
+	}
+	if got := dirNames(t, literal); len(got) != 0 {
+		t.Fatalf("the staging directory holds %v; it must be empty", got)
+	}
+	if got := dirNames(t, sibling); !slices.Equal(got, names) {
+		t.Fatalf("the sibling directory holds %v; the removal must not touch it", got)
+	}
+	unbalanced := filepath.Join(base, "un[balanced")
+	writeStagedFiles(t, unbalanced, names)
+	if err := removeStagingDir(unbalanced); err != nil {
+		t.Fatalf("removeStagingDir returned %v for a directory with an unbalanced bracket in its name", err)
+	}
+	if got := dirNames(t, base); !slices.Equal(got, []string{"bracket1", "bracket[1]"}) {
+		t.Fatalf("the parent directory holds %v", got)
 	}
 }
 

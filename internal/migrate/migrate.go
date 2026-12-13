@@ -43,20 +43,22 @@ const (
 	responseHeaderWait = time.Hour
 	tmpSuffix          = ".tmp"
 
-	seedCompName  = "seed.db.zst"
-	seedIndexName = "seed.idx"
+	seedCompName     = "seed.db.zst"
+	seedIndexName    = "seed.idx"
+	registrySnapName = "registry.snap"
 )
 
 var (
 	ErrNothingToResume   = errors.New("migrate: --resume found no interrupted migration of this hub")
 	ErrStagingIncomplete = errors.New("migrate: the staged files of the migration are incomplete")
+	ErrStagingShared     = errors.New("migrate: the staging directory holds files that are not staged files of the migration")
 	ErrStagingSpace      = errors.New("migrate: insufficient staging space")
 	ErrDeltaTooLarge     = errors.New("migrate: a delta is above the limit of the server")
 	ErrStaleDelta        = errors.New("migrate: the server stores a delta of a later attempt")
 )
 
 var stagedPatterns = []string{
-	"seed.db", seedCompName, seedIndexName, "catchup.db", "final.db", "registry.db",
+	"seed.db", seedCompName, seedIndexName, "catchup.db", "final.db", registrySnapName,
 	"delta-*.bin", "idx-*.idx", "delta-*.list",
 }
 
@@ -480,7 +482,7 @@ func (s *session) handoffBody(ctx context.Context) ([]byte, error) {
 	}
 	registryPath := filepath.Join(s.opts.StateDir, "registry.db")
 	if _, err := os.Stat(registryPath); err == nil {
-		snap := filepath.Join(s.opts.StagingDir, "registry.db")
+		snap := filepath.Join(s.opts.StagingDir, registrySnapName)
 		os.Remove(snap)
 		if err := store.Backup(ctx, registryPath, snap, nil); err != nil {
 			return nil, err
@@ -638,17 +640,39 @@ func indexPath(dir string, seq uint64) string {
 }
 
 func removeStagedFiles(dir string) error {
-	for _, pattern := range stagedPatterns {
-		for _, name := range []string{pattern, pattern + tmpSuffix} {
-			paths, _ := filepath.Glob(filepath.Join(dir, name))
-			for _, path := range paths {
-				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-					return err
-				}
-			}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var others []string
+	for _, entry := range entries {
+		if entry.IsDir() || !stagedName(entry.Name()) {
+			others = append(others, entry.Name())
+		}
+	}
+	if len(others) > 0 {
+		return fmt.Errorf("%w: %s: %s", ErrStagingShared, dir, strings.Join(others, ", "))
+	}
+	for _, entry := range entries {
+		if err := os.Remove(filepath.Join(dir, entry.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
 	return nil
+}
+
+func stagedName(name string) bool {
+	name = strings.TrimSuffix(name, tmpSuffix)
+	for _, pattern := range stagedPatterns {
+		match, err := filepath.Match(pattern, name)
+		if err == nil && match {
+			return true
+		}
+	}
+	return false
 }
 
 func removeStagingDir(dir string) error {

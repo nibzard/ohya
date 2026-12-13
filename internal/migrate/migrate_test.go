@@ -17,9 +17,11 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -833,6 +835,111 @@ func TestMigrationAbortEndsTheMigrationAndItsFiles(t *testing.T) {
 	opts.Resume = true
 	if _, err := Run(ctx, opts); !errors.Is(err, ErrNothingToResume) {
 		t.Fatalf("a resume after an abort returned %v; want ErrNothingToResume", err)
+	}
+}
+
+func TestMigrationAbortKeepsTheFilesOfASharedStagingDirectory(t *testing.T) {
+	ctx := context.Background()
+	localDir := t.TempDir()
+	dbPath := newHub(t, localDir)
+	addBlobs(t, dbPath, 1)
+	mock, srv := newMockServer(t)
+	mock.failChunk = 1
+	opts := Options{
+		Endpoint: srv.URL, HubID: "hub-1", Token: "tok-1", DBPath: dbPath, StateDir: localDir,
+		ChunkBytes: 32 << 10, HTTP: srv.Client(),
+	}
+	if _, err := Run(ctx, opts); err == nil {
+		t.Fatal("expected the first run to fail at chunk 1")
+	}
+	staged := filepath.Join(localDir, "migration-staging")
+	if err := os.WriteFile(filepath.Join(staged, "notes.txt"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := Abort(ctx, opts)
+	if !errors.Is(err, ErrStagingShared) || !strings.Contains(err.Error(), "notes.txt") {
+		t.Fatalf("Abort returned %v; want ErrStagingShared with the name of the other file", err)
+	}
+	if _, aborts, _ := mock.counters(); aborts != 1 {
+		t.Fatalf("aborts = %d; the server must end the migration before the removal runs", aborts)
+	}
+	if st := readState(t, localDir); st.Status != "aborted" {
+		t.Fatalf("the state after the abort is %+v", st)
+	}
+	want := []string{"notes.txt", seedCompName, seedIndexName}
+	if got := dirNames(t, staged); !slices.Equal(got, want) {
+		t.Fatalf("the staging directory holds %v; the refused removal must keep every file", got)
+	}
+}
+
+func TestMigrationRefusesAStagingDirectoryOfAnotherUse(t *testing.T) {
+	ctx := context.Background()
+	stagedNames := []string{seedCompName, seedIndexName, deltaName(1)}
+	cases := []struct {
+		name  string
+		path  string
+		entry string
+	}{
+		{name: "another file", path: "notes.txt", entry: "notes.txt"},
+		{name: "registry", path: "registry.db", entry: "registry.db"},
+		{name: "device", path: "device.json", entry: "device.json"},
+		{name: "hub database", path: "hub.db", entry: "hub.db"},
+		{name: "credential", path: "credential.json", entry: "credential.json"},
+		{name: "directory of the state", path: filepath.Join("tailcat-hub", "identity.json"), entry: "tailcat-hub"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			localDir := t.TempDir()
+			dbPath := newHub(t, localDir)
+			addEvents(t, dbPath, "the hub stays in place")
+			staged := filepath.Join(t.TempDir(), "staged")
+			writeStagedFiles(t, staged, stagedNames)
+			foreign := filepath.Join(staged, tc.path)
+			if err := os.MkdirAll(filepath.Dir(foreign), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(foreign, []byte("not a staged file"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			var requests atomic.Int32
+			mock, srv := newMockServer(t)
+			handler := srv.Config.Handler
+			srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				handler.ServeHTTP(w, r)
+			})
+			opts := Options{
+				Endpoint: srv.URL, HubID: "hub-1", Token: "tok-1", DBPath: dbPath, StateDir: localDir,
+				StagingDir: staged, ChunkBytes: 64 << 10, HTTP: srv.Client(),
+			}
+			if _, err := Run(ctx, opts); !errors.Is(err, ErrStagingShared) || !strings.Contains(err.Error(), tc.entry) {
+				t.Fatalf("Run returned %v; want ErrStagingShared with the name of %s", err, tc.entry)
+			}
+			if requests.Load() != 0 {
+				t.Fatalf("the device sent %d requests after it refused the staging directory", requests.Load())
+			}
+			if _, err := os.Stat(filepath.Join(localDir, "migration_state.json")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the refused run wrote a state file: %v", err)
+			}
+			for _, name := range append(slices.Clone(stagedNames), tc.path) {
+				if _, err := os.Stat(filepath.Join(staged, name)); err != nil {
+					t.Fatalf("%s is gone from the refused staging directory: %v", name, err)
+				}
+			}
+			if err := os.RemoveAll(filepath.Join(staged, tc.entry)); err != nil {
+				t.Fatal(err)
+			}
+			res, err := Run(ctx, opts)
+			if err != nil || res.StagedDir != "" {
+				t.Fatalf("the run in the directory that holds staged files only returned %+v, %v", res, err)
+			}
+			if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the staging directory stays after the migration: %v", err)
+			}
+			if got := eventTexts(t, mock.finalDBPath); got != "the hub stays in place" {
+				t.Fatalf("the installed hub holds %q", got)
+			}
+		})
 	}
 }
 

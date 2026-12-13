@@ -446,6 +446,13 @@ state directory. `--staging-dir` puts it on another disk. `migrate` checks the
 space before each snapshot and before each delta. It removes the staged files
 after the handoff and after `--abort`.
 
+The staging directory must hold the staged files of the migration only. Pass
+`--staging-dir` a directory of its own. The state directory is not one: it
+holds `registry.db`, `device.json`, and `hub.db`. When the staging directory
+holds another file, `migrate` removes nothing there. A new migration stops
+before it contacts the server and reports `migration_staging_shared`. `--abort`
+ends the migration on the server and then reports the files that stay.
+
 `--resume` continues the migration of this hub that is in progress, and it
 refuses when there is none. An interrupt keeps the staged files for the next
 `--resume`. A resume needs the staged seed and the page index of the last

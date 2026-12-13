@@ -158,3 +158,46 @@ func TestCloudMigrateReportsANewerStoredDelta(t *testing.T) {
 		t.Fatalf("the device sent %d handoffs after the refused delta; want 0", handoffs.Load())
 	}
 }
+
+func TestCloudMigrateRefusesASharedStagingDirectory(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	hub, err := store.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+	staging := filepath.Join(dir, "staged")
+	if err := os.Mkdir(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(staging, "registry.db"), []byte("the device registry"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OHYA_CLOUD_TOKEN", "tok-1")
+	flags := []string{"--endpoint", "https://cloud.example.com", "--hub", "hub-1", "--db", dbPath, "--staging-dir", staging}
+
+	var out, warns bytes.Buffer
+	err = runCloudMigrate(append([]string{"--json"}, flags...), &out, &warns)
+	if !errors.Is(err, migrate.ErrStagingShared) {
+		t.Fatalf("cloud migrate --json returned %v; want ErrStagingShared", err)
+	}
+	for _, want := range []string{
+		`"code":"migration_staging_shared"`,
+		`"hint":"pass --staging-dir a directory that holds the staged files of the migration only`,
+		"registry.db",
+	} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("the JSON output lacks %s: %s", want, out.String())
+		}
+	}
+	out.Reset()
+	if err := runCloudMigrate(flags, &out, &warns); !errors.Is(err, migrate.ErrStagingShared) || !strings.Contains(err.Error(), "registry.db") {
+		t.Fatalf("cloud migrate in text mode returned %v", err)
+	}
+	if raw, err := os.ReadFile(filepath.Join(staging, "registry.db")); err != nil || string(raw) != "the device registry" {
+		t.Fatalf("the registry of the staging directory changed: %q, %v", raw, err)
+	}
+}
