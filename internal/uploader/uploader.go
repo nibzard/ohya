@@ -1071,7 +1071,7 @@ func (u *Uploader) connect(ctx context.Context) error {
 }
 
 func (u *Uploader) offer() hubsync.Capabilities {
-	caps := hubsync.CapSourceWorkspace | hubsync.CapBatchProbes
+	caps := hubsync.CapSourceWorkspace | hubsync.CapBatchProbes | hubsync.CapReadOnlyCode
 	if !u.opts.DisableCompression {
 		caps |= hubsync.CapZstdBatches
 	}

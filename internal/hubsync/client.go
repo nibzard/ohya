@@ -23,6 +23,10 @@ var ErrKeepaliveUnsupported = errors.New("hubsync: hub does not accept keepalive
 
 var ErrTransport = errors.New("hubsync: transport failed")
 
+var errNoCapabilityFrames = errors.New("hubsync: hub does not accept capability frames")
+
+const remoteOffer = CapRemoteStatus | CapReadOnlyCode
+
 type RemoteClient struct {
 	conn       net.Conn
 	br         *bufio.Reader
@@ -100,31 +104,40 @@ func (c *RemoteClient) hasUnreadBytes() bool {
 	return c.br != nil && c.br.Buffered() > 0
 }
 
-func (c *RemoteClient) Keepalive(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+func (c *RemoteClient) negotiate(ctx context.Context) error {
 	var caps Capabilities
 	var perr *Error
 	err := c.roundTrip(ctx,
-		func(w io.Writer) error { return WriteCapabilities(w, CapRemoteStatus) },
+		func(w io.Writer) error { return WriteCapabilities(w, remoteOffer) },
 		func(r io.Reader) error {
 			var rerr error
 			caps, perr, rerr = ReadWelcome(r)
 			return rerr
 		})
-	if err != nil {
-		return fmt.Errorf("hubsync: remote keepalive: %w", err)
-	}
-	if perr != nil {
-		if perr.Code == CodeMalformed || perr.Code == CodeVersion {
-			c.negotiated = true
-			c.caps = 0
-			return ErrKeepaliveUnsupported
-		}
+	switch {
+	case err != nil:
+		return err
+	case perr == nil:
+		c.caps = caps
+	case perr.Code == CodeMalformed, perr.Code == CodeVersion:
+		c.caps = 0
+		err = errNoCapabilityFrames
+	default:
 		return perr
 	}
 	c.negotiated = true
-	c.caps = caps
+	return err
+}
+
+func (c *RemoteClient) Keepalive(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.negotiate(ctx); err != nil {
+		if errors.Is(err, errNoCapabilityFrames) {
+			return ErrKeepaliveUnsupported
+		}
+		return fmt.Errorf("hubsync: remote keepalive: %w", err)
+	}
 	return nil
 }
 
@@ -152,6 +165,11 @@ func (c *RemoteClient) Query(ctx context.Context, query string) (memory.Result, 
 func (c *RemoteClient) Annotate(ctx context.Context, request []byte) (store.AnnotateResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if !c.negotiated {
+		if err := c.negotiate(ctx); err != nil {
+			return store.AnnotateResult{}, fmt.Errorf("hubsync: remote annotate negotiate: %w", err)
+		}
+	}
 	var result store.AnnotateResult
 	var perr *Error
 	err := c.roundTrip(ctx,
@@ -174,28 +192,12 @@ func (c *RemoteClient) Diagnostics(ctx context.Context) (RemoteStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.negotiated {
-		var caps Capabilities
-		var perr *Error
-		err := c.roundTrip(ctx,
-			func(w io.Writer) error { return WriteCapabilities(w, CapRemoteStatus) },
-			func(r io.Reader) error {
-				var rerr error
-				caps, perr, rerr = ReadWelcome(r)
-				return rerr
-			})
-		if err != nil {
-			return RemoteStatus{}, fmt.Errorf("hubsync: remote status negotiate: %w", err)
-		}
-		if perr != nil {
-			if perr.Code == CodeMalformed {
-				c.negotiated = true
-				c.caps = 0
+		if err := c.negotiate(ctx); err != nil {
+			if errors.Is(err, errNoCapabilityFrames) {
 				return RemoteStatus{}, ErrRemoteStatusUnsupported
 			}
-			return RemoteStatus{}, perr
+			return RemoteStatus{}, fmt.Errorf("hubsync: remote status negotiate: %w", err)
 		}
-		c.negotiated = true
-		c.caps = caps
 	}
 	if c.caps&CapRemoteStatus == 0 {
 		return RemoteStatus{}, ErrRemoteStatusUnsupported

@@ -89,6 +89,7 @@ type connSession struct {
 	cancel       context.CancelFunc
 	writeTimeout time.Duration
 	writeUntil   time.Time
+	offered      Capabilities
 }
 
 func (s *connSession) Write(p []byte) (int, error) {
@@ -368,17 +369,17 @@ func (e *Endpoint) authenticate(ctx context.Context, session *connSession) (stri
 	return e.auth.Authenticate(ctx, &deadlineConn{Conn: conn, session: session})
 }
 
-func (e *Endpoint) handleRegistration(ctx context.Context, w io.Writer, deviceID string, reg Registration) bool {
+func (e *Endpoint) handleRegistration(ctx context.Context, session *connSession, deviceID string, reg Registration) bool {
 	if reg.DeviceID != deviceID {
-		_ = WriteError(w, CodeAuth, fmt.Sprintf(
+		_ = WriteError(session, CodeAuth, fmt.Sprintf(
 			"registration names device %s, but the connection belongs to %s", reg.DeviceID, deviceID))
 		return true
 	}
 	if e.opts.ReadOnly {
-		return WriteError(w, CodeReadOnly, "hub is in read-only mode") != nil
+		return e.refuseWhileReadOnly(session)
 	}
 	if !events.Supported(reg.Agent) {
-		return WriteError(w, CodeUnsupported,
+		return WriteError(session, CodeUnsupported,
 			fmt.Sprintf("agent %q has no parser at this hub; this hub parses %q", reg.Agent, events.Agents)) != nil
 	}
 	storeStart := time.Now()
@@ -388,19 +389,19 @@ func (e *Endpoint) handleRegistration(ctx context.Context, w io.Writer, deviceID
 	e.observer.Observe("hub_store_duration", time.Since(storeStart))
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		return WriteError(w, storeErrorCode(err), err.Error()) != nil
+		return WriteError(session, storeErrorCode(err), err.Error()) != nil
 	}
-	return WriteAck(w, Ack{}) != nil
+	return WriteAck(session, Ack{}) != nil
 }
 
-func (e *Endpoint) handleSourceWorkspace(ctx context.Context, w io.Writer, deviceID string, sw SourceWorkspace) bool {
+func (e *Endpoint) handleSourceWorkspace(ctx context.Context, session *connSession, deviceID string, sw SourceWorkspace) bool {
 	if sw.DeviceID != deviceID {
-		_ = WriteError(w, CodeAuth, fmt.Sprintf(
+		_ = WriteError(session, CodeAuth, fmt.Sprintf(
 			"source workspace names device %s, but the connection belongs to %s", sw.DeviceID, deviceID))
 		return true
 	}
 	if e.opts.ReadOnly {
-		return WriteError(w, CodeReadOnly, "hub is in read-only mode") != nil
+		return e.refuseWhileReadOnly(session)
 	}
 	storeStart := time.Now()
 	err := Retry(ctx, e.opts.Retry, permanentStoreError, func() error {
@@ -409,26 +410,26 @@ func (e *Endpoint) handleSourceWorkspace(ctx context.Context, w io.Writer, devic
 	e.observer.Observe("hub_store_duration", time.Since(storeStart))
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		return WriteError(w, storeErrorCode(err), err.Error()) != nil
+		return WriteError(session, storeErrorCode(err), err.Error()) != nil
 	}
-	return WriteAck(w, Ack{}) != nil
+	return WriteAck(session, Ack{}) != nil
 }
 
-func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string, b Batch) bool {
+func (e *Endpoint) handleBatch(ctx context.Context, session *connSession, deviceID string, b Batch) bool {
 	if b.DeviceID != deviceID {
-		_ = WriteError(w, CodeAuth, fmt.Sprintf(
+		_ = WriteError(session, CodeAuth, fmt.Sprintf(
 			"batch names device %s, but the connection belongs to %s", b.DeviceID, deviceID))
 		return true
 	}
 	if err := validateBoundaries(b); err != nil {
-		return WriteError(w, CodeRejected, err.Error()) != nil
+		return WriteError(session, CodeRejected, err.Error()) != nil
 	}
 	if len(b.Records) > 0 {
 		if e.opts.ReadOnly {
-			return WriteError(w, CodeReadOnly, "hub is in read-only mode") != nil
+			return e.refuseWhileReadOnly(session)
 		}
 		if e.quotaExceeded() {
-			return WriteError(w, CodeQuotaExceeded, "hub storage quota reached; export or purge history to resume") != nil
+			return WriteError(session, CodeQuotaExceeded, "hub storage quota reached; export or purge history to resume") != nil
 		}
 	}
 
@@ -448,11 +449,11 @@ func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string
 	})
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		return WriteError(w, storeErrorCode(err), err.Error()) != nil
+		return WriteError(session, storeErrorCode(err), err.Error()) != nil
 	}
 	prefix, stop, err := e.normalize(b, st)
 	if err != nil {
-		return WriteError(w, CodeRejected, err.Error()) != nil
+		return WriteError(session, CodeRejected, err.Error()) != nil
 	}
 	var res store.IngestResult
 	storeStart := time.Now()
@@ -468,7 +469,7 @@ func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string
 	e.observer.Observe("hub_store_duration", time.Since(storeStart))
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "commit")
-		return WriteError(w, storeErrorCode(err), err.Error()) != nil
+		return WriteError(session, storeErrorCode(err), err.Error()) != nil
 	}
 	ack := Ack{Cursor: res.Cursor, Inserted: int64(res.Inserted)}
 	if stop != nil {
@@ -477,13 +478,13 @@ func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string
 		ack.Stop = stop.Error()
 	}
 	ackStart := time.Now()
-	werr := WriteAck(w, ack)
+	werr := WriteAck(session, ack)
 	e.observer.Observe("hub_ack_write_duration", time.Since(ackStart))
 	return werr != nil
 }
 
 func (e *Endpoint) capabilities() Capabilities {
-	caps := CapZstdBatches | CapSourceWorkspace | CapBatchProbes
+	caps := CapZstdBatches | CapSourceWorkspace | CapBatchProbes | CapReadOnlyCode
 	if e.diagnostics != nil {
 		caps |= CapRemoteStatus
 	}
@@ -491,6 +492,14 @@ func (e *Endpoint) capabilities() Capabilities {
 		caps |= CapRemoteInvites
 	}
 	return caps
+}
+
+func (e *Endpoint) refuseWhileReadOnly(session *connSession) bool {
+	code := CodeRejected
+	if session.offered&CapReadOnlyCode != 0 {
+		code = CodeReadOnly
+	}
+	return WriteError(session, code, "hub is in read-only mode") != nil
 }
 
 func (e *Endpoint) handleProbes(ctx context.Context, w io.Writer, deviceID string, req Probes) bool {
@@ -518,8 +527,9 @@ func (e *Endpoint) handleProbes(ctx context.Context, w io.Writer, deviceID strin
 	return false
 }
 
-func (e *Endpoint) handleCapabilities(w io.Writer, offered Capabilities) bool {
-	return WriteWelcome(w, offered&e.capabilities()) != nil
+func (e *Endpoint) handleCapabilities(session *connSession, offered Capabilities) bool {
+	session.offered |= offered
+	return WriteWelcome(session, offered&e.capabilities()) != nil
 }
 
 func (e *Endpoint) handleDiagnostics(ctx context.Context, w io.Writer, deviceID string, req DiagnosticsRequest) bool {
@@ -600,16 +610,16 @@ func (e *Endpoint) handleQuery(ctx context.Context, w io.Writer, deviceID string
 	return false
 }
 
-func (e *Endpoint) handleAnnotate(ctx context.Context, w io.Writer, deviceID string, a Annotate) bool {
+func (e *Endpoint) handleAnnotate(ctx context.Context, session *connSession, deviceID string, a Annotate) bool {
 	if e.remote == nil {
-		return WriteError(w, CodeNoRemote,
+		return WriteError(session, CodeNoRemote,
 			"this endpoint serves the upload protocol only; query and annotate frames are not enabled") != nil
 	}
 	if e.opts.ReadOnly {
-		return WriteError(w, CodeReadOnly, "hub is in read-only mode") != nil
+		return e.refuseWhileReadOnly(session)
 	}
 	if e.quotaExceeded() {
-		return WriteError(w, CodeQuotaExceeded, "hub storage quota reached; export or purge history to resume") != nil
+		return WriteError(session, CodeQuotaExceeded, "hub storage quota reached; export or purge history to resume") != nil
 	}
 	ctx = memory.WithOrigin(ctx, memory.Origin{
 		Path:     observe.UsagePathRemote,
@@ -618,22 +628,22 @@ func (e *Endpoint) handleAnnotate(ctx context.Context, w io.Writer, deviceID str
 	result, err := e.remote.AnnotateAs(ctx, deviceID, a.Request)
 	if err != nil {
 		e.observer.Add("hub_failures", 1, "other")
-		return WriteError(w, annotateErrorCode(err), err.Error()) != nil
+		return WriteError(session, annotateErrorCode(err), err.Error()) != nil
 	}
-	return WriteAnnotateResult(w, result) != nil
+	return WriteAnnotateResult(session, result) != nil
 }
 
-func (e *Endpoint) handleWorkspaces(ctx context.Context, wr io.Writer, deviceID string, w Workspaces) bool {
+func (e *Endpoint) handleWorkspaces(ctx context.Context, session *connSession, deviceID string, w Workspaces) bool {
 	if w.DeviceID != deviceID {
-		_ = WriteError(wr, CodeAuth, fmt.Sprintf(
+		_ = WriteError(session, CodeAuth, fmt.Sprintf(
 			"workspaces frame names device %s, but the connection belongs to %s", w.DeviceID, deviceID))
 		return true
 	}
 	if e.opts.ReadOnly && len(w.Observations) > 0 {
-		return WriteError(wr, CodeReadOnly, "hub is in read-only mode") != nil
+		return e.refuseWhileReadOnly(session)
 	}
 	if !events.Supported(w.Agent) {
-		return WriteError(wr, CodeUnsupported,
+		return WriteError(session, CodeUnsupported,
 			fmt.Sprintf("agent %q has no parser at this hub; this hub parses %q", w.Agent, events.Agents)) != nil
 	}
 	var reply WorkspacesReply
@@ -650,12 +660,12 @@ func (e *Endpoint) handleWorkspaces(ctx context.Context, wr io.Writer, deviceID 
 		})
 	}
 	if err != nil {
-		return WriteError(wr, storeErrorCode(err), err.Error()) != nil
+		return WriteError(session, storeErrorCode(err), err.Error()) != nil
 	}
-	if err := WriteWorkspacesReply(wr, reply); err != nil {
+	if err := WriteWorkspacesReply(session, reply); err != nil {
 		e.observer.Add("hub_failures", 1, "write")
 		if errors.Is(err, ErrTooLarge) {
-			return WriteError(wr, CodeInternal, err.Error()) != nil
+			return WriteError(session, CodeInternal, err.Error()) != nil
 		}
 		return true
 	}

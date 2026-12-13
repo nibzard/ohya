@@ -44,7 +44,12 @@ storage failure or a read-only hub
 ([ADR 0025](../docs/adr/0025-hosted-hub-contracts.md), section 5) leaves
 it eligible for another registration attempt: the hub answers
 `CodeReadOnly`, and the uploader pauses the source instead of blocking
-it. An unsupported parser holds the source until the device reconnects.
+it. The model assumes that the device offered the capability
+`CapReadOnlyCode` in its `caps` frame: the hub sends `CodeReadOnly` only
+to a connection that offered it. A device below that capability gets
+`CodeRejected`, and its source stays blocked until the device restarts.
+The model has no device version and does not cover that case. An
+unsupported parser holds the source until the device reconnects.
 A device can probe only after the hub acknowledges registration.
 `ReadOnlyRefusesRegistration` states that a read-only hub acknowledges
 no registration. `ReadOnlyIsTemporary` states that a connected source

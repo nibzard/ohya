@@ -1308,6 +1308,13 @@ func (h *oldHub) forget(c net.Conn) {
 	h.mu.Unlock()
 }
 
+func (h *oldHub) readOnlyCode() hubsync.ErrorCode {
+	if hubsync.Capabilities(h.offered.Load())&hubsync.CapReadOnlyCode != 0 {
+		return hubsync.CodeReadOnly
+	}
+	return hubsync.CodeRejected
+}
+
 func (h *oldHub) serve(c net.Conn) {
 	defer c.Close()
 	defer h.forget(c)
@@ -1345,7 +1352,7 @@ func (h *oldHub) serve(c net.Conn) {
 				continue
 			}
 			if h.readOnly.Load() {
-				_ = hubsync.WriteError(c, hubsync.CodeReadOnly, "hub is in read-only mode")
+				_ = hubsync.WriteError(c, h.readOnlyCode(), "hub is in read-only mode")
 				continue
 			}
 			_ = hubsync.WriteAck(c, hubsync.Ack{})
@@ -1361,7 +1368,7 @@ func (h *oldHub) serve(c net.Conn) {
 		case frame.Batch != nil:
 			b := frame.Batch
 			if len(b.Records) > 0 && h.readOnly.Load() {
-				_ = hubsync.WriteError(c, hubsync.CodeReadOnly, "hub is in read-only mode")
+				_ = hubsync.WriteError(c, h.readOnlyCode(), "hub is in read-only mode")
 				continue
 			}
 			if len(b.Records) == 0 && h.registrationError.Load() != 0 {

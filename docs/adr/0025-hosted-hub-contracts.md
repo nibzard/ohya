@@ -24,7 +24,7 @@ the open-source `ohya` core and the private `ohya-cloud` control plane.
   - `ohya serve` flags (`--max-db-bytes`, `--read-only`, `--hub-id`,
     `--generation`, `--derp-region-file`),
   - wire protocol quota rejection (`CodeQuotaExceeded = 15`) and read-only
-    refusal (`CodeReadOnly = 16`),
+    refusal (`CodeReadOnly = 16`, gated by the capability `CapReadOnlyCode`),
   - paced backup (`store.BackupWithOptions`) and restore reconciliation
     (`store.ReconcilePurgedSource`, `registry.ReconcileRevocation`),
   - cloud client enrollment, seeded migration, verified export, and optional
@@ -94,7 +94,9 @@ the replacement writer.
   window or pre-cutover migration verification), all mutating frames
   (`registration`, `sourceWorkspace`, `batch` with records, `annotate`,
   `workspaces` with observations) fail deterministically with `CodeReadOnly`
-  (`16`) while read-only queries, cursor probes, and `probes` continue.
+  (`16`) for a device that offered the capability `CapReadOnlyCode`, and
+  with `CodeRejected` for a device that did not, while read-only queries,
+  cursor probes, and `probes` continue.
 
 ### 6. Post-backup decision reconciliation
 
@@ -138,12 +140,16 @@ default) and on each new connection, and never enters its blocked state.
 `ohya annotate --remote` reports `annotate_rejected` with a hint, and the
 device-side usage record counts the call as `rejected`.
 
-A hub below this change answers `CodeRejected`, and a new device keeps its
-old behavior for that code: the source is blocked. A device below this
-change does not know `CodeReadOnly`. It treats the answer as an
-incompatible hub, ends its upload loop, and tries again at its next start.
-Upgrade the devices with the hub, or accept that a device below the change
-starts again during a read-only window.
+The hub sends the code only to a connection that offered the capability
+`CapReadOnlyCode` (bit 5) in a `caps` frame. A device below this change
+does not offer the capability and does not know the code. Without the
+gate, it treats the answer as an incompatible hub: its upload loop ends,
+and the start limit of its unit stops the unit in a read-only window. The
+device that did not offer the capability gets `CodeRejected` with the same
+message, so it keeps its old behavior: the source stays blocked until the
+device restarts, and its unit does not restart in a loop. The hub and the
+devices can be upgraded in any order. Upgrade the devices before the first
+read-only window to get the resume without a restart.
 
 ## Consequences
 

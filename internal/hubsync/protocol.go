@@ -74,6 +74,7 @@ const (
 	CapSourceWorkspace Capabilities = 1 << 2
 	CapBatchProbes     Capabilities = 1 << 3
 	CapRemoteInvites   Capabilities = 1 << 4
+	CapReadOnlyCode    Capabilities = 1 << 5
 )
 
 var ErrTooLarge = errors.New("hubsync: frame exceeds its bounds")

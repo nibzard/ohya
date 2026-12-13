@@ -89,7 +89,10 @@ probesRes    = 'i' ver(1) count(2) count * [ status(1) cursor(8) msgLen(2) msg ]
   (`CapRemoteStatus`, advertised only when the hub enables its diagnostics
   provider); bit 2 (`0x0004`) is the `sourceWorkspace` frame
   (`CapSourceWorkspace`); bit 3 (`0x0008`) is batched source cursor probing
-  (`CapBatchProbes`). The mask must be nonzero, and a hub supporting
+  (`CapBatchProbes`); bit 5 (`0x0020`) is the read-only refusal code
+  `CodeReadOnly` (`CapReadOnlyCode`). A device that offers `CapReadOnlyCode`
+  states that it handles that code, and the hub sends the code only to a
+  connection that offered the bit. The mask must be nonzero, and a hub supporting
   nothing offered answers with zero. An old hub answers `caps` with `CodeMalformed` like any
   unknown marker, which is how a device detects it and falls back cleanly; an
   old device sends no `caps` frame and is unaffected. The uploader also sends
@@ -204,7 +207,7 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 | `CodeInvitePermission` | 13 | The device is not permitted to issue or check remote invitations | Stays open |
 | `CodeInviteNotFound` | 14 | The requested remote invitation was not found | Stays open |
 | `CodeQuotaExceeded` | 15 | The hub database reached its storage quota; mutation rejected without advancing checkpoints | Stays open |
-| `CodeReadOnly` | 16 | The hub serves reads only: a registration, a source workspace, a batch with records, an annotate request, or workspace observations are refused until the hub accepts writes again ([ADR 0025](adr/0025-hosted-hub-contracts.md)) | Stays open |
+| `CodeReadOnly` | 16 | The hub serves reads only: a registration, a source workspace, a batch with records, an annotate request, or workspace observations are refused until the hub accepts writes again. The hub sends the code only to a connection that offered `CapReadOnlyCode`; a device without that capability gets `CodeRejected` ([ADR 0025](adr/0025-hosted-hub-contracts.md)) | Stays open |
 
 ## Hub endpoint
 
@@ -264,7 +267,9 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   connections. A second uploader of the same source waits and validates
   against the first commit.
 - A `caps` frame is answered by one `welcome` with the offered capabilities
-  this hub honors, and holds no connection state: a `zbatch` is
+  this hub honors. The hub keeps each capability that the device offered
+  on the connection, and uses it for one answer: the refusal of a hub in
+  read-only mode. The frame holds no other connection state: a `zbatch` is
   self-describing and bounded per frame, so the hub accepts it on any
   connection. Decompression failures are deterministic decode errors —
   `CodeTooLarge` for a declared or expanded size past its bound,
@@ -301,7 +306,11 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   `CodeRejected`. For these three the connection stays open.
 - A hub that serves with `--read-only` answers `CodeReadOnly` to each
   frame that writes: a registration, a source workspace, a batch with
-  records, an annotate request, and workspace observations. Cursor
+  records, an annotate request, and workspace observations. The hub sends
+  that code only to a connection whose device offered `CapReadOnlyCode`
+  in a `caps` frame. A device below that capability, and a connection
+  without a `caps` frame, get `CodeRejected` with the same message, so a
+  device that does not know the code never receives it. Cursor
   probes, `probes`, queries, and a `workspaces` frame without
   observations are answered. No row commits, and the connection stays
   open.
@@ -322,10 +331,11 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   and records the call as `sql_error`. The device-side record of a hub
   deadline is exact only after the device has this code too. The storage
   quota of the hub answers an annotate with `CodeQuotaExceeded`; the device
-  records that call as `rejected`. An annotate request on a hub in read-only
-  mode gets `CodeReadOnly`: the session returns it without a retry and keeps
-  the connection, `ohya annotate` reports `annotate_rejected` with a hint,
-  and the device-side record counts the call as `rejected`.
+  records that call as `rejected`. An annotate request from a device that
+  offered `CapReadOnlyCode` on a hub in read-only mode gets `CodeReadOnly`:
+  the session returns it without a retry and keeps the connection, `ohya
+  annotate` reports `annotate_rejected` with a hint, and the device-side
+  record counts the call as `rejected`.
 - Cancelling `Serve` closes every connection and waits for the handlers and
   for the pending overload replies. A batch in flight either commits or
   leaves the cursor unchanged.
@@ -392,9 +402,12 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   permanent ownership or content conflict is blocked for the rest of the
   process. A refusal of a read-only hub, on a registration or on a batch
   with records, is temporary: the source waits like a source that reached
-  the storage quota and resumes without a restart of the device. A device
-  below this code treats the answer as an incompatible hub: its upload
-  loop ends, and its next start tries again. A changed
+  the storage quota and resumes without a restart of the device. The hub
+  sends `CodeReadOnly` only to a device that offered `CapReadOnlyCode` in
+  its `caps` frame. A device below this code does not offer the bit, gets
+  `CodeRejected`, and keeps its old behavior: the source stays blocked
+  until the device restarts. The device never receives a code that it
+  does not know, so its upload loop does not end. A changed
   file is a new source and starts clean. A purge refusal pauses
   only that source. The uploader records the refusal and preserves the
   device's file and checkpoint. It probes again on reconnect, when the file
@@ -406,7 +419,8 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   file whose observed end passed its acknowledged cursor, and a deleted file
   with unsent bytes. Each loss and gap is reported once.
 - After the hello, the uploader offers its capabilities with one `caps`
-  frame (zstd batches, source workspaces, and batched source probes) and compresses data batches
+  frame (zstd batches, source workspaces, batched source probes, and the
+  read-only refusal code) and compresses data batches
   with `zbatch` while the hub's `welcome` offers it
   ([ADR 0014](adr/0014-zstd-compressed-batch-upload.md)). A hub
   that refuses the offer with `CodeMalformed` or `CodeVersion` is old: the
@@ -417,8 +431,9 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   answers `welcome` and only a new device asks, the supported upgrade order
   is hub first: devices then pick up compression as they are upgraded, and
   no mixed pair ever exchanges a compressed frame. Pairing sends the plain
-  hello and no `caps` frame; remote queries and annotate stay plain in
-  protocol version 1, and `ohya mcp --remote` sends no keepalive (see
+  hello and no `caps` frame; remote queries stay plain in protocol
+  version 1, and an annotate sends one `caps` frame first on a connection
+  that did not negotiate (see `hubsync.RemoteClient` below). `ohya mcp --remote` sends no keepalive (see
   `hubsync.RemoteSession` below). Setting the environment
   variable `OHYA_UPLOAD_COMPRESSION=off` in the joining process removes the
   zstd bit from the `caps` offer for its lifetime (`ohya join` reads it once
@@ -500,6 +515,15 @@ unread bytes of that reply would desync the next exchange.
   `hubsync.ErrTransport`. A reply that breaks the protocol is not a
   transport failure. A transport failure is never the hub's execution
   deadline.
+- A connection negotiates when a call needs a capability. The first
+  annotate on a connection, the keepalive, and a diagnostics request send
+  one `caps` frame with `CapRemoteStatus` and `CapReadOnlyCode`, and read
+  the `welcome`. A later call on the connection sends no second frame. A
+  query sends no `caps` frame. A hub without capability frames answers
+  `CodeMalformed` or `CodeVersion` and closes the connection. The session
+  then reconnects without the `caps` frame, repeats the annotate, and
+  sends plain frames for the rest of its life. The keepalive and a
+  diagnostics request on that session are reported as unsupported.
 - The session retries an exchange once when it fails on an open
   connection: it drops the connection, connects again, and repeats the
   exchange. When the retry fails too, the returned error names the first

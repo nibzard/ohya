@@ -622,6 +622,23 @@ func TestRemoteAnnotateNamesAFailingHub(t *testing.T) {
 		}
 	})
 
+	t.Run("a hub in read-only mode", func(t *testing.T) {
+		hub, err := store.Open(t.Context(), seedRecallDatabase(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer hub.Close()
+		state := serveRecallHub(t, hub, &memorytest.UsageRecorder{}, memory.Options{}, hubsync.Options{ReadOnly: true})
+		failure := remoteAnnotateFailure(t, state)
+		if failure.Code != "annotate_rejected" ||
+			failure.Hint != "the hub is in read-only mode; retry when the hub accepts writes again" {
+			t.Fatalf("error = %+v; want annotate_rejected with the hint of the read-only hub", failure)
+		}
+		if !strings.Contains(failure.Message, "hub is in read-only mode") || strings.Contains(failure.Message, "the first attempt failed") {
+			t.Fatalf("message = %q; want the read-only refusal of the hub without a retry", failure.Message)
+		}
+	})
+
 	t.Run("a hub at its bound of connections", func(t *testing.T) {
 		hub, err := store.Open(t.Context(), seedRecallDatabase(t))
 		if err != nil {

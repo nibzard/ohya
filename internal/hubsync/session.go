@@ -43,6 +43,7 @@ type RemoteSession struct {
 	client       *RemoteClient
 	lastUsed     time.Time
 	keepaliveOff bool
+	capsOff      bool
 	closed       bool
 }
 
@@ -238,6 +239,9 @@ func (s *RemoteSession) finishAttemptLocked(ctx context.Context, err error) (ret
 		return false, err
 	case errors.Is(err, ErrRemoteStatusUnsupported), errors.Is(err, ErrRemoteInviteUnsupported):
 		return false, err
+	case errors.Is(err, errNoCapabilityFrames):
+		s.capsOff = true
+		return true, err
 	}
 	var perr *Error
 	if errors.As(err, &perr) {
@@ -273,6 +277,7 @@ func (s *RemoteSession) connectLocked(ctx context.Context) error {
 	_ = conn.SetWriteDeadline(time.Time{})
 	s.client = NewRemoteClient(conn)
 	s.client.Timeout = s.timeout
+	s.client.negotiated = s.capsOff
 	s.lastUsed = time.Now()
 	return nil
 }
