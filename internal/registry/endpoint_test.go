@@ -578,6 +578,27 @@ func TestRevocationCancelsInFlightRequest(t *testing.T) {
 	other.mustAck(hubsync.Ack{})
 }
 
+func TestRegistryFailureAnswersBusy(t *testing.T) {
+	h := startHub(t, inertPoll, hubsync.Options{Retry: hubsync.RetryPolicy{Base: time.Millisecond}}, nil)
+	deviceID := "0123456789abcdef0123456789abcdef"
+
+	d, cred := pairOnHub(t, h, deviceID)
+	d.register(deviceID, "src-1", "/a.jsonl")
+	d.mustAck(hubsync.Ack{})
+
+	if err := h.reg.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	d.probe(deviceID, "src-1")
+	d.wantError(hubsync.CodeBusy, "failed to authorize")
+	d.expectClosed()
+
+	fresh := helloOnHub(t, h, cred.Secret)
+	fresh.wantError(hubsync.CodeBusy, "failed to authorize")
+	fresh.expectClosed()
+}
+
 func TestSilentStrangerTimesOut(t *testing.T) {
 	h := startHub(t, inertPoll, hubsync.Options{AuthTimeout: 100 * time.Millisecond}, nil)
 	d := dialHub(t, h.addr)

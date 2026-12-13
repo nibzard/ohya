@@ -293,6 +293,8 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 			code = CodeVersion
 		case errors.Is(err, ErrTooLarge):
 			code = CodeTooLarge
+		case errors.Is(err, ErrAuthorizationFailed):
+			code = CodeBusy
 		}
 		_ = WriteError(session, code, err.Error())
 		return
@@ -306,7 +308,7 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 	e.observer.Add("hub_connections", 1, "active")
 	if err := e.auth.Authorize(ctx, deviceID); err != nil {
 		e.observer.Add("hub_authorization", 1, "rejected")
-		_ = WriteError(session, CodeAuth, err.Error())
+		_ = WriteError(session, authorizationCode(err), err.Error())
 		return
 	}
 	br := bufio.NewReaderSize(conn, 64<<10)
@@ -325,7 +327,7 @@ func (e *Endpoint) serveConn(ctx context.Context, session *connSession) {
 		}
 		if err := e.auth.Authorize(ctx, deviceID); err != nil {
 			e.observer.Add("hub_authorization", 1, "rejected")
-			_ = WriteError(session, CodeAuth, err.Error())
+			_ = WriteError(session, authorizationCode(err), err.Error())
 			return
 		}
 		e.observer.Add("hub_authorization", 1, "ok")
@@ -794,6 +796,13 @@ func storeErrorCode(err error) ErrorCode {
 	default:
 		return CodeInternal
 	}
+}
+
+func authorizationCode(err error) ErrorCode {
+	if errors.Is(err, ErrAuthorizationFailed) {
+		return CodeBusy
+	}
+	return CodeAuth
 }
 
 func (e *Endpoint) replyDecodeError(w io.Writer, err error) {

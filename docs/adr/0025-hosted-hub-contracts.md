@@ -109,9 +109,11 @@ and purged source data is deleted and tombstoned before serving.
 Each tenant hub runs as an isolated OS process with its own `hub.db`,
 `registry.db`, and `tailcat-hub/` identity under owner-only (`0700`/`0600`)
 directories, bounded memory/CPU/disk/connections, and per-frame registry
-checks. Shared operational logs never record transcript text, SQL statements,
-raw filesystem paths, join codes, device credentials, encryption keys, or
-replica tokens.
+checks. A registry that cannot be read answers `CodeBusy` there, at the
+handshake and before each frame, and never `CodeAuth`: a fault of the hub
+must not make a device drop its pairing. Shared operational logs never
+record transcript text, SQL statements, raw filesystem paths, join codes,
+device credentials, encryption keys, or replica tokens.
 
 ## Consequences
 

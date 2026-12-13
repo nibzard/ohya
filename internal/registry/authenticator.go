@@ -2,6 +2,7 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -15,6 +16,29 @@ type Authenticator struct {
 	Reserved     DeviceReservedFunc
 }
 
+var deviceRefusals = []error{
+	ErrInvitationUnknown,
+	ErrInvitationUsed,
+	ErrInvitationExpired,
+	ErrDevicePaired,
+	ErrDeviceRevoked,
+	ErrDeviceReserved,
+	ErrDeviceUnknown,
+	ErrCredentialUnknown,
+}
+
+func authenticatorError(err error) error {
+	if err == nil {
+		return nil
+	}
+	for _, refusal := range deviceRefusals {
+		if errors.Is(err, refusal) {
+			return err
+		}
+	}
+	return fmt.Errorf("%w: %w", hubsync.ErrAuthorizationFailed, err)
+}
+
 func (a *Authenticator) Authenticate(ctx context.Context, conn net.Conn) (string, error) {
 	hello, pair, err := hubsync.ReadAuthFrame(conn)
 	if err != nil {
@@ -22,14 +46,11 @@ func (a *Authenticator) Authenticate(ctx context.Context, conn net.Conn) (string
 	}
 	if hello != nil {
 		deviceID, err := a.DB.Authenticate(ctx, hello.Credential)
-		if err != nil {
-			return "", err
-		}
-		return deviceID, nil
+		return deviceID, authenticatorError(err)
 	}
 	credential, err := a.DB.ConsumeReserved(ctx, pair.Invitation, pair.DeviceID, a.Reserved)
 	if err != nil {
-		return "", err
+		return "", authenticatorError(err)
 	}
 	if err := hubsync.WriteCredentialReply(conn, hubsync.CredentialReply{
 		DeviceID:   credential.DeviceID,
@@ -41,7 +62,7 @@ func (a *Authenticator) Authenticate(ctx context.Context, conn net.Conn) (string
 }
 
 func (a *Authenticator) Authorize(ctx context.Context, deviceID string) error {
-	return a.DB.Authorize(ctx, deviceID)
+	return authenticatorError(a.DB.Authorize(ctx, deviceID))
 }
 
 func (a *Authenticator) WatchRevocations(ctx context.Context, fn func(deviceID string)) error {

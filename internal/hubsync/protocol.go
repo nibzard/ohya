@@ -80,6 +80,8 @@ var ErrTooLarge = errors.New("hubsync: frame exceeds its bounds")
 
 var ErrVersion = errors.New("hubsync: unsupported protocol version")
 
+var ErrAuthorizationFailed = errors.New("hubsync: the hub failed to authorize the device")
+
 type ErrorCode uint8
 
 const (

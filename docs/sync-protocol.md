@@ -189,7 +189,7 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 
 | Code | Value | Meaning | Connection |
 |---|---|---|---|
-| `CodeAuth` | 1 | The peer is not a paired device, or a frame names another device | Closes |
+| `CodeAuth` | 1 | The registry refused the device: it is not paired or its pairing was revoked, or a frame names another device | Closes |
 | `CodeVersion` | 2 | Unsupported protocol version | Closes |
 | `CodeMalformed` | 3 | Undecodable frame | Closes |
 | `CodeTooLarge` | 4 | A record or batch above its bound | Closes |
@@ -197,7 +197,7 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 | `CodeOwnership` | 6 | The source belongs to another device | Stays open |
 | `CodeUnknownSource` | 7 | The hub never registered the source | Stays open |
 | `CodeUnsupported` | 8 | The hub has no parser for the agent | Stays open |
-| `CodeBusy` | 9 | The hub is at one of its three connection bounds, all query slots are taken, or a diagnostics limit is reached | Retry later |
+| `CodeBusy` | 9 | The hub is at one of its three connection bounds, all query slots are taken, a diagnostics limit is reached, or the hub could not read its device registry | Retry later |
 | `CodeInternal` | 10 | A hub-side failure that survived retries | Retry later |
 | `CodeNoRemote` | 11 | The endpoint serves uploads only | Stays open |
 | `CodeDeadline` | 12 | The hub stopped a query or an annotate request at its execution deadline | Stays open |
@@ -250,7 +250,10 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   (`hubsync.DefaultIdleTimeout`). The read deadline is set before each frame.
 - Frames on one connection are strictly sequential, so a connection holds at
   most one decoded frame in memory. The endpoint checks the registry before
-  it processes each frame. A revocation closes the
+  it processes each frame. Only the verdict of the registry answers
+  `CodeAuth`. A registry that cannot be read, at the handshake or before a
+  frame, answers `CodeBusy` and the hub closes the connection, so the device
+  retries and keeps its pairing. A revocation closes the
   device's connections and cancels their requests; data already returned
   cannot be recalled. If the revocation watch fails, the per-frame check
   stays in force.
