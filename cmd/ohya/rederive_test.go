@@ -66,7 +66,7 @@ func TestRederiveCommandIsNoOpWhenCurrent(t *testing.T) {
 	}
 	var stale int
 	if err := hub.Writer().QueryRow(
-		`SELECT count(*) FROM events WHERE parser_version < ?`, eventsClaudeVersion()).Scan(&stale); err != nil || stale != 0 {
+		`SELECT count(*) FROM events WHERE parser_version < ?`, deriverVersion("claude-code")).Scan(&stale); err != nil || stale != 0 {
 		t.Fatalf("stale rows after rederive = %d, %v; want 0", stale, err)
 	}
 }
@@ -195,9 +195,9 @@ func TestRederiveReportsAnInterruptAsAStoppedPass(t *testing.T) {
 	})
 }
 
-func eventsClaudeVersion() int {
+func deriverVersion(agent string) int {
 	for _, p := range events.Derivers() {
-		if p.Agent == "claude-code" {
+		if p.Agent == agent {
 			return p.OutputVersion
 		}
 	}
@@ -450,17 +450,17 @@ func TestRederiveCommandResumesAfterAKill(t *testing.T) {
 	}
 }
 
-func ingestClaudeCodeLines(t *testing.T, dbPath, source string, lines []byte) *store.DB {
+func ingestLines(t *testing.T, dbPath, agent, source string, lines []byte) *store.DB {
 	t.Helper()
 	hub, err := store.Open(context.Background(), dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const deviceID = "0123456789abcdef0123456789abcdef"
-	if err := hub.RegisterSource(context.Background(), source, deviceID, "claude-code", "/"+source+".jsonl"); err != nil {
+	if err := hub.RegisterSource(context.Background(), source, deviceID, agent, "/"+source+".jsonl"); err != nil {
 		t.Fatal(err)
 	}
-	parsed, err := events.Parse("claude-code", lines, 0, events.Options{SourceScope: source})
+	parsed, err := events.Parse(agent, lines, 0, events.Options{SourceScope: source})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,7 +477,7 @@ func TestRederiveMovesAClaudeCodeMetaRecordOutOfTheFirstPrompt(t *testing.T) {
 		`{"type":"user","sessionId":"sess-meta","isMeta":true,"message":{"role":"user","content":"` + injected + `"}}`,
 		`{"type":"user","sessionId":"sess-meta","message":{"role":"user","content":"Add a regression test."}}`,
 	}, "\n") + "\n"
-	hub := ingestClaudeCodeLines(t, dbPath, "src-meta", []byte(lines))
+	hub := ingestLines(t, dbPath, "claude-code", "src-meta", []byte(lines))
 	const released = 3
 	if _, err := hub.Writer().Exec(`UPDATE events SET parser_version = ?`, released); err != nil {
 		t.Fatal(err)
@@ -512,8 +512,8 @@ func TestRederiveMovesAClaudeCodeMetaRecordOutOfTheFirstPrompt(t *testing.T) {
 		FROM events WHERE source_offset = 0`).Scan(&version, &form); err != nil {
 		t.Fatal(err)
 	}
-	if version != eventsClaudeVersion() || form != "meta" {
-		t.Fatalf("the meta record is at version %d with content form %q; want %d and %q", version, form, eventsClaudeVersion(), "meta")
+	if version != deriverVersion("claude-code") || form != "meta" {
+		t.Fatalf("the meta record is at version %d with content form %q; want %d and %q", version, form, deriverVersion("claude-code"), "meta")
 	}
 	var firstPrompt sql.NullString
 	if err := rows.QueryRow(`SELECT first_prompt FROM sessions`).Scan(&firstPrompt); err != nil {
@@ -521,5 +521,52 @@ func TestRederiveMovesAClaudeCodeMetaRecordOutOfTheFirstPrompt(t *testing.T) {
 	}
 	if !firstPrompt.Valid || firstPrompt.String != "Add a regression test." {
 		t.Fatalf("first_prompt = %+v; want the text of the real user record", firstPrompt)
+	}
+}
+
+func TestRederiveRewritesTheRepoThatCodexDerived(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "hub.db")
+	lines := strings.Join([]string{
+		`{"timestamp":"2026-12-01T10:00:00Z","type":"session_meta","payload":{"id":"cx-repo","cwd":"/work/app","git":{"branch":"main","repository_url":"git@example.com:team@ops/infra.git"}}}`,
+		`{"timestamp":"2026-12-01T10:00:01Z","type":"event_msg","payload":{"type":"user_message","message":"Ship the release."}}`,
+	}, "\n") + "\n"
+	hub := ingestLines(t, dbPath, "codex", "src-cx", []byte(lines))
+	const released = 5
+	const repoOfRelease5 = "ops/infra"
+	if _, err := hub.Writer().Exec(`UPDATE events SET parser_version = ?`, released); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Writer().Exec(`UPDATE sessions SET repo = ?`, repoOfRelease5); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if err := runRederiveCommand([]string{"--db", dbPath}, &stdout, &stderr); err != nil {
+		t.Fatalf("rederive: %v (%s)", err, stderr.String())
+	}
+	reader, err := store.OpenReadOnly(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	rows, err := reader.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var version int
+	var repo sql.NullString
+	if err := rows.QueryRow(`SELECT (SELECT max(parser_version) FROM events), (SELECT repo FROM sessions)`).
+		Scan(&version, &repo); err != nil {
+		t.Fatal(err)
+	}
+	if want := deriverVersion("codex"); version != want {
+		t.Fatalf("codex rows are at version %d; want %d", version, want)
+	}
+	if !repo.Valid || repo.String != "example.com/team@ops/infra" {
+		t.Fatalf("sessions.repo = %+v; want the repository of the current normalization rule", repo)
 	}
 }

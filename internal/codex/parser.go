@@ -17,7 +17,7 @@ const AgentName = "codex"
 
 const SyntheticNativeIDPrefix = "ohya-synthetic:"
 
-const OutputVersion = 5
+const OutputVersion = 6
 
 const DefaultMaxRecordBytes = 32 << 20
 

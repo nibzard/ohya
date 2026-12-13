@@ -629,7 +629,12 @@ has the content form `meta` and is no prompt. Its text stays stored and
 indexed. The first prompt of a session whose first prompt was such a record
 becomes the first prompt that the user typed, or empty when the session has
 none. Queries that select sessions by the text of `sessions.first_prompt`
-can then select different sessions.
+can then select different sessions. From Codex parser output 6,
+`sessions.repo` follows the current rule for the user information of an
+scp-style URL: the information ends at the last `@` before the `:` that
+separates the host from the path, so `git@example.com:team@ops/infra.git`
+gives `example.com/team@ops/infra`. A session of such a URL whose stored
+`repo` differs gets the new value.
 
 When there is work, progress goes to stderr, including with `--json`.
 The command reports each stage when it starts and prints cumulative event
