@@ -65,6 +65,47 @@ func TestServicePlans(t *testing.T) {
 	}
 }
 
+func unitSettings(content []byte) map[string]string {
+	settings := map[string]string{}
+	for _, line := range strings.Split(string(content), "\n") {
+		if key, value, found := strings.Cut(line, "="); found {
+			settings[key] = value
+		}
+	}
+	return settings
+}
+
+func TestSystemdUnitsRestartWithoutAStartLimit(t *testing.T) {
+	plans := []struct {
+		unit string
+		plan func(string, string, string, string, []string) (Service, error)
+	}{
+		{unit: "ohya.service", plan: ServicePlan},
+		{unit: "ohya-serve.service", plan: HubServicePlan},
+	}
+	for _, p := range plans {
+		s, err := p.plan("linux", "/home/a", "/home/a/.ohya", "/home/a/ohya", []string{"ingest"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if filepath.Base(s.Path) != p.unit {
+			t.Fatalf("unit path = %s, want %s", s.Path, p.unit)
+		}
+		settings := unitSettings(s.Content)
+		if settings["StartLimitIntervalSec"] != "0" {
+			t.Errorf("%s limits its starts: StartLimitIntervalSec=%q, want 0", p.unit, settings["StartLimitIntervalSec"])
+		}
+		if burst, ok := settings["StartLimitBurst"]; ok {
+			t.Errorf("%s limits its starts: StartLimitBurst=%s, want no such key", p.unit, burst)
+		}
+		for key, want := range map[string]string{"Restart": "on-failure", "RestartSec": "5", "RestartSteps": "6", "RestartMaxDelaySec": "5min"} {
+			if settings[key] != want {
+				t.Errorf("%s sets %s=%q, want %q", p.unit, key, settings[key], want)
+			}
+		}
+	}
+}
+
 func TestOwnedFileAndLock(t *testing.T) {
 	dir := t.TempDir()
 	unlock, err := Lock(dir)

@@ -1439,7 +1439,11 @@ still have the full playbooks on demand. Use `--agents claude,codex` to select
 clients, `--no-service` for an
 existing process manager, and `--no-agents` to skip client changes. Agent
 entries, skills, and service files use ownership receipts. On Linux the service keeps
-its stderr in the journal with rate limiting; on macOS the launchd template
+its stderr in the journal with rate limiting and restarts a failed process with
+no start limit and a delay that grows to 5 min; systemd before 254 ignores the
+two delay keys and restarts every 5 s
+([ADR 0008](adr/0008-integrated-setup.md), "Service files"). On macOS the
+launchd template
 owns a private stderr startup file under `<state>/logs/` that setup creates
 and rotates at 8 MiB, so startup failures stay discoverable without an
 unbounded stdout file. Application events go to the `observe/` log files read

@@ -74,6 +74,16 @@ Linux. The Linux unit uses the user journal with a rate limit. Neither template
 embeds credentials. Service paths and arguments reject line breaks and null
 bytes. Native service-manager tests remain a release requirement.
 
+The Linux unit restarts a failed process without a start limit (2026-12-13).
+`StartLimitIntervalSec=0` replaces the limit of five starts per minute. On
+2026-12-11, a memory shortage of two minutes made systemd restart each unit 11
+times; the limit then stopped the restarts, and both units stayed `failed` for
+more than seven hours. The unit keeps `Restart=on-failure` and `RestartSec=5`.
+`RestartSteps=6` and `RestartMaxDelaySec=5min` let the delay grow from 5 s to
+5 min, so a service that cannot start waits at most 5 min between two attempts.
+systemd 254 introduced the two delay keys. An older systemd ignores both keys
+with a warning in the journal and restarts every 5 s without a limit.
+
 Service and other complete files have separate ownership receipts. Prepared
 updates retain the prior owned bytes. Removal refuses a file edited after
 setup. A nonblocking file lock serializes setup processes using one state
