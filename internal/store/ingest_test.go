@@ -926,6 +926,73 @@ func TestIngestKeepsAFailedWriteThatNoTableCheckExplains(t *testing.T) {
 	}
 }
 
+func TestTheHubGivesTheIdOfADeletedEventToNoNewEvent(t *testing.T) {
+	ctx := context.Background()
+	eventIDAt := func(t *testing.T, hub *DB, source string, offset int64) int64 {
+		t.Helper()
+		var id int64
+		if err := hub.Writer().QueryRow(`SELECT id FROM events WHERE source_id = ? AND source_offset = ?`,
+			source, offset).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+
+	t.Run("after a purge", func(t *testing.T) {
+		hub := ingestHub(t)
+		for _, src := range []string{"old", "a", "b"} {
+			mustRegister(t, hub, src, "/"+src+".jsonl")
+		}
+		mustIngest(t, hub, batchOf("old", deviceHex, "sess-old", "an older record"))
+		mustIngest(t, hub, batchOf("a", deviceHex, "sess-a", "the newest record before the purge"))
+		idA := eventIDAt(t, hub, "a", 0)
+		if highest := hubCount(t, hub, `SELECT max(id) FROM events`); idA != highest {
+			t.Fatalf("the record of source a holds id %d and the highest stored id is %d; the purge must free the highest id",
+				idA, highest)
+		}
+		if _, _, err := hub.ApplyPurge(ctx, PurgeSelector{Session: "sess-a"}); err != nil {
+			t.Fatal(err)
+		}
+		mustIngest(t, hub, batchOf("b", deviceHex, "sess-b", "the first record after the purge"))
+		idB := eventIDAt(t, hub, "b", 0)
+		if idB <= idA {
+			t.Fatalf("the hub stored the record of session sess-b under id %d; the purge deleted id %d, and the id of a deleted event must name no new event",
+				idB, idA)
+		}
+		_, err := hub.Annotate(ctx, "writer", []AnnotationOp{{
+			Op: AnnotationUpsert, EventID: idA, Namespace: "note", Key: "k", Value: `"about session sess-a"`}})
+		if !errors.Is(err, ErrAnnotationRejected) {
+			t.Fatalf("annotate with the id of a deleted event returned %v; want ErrAnnotationRejected", err)
+		}
+		wantError(t, err, fmt.Sprintf("no event with id %d", idA))
+		if n := countEvents(t, hub, `SELECT count(*) FROM event_annotations WHERE event_id = ?`, idB); n != 0 {
+			t.Fatalf("%d annotations name the record of session sess-b", n)
+		}
+	})
+
+	t.Run("after a write that names its own id", func(t *testing.T) {
+		hub := ingestHub(t)
+		mustRegister(t, hub, "src", "/src.jsonl")
+		first := mkEvent(0, rawUser("the first record"))
+		mustIngest(t, hub, Batch{SourceID: "src", Events: []Event{first}})
+		const named = 500
+		if _, err := hub.Writer().Exec(
+			`INSERT INTO events (id, session_id, source_id, source_offset, kind, raw_json, parser_version)
+			 VALUES (?, ?, 'src', 900, 'user', '{}', 1)`,
+			named, SessionID(deviceHex, "claude-code", "sess-1")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := hub.Writer().Exec(`DELETE FROM events WHERE id = ?`, named); err != nil {
+			t.Fatal(err)
+		}
+		mustIngest(t, hub, Batch{SourceID: "src", Events: []Event{mkEvent(first.End, rawUser("the next record"))}})
+		if id := eventIDAt(t, hub, "src", first.End); id <= named {
+			t.Fatalf("the hub stored the next record under id %d; a deleted event held id %d, and the id of a deleted event must name no new event",
+				id, named)
+		}
+	})
+}
+
 func TestIngestSurvivesCrashWithOpenTransaction(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "crash.db")

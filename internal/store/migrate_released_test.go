@@ -287,6 +287,21 @@ func assertReleasedRowsSurviveUpgrade(t *testing.T, db *sql.DB, fromSchema, toSc
 			t.Fatalf("sessions_settled rows for the released sessions = %d, %v; want 2", settled, err)
 		}
 	}
+	if toSchema >= 18 {
+		if !tableExists(t, db, "event_ids") {
+			t.Fatal("event_ids table missing after upgrade")
+		}
+		var next, highest int
+		if err := db.QueryRow(`SELECT next_id FROM event_ids`).Scan(&next); err != nil {
+			t.Fatal(err)
+		}
+		if err := db.QueryRow(`SELECT max(id) FROM events`).Scan(&highest); err != nil {
+			t.Fatal(err)
+		}
+		if next <= highest {
+			t.Fatalf("event_ids.next_id = %d after the upgrade; the released rows reach id %d", next, highest)
+		}
+	}
 }
 
 func ingestAfterReleasedUpgrade(t *testing.T, hub *DB) {
@@ -359,7 +374,7 @@ func TestMigrateUpgradesReleasedSchemas(t *testing.T) {
 	}
 }
 
-func TestMigrateUpgradeKeepsFTSConsistentAfterPurgeReusesARowid(t *testing.T) {
+func TestMigrateUpgradeKeepsFTSConsistentWhenAPurgeFreesTheHighestIds(t *testing.T) {
 	ctx := context.Background()
 	hub, err := Open(ctx, buildReleasedDatabase(t, 11))
 	if err != nil {
@@ -399,11 +414,15 @@ func TestMigrateUpgradeKeepsFTSConsistentAfterPurgeReusesARowid(t *testing.T) {
 	}
 
 	ingestAfterReleasedUpgrade(t, hub)
+	var postID int64
+	if err := db.QueryRow(`SELECT rowid FROM events_fts WHERE events_fts MATCH 'ohyarelpost'`).Scan(&postID); err != nil {
+		t.Fatal(err)
+	}
 	var cursor int64
 	if err := db.QueryRow(`SELECT cursor_bytes FROM sources WHERE id='relsrc-a'`).Scan(&cursor); err != nil {
 		t.Fatal(err)
 	}
-	raw := `{"type":"user","sessionId":"rel-sess","message":{"role":"user","content":"a new record on the reused rowid ohyarelreuse"}}`
+	raw := `{"type":"user","sessionId":"rel-sess","message":{"role":"user","content":"a new record after the purge ohyarelreuse"}}`
 	res := mustIngest(t, hub, Batch{
 		SourceID: "relsrc-a",
 		Events: []Event{{
@@ -412,30 +431,30 @@ func TestMigrateUpgradeKeepsFTSConsistentAfterPurgeReusesARowid(t *testing.T) {
 			NativeID:      "rel-sess",
 			Kind:          "user",
 			Role:          "user",
-			Text:          "a new record on the reused rowid ohyarelreuse",
+			Text:          "a new record after the purge ohyarelreuse",
 			RawJSON:       raw,
 			ParserVersion: claudecode.OutputVersion,
 		}},
 	})
 	if res.Inserted != 1 {
-		t.Fatalf("ingest onto the reused rowid inserted %d rows, want 1", res.Inserted)
+		t.Fatalf("ingest after the purge inserted %d rows, want 1", res.Inserted)
 	}
-	var reusedID int64
-	if err := db.QueryRow(`SELECT id FROM events WHERE source_id='relsrc-a' AND source_offset=?`, cursor).Scan(&reusedID); err != nil {
+	var newID int64
+	if err := db.QueryRow(`SELECT id FROM events WHERE source_id='relsrc-a' AND source_offset=?`, cursor).Scan(&newID); err != nil {
 		t.Fatal(err)
 	}
-	if reusedID != textlessID {
-		t.Fatalf("the new record took rowid %d; the purged text-less event held %d, so the test does not exercise a reused rowid",
-			reusedID, textlessID)
+	if postID <= highestID || newID <= postID {
+		t.Fatalf("the records ingested after the purge took ids %d and %d; ids up to %d were stored before the upgrade, and the id of a deleted event must name no new event",
+			postID, newID, highestID)
 	}
 
 	if err := hub.FTSIndexConsistent(ctx); err != nil {
-		t.Fatalf("FTSIndexConsistent after a purge reused the rowid of a text-less event: %v", err)
+		t.Fatalf("FTSIndexConsistent after a purge of the highest ids and two ingests: %v", err)
 	}
 	var found int64
 	if err := db.QueryRow(`SELECT rowid FROM events_fts WHERE events_fts MATCH 'ohyarelreuse'`).Scan(&found); err != nil ||
-		found != reusedID {
-		t.Fatalf("MATCH ohyarelreuse found event %d, %v; want the record on the reused rowid %d", found, err, reusedID)
+		found != newID {
+		t.Fatalf("MATCH ohyarelreuse found event %d, %v; want the new record %d", found, err, newID)
 	}
 }
 

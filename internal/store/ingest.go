@@ -593,8 +593,8 @@ func (d *sessionDelta) add(e *Event) {
 
 func insertEvents(ctx context.Context, tx *sql.Tx, b Batch, cursor int64, deviceID, agent string) (int, int, map[string]*sessionDelta, error) {
 	w, err := prepareEventWriter(ctx, tx, arrivalOriginalQuery,
-		`INSERT INTO events (session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of, parser_version)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		`INSERT INTO events (id, session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of, parser_version)
+		 VALUES ((SELECT next_id FROM event_ids), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (source_id, source_offset) DO NOTHING`)
 	if err != nil {
 		return 0, 0, nil, fmt.Errorf("store: ingest source %s: %w", b.SourceID, err)

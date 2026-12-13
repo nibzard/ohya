@@ -141,6 +141,18 @@ A reader of this version that opens a hub below schema 17 refuses a read
 of a whole settled view or of a time window through `events_settled`,
 because the old views produce a multi-index OR. A writer of this version
 removes the cause when it applies the migration.
+[018_event_ids.sql](internal/store/migrations/018_event_ids.sql) adds
+`event_ids`, the mark that keeps the id of a deleted event from naming a
+new event. `events.id` is the rowid, and SQLite gives the rowid of the
+newest deleted row to the next insert. After a purge deleted the newest
+event, the next record took its id, and an annotate operation that carried
+the old id marked the unrelated record. The table holds one row. The write
+path takes the id of each new row from `event_ids.next_id`, and the trigger
+`events_id_insert` keeps that value above the id of every row that a write
+stores. `events` keeps its DDL: `AUTOINCREMENT` needs a rebuild of the
+table that holds every record. The migration reads the largest stored id
+once, and each stored record costs one read and one update of the
+single-row table.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
 v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, v0.8.4 ships schema 11,
@@ -301,6 +313,7 @@ later.
 | `workspaces` | Write-once repository observation for one session working directory on one device |
 | `purged_sources` | Tombstone of one owner-purged source; refuses the write path until the owner re-admits it |
 | `local_ingest_devices` | Device ID of each local `ohya ingest` host that writes into this database |
+| `event_ids` | One row; `next_id` stays above the id of every event that a write stored, deleted or not |
 
 `store.Backup` copies the hub to a new file through the SQLite backup API. `ohya setup` uses it for
 a recovery point ([ADR 0008](docs/adr/0008-integrated-setup.md), "Recovery points"), and the deep
@@ -523,6 +536,12 @@ Upgrade the hub before you use them.
 - Validate byte boundaries and conflicting retries before inserting; uniqueness
   alone does not prove payload equality or contiguous delivery.
 - Insert events, update aggregates and advance the source cursor in one transaction.
+- The id of a deleted event names no new event. Each new row of `events`
+  takes its id from `event_ids.next_id`, and the trigger `events_id_insert`
+  keeps that value above the id of every row that a write stores. An
+  annotate operation that carries an id read before a purge therefore meets
+  `no event with id`, never an unrelated record
+  (`TestTheHubGivesTheIdOfADeletedEventToNoNewEvent`).
 - Count only newly inserted records. Timestamp bounds use observed min/max;
   missing timestamps do not overwrite known bounds. First prompt is selected by
   a deterministic source/order tie-break, not arrival order: the candidate with
