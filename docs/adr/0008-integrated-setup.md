@@ -384,6 +384,11 @@ restores the prior owned service configuration and restarts it under a bounded
 cleanup context. It reports both the original error and any recovery failure.
 This does not restore an older database or executable.
 
+The restart also runs when the unit file was missing before setup and the
+service manager still held the running job (2026-12-13). Setup writes the
+content of its ownership receipt again and starts the service. When that
+restart fails, the result names the service that stays stopped.
+
 Setup reports when another ohya executable is selected by the current PATH.
 It keeps all service and client paths absolute and does not adopt that file.
 

@@ -66,7 +66,7 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 			if phase >= serviceStopped {
 				recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 				defer cancel()
-				detail, restored := rollbackServiceSetup(recoveryCtx, o, service, receipt, original, wasLoaded, phase)
+				detail, restored := rollbackServiceSetup(recoveryCtx, o, service, receipt, owned.Content, original, wasLoaded, phase)
 				result.Detail += detail
 				if restored {
 					result.Changed = false
@@ -130,7 +130,17 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 	return results
 }
 
-func rollbackServiceSetup(ctx context.Context, o Options, service Service, receipt string, original []byte, wasLoaded bool, phase serviceSetupPhase) (detail string, restored bool) {
+func rollbackServiceSetup(ctx context.Context, o Options, service Service, receipt string, owned, original []byte, wasLoaded bool, phase serviceSetupPhase) (detail string, restored bool) {
+	if wasLoaded {
+		previous := original
+		if len(previous) == 0 {
+			previous = owned
+		}
+		if err := restoreService(ctx, o, service, receipt, previous); err != nil {
+			return "; the " + serviceKind(service.Stop[0]) + " is stopped and could not restart: " + err.Error(), false
+		}
+		return "; previous service restored", true
+	}
 	if len(original) == 0 {
 		if phase < serviceApplyingUnit {
 			return "", true
@@ -139,12 +149,6 @@ func rollbackServiceSetup(ctx context.Context, o Options, service Service, recei
 			return "; newly installed service could not be removed: " + err.Error(), false
 		}
 		return "; newly installed service removed", true
-	}
-	if wasLoaded {
-		if err := restoreService(ctx, o, service, receipt, original); err != nil {
-			return "; previous service could not restart: " + err.Error(), false
-		}
-		return "; previous service restored", true
 	}
 	if phase >= serviceStarting && o.LoadedService(ctx, service.Loaded) == nil {
 		if err := runServiceCommands(ctx, service.Stop, o.RunService); err != nil {

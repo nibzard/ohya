@@ -168,6 +168,12 @@ echo "$*" >> "$dir/commands"
 active=$(cat "$dir/active")
 case "$*" in
 *" disable --now "*) echo inactive > "$dir/active" ;;
+*" restart "*)
+	if [ -e "$dir/refuse-restart" ]; then
+		echo "restart refused" >&2
+		exit 1
+	fi
+	echo active > "$dir/active" ;;
 esac
 case "$*" in
 *LoadState*) echo loaded ;;

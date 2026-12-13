@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -55,6 +56,67 @@ func TestSetupRestoresServiceAfterFailedUpgrade(t *testing.T) {
 			last := report.Results[len(report.Results)-1]
 			if !strings.Contains(last.Detail, "previous service restored") || starts == 0 {
 				t.Fatalf("recovery %+v starts=%d", last, starts)
+			}
+		})
+	}
+}
+
+func TestSetupRestartsAServiceItStoppedWhenItsUnitFileIsMissing(t *testing.T) {
+	for _, refuseRestart := range []bool{false, true} {
+		name := "restored"
+		if refuseRestart {
+			name = "restart refused"
+		}
+		t.Run(name, func(t *testing.T) {
+			o := engineOptions(t)
+			o.NoService = false
+			o.NoAgents = true
+			old, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			receipt := filepath.Join(o.Clients.State, "setup", "service.json")
+			if _, err := ApplyFile(old.Path, receipt, old.Content); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(old.Path); err != nil {
+				t.Fatal(err)
+			}
+			o.Database = filepath.Join(o.Clients.State, "hub.db")
+			if err := os.WriteFile(o.Database, []byte("invalid database"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			dir := fakeSystemctl(t, "active")
+			if refuseRestart {
+				if err := os.WriteFile(filepath.Join(dir, "refuse-restart"), nil, 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			o.Verify = func(context.Context, Command) error { t.Fatal("verified failed setup"); return nil }
+			report, err := Run(context.Background(), o)
+			if err != nil || report.Complete() {
+				t.Fatalf("report %+v %v", report, err)
+			}
+			last := report.Results[len(report.Results)-1]
+			commands := systemctlCommands(t, dir)
+			if !slices.Contains(commands, "--user disable --now ohya.service") {
+				t.Fatalf("setup did not stop the service that the manager holds: %q", commands)
+			}
+			if refuseRestart {
+				if last.Changed || !strings.Contains(last.Detail, "the memory service is stopped and could not restart") {
+					t.Fatalf("a service left stopped is not named: %+v", last)
+				}
+				return
+			}
+			current, err := os.ReadFile(old.Path)
+			if err != nil || !bytes.Equal(current, old.Content) {
+				t.Fatalf("the owned unit file was not restored: %v", err)
+			}
+			if last.Changed || !strings.Contains(last.Detail, "previous service restored") {
+				t.Fatalf("recovery %+v", last)
+			}
+			if !slices.Contains(commands, "--user restart ohya.service") {
+				t.Fatalf("the service was not started again: %q", commands)
 			}
 		})
 	}

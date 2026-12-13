@@ -422,4 +422,7 @@ historical audit items unless a fix above covers them.
   after a committed migration.
 - Service control reads `ActiveState` on systemd (D10). A unit that is
   `inactive` or `failed` is not loaded: `ohya service stop` sends no command
-  and the status reports `loaded: false`.
+  and the status reports `loaded: false`. A failed setup restarts a service
+  that it stopped also when the unit file was missing (D4); it writes the
+  owned content of the receipt, and a failed restart names the service that
+  stays stopped.
