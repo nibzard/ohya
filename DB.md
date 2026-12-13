@@ -195,6 +195,21 @@ to every pooled connection, and `store.Open` verifies them before use. Open the 
 it open while readers run: a read-only connection cannot create the database or recover the
 write-ahead log.
 
+SQLite keeps its temporary files, such as the file of a large sort, in one
+directory for each process: `ohya-sqlite-<pid>` with mode 0700 under
+`TMPDIR`, or else under `/var/tmp`, `/usr/tmp`, or `/tmp`. `store.Open` and
+`store.OpenReadOnly` select this directory once per process. They remove
+the directories of processes that no longer run from these parents, then
+set `SQLITE_TMPDIR` to the directory before they open a connection. The
+removal keeps a directory of another user, a directory whose name holds
+no process number, and a directory of a process that still runs. SQLite
+removes a temporary file from its directory when it creates the file, so
+the directory holds no entry while the process runs. An existing
+directory of the same name is used again only when this user owns it and
+its mode is 0700. A directory with other permissions, a regular file, or a
+symbolic link is refused, and the next parent is tried. When every parent
+fails, the open fails.
+
 Every `store.DB` from `store.Open` holds one bounded read-only pool next to
 its writer: at most 8 connections are open and 4 stay idle, and a ninth
 request waits for a free connection. The read-only store methods read through

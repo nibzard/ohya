@@ -75,6 +75,9 @@ func Open(ctx context.Context, path string, opts ...OpenOption) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve %s: %w", path, err)
 	}
+	if _, err := SQLiteTempDir(); err != nil {
+		return nil, err
+	}
 	writer, err := sql.Open(writerDriverName, writerDSN(abs))
 	if err != nil {
 		return nil, fmt.Errorf("store: open writer %s: %w", abs, err)
@@ -209,6 +212,9 @@ func OpenReadOnly(path string) (*DB, error) {
 }
 
 func openReaderPool(path string) (*sql.DB, error) {
+	if _, err := SQLiteTempDir(); err != nil {
+		return nil, err
+	}
 	readers, err := sql.Open(driverName, readerDSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("store: open reader %s: %w", path, err)
