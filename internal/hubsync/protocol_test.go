@@ -123,6 +123,15 @@ func TestReadFrameRejectsBrokenFrames(t *testing.T) {
 	binary.BigEndian.PutUint32(badLen[:], uint32(MaxRecordBytes+1))
 	oversizedRecord = append(oversizedRecord, badLen[:]...)
 
+	oversizedPath := []byte{'R', ProtocolVersion}
+	oversizedPath = appendLen16(oversizedPath, testDevice)
+	oversizedPath = append(oversizedPath, testDevice...)
+	oversizedPath = appendLen16(oversizedPath, testSource)
+	oversizedPath = append(oversizedPath, testSource...)
+	oversizedPath = appendLen16(oversizedPath, "claude-code")
+	oversizedPath = append(oversizedPath, "claude-code"...)
+	oversizedPath = binary.BigEndian.AppendUint32(oversizedPath, uint32(maxPathLen+1))
+
 	for _, tc := range []struct {
 		name  string
 		frame []byte
@@ -134,7 +143,7 @@ func TestReadFrameRejectsBrokenFrames(t *testing.T) {
 		{"truncated", []byte{'B', ProtocolVersion, 0}, nil, "read frame"},
 		{"empty device", append([]byte{'R', ProtocolVersion, 0, 0}, 2), nil, "empty device ID"},
 		{"oversized record length", oversizedRecord, ErrTooLarge, "record"},
-		{"oversized path length", append([]byte{'R', ProtocolVersion}, 1, 32), nil, ""},
+		{"oversized path length", oversizedPath, ErrTooLarge, "path length"},
 	} {
 		_, err := ReadFrame(bytes.NewReader(tc.frame))
 		if err == nil {
@@ -179,6 +188,17 @@ func TestReadFrameRejectsOversizedBatch(t *testing.T) {
 	if _, err := ReadFrame(bytes.NewReader(head(0, 0, uint32(count)))); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("count error = %v; want ErrTooLarge", err)
 	}
+
+	record := bytes.Repeat([]byte{'x'}, MaxRecordBytes)
+	var recordHead [batchRecordFrameBytes]byte
+	binary.BigEndian.PutUint32(recordHead[8:], uint32(MaxRecordBytes))
+	stream := []io.Reader{bytes.NewReader(head(0, 0, 3))}
+	for range 3 {
+		stream = append(stream, bytes.NewReader(recordHead[:]), bytes.NewReader(record))
+	}
+	if _, err := ReadFrame(io.MultiReader(stream...)); !errors.Is(err, ErrTooLarge) || !strings.Contains(err.Error(), "records total") {
+		t.Fatalf("three records of the record bound: err = %v; want ErrTooLarge for the total", err)
+	}
 }
 
 func TestWritersRefuseOversizedFrames(t *testing.T) {
@@ -203,6 +223,12 @@ func TestWritersRefuseOversizedFrames(t *testing.T) {
 	batch = Batch{DeviceID: testDevice, SourceID: testSource, Start: 0, End: 0, Records: make([]Record, MaxRecords+1)}
 	if err := WriteBatch(&buf, batch); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("oversized count err = %v; want ErrTooLarge", err)
+	}
+	bounded := bytes.Repeat([]byte{'x'}, MaxRecordBytes)
+	batch = Batch{DeviceID: testDevice, SourceID: testSource, Start: 0, End: MaxBatchBytes,
+		Records: []Record{{JSON: bounded}, {JSON: bounded}, {JSON: bounded}}}
+	if err := WriteBatch(&buf, batch); !errors.Is(err, ErrTooLarge) || !strings.Contains(err.Error(), "records total") {
+		t.Fatalf("three records of the record bound: err = %v; want ErrTooLarge for the total", err)
 	}
 	if err := WriteBatch(&buf, Batch{DeviceID: "", SourceID: testSource}); err == nil {
 		t.Fatal("empty device ID was framed")
@@ -661,54 +687,95 @@ func TestCapabilityFrames(t *testing.T) {
 	}
 }
 
-func FuzzReadFrame(f *testing.F) {
-	var buf bytes.Buffer
+func readFrameSeeds(t testing.TB) [][]byte {
+	t.Helper()
 	records := withEnds(testRecords())
-	if err := WriteRegistration(&buf, Registration{DeviceID: testDevice, SourceID: testSource,
-		Agent: "claude-code", Path: "/p/s.jsonl"}); err != nil {
-		f.Fatal(err)
+	batch := Batch{DeviceID: testDevice, SourceID: testSource,
+		Start: 0, End: records[1].End(), Records: records}
+	repeated := []byte(`{"type":"user","sessionId":"s","message":{"role":"user","content":"a line that repeats, so the encoder finds matches"}}`)
+	repetitive := make([]Record, 32)
+	for i := range repetitive {
+		repetitive[i].JSON = repeated
 	}
-	if err := WriteBatch(&buf, Batch{DeviceID: testDevice, SourceID: testSource,
-		Start: 0, End: records[1].End(), Records: records}); err != nil {
-		f.Fatal(err)
+	repetitive = withEnds(repetitive)
+	repeatable := Batch{DeviceID: testDevice, SourceID: testSource,
+		Start: 0, End: repetitive[len(repetitive)-1].End(), Records: repetitive}
+	var seeds [][]byte
+	add := func(frames ...func(io.Writer) error) {
+		var buf bytes.Buffer
+		for _, frame := range frames {
+			if err := frame(&buf); err != nil {
+				t.Fatal(err)
+			}
+		}
+		seeds = append(seeds, buf.Bytes())
 	}
-	if err := WriteBatchCompressed(&buf, Batch{DeviceID: testDevice, SourceID: testSource,
-		Start: 0, End: records[1].End(), Records: records}); err != nil {
-		f.Fatal(err)
+	registration := func(w io.Writer) error {
+		return WriteRegistration(w, Registration{DeviceID: testDevice, SourceID: testSource,
+			Agent: "claude-code", Path: "/p/s.jsonl"})
 	}
-	if err := WriteCapabilities(&buf, CapZstdBatches); err != nil {
-		f.Fatal(err)
+	plain := func(w io.Writer) error { return WriteBatch(w, batch) }
+	compressed := func(w io.Writer) error { return WriteBatchCompressed(w, repeatable) }
+	capabilities := func(w io.Writer) error { return WriteCapabilities(w, CapZstdBatches) }
+	add(registration, plain, compressed, capabilities,
+		func(w io.Writer) error { return WriteAck(w, Ack{Stopped: true, Cursor: 3, Stop: "stopped"}) },
+		func(w io.Writer) error { return WriteError(w, CodeBusy, "full") })
+	add(plain)
+	add(compressed)
+	add(capabilities)
+	add(func(w io.Writer) error { return WriteQuery(w, "SELECT 1") })
+	add(func(w io.Writer) error { return WriteAnnotate(w, []byte(`{"operations":[]}`)) })
+	add(func(w io.Writer) error {
+		return writeInvitationPayload(w, markerInvitation, maxInvitationRequest,
+			InvitationRequest{Nonce: strings.Repeat("ab", invitationTokenBytes)})
+	})
+	add(func(w io.Writer) error {
+		return WriteWorkspaces(w, Workspaces{DeviceID: testDevice, Agent: "claude-code",
+			Observations: []workspace.Observation{{Path: "/p", Repo: "github.com/x/y"}, {Path: "/q"}}})
+	})
+	add(func(w io.Writer) error {
+		return WriteSourceWorkspace(w, SourceWorkspace{DeviceID: testDevice, SourceID: testSource,
+			Path: "/brain/conversations/c1/.system_generated/logs/transcript_full.jsonl"})
+	})
+	add(func(w io.Writer) error { return WriteDiagnosticsRequest(w, DiagnosticsFormatVersion) })
+	add(func(w io.Writer) error {
+		return WriteProbes(w, Probes{DeviceID: testDevice, SourceIDs: []string{testSource}})
+	})
+	return append(seeds, badHuffmanWeightsFrame(t))
+}
+
+func TestReadFrameSeedsLeadWithEachFrameType(t *testing.T) {
+	want := map[byte]string{
+		markerRegistration:    "registration",
+		markerBatch:           "batch",
+		markerZBatch:          "compressed batch",
+		markerCaps:            "capabilities",
+		markerQuery:           "query",
+		markerAnnotate:        "annotate",
+		markerWorkspaces:      "workspaces",
+		markerSourceWorkspace: "source workspace",
+		markerDiagnostics:     "diagnostics",
+		markerProbes:          "probes",
+		markerInvitation:      "invitation",
 	}
-	if err := WriteAck(&buf, Ack{Stopped: true, Cursor: 3, Stop: "stopped"}); err != nil {
-		f.Fatal(err)
+	led := map[byte]bool{}
+	for _, seed := range readFrameSeeds(t) {
+		if _, err := ReadFrame(bytes.NewReader(seed)); err != nil {
+			continue
+		}
+		led[seed[0]] = true
 	}
-	if err := WriteError(&buf, CodeBusy, "full"); err != nil {
-		f.Fatal(err)
+	for marker, name := range want {
+		if !led[marker] {
+			t.Errorf("no seed of FuzzReadFrame starts with a decodable %s frame", name)
+		}
 	}
-	f.Add(buf.Bytes())
-	buf.Reset()
-	if err := WriteWorkspaces(&buf, Workspaces{DeviceID: testDevice, Agent: "claude-code",
-		Observations: []workspace.Observation{{Path: "/p", Repo: "github.com/x/y"}, {Path: "/q"}}}); err != nil {
-		f.Fatal(err)
+}
+
+func FuzzReadFrame(f *testing.F) {
+	for _, seed := range readFrameSeeds(f) {
+		f.Add(seed)
 	}
-	f.Add(buf.Bytes())
-	buf.Reset()
-	if err := WriteSourceWorkspace(&buf, SourceWorkspace{DeviceID: testDevice, SourceID: testSource,
-		Path: "/brain/conversations/c1/.system_generated/logs/transcript_full.jsonl"}); err != nil {
-		f.Fatal(err)
-	}
-	f.Add(buf.Bytes())
-	buf.Reset()
-	if err := WriteDiagnosticsRequest(&buf, DiagnosticsFormatVersion); err != nil {
-		f.Fatal(err)
-	}
-	f.Add(buf.Bytes())
-	buf.Reset()
-	if err := WriteProbes(&buf, Probes{DeviceID: testDevice, SourceIDs: []string{testSource}}); err != nil {
-		f.Fatal(err)
-	}
-	f.Add(buf.Bytes())
-	f.Add(badHuffmanWeightsFrame(f))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
 		frame, err := ReadFrame(bytes.NewReader(data))
@@ -735,6 +802,8 @@ func FuzzReadFrame(f *testing.F) {
 			err = WriteSourceWorkspace(&out, *frame.SourceWorkspace)
 		case frame.Probes != nil:
 			err = WriteProbes(&out, *frame.Probes)
+		case frame.Invitation != nil:
+			err = writeInvitationPayload(&out, markerInvitation, maxInvitationRequest, *frame.Invitation)
 		}
 		if err != nil {
 			return
@@ -751,7 +820,8 @@ func FuzzReadFrame(f *testing.F) {
 			(frame.Workspaces == nil) != (again.Workspaces == nil) ||
 			(frame.Diagnostics == nil) != (again.Diagnostics == nil) ||
 			(frame.SourceWorkspace == nil) != (again.SourceWorkspace == nil) ||
-			(frame.Probes == nil) != (again.Probes == nil) {
+			(frame.Probes == nil) != (again.Probes == nil) ||
+			(frame.Invitation == nil) != (again.Invitation == nil) {
 			t.Fatal("frame kind changed across the round trip")
 		}
 	})
