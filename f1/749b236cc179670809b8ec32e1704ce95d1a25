@@ -1,0 +1,1 @@
+Audit entries L155, L156, L157. Three tests that could not fail for their named defect. ContinuousClock needs macOS 13 or later; the package requires macOS 15. Not compiled on this host: run xcrun swift test on a Mac.
