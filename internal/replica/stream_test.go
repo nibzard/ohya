@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -984,6 +985,67 @@ func TestApplyPageDeltaChecksTheSpaceForGrowth(t *testing.T) {
 		got := make([]byte, 4096)
 		if _, err := f.ReadAt(got, p.no*4096); err != nil || !bytes.Equal(got, p.data) {
 			t.Fatalf("page %d was not written (err = %v)", p.no, err)
+		}
+	}
+}
+
+func TestApplyPageDeltaRefusesASizeThatDoesNotFit(t *testing.T) {
+	dir := t.TempDir()
+	f, err := os.OpenFile(filepath.Join(dir, "pages.db"), os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.Write(make([]byte, 2*4096)); err != nil {
+		t.Fatal(err)
+	}
+	dec, err := newDecoder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dec.Close()
+	guard := &spaceGuard{dir: dir, next: guardStep}
+	old := spaceReserve
+	spaceReserve = 1 << 50
+	t.Cleanup(func() { spaceReserve = old })
+
+	const pageSize = 4096
+	const largest = math.MaxInt64 / pageSize
+	cases := []struct {
+		name      string
+		pageCount int64
+		want      error
+	}{
+		{"a page count whose product wraps to zero", 1 << 52, errMalformedDimensions},
+		{"a page count whose product wraps to a negative size", largest + 1, errMalformedDimensions},
+		{"the largest page count whose product fits", largest, ErrDiskSpace},
+		{"a large page count whose product fits", 1 << 32, ErrDiskSpace},
+	}
+	for _, tc := range cases {
+		delta := buildDelta(t, tc.pageCount, nil)
+		_, err := applyPageDelta(f, dec, bytes.NewReader(delta), 1, 1, guard)
+		if !errors.Is(err, tc.want) {
+			t.Fatalf("%s: PageCount %d: err = %v, want %v", tc.name, tc.pageCount, err, tc.want)
+		}
+		info, statErr := f.Stat()
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if info.Size() != 2*pageSize {
+			t.Fatalf("%s: the file has %d bytes after the refusal, want %d", tc.name, info.Size(), 2*pageSize)
+		}
+	}
+}
+
+func TestPageBytesRefusesAProductThatDoesNotFit(t *testing.T) {
+	for _, pageSize := range []int{512, 4096, 65536} {
+		largest := math.MaxInt64 / int64(pageSize)
+		got, err := pageBytes(largest, pageSize)
+		if want := largest * int64(pageSize); err != nil || got != want {
+			t.Fatalf("pageBytes(%d, %d) = (%d, %v), want %d", largest, pageSize, got, err, want)
+		}
+		if _, err := pageBytes(largest+1, pageSize); err == nil {
+			t.Fatalf("pageBytes(%d, %d) passed, want a refusal", largest+1, pageSize)
 		}
 	}
 }

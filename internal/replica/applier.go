@@ -13,6 +13,7 @@ import (
 	"hash"
 	"io"
 	"io/fs"
+	"math"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -28,6 +29,8 @@ var (
 	ErrSeedPending    = errors.New("replica: the server did not prepare the seed")
 	ErrServer         = errors.New("replica: the server ended the sync with an error")
 	errDigestMismatch = errors.New("replica: the staged database has another digest than the server")
+
+	errMalformedDimensions = errors.New("replica: malformed delta dimensions")
 )
 
 const (
@@ -118,9 +121,19 @@ func readDeltaHeader(br *bufio.Reader) (DeltaHeader, error) {
 	}
 	if hdr.PageSize <= 0 || hdr.PageSize > maxSQLitePageSize || hdr.PageCount < 0 ||
 		hdr.DiffCount < 0 || hdr.DiffCount > hdr.PageCount {
-		return DeltaHeader{}, errors.New("replica: malformed delta dimensions")
+		return DeltaHeader{}, errMalformedDimensions
+	}
+	if _, err := pageBytes(hdr.PageCount, hdr.PageSize); err != nil {
+		return DeltaHeader{}, errMalformedDimensions
 	}
 	return hdr, nil
+}
+
+func pageBytes(pages int64, pageSize int) (int64, error) {
+	if pages > math.MaxInt64/int64(pageSize) {
+		return 0, fmt.Errorf("replica: %d pages of %d bytes do not fit in a file size", pages, pageSize)
+	}
+	return pages * int64(pageSize), nil
 }
 
 func applyPageDelta(f *os.File, dec *zstd.Decoder, r io.Reader, wantGeneration, wantBaseSeq uint64, guard *spaceGuard) (DeltaHeader, error) {
@@ -138,7 +151,10 @@ func applyPageDelta(f *os.File, dec *zstd.Decoder, r io.Reader, wantGeneration, 
 	if hdr.BaseSeq != wantBaseSeq {
 		return DeltaHeader{}, fmt.Errorf("replica: delta base %d != %d", hdr.BaseSeq, wantBaseSeq)
 	}
-	size := hdr.PageCount * int64(hdr.PageSize)
+	size, err := pageBytes(hdr.PageCount, hdr.PageSize)
+	if err != nil {
+		return DeltaHeader{}, err
+	}
 	info, err := f.Stat()
 	if err != nil {
 		return DeltaHeader{}, err
@@ -160,7 +176,11 @@ func applyPageDelta(f *os.File, dec *zstd.Decoder, r io.Reader, wantGeneration, 
 		if pageNo < 0 || pageNo >= hdr.PageCount {
 			return DeltaHeader{}, fmt.Errorf("replica: page %d out of range [0, %d)", pageNo, hdr.PageCount)
 		}
-		if _, err := f.WriteAt(page[8:], pageNo*int64(hdr.PageSize)); err != nil {
+		offset, err := pageBytes(pageNo, hdr.PageSize)
+		if err != nil {
+			return DeltaHeader{}, err
+		}
+		if _, err := f.WriteAt(page[8:], offset); err != nil {
 			return DeltaHeader{}, err
 		}
 		if err := guard.wrote(int64(hdr.PageSize)); err != nil {
