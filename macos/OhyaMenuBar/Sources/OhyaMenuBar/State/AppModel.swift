@@ -376,7 +376,7 @@ final class AppModel {
                 acceptDegradedExit3: true
             )
             var next = statusResp.data
-            if next.remoteHub == nil {
+            if next.remoteHub == nil, next.topology.mode == "remote" {
                 next.remoteHub = status?.remoteHub
             }
             status = next
@@ -412,7 +412,7 @@ final class AppModel {
             arguments: ["status", "--json", "--remote"],
             timeout: 18,
             acceptDegradedExit3: true
-        ), let remoteHub = response.data.remoteHub {
+        ), let remoteHub = response.data.remoteHub, status?.topology.mode == "remote" {
             status?.remoteHub = remoteHub
         }
     }
