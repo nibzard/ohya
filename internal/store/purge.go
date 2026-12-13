@@ -80,7 +80,7 @@ func (s PurgeSelector) Scope() string {
 }
 
 func (s PurgeSelector) sessionFilter() (string, []any) {
-	conds := []string{"s.native_id NOT LIKE ? || '%'"}
+	conds := []string{"s.native_id NOT GLOB ? || '*'"}
 	args := []any{syntheticNativePrefix}
 	if s.Session != "" {
 		conds = append(conds, "s.native_id = ?")
@@ -235,7 +235,7 @@ func planPurge(ctx context.Context, q purgeQuerier, sel PurgeSelector) (PurgePla
 		        (SELECT count(*) FROM events e WHERE e.source_id = src.id),
 		        (SELECT s.native_id FROM sessions s
 		         WHERE s.id IN (SELECT DISTINCT e.session_id FROM events e WHERE e.source_id = src.id)
-		         ORDER BY (s.native_id LIKE ? || '%'), s.native_id LIMIT 1)
+		         ORDER BY (s.native_id GLOB ? || '*'), s.native_id LIMIT 1)
 		 FROM sources src
 		 WHERE src.id IN (
 		   SELECT DISTINCT e.source_id FROM events e

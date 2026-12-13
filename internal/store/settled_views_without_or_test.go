@@ -121,7 +121,7 @@ func TestSettledViewsUseOneComparisonForTheCutoff(t *testing.T) {
 		assertSettledViewDefinition(t, db, view.name, view.column)
 	}
 	definition := viewDefinition(t, db, "sessions_settled")
-	if !strings.HasSuffix(definition, "AND native_id NOT LIKE 'ohya-synthetic:%'") {
+	if !strings.HasSuffix(definition, "AND native_id NOT GLOB 'ohya-synthetic:*'") {
 		t.Errorf("the definition of sessions_settled no longer hides the companion sessions:\n%s", definition)
 	}
 }

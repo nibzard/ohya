@@ -302,6 +302,12 @@ func assertReleasedRowsSurviveUpgrade(t *testing.T, db *sql.DB, fromSchema, toSc
 			t.Fatalf("event_ids.next_id = %d after the upgrade; the released rows reach id %d", next, highest)
 		}
 	}
+	if toSchema >= 19 {
+		definition := viewDefinition(t, db, "sessions_settled")
+		if !strings.HasSuffix(definition, "AND native_id NOT GLOB 'ohya-synthetic:*'") {
+			t.Fatalf("the definition of sessions_settled after the upgrade does not hide the exact prefix of a companion session:\n%s", definition)
+		}
+	}
 }
 
 func ingestAfterReleasedUpgrade(t *testing.T, hub *DB) {

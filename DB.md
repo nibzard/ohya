@@ -153,6 +153,15 @@ stores. `events` keeps its DDL: `AUTOINCREMENT` needs a rebuild of the
 table that holds every record. The migration reads the largest stored id
 once, and each stored record costs one read and one update of the
 single-row table.
+[019_sessions_settled_exact_prefix.sql](internal/store/migrations/019_sessions_settled_exact_prefix.sql)
+defines the companion filter of `sessions_settled` as
+`native_id NOT GLOB 'ohya-synthetic:*'`. `LIKE` ignores the case of ASCII
+letters, so the view also hid a real session whose native ID differed from
+the prefix in case only. The purge planner used the same `LIKE`, so no
+selector could select that session, while its guard in Go compares with
+case and counts it as a real session. `GLOB` compares with case, so the
+view, the planner, and the guard now select the same sessions. The
+migration runs one `DROP VIEW` and one `CREATE VIEW` and reads no table.
 Databases ship with releases: v0.1.0 and v0.1.1 ship schema 6, v0.1.2 and
 v0.2.0 ship schema 7, v0.3.0, v0.4.0, v0.5.0, v0.5.1, v0.6.0, v0.6.1, v0.7.0, and v0.7.1 ship schema 8,
 v0.8.0 ships schema 9, v0.8.1 through v0.8.3 ship schema 10, v0.8.4 ships schema 11,
@@ -359,7 +368,8 @@ registered --ohya purge --apply--> purged --ohya sources reallow--> registered (
   sit below that cursor. Purged bytes never return automatically.
 
 A purge plan selects real sessions (never the `ohya-synthetic:` companions,
-which follow their source) and evicts every source holding the selected
+which follow their source; the prefix compares with case, as in
+`sessions_settled`) and evicts every source holding the selected
 sessions' events — each source holds at most one real session plus its own
 source-scoped synthetic session (verified on the whole deployed hub, guarded
 in both `PlanPurge` and `purgeOneSource`, and pinned by tests; see ADR 0013).
@@ -453,7 +463,10 @@ cutoff as `(last_event_at_ms > cutoff) IS NOT 1`, which holds for a NULL
 timestamp and for a timestamp up to the cutoff.
 
 `sessions_settled` applies the same cutoff to sessions and also hides the
-`ohya-synthetic:` companion sessions. A companion session holds the records
+`ohya-synthetic:` companion sessions. The filter is
+`native_id NOT GLOB 'ohya-synthetic:*'`, which compares with case: a
+session whose native ID differs from the prefix in case only is a real
+session. A companion session holds the records
 of a source that belong to no real session. The parsers do not limit what
 such a record carries: a record without a session identity can bring a
 working directory or text, and a source workspace fills the directory of

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -654,6 +655,41 @@ func TestPurgeSyntheticCompanionFollowsSource(t *testing.T) {
 	}
 	if got := hubCount(t, hub, `SELECT count(*) FROM events`); got != 0 {
 		t.Fatalf("events survive the purge of the real session: %d", got)
+	}
+}
+
+func TestASessionThatDiffersFromTheSyntheticPrefixInCaseOnlyIsReal(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	now := time.Now().UnixMilli()
+	insertSettledSessions(t, hub.Writer(), []settledSession{
+		{"cased", "OHYA-Synthetic:real", now - 610_000},
+		{"companion", "ohya-synthetic:src-companion", now - 610_000},
+	})
+	if got := settledSessionIDs(t, hub); !slices.Equal(got, []string{"cased"}) {
+		t.Errorf("sessions_settled holds %v; want the cased session only: a native ID that differs from the prefix in case belongs to a real session", got)
+	}
+	for _, tc := range []struct {
+		native string
+		want   int
+	}{
+		{"OHYA-Synthetic:real", 1},
+		{"ohya-synthetic:src-companion", 0},
+	} {
+		plan, err := hub.PlanPurge(ctx, PurgeSelector{Session: tc.native})
+		if err != nil {
+			t.Fatalf("plan the purge of %s: %v", tc.native, err)
+		}
+		if len(plan.Sessions) != tc.want || len(plan.Sources) != tc.want {
+			t.Fatalf("the purge plan for %s selects sessions %+v and sources %+v; want %d of each", tc.native, plan.Sessions, plan.Sources, tc.want)
+		}
+	}
+	if _, _, err := hub.ApplyPurge(ctx, PurgeSelector{Session: "OHYA-Synthetic:real"}); err != nil {
+		t.Fatalf("purge the cased session; the planner and the guard in Go must agree that it is real: %v", err)
+	}
+	companionEvents := `SELECT count(*) FROM events e JOIN sessions s ON s.id = e.session_id WHERE s.native_id = 'ohya-synthetic:src-companion'`
+	if got := hubCount(t, hub, companionEvents); got != 1 {
+		t.Fatalf("the companion session keeps %d events, want its one event", got)
 	}
 }
 
