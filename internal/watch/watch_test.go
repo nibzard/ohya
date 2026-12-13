@@ -548,19 +548,28 @@ func TestAcknowledgeNoOpSkipsStateRewrite(t *testing.T) {
 	if err := w.Acknowledge(path, first.SourceID, first.End); err != nil {
 		t.Fatalf("Acknowledge: %v", err)
 	}
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
 	before := stateFileIdentity(t, dir)
 
 	if err := w.Acknowledge(path, first.SourceID, first.End); err != nil {
 		t.Fatalf("no-op Acknowledge: %v", err)
 	}
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush after the no-op acknowledgment: %v", err)
+	}
 	if got := stateFileIdentity(t, dir); got != before {
-		t.Fatalf("no-op acknowledgment rewrote the state file: %s -> %s", before, got)
+		t.Fatalf("a flush after the no-op acknowledgment rewrote the state file: %s -> %s", before, got)
 	}
 
 	appendFile(t, path, "more\n")
 	grown := sole(t, poll(t, w, path))
 	if err := w.Acknowledge(path, first.SourceID, grown.End); err != nil {
 		t.Fatalf("Acknowledge after growth: %v", err)
+	}
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush after the acknowledgment that advanced the cursor: %v", err)
 	}
 	if got := stateFileIdentity(t, dir); got == before {
 		t.Fatal("acknowledgment that advanced the cursor did not rewrite the state file")
@@ -577,13 +586,19 @@ func TestRewindToSameCursorSkipsStateRewriteButVerifies(t *testing.T) {
 	if err := w.Acknowledge(path, first.SourceID, first.End); err != nil {
 		t.Fatalf("Acknowledge: %v", err)
 	}
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
 	before := stateFileIdentity(t, dir)
 
 	if err := w.Rewind(path, first.SourceID, first.End); err != nil {
 		t.Fatalf("Rewind to the same cursor: %v", err)
 	}
+	if err := w.Flush(); err != nil {
+		t.Fatalf("Flush after the no-op rewind: %v", err)
+	}
 	if got := stateFileIdentity(t, dir); got != before {
-		t.Fatalf("no-op rewind rewrote the state file: %s -> %s", before, got)
+		t.Fatalf("a flush after the no-op rewind rewrote the state file: %s -> %s", before, got)
 	}
 
 	f, err := os.OpenFile(path, os.O_WRONLY, 0)
