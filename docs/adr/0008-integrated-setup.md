@@ -57,7 +57,9 @@ or version is added.
 Claude Code and native Pi use the JSON adapter. Client paths honor their home
 overrides. Claude Code's `CLAUDE_CONFIG_DIR` stores `.claude.json` directly in
 that directory, verified with the installed CLI in an isolated directory.
-Missing clients and missing explicitly requested clients have distinct results.
+Missing clients and missing explicitly requested clients have distinct results,
+also in a dry run (2026-12-13): a requested client that is not installed
+reports `failed` with that reason.
 Capability checks for older Pi remain required before invoking its native
 configuration adapter.
 

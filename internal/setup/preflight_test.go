@@ -2,6 +2,7 @@ package setup
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -101,6 +102,25 @@ func TestDryRunReportsBlockReason(t *testing.T) {
 		}
 	}
 	t.Fatalf("dry run reported no blocked client: %+v", report.Results)
+}
+
+func TestDryRunReportsAMissingRequestedAgent(t *testing.T) {
+	o := engineOptions(t)
+	o.DryRun = true
+	o.Clients.LookPath = func(string) (string, error) { return "", errors.New("executable not found in PATH") }
+	report, err := Run(context.Background(), o)
+	if err != nil || report.Complete() {
+		t.Fatalf("dry run = %+v %v", report, err)
+	}
+	var failed []Result
+	for _, r := range report.Results {
+		if r.Status == "failed" {
+			failed = append(failed, r)
+		}
+	}
+	if len(failed) != 1 || failed[0].Component != "claude" || failed[0].Detail != "requested agent is not installed" {
+		t.Fatalf("dry run hid why the requested agent failed: %+v", report.Results)
+	}
 }
 
 func TestClaudePolicyFollowsSymlinkedSettings(t *testing.T) {

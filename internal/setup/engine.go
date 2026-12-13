@@ -152,7 +152,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		}
 		for _, c := range clients {
 			detail := c.Config
-			if c.Status == "blocked" {
+			if c.Status == "blocked" || c.Status == "failed" {
 				detail = c.Detail
 			}
 			report.add(o, Result{Component: c.Name, Status: c.Status, Detail: detail})
