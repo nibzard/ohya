@@ -85,6 +85,7 @@ func Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	if !ok {
 		return c.seed("seeded", reason)
 	}
+	cur.EndpointURL = cfg.EndpointURL
 	return c.syncDeltas(cur)
 }
 

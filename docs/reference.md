@@ -490,6 +490,9 @@ ignores the attempt number.
 `replica_config.json` with `0600` permissions), `sync` (atomic staged seed or
 ordered `OHYAD1` page deltas with automatic staged reseed on `409`/`410`), and
 `status` (generation, schema version, position, and staleness `age_seconds`).
+The `endpoint_url` of `status` is the endpoint of the last sync: a sync that
+follows an `enroll` with a new address for the same hub uses that address and
+writes it into the state file.
 `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` accept `--replica`
 to query `replica.db` directly, and `--remote` automatically falls back to a
 local read-only replica with a stderr warning when the primary is unreachable. An exchange that fails on the connection — a failed
