@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -1058,7 +1059,12 @@ func syncClose(f *os.File) error {
 }
 
 func readPageSize(dbPath string) (int, error) {
-	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(dbPath)+"?mode=ro")
+	abs, err := filepath.Abs(dbPath)
+	if err != nil {
+		return 0, err
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(abs), RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return 0, err
 	}

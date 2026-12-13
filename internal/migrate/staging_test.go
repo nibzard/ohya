@@ -403,22 +403,27 @@ func TestPageDeltaStreamsItsPages(t *testing.T) {
 	}
 }
 
-func TestPageDeltaRefusesAnotherPageSize(t *testing.T) {
-	ctx := context.Background()
-	dir := t.TempDir()
-	wide, err := sql.Open("sqlite3", filepath.Join(dir, "wide.db"))
+func pageSizeDatabase(t *testing.T, path string, pageSize int) {
+	t.Helper()
+	db, err := sql.Open("sqlite3", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { wide.Close() })
-	if _, err := wide.Exec(`PRAGMA page_size = 8192`); err != nil {
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(fmt.Sprintf(`PRAGMA page_size = %d`, pageSize)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := wide.Exec(`CREATE TABLE blobs (id INTEGER PRIMARY KEY, data BLOB)`); err != nil {
+	if _, err := db.Exec(`CREATE TABLE blobs (id INTEGER PRIMARY KEY, data BLOB)`); err != nil {
 		t.Fatal(err)
 	}
-	setWAL(t, wide)
-	insertBlobs(t, wide, 8)
+	setWAL(t, db)
+	insertBlobs(t, db, 1)
+}
+
+func TestPageDeltaRefusesAnotherPageSize(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	pageSizeDatabase(t, filepath.Join(dir, "wide.db"), 8192)
 	blobDatabase(t, filepath.Join(dir, "next.db"), 8)
 	s0, s1 := filepath.Join(dir, "s0.db"), filepath.Join(dir, "s1.db")
 	snapshot(t, filepath.Join(dir, "wide.db"), s0)
@@ -433,6 +438,36 @@ func TestPageDeltaRefusesAnotherPageSize(t *testing.T) {
 	}
 	if _, err := writeDelta(ctx, t.TempDir(), s1, idx, 1); err == nil || !strings.Contains(err.Error(), "page size of the hub changed from 8192 to 4096") {
 		t.Fatalf("a snapshot with another page size returned %v", err)
+	}
+}
+
+func TestReadPageSizeOpensTheNamedFile(t *testing.T) {
+	base := t.TempDir()
+	names := []string{"hash#dir", "percent%41dir", "plain", "question?dir"}
+	build := filepath.Join(base, "build.db")
+	pageSizeDatabase(t, build, 8192)
+	for _, name := range names {
+		if err := os.MkdirAll(filepath.Join(base, name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		snap := filepath.Join(base, name, "seed.db")
+		snapshot(t, build, snap)
+		if got, err := readPageSize(snap); err != nil || got != 8192 {
+			t.Fatalf("readPageSize in %q = %d, %v; want 8192", name, got, err)
+		}
+	}
+	var got []string
+	for _, name := range dirNames(t, base) {
+		if !strings.HasPrefix(name, "build.db") {
+			got = append(got, name)
+		}
+	}
+	if !slices.Equal(got, names) {
+		t.Fatalf("the parent of the staging directories holds %v; the page size check must create no file", got)
+	}
+	t.Chdir(filepath.Join(base, "plain"))
+	if ps, err := readPageSize("seed.db"); err != nil || ps != 8192 {
+		t.Fatalf("readPageSize of a relative path = %d, %v; want 8192", ps, err)
 	}
 }
 
