@@ -11,6 +11,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	sqlite3 "github.com/mattn/go-sqlite3"
 )
 
 var agentNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -441,7 +443,7 @@ func (d *DB) Ingest(ctx context.Context, b Batch) (res IngestResult, err error) 
 
 	inserted, duplicates, deltas, err := insertEvents(ctx, tx, b, cursor, deviceID, agent)
 	if err != nil {
-		return IngestResult{}, err
+		return IngestResult{}, refusedRecord(err)
 	}
 	for _, sid := range sortedSessionIDs(deltas) {
 		if err := applySessionDelta(ctx, tx, sid, deltas[sid], b.SourceID, sourceWorkspace.String); err != nil {
@@ -771,6 +773,15 @@ func applySessionDelta(ctx context.Context, tx *sql.Tx, sid string, d *sessionDe
 
 func sortedSessionIDs(deltas map[string]*sessionDelta) []string {
 	return slices.Sorted(maps.Keys(deltas))
+}
+
+func refusedRecord(err error) error {
+	var sqliteErr sqlite3.Error
+	if !errors.As(err, &sqliteErr) || sqliteErr.ExtendedCode != sqlite3.ErrConstraintCheck {
+		return err
+	}
+	return fmt.Errorf("%w; a table check refuses this record, so the same bytes can never succeed: %w",
+		err, ErrBatchRejected)
 }
 
 func nullString(s string) any {

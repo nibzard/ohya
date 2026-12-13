@@ -874,6 +874,58 @@ func TestIngestInterruptedCommitRollsBack(t *testing.T) {
 	}
 }
 
+func TestIngestRejectsARecordThatATableCheckRefuses(t *testing.T) {
+	deepMetadata := `{"toolUseResult":` + strings.Repeat("[", 1100) + strings.Repeat("]", 1100) + `}`
+	negativeUsage := func(e *Event) {
+		e.HasUsage, e.MessageID, e.Usage.OutputTokens = true, "msg-negative", -1
+	}
+	for _, tc := range []struct {
+		name   string
+		mutate func(*Event)
+	}{
+		{"metadata nested deeper than SQLite reads", func(e *Event) { e.Metadata = deepMetadata }},
+		{"a negative token count", negativeUsage},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hub := ingestHub(t)
+			mustRegister(t, hub, "s1", "/a.jsonl")
+			good := mkEvent(0, rawUser("commits"))
+			refused := mkEvent(good.End, rawUser("the hub tables refuse this record"))
+			tc.mutate(&refused)
+			_, err := hub.Ingest(context.Background(),
+				Batch{SourceID: "s1", DeviceID: deviceHex, Events: []Event{good, refused}})
+			if !errors.Is(err, ErrBatchRejected) {
+				t.Fatalf("error = %v; want ErrBatchRejected, so that the device does not send the batch again", err)
+			}
+			wantError(t, err, fmt.Sprintf("offset %d", refused.Offset))
+			if n := countEvents(t, hub, `SELECT count(*) FROM events`); n != 0 {
+				t.Fatalf("events after the rejected batch = %d, want 0", n)
+			}
+			var cursor int64
+			if err := hub.Writer().QueryRow(`SELECT cursor_bytes FROM sources WHERE id='s1'`).Scan(&cursor); err != nil || cursor != 0 {
+				t.Fatalf("cursor after the rejected batch = %d, %v; want 0", cursor, err)
+			}
+		})
+	}
+}
+
+func TestIngestKeepsAFailedWriteThatNoTableCheckExplains(t *testing.T) {
+	hub := ingestHub(t)
+	mustRegister(t, hub, "s1", "/a.jsonl")
+	if _, err := hub.Writer().Exec(
+		`CREATE TRIGGER refuse_writes BEFORE INSERT ON events
+		 BEGIN SELECT RAISE(ABORT, 'write refused for maintenance'); END`); err != nil {
+		t.Fatal(err)
+	}
+	_, err := hub.Ingest(context.Background(), Batch{SourceID: "s1", DeviceID: deviceHex, Events: []Event{mkEvent(0, rawUser("one"))}})
+	if err == nil {
+		t.Fatal("ingest must fail under the injected trigger")
+	}
+	if errors.Is(err, ErrBatchRejected) {
+		t.Fatalf("error = %v; a write that no table check refused is not a rejected batch: the device must retry it", err)
+	}
+}
+
 func TestIngestSurvivesCrashWithOpenTransaction(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "crash.db")

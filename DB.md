@@ -594,7 +594,11 @@ caller may acknowledge.
 
 Error classes let the sync endpoint tell permanent rejections from transient failures:
 
-- `ErrBatchRejected`: a deterministic refusal; the same bytes can never succeed.
+- `ErrBatchRejected`: a deterministic refusal; the same bytes can never succeed. A record whose
+  derived values fail a table check belongs here, for example metadata nested deeper than SQLite
+  reads: the error names the offset of the record, and the device stops the source instead of
+  sending the batch on each pass. A failed write that no table check explains, such as a lock or a
+  full disk, is not a rejection, so the device retries it.
 - `ErrSourceOwnership`: the batch names another device, or a re-registration names another device or
   agent. Ownership is fixed at registration.
 - `ErrSourceNotRegistered`: call `RegisterSource` before the first batch. Re-registering the same
