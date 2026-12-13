@@ -407,7 +407,12 @@ func verifyStagedExport(ctx context.Context, files map[string]string, stage stri
 	if _, ok := files["hub.db"]; !ok {
 		return nil
 	}
-	db, err := sql.Open("sqlite3", "file:"+filepath.ToSlash(filepath.Join(stage, "hub.db"))+"?mode=ro")
+	path, err := filepath.Abs(filepath.Join(stage, "hub.db"))
+	if err != nil {
+		return err
+	}
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: "mode=ro"}
+	db, err := sql.Open("sqlite3", u.String())
 	if err != nil {
 		return err
 	}

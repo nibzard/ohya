@@ -325,6 +325,38 @@ func outputDirNames(t *testing.T, outDir string) []string {
 	return names
 }
 
+func TestExportVerifiesTheDatabaseOfItsOwnPath(t *testing.T) {
+	badDB := []byte("not a sqlite database")
+	corrupt, corruptSum := writeArchive(t, exportMembers("hub.db", badDB, "manifest.json", manifestFor(map[string][]byte{"hub.db": badDB})))
+	for _, name := range []string{"hash#out", "out%41dir", "plain", "question?out"} {
+		base := t.TempDir()
+		cl := (&exportServer{archive: corrupt, sha: corruptSum}).start(t)
+		outDir := filepath.Join(base, name)
+		if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", outDir); err == nil || !strings.Contains(err.Error(), "integrity check failed") {
+			t.Fatalf("output directory %q: ExportAndVerify = %v; want a failed integrity check", name, err)
+		}
+		if got := outputDirNames(t, base); !slices.Equal(got, []string{name}) {
+			t.Fatalf("the parent of %q holds %v; the integrity check must create no file", name, got)
+		}
+		if got := outputDirNames(t, outDir); len(got) != 0 {
+			t.Fatalf("the output directory holds %v after the failed check", got)
+		}
+	}
+	t.Chdir(t.TempDir())
+	cl := (&exportServer{archive: corrupt, sha: corruptSum}).start(t)
+	if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", "export"); err == nil || !strings.Contains(err.Error(), "integrity check failed") {
+		t.Fatalf("ExportAndVerify into a relative path = %v; want a failed integrity check", err)
+	}
+	sound, soundSum := writeArchive(t, exportMembers("hub.db", sqliteFile(t), "manifest.json", manifestFor(map[string][]byte{})))
+	cl = (&exportServer{archive: sound, sha: soundSum}).start(t)
+	if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", "export"); err != nil {
+		t.Fatalf("ExportAndVerify of a sound database into a relative path: %v", err)
+	}
+	if got := outputDirNames(t, "export"); !slices.Equal(got, []string{"hub.db", "manifest.json"}) {
+		t.Fatalf("the output directory holds %v", got)
+	}
+}
+
 func TestExportStreamsIntoTheOutputDirectory(t *testing.T) {
 	dbRaw := sqliteFile(t)
 	regRaw := randomBytes(64 << 20)
