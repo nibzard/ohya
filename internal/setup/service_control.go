@@ -148,9 +148,7 @@ func ControlService(ctx context.Context, action ServiceAction, o ServiceControlO
 		switch {
 		case unitMissing:
 			res.Detail = "service unit file is missing; " + setupHint + " to recreate it"
-		case !loaded:
-			res.Detail = "the service manager reports the unit as not loaded"
-		case !running:
+		case loaded && !running:
 			res.Detail = "the service is loaded but its check command reports no running process"
 		case edited:
 			res.Detail = "unit file was edited after setup; preserved"

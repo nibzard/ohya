@@ -294,6 +294,12 @@ state when deciding whether an owned job needs to be stopped and reloaded.
 Readiness requires a positive process ID and the running state. Setup checks
 readiness twice within a bounded wait to reject immediate startup failures.
 
+On Linux, the loaded state comes from `ActiveState` (2026-12-13). systemd
+keeps `LoadState=loaded` for a stopped unit, so that property cannot tell a
+running unit from a stopped one. A unit that is `inactive` or `failed` is not
+loaded for ohya: setup sends it no stop command, `ohya service stop` is a
+no-op, and `ohya service status` reports `loaded: false`.
+
 Doctor reads ownership receipts and current client, profile, extension, and
 service files. It reports changes without rewriting them. Service inspection
 uses read-only status commands. Missing state stays missing. A remote setup

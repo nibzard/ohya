@@ -70,7 +70,7 @@ func (m *childServiceManager) run(_ context.Context, args []string) error {
 		return m.startIngestLocked()
 	case strings.Contains(joined, "show") || strings.Contains(joined, "print"):
 		if *cmd == nil || (*cmd).Process == nil || (*cmd).ProcessState != nil {
-			if strings.Contains(joined, "LoadState") {
+			if strings.Contains(joined, "--property=ActiveState --value") {
 				return fmt.Errorf("%s is not loaded", serviceUnitName(serveCmd))
 			}
 			return fmt.Errorf("%s is not running", serviceUnitName(serveCmd))

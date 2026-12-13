@@ -124,6 +124,24 @@ func TestServiceCLIJSONAndTextFlow(t *testing.T) {
 	}
 }
 
+func TestServiceCLIReportsAStoppedServiceAsStopped(t *testing.T) {
+	state := seedCLIOwnedService(t, false)
+	installServiceHookStub(t, false, false)
+
+	code, out, stderr := runCLI("service", "status", "--state", state)
+	if code != 0 || stderr != "" {
+		t.Fatalf("status exit=%d stderr=%q", code, stderr)
+	}
+	if out != "memory service  stopped\n" {
+		t.Fatalf("status text = %q; want a stopped service without a loaded note", out)
+	}
+
+	code, out, stderr = runCLI("service", "stop", "--state", state)
+	if code != 0 || stderr != "" || !strings.HasPrefix(out, "memory service  stopped  (already stopped") {
+		t.Fatalf("stop exit=%d text=%q stderr=%q; want a no-op", code, out, stderr)
+	}
+}
+
 func TestServiceCLIUnconfiguredErrorJSON(t *testing.T) {
 	state := t.TempDir()
 	code, out, _ := runCLI("service", "stop", "--state", state, "--json")

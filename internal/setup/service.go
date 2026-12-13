@@ -61,7 +61,7 @@ func planService(t serviceTemplate, platform, home, state, binary string, args [
 			words = append(words, systemdQuote(arg))
 		}
 		content := "[Unit]\nDescription=" + t.description + "\nStartLimitIntervalSec=0\n\n[Service]\nType=simple\nExecStart=" + strings.Join(words, " ") + "\nWorkingDirectory=" + strings.ReplaceAll(home, "%", "%%") + "\nRestart=on-failure\nRestartSec=5\nRestartSteps=6\nRestartMaxDelaySec=5min\nUMask=0077\nStandardOutput=journal\nStandardError=journal\nLogRateLimitIntervalSec=60\nLogRateLimitBurst=20\n\n[Install]\nWantedBy=default.target\n"
-		return Service{Path: filepath.Join(home, ".config", "systemd", "user", t.unit), Content: []byte(content), Start: [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", t.unit}, {"systemctl", "--user", "restart", t.unit}}, Stop: [][]string{{"systemctl", "--user", "disable", "--now", t.unit}}, Loaded: []string{"systemctl", "--user", "show", "--property=LoadState", "--value", t.unit}, Check: []string{"systemctl", "--user", "show", "--property=ActiveState,SubState,MainPID", t.unit}}, nil
+		return Service{Path: filepath.Join(home, ".config", "systemd", "user", t.unit), Content: []byte(content), Start: [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", t.unit}, {"systemctl", "--user", "restart", t.unit}}, Stop: [][]string{{"systemctl", "--user", "disable", "--now", t.unit}}, Loaded: []string{"systemctl", "--user", "show", "--property=ActiveState", "--value", t.unit}, Check: []string{"systemctl", "--user", "show", "--property=ActiveState,SubState,MainPID", t.unit}}, nil
 	case "darwin":
 		stderrPath := filepath.Join(state, "logs", t.label+".stderr.log")
 		var b strings.Builder
@@ -214,13 +214,17 @@ func parseMainPID(output string) (int, error) {
 	return pid, nil
 }
 
+func systemdUnitHeld(activeState string) bool {
+	return activeState != "inactive" && activeState != "failed"
+}
+
 func RunServiceLoaded(ctx context.Context, args []string) error {
 	output, err := serviceOutput(ctx, args)
 	if err != nil {
 		return err
 	}
-	if args[0] == "systemctl" && strings.TrimSpace(output) != "loaded" {
-		return errors.New(serviceKind(args) + " is not loaded")
+	if args[0] == "systemctl" && !systemdUnitHeld(strings.TrimSpace(output)) {
+		return errors.New(serviceKind(args) + " is stopped")
 	}
 	return nil
 }

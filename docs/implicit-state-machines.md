@@ -420,3 +420,6 @@ historical audit items unless a fix above covers them.
 - Install and setup share flag parsing. Setup removes a failed new service
   or restores the previous unit. The recovery point remains available
   after a committed migration.
+- Service control reads `ActiveState` on systemd (D10). A unit that is
+  `inactive` or `failed` is not loaded: `ohya service stop` sends no command
+  and the status reports `loaded: false`.

@@ -958,6 +958,13 @@ edits), serializes mutating actions against `ohya setup` through the state
 directory lock, and treats starting an already-running service or stopping an
 already-stopped service as an idempotent no-op (`changed: false`).
 
+`loaded` in the status report means that the service manager holds the unit:
+on macOS the job is bootstrapped, on Linux the unit is active or changing
+state, for example while systemd waits before an automatic restart. An
+inactive or failed systemd unit reports `loaded: false` and `running: false`,
+although systemd keeps its unit file loaded. For such a unit, `ohya service
+stop` sends no command to the service manager.
+
 ### Usage records
 
 Every `sql` and `annotate` call through the MCP server writes one usage record to

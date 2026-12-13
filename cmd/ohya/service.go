@@ -175,8 +175,6 @@ func writeServiceStatusText(w io.Writer, res setup.ServiceStatus) {
 	default:
 		if res.Loaded {
 			notes = append(notes, "loaded")
-		} else if res.Installed {
-			notes = append(notes, "not loaded")
 		}
 	}
 	if res.Edited {

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -155,6 +156,120 @@ func TestControlServiceDarwinLifecycleAndEditedPreservation(t *testing.T) {
 	}
 	if got.Changed || len(ran) != 0 {
 		t.Fatalf("idempotent stop = %+v, ran=%v", got, ran)
+	}
+}
+
+func fakeSystemctl(t *testing.T, activeState string) string {
+	t.Helper()
+	dir := t.TempDir()
+	script := `#!/bin/sh
+dir="` + dir + `"
+echo "$*" >> "$dir/commands"
+active=$(cat "$dir/active")
+case "$*" in
+*" disable --now "*) echo inactive > "$dir/active" ;;
+esac
+case "$*" in
+*LoadState*) echo loaded ;;
+*"--property=ActiveState --value"*) echo "$active" ;;
+*ActiveState,SubState,MainPID*)
+	echo "ActiveState=$active"
+	if [ "$active" = active ]; then
+		echo "SubState=running"
+		echo "MainPID=4242"
+	else
+		echo "SubState=dead"
+		echo "MainPID=0"
+	fi ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(dir, "active"), []byte(activeState+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "systemctl"), []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir
+}
+
+func systemctlCommands(t *testing.T, dir string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, "commands"))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(raw)), "\n")
+}
+
+func TestControlServiceStopOfAStoppedSystemdUnitIsNoOp(t *testing.T) {
+	for _, activeState := range []string{"inactive", "failed"} {
+		t.Run(activeState, func(t *testing.T) {
+			home, state, _ := seedOwnedServiceFixture(t, "linux", false)
+			dir := fakeSystemctl(t, activeState)
+			got, err := ControlService(context.Background(), ServiceActionStop, ServiceControlOptions{State: state, Home: home})
+			if err != nil {
+				t.Fatalf("stop error: %v", err)
+			}
+			if got.Changed || got.Loaded || got.Running || got.Detail != "already stopped" {
+				t.Fatalf("stop = %+v; want a no-op for a unit that does not run", got)
+			}
+			if commands := systemctlCommands(t, dir); len(commands) != 1 || !strings.HasPrefix(commands[0], "--user show ") {
+				t.Fatalf("commands = %q; want the state probe only", commands)
+			}
+		})
+	}
+}
+
+func TestControlServiceStopStopsAUnitTheManagerHolds(t *testing.T) {
+	for _, activeState := range []string{"active", "activating"} {
+		t.Run(activeState, func(t *testing.T) {
+			home, state, _ := seedOwnedServiceFixture(t, "linux", false)
+			dir := fakeSystemctl(t, activeState)
+			got, err := ControlService(context.Background(), ServiceActionStop, ServiceControlOptions{State: state, Home: home})
+			if err != nil {
+				t.Fatalf("stop error: %v", err)
+			}
+			if !got.Changed || got.Loaded || got.Running {
+				t.Fatalf("stop = %+v; want a stop for a unit the manager holds", got)
+			}
+			if commands := systemctlCommands(t, dir); !slices.Contains(commands, "--user disable --now ohya.service") {
+				t.Fatalf("commands = %q; want the stop command", commands)
+			}
+		})
+	}
+}
+
+func TestControlServiceStatusReportsLoadedOnlyForAHeldUnit(t *testing.T) {
+	const heldDetail = "the service is loaded but its check command reports no running process"
+	for _, tc := range []struct {
+		activeState string
+		loaded      bool
+		running     bool
+		detail      string
+	}{
+		{activeState: "inactive"},
+		{activeState: "failed"},
+		{activeState: "activating", loaded: true, detail: heldDetail},
+		{activeState: "active", loaded: true, running: true},
+	} {
+		t.Run(tc.activeState, func(t *testing.T) {
+			home, state, unitPath := seedOwnedServiceFixture(t, "linux", false)
+			fakeSystemctl(t, tc.activeState)
+			got, err := ControlService(context.Background(), ServiceActionStatus, ServiceControlOptions{State: state, Home: home})
+			if err != nil {
+				t.Fatalf("status error: %v", err)
+			}
+			if !got.Installed || got.Edited || got.Changed || got.Path != unitPath || got.Detail != tc.detail {
+				t.Fatalf("status = %+v; want detail %q", got, tc.detail)
+			}
+			if got.Loaded != tc.loaded || got.Running != tc.running {
+				t.Fatalf("status = %+v; want loaded=%v running=%v", got, tc.loaded, tc.running)
+			}
+		})
 	}
 }
 
