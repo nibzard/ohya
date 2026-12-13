@@ -163,6 +163,7 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 	var observedBytes int64
 	savedSources, savedDirty := w.state.Sources, w.dirty
 	staged := false
+	var unmissed []string
 	stage := func() {
 		if staged {
 			return
@@ -174,6 +175,9 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 		if staged {
 			w.state.Sources, w.dirty = savedSources, savedDirty
 			clear(w.lastPass)
+			for _, key := range unmissed {
+				w.missing[key] = true
+			}
 		}
 		return nil, err
 	}
@@ -235,6 +239,9 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 					entry.Path = target
 					renamedFrom[target] = key
 					moved[target] = entry
+					if w.missing[key] {
+						unmissed = append(unmissed, key)
+					}
 					delete(w.missing, key)
 				} else {
 					moved[key] = entry

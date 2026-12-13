@@ -186,3 +186,116 @@ func TestObserverClassifiesWatchEvents(t *testing.T) {
 		t.Errorf("missing events on second disappearance = %d, want 2", got)
 	}
 }
+
+func TestObserverCountsAMissingSourceOnceWhenAFlushFails(t *testing.T) {
+	skipForRoot(t, "the state directory must reject writes")
+
+	t.Run("the source returns under a new name", func(t *testing.T) {
+		dir := t.TempDir()
+		obs := observertest.New()
+		w, err := New(dir, agent, Options{Observer: obs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := filepath.Join(dir, "a.jsonl")
+		writeFile(t, a, "record a\n")
+		poll(t, w, a)
+		stash := filepath.Join(t.TempDir(), "stashed.jsonl")
+		if err := os.Rename(a, stash); err != nil {
+			t.Fatal(err)
+		}
+		poll(t, w, a)
+
+		moved := filepath.Join(dir, "a-moved.jsonl")
+		if err := os.Rename(stash, moved); err != nil {
+			t.Fatal(err)
+		}
+		makeStateDirReadOnly(t, dir)
+		if outcomes, err := w.Poll([]string{moved}); err == nil {
+			t.Fatalf("outcomes = %+v, want the flush of the rename to fail", outcomes)
+		}
+		if err := os.Rename(moved, stash); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(stateDirOf(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		poll(t, w, moved)
+		if got := obs.Counter("watch_source_events", "missing"); got != 1 {
+			t.Fatalf("missing events = %d, want 1: the poll after the rolled-back rename counted the same disappearance again", got)
+		}
+	})
+
+	t.Run("another source is renamed", func(t *testing.T) {
+		dir := t.TempDir()
+		obs := observertest.New()
+		w, err := New(dir, agent, Options{Observer: obs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := filepath.Join(dir, "a.jsonl")
+		b := filepath.Join(dir, "b.jsonl")
+		writeFile(t, a, "record a\n")
+		writeFile(t, b, "record b\n")
+		poll(t, w, a, b)
+		stash := filepath.Join(t.TempDir(), "stashed.jsonl")
+		if err := os.Rename(a, stash); err != nil {
+			t.Fatal(err)
+		}
+		poll(t, w, a, b)
+
+		moved := filepath.Join(dir, "b-moved.jsonl")
+		if err := os.Rename(stash, a); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(b, moved); err != nil {
+			t.Fatal(err)
+		}
+		makeStateDirReadOnly(t, dir)
+		if outcomes, err := w.Poll([]string{a, moved}); err == nil {
+			t.Fatalf("outcomes = %+v, want the flush of the rename to fail", outcomes)
+		}
+		if err := os.Chmod(stateDirOf(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(a); err != nil {
+			t.Fatal(err)
+		}
+		poll(t, w, a, moved)
+		if got := obs.Counter("watch_source_events", "missing"); got != 2 {
+			t.Fatalf("missing events = %d, want 2: a source that returned and left again disappears a second time", got)
+		}
+	})
+
+	t.Run("another source goes missing", func(t *testing.T) {
+		dir := t.TempDir()
+		obs := observertest.New()
+		w, err := New(dir, agent, Options{Observer: obs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		a := filepath.Join(dir, "a.jsonl")
+		b := filepath.Join(dir, "b.jsonl")
+		writeFile(t, a, "record a\n")
+		writeFile(t, b, "record b\n")
+		poll(t, w, a, b)
+		moved := filepath.Join(dir, "b-moved.jsonl")
+		if err := os.Rename(b, moved); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(a); err != nil {
+			t.Fatal(err)
+		}
+		makeStateDirReadOnly(t, dir)
+		if outcomes, err := w.Poll([]string{moved}); err == nil {
+			t.Fatalf("outcomes = %+v, want the flush of the rename to fail", outcomes)
+		}
+		if err := os.Chmod(stateDirOf(dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		poll(t, w, moved)
+		if got := obs.Counter("watch_source_events", "missing"); got != 1 {
+			t.Fatalf("missing events = %d, want 1: the rolled-back poll already counted the missing source", got)
+		}
+	})
+}
