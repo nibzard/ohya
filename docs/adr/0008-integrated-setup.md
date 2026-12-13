@@ -63,6 +63,11 @@ reports `failed` with that reason.
 Capability checks for older Pi remain required before invoking its native
 configuration adapter.
 
+The JSON adapter compares an entry by its value (2026-12-13). A client that
+writes the same entry with another member order, other string escapes, or
+another number format makes no edit. Setup and doctor then still accept the
+entry as the owned one.
+
 Setup verification uses the existing MCP SDK as a client. It requires both
 memory tools and checks the exact result of `SELECT 1 AS ohya_setup_check`.
 It has a bounded lifetime and launches from a neutral working directory.

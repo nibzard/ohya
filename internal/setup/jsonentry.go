@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"syscall"
 
 	"github.com/nibzard/ohya/internal/durablefile"
@@ -37,11 +38,11 @@ func jsonObject(raw []byte) (map[string]json.RawMessage, error) {
 }
 
 func sameJSON(a, b json.RawMessage) bool {
-	var left, right bytes.Buffer
-	if json.Compact(&left, a) != nil || json.Compact(&right, b) != nil {
+	var left, right any
+	if json.Unmarshal(a, &left) != nil || json.Unmarshal(b, &right) != nil {
 		return false
 	}
-	return bytes.Equal(left.Bytes(), right.Bytes())
+	return reflect.DeepEqual(left, right)
 }
 
 func readRegular(path string) ([]byte, error) {

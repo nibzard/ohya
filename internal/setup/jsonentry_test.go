@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -122,5 +123,65 @@ func TestJSONEntryRejectsMalformedAndSymlink(t *testing.T) {
 	}
 	if _, err := ApplyJSONEntry(e, r); err == nil || !strings.Contains(err.Error(), "regular") {
 		t.Fatalf("symlink error = %v", err)
+	}
+}
+
+func TestSameJSONComparesValues(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b string
+		same bool
+	}{
+		{name: "member order", a: `{"a":1,"b":[true,null]}`, b: `{ "b" : [ true, null ], "a": 1 }`, same: true},
+		{name: "string escapes", a: `{"u":"a\/b&z"}`, b: `{"u":"a/b&z"}`, same: true},
+		{name: "number formats", a: `[1,100000000000000000000,0.5]`, b: `[1.0,1e20,5e-1]`, same: true},
+		{name: "changed string", a: `{"a":"x"}`, b: `{"a":"y"}`},
+		{name: "added member", a: `{"a":1}`, b: `{"a":1,"b":2}`},
+		{name: "removed member", a: `{"a":1,"b":2}`, b: `{"a":1}`},
+		{name: "array order", a: `[1,2]`, b: `[2,1]`},
+		{name: "changed types", a: `[1,"1",null,0,false]`, b: `["1",1,null,false,0]`},
+		{name: "invalid input", a: `{"a":}`, b: `{"a":}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := sameJSON(json.RawMessage(tc.a), json.RawMessage(tc.b)); got != tc.same {
+				t.Fatalf("sameJSON(%s, %s) = %v", tc.a, tc.b, got)
+			}
+		})
+	}
+}
+
+func TestJSONEntryAcceptsAReserializedOwnedEntry(t *testing.T) {
+	state := t.TempDir()
+	e := JSONEntry{Path: filepath.Join(state, "client.json"), Parent: "mcpServers", Name: "ohya", Value: json.RawMessage(`{"command":"/bin/ohya","args":["mcp"]}`)}
+	r := filepath.Join(state, "setup", "clients", "claude.json")
+	if _, err := ApplyJSONEntry(e, r); err != nil {
+		t.Fatal(err)
+	}
+	reserialized := `{"mcpServers":{"ohya":{"args":["mcp"],"command":"/bin/ohya"}}}`
+	if err := os.WriteFile(e.Path, []byte(reserialized), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := ApplyJSONEntry(e, r); err != nil || changed {
+		t.Fatalf("a reserialized owned entry counts as an edit: apply = %v, %v", changed, err)
+	}
+	if raw, err := os.ReadFile(e.Path); err != nil || string(raw) != reserialized {
+		t.Fatalf("rewrote a file that needs no change: %v", err)
+	}
+	results, err := Inspect(context.Background(), state, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(results) != 1 || results[0].Component != "claude" || results[0].Status != "ready" {
+		t.Fatalf("doctor reports a reserialized owned entry as changed: %+v", results)
+	}
+	e.Value = json.RawMessage(`{"command":"/new/ohya","args":["mcp"]}`)
+	if changed, err := ApplyJSONEntry(e, r); err != nil || !changed {
+		t.Fatalf("upgrade after reserialization = %v, %v", changed, err)
+	}
+	if err := os.WriteFile(e.Path, []byte(reserialized), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := RemoveJSONEntry(r); err != nil || !removed {
+		t.Fatalf("remove after reserialization = %v, %v", removed, err)
 	}
 }
