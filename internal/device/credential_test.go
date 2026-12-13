@@ -75,6 +75,10 @@ func TestCredentialUnusableNeverRepairs(t *testing.T) {
 		if _, err := LoadCredential(dir); !errors.Is(err, ErrCredentialUnusable) {
 			t.Fatalf("%s: load err = %v; want ErrCredentialUnusable", name, err)
 		}
+		got, err := os.ReadFile(path)
+		if err != nil || string(got) != content {
+			t.Fatalf("%s: the load changed %s to %q, %v; want the bytes that were there", name, CredentialFileName, got, err)
+		}
 	}
 }
 
