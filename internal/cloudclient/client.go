@@ -93,6 +93,7 @@ type ExportSummary struct {
 
 const (
 	exportStagePrefix = ".ohya-export-"
+	previousDirPrefix = "previous-"
 	manifestMax       = 1 << 20
 )
 
@@ -290,10 +291,8 @@ func (c *Client) ExportAndVerify(ctx context.Context, hubID, token, outDir strin
 	if err := verifyStagedExport(ctx, files, stage); err != nil {
 		return ExportSummary{}, err
 	}
-	for _, name := range slices.Sorted(maps.Keys(files)) {
-		if err := os.Rename(filepath.Join(stage, name), filepath.Join(outDir, name)); err != nil {
-			return ExportSummary{}, err
-		}
+	if err := publishExport(stage, outDir, slices.Sorted(maps.Keys(files))); err != nil {
+		return ExportSummary{}, err
 	}
 	return ExportSummary{
 		ExportID:   created.ExportID,
@@ -317,6 +316,43 @@ func openExportStage(outDir string) (string, error) {
 		}
 	}
 	return os.MkdirTemp(outDir, exportStagePrefix+"-")
+}
+
+func publishExport(stage, outDir string, names []string) error {
+	previous, err := os.MkdirTemp(stage, previousDirPrefix)
+	if err != nil {
+		return err
+	}
+	var touched []string
+	restore := func(cause error) error {
+		var errs []error
+		for _, name := range touched {
+			if err := os.Remove(filepath.Join(outDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+			if err := os.Rename(filepath.Join(previous, name), filepath.Join(outDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+		}
+		if len(errs) == 0 {
+			return cause
+		}
+		return errors.Join(append([]error{cause}, errs...)...)
+	}
+	for _, name := range names {
+		target := filepath.Join(outDir, name)
+		if info, err := os.Lstat(target); err == nil && info.IsDir() {
+			return restore(fmt.Errorf("cloudclient: %s in the output directory is a directory", name))
+		}
+		if err := os.Rename(target, filepath.Join(previous, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return restore(err)
+		}
+		touched = append(touched, name)
+		if err := os.Rename(filepath.Join(stage, name), target); err != nil {
+			return restore(err)
+		}
+	}
+	return nil
 }
 
 func extractArchive(ctx context.Context, r io.Reader, stage string) (map[string]string, error) {

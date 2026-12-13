@@ -432,8 +432,10 @@ An export streams into a staging directory inside `--out` and needs free
 space for the uncompressed files. `export` moves the files into `--out` after
 it verifies the digest of the archive, the digest of each file in
 `manifest.json`, and the integrity of `hub.db`. An interrupt or a failed check
-leaves `--out` unchanged. The request that creates an export takes minutes for
-a large hub and has no timeout on the device.
+leaves `--out` unchanged. A directory in `--out` that has the name of a file of
+the archive stops the export before `--out` changes. When a move into `--out`
+fails, `export` moves the files that it replaced back. The request that creates
+an export takes minutes for a large hub and has no timeout on the device.
 
 A migration streams the hub into a staging directory and holds no copy of the
 hub or of a delta in memory. The seed snapshot becomes `seed.db.zst` and a page

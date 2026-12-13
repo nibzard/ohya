@@ -357,6 +357,76 @@ func TestExportVerifiesTheDatabaseOfItsOwnPath(t *testing.T) {
 	}
 }
 
+func TestExportKeepsTheOldFilesWhenAMemberIsADirectory(t *testing.T) {
+	dbRaw := sqliteFile(t)
+	regRaw := randomBytes(64 << 10)
+	manifest := manifestFor(map[string][]byte{"hub.db": dbRaw, "registry.db": regRaw})
+	archive, sum := writeArchive(t, exportMembers("hub.db", dbRaw, "registry.db", regRaw, "manifest.json", manifest))
+	cl := (&exportServer{archive: archive, sha: sum}).start(t)
+	outDir := filepath.Join(t.TempDir(), "export")
+	if err := os.MkdirAll(filepath.Join(outDir, "registry.db"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outDir, "registry.db", "keep"), []byte("keep"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := map[string][]byte{"hub.db": []byte("old hub"), "manifest.json": []byte("old manifest")}
+	for name, body := range old {
+		if err := os.WriteFile(filepath.Join(outDir, name), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", outDir); err == nil ||
+		!strings.Contains(err.Error(), "registry.db in the output directory is a directory") {
+		t.Fatalf("ExportAndVerify = %v; want an error that names the directory registry.db", err)
+	}
+	for name, body := range old {
+		if got, err := os.ReadFile(filepath.Join(outDir, name)); err != nil || !bytes.Equal(got, body) {
+			t.Fatalf("%s changed: %q, %v", name, got, err)
+		}
+	}
+	if raw, err := os.ReadFile(filepath.Join(outDir, "registry.db", "keep")); err != nil || string(raw) != "keep" {
+		t.Fatalf("the directory registry.db changed: %q, %v", raw, err)
+	}
+	if got := outputDirNames(t, outDir); !slices.Equal(got, []string{"hub.db", "manifest.json", "registry.db"}) {
+		t.Fatalf("the output directory holds %v", got)
+	}
+}
+
+func TestPublishExportMovesTheOldFilesBack(t *testing.T) {
+	base := t.TempDir()
+	outDir, stage := filepath.Join(base, "out"), filepath.Join(base, "stage")
+	old := map[string]string{"hub.db": "old hub", "manifest.json": "old manifest", "registry.db": "old registry"}
+	staged := map[string]string{"hub.db": "new hub", "registry.db": "new registry"}
+	for _, dir := range []string{outDir, stage} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range old {
+		if err := os.WriteFile(filepath.Join(outDir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, body := range staged {
+		if err := os.WriteFile(filepath.Join(stage, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := publishExport(stage, outDir, []string{"hub.db", "manifest.json", "registry.db"})
+	if err == nil || !strings.Contains(err.Error(), "manifest.json") {
+		t.Fatalf("publishExport = %v; want the error of the missing staged member", err)
+	}
+	for name, body := range old {
+		if got, err := os.ReadFile(filepath.Join(outDir, name)); err != nil || string(got) != body {
+			t.Fatalf("%s is %q after the failed publish (%v); want the old file", name, got, err)
+		}
+	}
+	if got := outputDirNames(t, outDir); !slices.Equal(got, []string{"hub.db", "manifest.json", "registry.db"}) {
+		t.Fatalf("the output directory holds %v", got)
+	}
+}
+
 func TestExportStreamsIntoTheOutputDirectory(t *testing.T) {
 	dbRaw := sqliteFile(t)
 	regRaw := randomBytes(64 << 20)
