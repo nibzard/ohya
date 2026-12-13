@@ -95,6 +95,7 @@ type testDialer struct {
 	dials            atomic.Int32
 	registrations    atomic.Int32
 	sourceWorkspaces atomic.Int32
+	onDataBatch      func()
 }
 
 func (d *testDialer) point(addr string) { d.addr.Store(&addr) }
@@ -143,6 +144,9 @@ func (c *faultConn) Write(p []byte) (int, error) {
 			if c.dataBatch {
 				c.d.batches.Add(1)
 			}
+		}
+		if c.dataBatch && c.d.onDataBatch != nil {
+			c.d.onDataBatch()
 		}
 	}
 	return c.Conn.Write(p)
@@ -541,7 +545,8 @@ func TestReconnectAfterHubRestart(t *testing.T) {
 
 func TestBusyHubRetries(t *testing.T) {
 	f := newFixture(t, Options{})
-	h := serve(t, openHubDB(t, filepath.Join(t.TempDir(), "hub.db")), f.reg, hubsync.Options{MaxConns: 1})
+	hubObs := observertest.New()
+	h := serve(t, openHubDB(t, filepath.Join(t.TempDir(), "hub.db")), f.reg, hubsync.Options{MaxConns: 1, Observer: hubObs})
 	f.dialer.point(h.addr)
 	a := filepath.Join(f.dir, "a.jsonl")
 	writeFile(t, a, line(sessA, "one"))
@@ -554,7 +559,13 @@ func TestBusyHubRetries(t *testing.T) {
 	if err := hubsync.WriteHello(holder, f.cred.Secret); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(50 * time.Millisecond)
+	deadline := time.Now().Add(10 * time.Second)
+	for hubObs.Counter("hub_connections", "active") != 1 {
+		if time.Now().After(deadline) {
+			t.Fatal("the hub did not take the holder connection within 10 s")
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 	_, err = f.sync()
 	if !errors.Is(err, ErrDisconnected) || !strings.Contains(err.Error(), "busy") {
 		t.Fatalf("Sync error = %v; want busy wrapping ErrDisconnected", err)
@@ -564,7 +575,7 @@ func TestBusyHubRetries(t *testing.T) {
 	}
 	holder.Close()
 
-	deadline := time.Now().Add(5 * time.Second)
+	deadline = time.Now().Add(5 * time.Second)
 	for {
 		_, err := f.sync()
 		if err == nil {
@@ -1732,9 +1743,19 @@ func TestReconcileClearsStopsOnCursorRegression(t *testing.T) {
 	h2 := serve(t, restored, f.reg, hubsync.Options{})
 	f.dialer.point(h2.addr)
 
+	stopsAtFirstBatch := -1
+	f.dialer.onDataBatch = func() {
+		if stopsAtFirstBatch < 0 {
+			stopsAtFirstBatch = len(f.up.stops)
+		}
+	}
 	stats := f.mustSync()
+	f.dialer.onDataBatch = nil
 	if stats.Inserted != 2 {
 		t.Fatalf("stats after regression replay = %+v, want 2", stats)
+	}
+	if stopsAtFirstBatch != 0 {
+		t.Fatalf("the stop cache holds %d entries when the first replayed batch leaves; want 0: the rewind must clear it before the replay", stopsAtFirstBatch)
 	}
 	if got := f.obs.Gauge("watch_sources", "stopped"); got != 0 {
 		t.Fatalf("stopped gauge after regression = %v, want 0", got)
