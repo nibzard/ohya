@@ -311,7 +311,9 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   A device below this code keeps the connection open, prints the frame by
   its number (`hubsync: code(12): …`), reports a query as `query_failed`,
   and records the call as `sql_error`. The device-side record of a hub
-  deadline is exact only after the device has this code too.
+  deadline is exact only after the device has this code too. The storage
+  quota of the hub answers an annotate with `CodeQuotaExceeded`; the device
+  records that call as `rejected`.
 - Cancelling `Serve` closes every connection and waits for the handlers and
   for the pending overload replies. A batch in flight either commits or
   leaves the cursor unchanged.

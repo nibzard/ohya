@@ -979,7 +979,8 @@ device identity, the client-observed total time in `phase_ms.total_ms`,
 the returned row count, and the outcome as the client saw it. On the device
 side, a deadline that ends the call is `timeout`: the execution deadline
 of the hub, or the deadline of the caller. A hub refusal is `busy` or
-`rejected`, a failed or stalled transport is `transport_error`, and a call
+`rejected`; this includes an annotate that the storage quota of the hub
+refuses. A failed or stalled transport is `transport_error`, and a call
 that the caller cancels is `cancelled`. A statement that the memory budget
 of the hub stops or refuses ([ADR 0026](adr/0026-statement-memory-budget.md))
 is `rejected` on the hub and on the device. A request that the device refuses

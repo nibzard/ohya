@@ -7,12 +7,14 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/observe/observertest"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func startUsageSessionHub(t *testing.T, engineOpts memory.Options) *server {
@@ -242,6 +244,44 @@ func TestRemoteSessionRecordsHubRejection(t *testing.T) {
 	}
 }
 
+func TestRemoteSessionRecordsAStorageQuotaRefusal(t *testing.T) {
+	sink := &remoteUsageSink{}
+	observer := observertest.New()
+	dbPath := filepath.Join(t.TempDir(), "hub.db")
+	db, err := store.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	readers, err := db.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { readers.Close() })
+	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
+	s := startEndpoint(t, db, &helloAuth{secret: "cred-1", device: deviceB}, Options{
+		Remote: engine, DBPath: dbPath, MaxDBBytes: 1, Observer: observer,
+	})
+	session := recordingSession(t, s, sink, observer)
+
+	_, err = session.AnnotateAs(clientContext(), "spoofed", []byte(
+		`{"operations":[{"op":"upsert","event_id":1,"namespace":"usage","key":"probe","value":1}]}`))
+	remoteError(t, err, CodeQuotaExceeded, "storage quota")
+	records := sink.all()
+	if len(records) != 1 || records[0].Outcome != observe.UsageOutcomeRejected {
+		t.Fatalf("records = %+v, want one rejected outcome for the storage quota", records)
+	}
+	if err := records[0].Validate(); err != nil {
+		t.Fatalf("record invalid: %v", err)
+	}
+	if got := observer.Counter("sql_requests", "annotate", "rejected"); got != 1 {
+		t.Fatalf("sql_requests(annotate,rejected) = %d", got)
+	}
+	if got := observer.Counter("sql_requests", "annotate", "sql_error"); got != 0 {
+		t.Fatalf("a refusal of the hub's storage quota is an SQL error on the device: sql_requests(annotate,sql_error) = %d", got)
+	}
+}
+
 func TestRemoteSessionRecordsUnauthorized(t *testing.T) {
 	sink := &remoteUsageSink{}
 	db := newTestDB(t)
@@ -316,6 +356,7 @@ func TestRemoteUsageOutcomeClassification(t *testing.T) {
 		{"older hub deadline", &Error{Code: CodeRejected, Message: "execution deadline exceeded"}, observe.UsageOutcomeRejected},
 		{"rejected", &Error{Code: CodeRejected, Message: "not authorized"}, observe.UsageOutcomeRejected},
 		{"wire too large", &Error{Code: CodeTooLarge, Message: "result"}, observe.UsageOutcomeRejected},
+		{"storage quota", &Error{Code: CodeQuotaExceeded, Message: "hub storage quota reached"}, observe.UsageOutcomeRejected},
 		{"internal", &Error{Code: CodeInternal, Message: "query failed"}, observe.UsageOutcomeSQLError},
 		{"reply that breaks the protocol", errors.New(`hubsync: bad query reply marker "K"`), observe.UsageOutcomeSQLError},
 	}
