@@ -14,7 +14,7 @@ const AgentName = "claude-code"
 
 const SyntheticNativeIDPrefix = "ohya-synthetic:"
 
-const OutputVersion = 3
+const OutputVersion = 4
 
 const DefaultMaxRecordBytes = 32 << 20
 
@@ -219,11 +219,11 @@ func parseRecord(line []byte, offset int64, o Options) (Record, error) {
 		switch content := msg["content"].(type) {
 		case string:
 			rec.Text = content
-			rec.ContentForm = "string"
-			md["contentForm"] = "string"
+			rec.ContentForm = contentForm(obj, "string")
+			md["contentForm"] = rec.ContentForm
 		case []any:
-			rec.ContentForm = "array"
-			md["contentForm"] = "array"
+			rec.ContentForm = contentForm(obj, "array")
+			md["contentForm"] = rec.ContentForm
 			text, tool, blocks := normalizeContent(content)
 			rec.Text = text
 			rec.ToolName = tool
@@ -266,6 +266,15 @@ func parseRecord(line []byte, offset int64, o Options) (Record, error) {
 	}
 	rec.Metadata = string(b)
 	return rec, nil
+}
+
+func contentForm(obj map[string]any, shape string) string {
+	meta, _ := obj["isMeta"].(bool)
+	summary, _ := obj["isCompactSummary"].(bool)
+	if meta || summary {
+		return "meta"
+	}
+	return shape
 }
 
 func normalizeContent(blocks []any) (text string, tool string, blocksMD []any) {

@@ -449,3 +449,77 @@ func TestRederiveCommandResumesAfterAKill(t *testing.T) {
 		t.Fatalf("doctor --deep after the resumed pass: fts_index = %+v; want the passed integrity-check", f)
 	}
 }
+
+func ingestClaudeCodeLines(t *testing.T, dbPath, source string, lines []byte) *store.DB {
+	t.Helper()
+	hub, err := store.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const deviceID = "0123456789abcdef0123456789abcdef"
+	if err := hub.RegisterSource(context.Background(), source, deviceID, "claude-code", "/"+source+".jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := events.Parse("claude-code", lines, 0, events.Options{SourceScope: source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Ingest(context.Background(), store.Batch{SourceID: source, DeviceID: deviceID, Events: parsed.Events}); err != nil {
+		t.Fatal(err)
+	}
+	return hub
+}
+
+func TestRederiveMovesAClaudeCodeMetaRecordOutOfTheFirstPrompt(t *testing.T) {
+	const injected = "<command-name>/clear</command-name>"
+	dbPath := filepath.Join(t.TempDir(), "hub.db")
+	lines := strings.Join([]string{
+		`{"type":"user","sessionId":"sess-meta","isMeta":true,"message":{"role":"user","content":"` + injected + `"}}`,
+		`{"type":"user","sessionId":"sess-meta","message":{"role":"user","content":"Add a regression test."}}`,
+	}, "\n") + "\n"
+	hub := ingestClaudeCodeLines(t, dbPath, "src-meta", []byte(lines))
+	const released = 3
+	if _, err := hub.Writer().Exec(`UPDATE events SET parser_version = ?`, released); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Writer().Exec(`UPDATE events SET metadata = '{"contentForm":"string"}' WHERE source_offset = 0`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Writer().Exec(`UPDATE sessions SET first_prompt = ?`, injected); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var stdout, stderr bytes.Buffer
+	if err := runRederiveCommand([]string{"--db", dbPath}, &stdout, &stderr); err != nil {
+		t.Fatalf("rederive: %v (%s)", err, stderr.String())
+	}
+	reader, err := store.OpenReadOnly(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	rows, err := reader.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var version int
+	var form string
+	if err := rows.QueryRow(`SELECT parser_version, json_extract(metadata, '$.contentForm')
+		FROM events WHERE source_offset = 0`).Scan(&version, &form); err != nil {
+		t.Fatal(err)
+	}
+	if version != eventsClaudeVersion() || form != "meta" {
+		t.Fatalf("the meta record is at version %d with content form %q; want %d and %q", version, form, eventsClaudeVersion(), "meta")
+	}
+	var firstPrompt sql.NullString
+	if err := rows.QueryRow(`SELECT first_prompt FROM sessions`).Scan(&firstPrompt); err != nil {
+		t.Fatal(err)
+	}
+	if !firstPrompt.Valid || firstPrompt.String != "Add a regression test." {
+		t.Fatalf("first_prompt = %+v; want the text of the real user record", firstPrompt)
+	}
+}

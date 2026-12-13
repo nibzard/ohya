@@ -2,6 +2,8 @@ package events
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -631,6 +633,60 @@ func TestParsersIgnoreNullUsageAvoidHTMLEscapingAndOverflow(t *testing.T) {
 	}
 	if !strings.Contains(ccParsed.Events[1].Text, "x < y && z > w") {
 		t.Fatalf("claudecode compactJSON escaped HTML: %q", ccParsed.Events[1].Text)
+	}
+}
+
+func TestClaudeCodeMetaRecordSetsNoPrompt(t *testing.T) {
+	ctx := context.Background()
+	lines := strings.Join([]string{
+		`{"type":"user","sessionId":"sess-meta","isMeta":true,"message":{"role":"user","content":"<command-name>/clear</command-name>"}}`,
+		`{"type":"user","sessionId":"sess-meta","isCompactSummary":true,"message":{"role":"user","content":"continuation summary of the earlier work"}}`,
+		`{"type":"user","sessionId":"sess-meta","message":{"role":"user","content":"Add a regression test."}}`,
+	}, "\n") + "\n"
+	parsed, err := Parse("claude-code", []byte(lines), 0, Options{SourceScope: "src-meta"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantPrompts := []string{"", "", "Add a regression test."}
+	wantForms := []string{"meta", "meta", "string"}
+	if len(parsed.Events) != len(wantPrompts) {
+		t.Fatalf("events = %d, want %d", len(parsed.Events), len(wantPrompts))
+	}
+	for i, ev := range parsed.Events {
+		if ev.Prompt != wantPrompts[i] {
+			t.Errorf("event %d prompt = %q, want %q", i, ev.Prompt, wantPrompts[i])
+		}
+		if ev.Text == "" {
+			t.Errorf("event %d lost its text", i)
+		}
+		var md struct {
+			ContentForm string `json:"contentForm"`
+		}
+		if err := json.Unmarshal([]byte(ev.Metadata), &md); err != nil {
+			t.Fatal(err)
+		}
+		if md.ContentForm != wantForms[i] {
+			t.Errorf("event %d contentForm = %q, want %q", i, md.ContentForm, wantForms[i])
+		}
+	}
+
+	hub, err := store.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := hub.RegisterSource(ctx, "src-meta", device, "claude-code", "/meta-session.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Ingest(ctx, store.Batch{SourceID: "src-meta", DeviceID: device, Events: parsed.Events}); err != nil {
+		t.Fatal(err)
+	}
+	var firstPrompt sql.NullString
+	if err := hub.Writer().QueryRow(`SELECT first_prompt FROM sessions`).Scan(&firstPrompt); err != nil {
+		t.Fatal(err)
+	}
+	if !firstPrompt.Valid || firstPrompt.String != "Add a regression test." {
+		t.Fatalf("first_prompt = %+v; want the text of the real user record", firstPrompt)
 	}
 }
 

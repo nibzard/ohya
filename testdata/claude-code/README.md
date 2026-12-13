@@ -154,14 +154,18 @@ monotonic. Do not sort by timestamp alone.
 - Observations: `cwd`, `gitBranch`, `message.model`, `message.id` as the
   message ID, and `message.usage` as written.
 - Metadata: `uuid`, `parentUuid`, `isSidechain` (only when true), `agentId`,
-  `apiBlockIndex`, `contentForm` (`string` or `array`), one `blocks` entry
-  per content block (type, tool name and ID, input, `tool_use_id`,
-  `is_error`), `toolUseResult`, `sourceToolAssistantUUID`,
+  `apiBlockIndex`, `contentForm` (`string`, `array`, or `meta`), one
+  `blocks` entry per content block (type, tool name and ID, input,
+  `tool_use_id`, `is_error`), `toolUseResult`, `sourceToolAssistantUUID`,
   `attachmentType`, and the `system` `subtype` and `level`.
 
-The events adapter marks a `user` record with string content as a fresh
-prompt; tool results use the array form. It maps the four counts of
-`message.usage` onto the token totals (DB.md, "Invariants").
+The events adapter marks a `user` record with the content form `string` as
+a fresh prompt. A record that sets `isMeta` or `isCompactSummary` gets the
+content form `meta` in place of `string` or `array`: Claude Code wrote that
+text itself, for example the name of an injected command or the summary
+that continues a compacted session. Its text is stored and indexed, but it
+is no prompt. Tool results use the array form. The adapter maps the four
+counts of `message.usage` onto the token totals (DB.md, "Invariants").
 
 ## Fixtures
 

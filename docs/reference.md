@@ -623,6 +623,14 @@ recomputes sessions and token totals, and updates the search index for each
 changed text. Sources that are current stay as they are. Event IDs and
 annotations survive. An up-to-date hub is a no-op.
 
+The pass also changes data that depends on a derived field. From Claude Code
+parser output 4, a `user` record that sets `isMeta` or `isCompactSummary`
+has the content form `meta` and is no prompt. Its text stays stored and
+indexed. The first prompt of a session whose first prompt was such a record
+becomes the first prompt that the user typed, or empty when the session has
+none. Queries that select sessions by the text of `sessions.first_prompt`
+can then select different sessions.
+
 When there is work, progress goes to stderr, including with `--json`.
 The command reports each stage when it starts and prints cumulative event
 counts about every ten seconds while it re-parses records. The final result

@@ -669,6 +669,47 @@ func TestParseMessageIsReadForMessageRecordsOnly(t *testing.T) {
 	}
 }
 
+func TestParseMetaRecordHasItsOwnContentForm(t *testing.T) {
+	const text = "injected note of the harness"
+	tests := []struct {
+		name, flag, content, form string
+		blocks                    bool
+	}{
+		{name: "isMeta with string content", flag: `"isMeta":true,`,
+			content: `"content":"` + text + `"`, form: "meta"},
+		{name: "isCompactSummary with string content", flag: `"isCompactSummary":true,`,
+			content: `"content":"` + text + `"`, form: "meta"},
+		{name: "isMeta with array content", flag: `"isMeta":true,`,
+			content: `"content":[{"type":"text","text":"` + text + `"}]`, form: "meta", blocks: true},
+		{name: "no flag", flag: "",
+			content: `"content":"` + text + `"`, form: "string"},
+		{name: "flag set to false", flag: `"isMeta":false,"isCompactSummary":false,`,
+			content: `"content":"` + text + `"`, form: "string"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			line := `{"type":"user","sessionId":"sess-meta",` + tc.flag +
+				`"message":{"role":"user",` + tc.content + `}}` + "\n"
+			res, err := Parse([]byte(line), 0, Options{SourceScope: "src-meta"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkInvariants(t, []byte(line), 0, res)
+			r := res.Records[0]
+			if r.Role != "user" || r.Text != text {
+				t.Errorf("record = %+v; want the user record with its text", r)
+			}
+			md := metadataOf(t, r)
+			if r.ContentForm != tc.form || md["contentForm"] != tc.form {
+				t.Errorf("content form = (%q, %v), want %q", r.ContentForm, md["contentForm"], tc.form)
+			}
+			if _, hasBlocks := md["blocks"]; hasBlocks != tc.blocks {
+				t.Errorf("metadata %v: blocks present = %t, want %t", md, hasBlocks, tc.blocks)
+			}
+		})
+	}
+}
+
 func TestParseEmptyInput(t *testing.T) {
 	for _, data := range [][]byte{nil, {}} {
 		res, err := Parse(data, 7, Options{SourceScope: "s"})
