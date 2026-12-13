@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -125,13 +126,12 @@ func (d *DB) ensureSchema(ctx context.Context) error {
 	case version > schemaVersion:
 		return fmt.Errorf("registry: %s has schema version %d, newer than this binary's %d", d.path, version, schemaVersion)
 	case version == 0:
-		var tables int
-		if err := tx.QueryRowContext(ctx,
-			`SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name IN ('invitations', 'devices')`).Scan(&tables); err != nil {
+		var objects int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master`).Scan(&objects); err != nil {
 			return fmt.Errorf("registry: read existing schema: %w", err)
 		}
-		if tables != 0 {
-			return fmt.Errorf("registry: %s holds tables but no schema version; refusing to guess", d.path)
+		if objects != 0 {
+			return fmt.Errorf("registry: %s holds schema objects but no schema version; refusing to guess", d.path)
 		}
 	}
 	if version < 1 {
@@ -188,8 +188,8 @@ func (d *DB) ensureSchema(ctx context.Context) error {
 }
 
 func (d *DB) Issue(ctx context.Context, ttl time.Duration) (Invitation, error) {
-	if ttl <= 0 {
-		return Invitation{}, fmt.Errorf("registry: issue invitation: ttl %s is not positive", ttl)
+	if ttl < time.Millisecond {
+		return Invitation{}, fmt.Errorf("registry: issue invitation: ttl %s is below one millisecond", ttl)
 	}
 	secret, err := newSecret()
 	if err != nil {
@@ -571,6 +571,13 @@ func digest(secret string) string {
 }
 
 func dsn(path string) string {
-	return "file:" + filepath.ToSlash(path) +
-		"?_journal_mode=WAL&_synchronous=FULL&_foreign_keys=on&_busy_timeout=5000&_txlock=immediate"
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+	u.RawQuery = url.Values{
+		"_journal_mode": {"WAL"},
+		"_synchronous":  {"FULL"},
+		"_foreign_keys": {"on"},
+		"_busy_timeout": {"5000"},
+		"_txlock":       {"immediate"},
+	}.Encode()
+	return u.String()
 }

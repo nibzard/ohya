@@ -83,8 +83,41 @@ func TestRemoteInvitationPermissionAndReplay(t *testing.T) {
 	if _, err := reg.IssueAs(ctx, other, nonce); !errors.Is(err, ErrInvitePermission) {
 		t.Fatalf("replay from a revoked device = %v", err)
 	}
-	if err := reg.SetInvitePermission(ctx, other, true); !errors.Is(err, ErrDeviceUnknown) {
-		t.Fatalf("grant to a revoked device = %v", err)
+	if err := reg.SetInvitePermission(ctx, other, true); !errors.Is(err, ErrDeviceRevoked) {
+		t.Fatalf("grant to a revoked device = %v; want ErrDeviceRevoked", err)
+	}
+}
+
+func TestSetInvitePermissionNamesTheDeviceState(t *testing.T) {
+	ctx := context.Background()
+	reg := openTestRegistry(t)
+	const active = "0123456789abcdef0123456789abcdef"
+	const revoked = "ffffffffffffffffffffffffffffffff"
+	const unpaired = "abababababababababababababababab"
+	pairTestDevice(t, reg, active)
+	pairTestDevice(t, reg, revoked)
+	if err := reg.Revoke(ctx, revoked); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tc := range []struct {
+		name     string
+		deviceID string
+		want     error
+	}{
+		{"revoked", revoked, ErrDeviceRevoked},
+		{"not paired", unpaired, ErrDeviceUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, allowed := range []bool{true, false} {
+				if err := reg.SetInvitePermission(ctx, tc.deviceID, allowed); !errors.Is(err, tc.want) {
+					t.Fatalf("SetInvitePermission(%v) = %v; want %v", allowed, err, tc.want)
+				}
+			}
+		})
+	}
+	if err := reg.SetInvitePermission(ctx, active, true); err != nil {
+		t.Fatalf("grant to an active device: %v", err)
 	}
 }
 

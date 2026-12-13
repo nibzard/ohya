@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -169,6 +170,13 @@ func TestInvitationExpiry(t *testing.T) {
 	}
 	if _, err := db.Issue(ctx, -time.Second); err == nil {
 		t.Fatal("negative TTL was accepted")
+	}
+	if _, err := db.Issue(ctx, 500*time.Microsecond); err == nil {
+		t.Fatal("a TTL under one millisecond was accepted")
+	}
+	invitations, err := db.ListInvitations(ctx)
+	if err != nil || len(invitations) != 1 {
+		t.Fatalf("invitations = %+v, %v; want only the expired one", invitations, err)
 	}
 }
 
@@ -425,14 +433,18 @@ func TestConsumeReservedKeepsTheRegistryAvailableDuringTheLookup(t *testing.T) {
 }
 
 func TestProtectedStore(t *testing.T) {
+	ctx := context.Background()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sub", FileName)
 	db, err := Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Issue(context.Background(), time.Hour); err != nil {
+	inv, err := db.Issue(ctx, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
 		t.Fatal(err)
 	}
 
@@ -455,12 +467,27 @@ func TestProtectedStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	inv, err := db.Issue(context.Background(), time.Hour)
+	if bytes.Contains(data, []byte(inv.Secret)) {
+		t.Fatal("registry file stores the invitation secret in clear")
+	}
+
+	db, err = Open(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(data[len(data)-len(inv.Secret):]) == inv.Secret {
-		t.Fatal("registry file stores the invitation secret in clear")
+	cred, err := db.Consume(ctx, inv.Secret, "0123456789abcdef0123456789abcdef")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err = os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(cred.Secret)) {
+		t.Fatal("registry file stores the credential secret in clear")
 	}
 }
 
@@ -589,6 +616,41 @@ func TestSchemaVersionRefusesUnknownDatabase(t *testing.T) {
 	}
 	if _, err := Open(path); err == nil {
 		t.Fatal("a newer registry schema was accepted")
+	}
+}
+
+func TestOpenRefusesAForeignDatabaseWithoutASchemaVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), FileName)
+	foreign, err := sql.Open("sqlite3", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := foreign.Exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := foreign.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	if reg, err := Open(path); err == nil {
+		reg.Close()
+		t.Fatal("a database that is not a registry was accepted")
+	}
+
+	plain, err := sql.Open("sqlite3", dsn(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer plain.Close()
+	var version, objects int
+	if err := plain.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+		t.Fatal(err)
+	}
+	if err := plain.QueryRow(`SELECT count(*) FROM sqlite_master`).Scan(&objects); err != nil {
+		t.Fatal(err)
+	}
+	if version != 0 || objects != 1 {
+		t.Fatalf("the refused database changed: schema version %d and %d schema objects; want 0 and 1", version, objects)
 	}
 }
 

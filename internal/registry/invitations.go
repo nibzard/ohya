@@ -27,7 +27,19 @@ func (d *DB) SetInvitePermission(ctx context.Context, deviceID string, allowed b
 		return fmt.Errorf("registry: set invite permission: %w", err)
 	}
 	if n == 0 {
-		return fmt.Errorf("registry: set invite permission: %w (device %s)", ErrDeviceUnknown, deviceID)
+		var state string
+		err := d.writer.QueryRowContext(ctx,
+			`SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&state)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return fmt.Errorf("registry: set invite permission: %w (device %s)", ErrDeviceUnknown, deviceID)
+		case err != nil:
+			return fmt.Errorf("registry: set invite permission: %w", err)
+		case state == "revoked":
+			return fmt.Errorf("registry: set invite permission: %w (device %s)", ErrDeviceRevoked, deviceID)
+		default:
+			return fmt.Errorf("registry: set invite permission: %s: device state is %q", deviceID, state)
+		}
 	}
 	return nil
 }
