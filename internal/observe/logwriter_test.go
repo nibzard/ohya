@@ -365,3 +365,118 @@ func TestLogWriterEmitsSummaryWhenActiveAndHeartbeatWhenIdle(t *testing.T) {
 		t.Fatalf("Close: %v", err)
 	}
 }
+
+func TestOpenAppendAtLineEndKeepsLinesWhole(t *testing.T) {
+	cases := []struct {
+		name   string
+		exists bool
+		seed   string
+		want   string
+		size   int64
+	}{
+		{"missing file", false, "", "\n", 0},
+		{"empty file", true, "", "\n", 0},
+		{"complete last line", true, "a\n", "a\n\n", 2},
+		{"partial last line", true, "a\nb", "a\nb\n\n", 4},
+		{"lone partial line", true, "b", "b\n\n", 2},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "lines.jsonl")
+			if tc.exists {
+				if err := os.WriteFile(path, []byte(tc.seed), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			file, size, err := openAppendAtLineEnd(path)
+			if err != nil {
+				t.Fatalf("openAppendAtLineEnd: %v", err)
+			}
+			if size != tc.size {
+				t.Errorf("size = %d, want %d", size, tc.size)
+			}
+			if _, err := file.WriteString("\n"); err != nil {
+				t.Fatal(err)
+			}
+			if err := file.Close(); err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(raw) != tc.want {
+				t.Errorf("file = %q, want %q", raw, tc.want)
+			}
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Errorf("mode = %o, want 0600", info.Mode().Perm())
+			}
+		})
+	}
+}
+
+func TestOpenAppendAtLineEndRefusesSymlink(t *testing.T) {
+	target := filepath.Join(t.TempDir(), "outside.jsonl")
+	path := filepath.Join(t.TempDir(), "lines.jsonl")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if _, _, err := openAppendAtLineEnd(path); err == nil {
+		t.Fatal("a symlink was accepted")
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatal("the target of the symlink was created")
+	}
+}
+
+func TestLogWriterEndsAPartialLastLineBeforeTheNextEntry(t *testing.T) {
+	dir := t.TempDir()
+	clock := NewSystemClock()
+	instance, err := NewInstance(dir, "d63898e", false, clock, RoleIngest)
+	if err != nil {
+		t.Fatalf("NewInstance: %v", err)
+	}
+	const partial = `{"format_version":1,"time_ms":1794840423123`
+	path := filepath.Join(dir, instance.InstanceID, logsFileName)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(partial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	recorder, err := NewRecorder(instance, clock)
+	if err != nil {
+		t.Fatalf("NewRecorder: %v", err)
+	}
+	w, err := NewLogWriter(LogWriterConfig{Dir: dir, Instance: instance, Clock: clock, Recorder: recorder})
+	if err != nil {
+		t.Fatalf("NewLogWriter: %v", err)
+	}
+	if !w.Event("ingest", LevelError, EventCommitFailed, "register", nil) {
+		t.Fatal("event dropped")
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("lines = %q, want the partial line, the entry, and the final summary", raw)
+	}
+	if lines[0] != partial {
+		t.Fatalf("first line = %q, want the partial line %q", lines[0], partial)
+	}
+	for _, line := range lines[1:] {
+		var entry LogEntry
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
+			t.Errorf("line %q does not decode: %v", line, err)
+		}
+	}
+}

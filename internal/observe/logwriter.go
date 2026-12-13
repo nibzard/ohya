@@ -361,27 +361,56 @@ func (w *LogWriter) emitSummary(final bool) {
 func writeLogFiles(w *LogWriter, entry LogEntry, line []byte) error {
 	path := filepath.Join(w.dir, logsFileName)
 	if info, err := os.Lstat(path); err == nil {
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("observe: log file %s is a symlink", path)
-		}
 		if info.Mode().IsRegular() && info.Size() > 0 && info.Size()+int64(len(line))+1 > w.cfg.MaxFileBytes {
 			if err := w.rotate(); err != nil {
 				return err
 			}
 		}
 	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	file, _, err := openAppendAtLineEnd(path)
 	if err != nil {
-		return fmt.Errorf("observe: open log file: %w", err)
+		return fmt.Errorf("observe: log file: %w", err)
 	}
 	defer file.Close()
-	if err := file.Chmod(0o600); err != nil {
-		return fmt.Errorf("observe: restrict log file: %w", err)
-	}
 	if _, err := file.Write(append(line, '\n')); err != nil {
 		return fmt.Errorf("observe: write log entry: %w", err)
 	}
 	return nil
+}
+
+func openAppendAtLineEnd(path string) (*os.File, int64, error) {
+	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
+		return nil, 0, fmt.Errorf("%s is a symlink", path)
+	}
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, 0, fmt.Errorf("open %s: %w", path, err)
+	}
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		return nil, 0, fmt.Errorf("restrict %s: %w", path, err)
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, 0, fmt.Errorf("stat %s: %w", path, err)
+	}
+	if info.Size() == 0 {
+		return file, 0, nil
+	}
+	var last [1]byte
+	if _, err := file.ReadAt(last[:], info.Size()-1); err != nil {
+		_ = file.Close()
+		return nil, 0, fmt.Errorf("read the end of %s: %w", path, err)
+	}
+	if last[0] == '\n' {
+		return file, info.Size(), nil
+	}
+	if _, err := file.Write([]byte{'\n'}); err != nil {
+		_ = file.Close()
+		return nil, 0, fmt.Errorf("end the partial line in %s: %w", path, err)
+	}
+	return file, info.Size() + 1, nil
 }
 
 func (w *LogWriter) rotate() error {

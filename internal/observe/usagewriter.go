@@ -144,7 +144,7 @@ func (w *UsageWriter) run() {
 			continue
 		}
 		if file == nil {
-			file, size, err = w.open(path)
+			file, size, err = openUsageFile(path)
 			if err != nil {
 				w.fail(err)
 				continue
@@ -156,7 +156,7 @@ func (w *UsageWriter) run() {
 				file = nil
 				continue
 			}
-			file, size, err = w.open(path)
+			file, size, err = openUsageFile(path)
 			if err != nil {
 				w.fail(err)
 				continue
@@ -173,24 +173,12 @@ func (w *UsageWriter) run() {
 	}
 }
 
-func (w *UsageWriter) open(path string) (*os.File, int64, error) {
-	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return nil, 0, fmt.Errorf("observe: usage file %s is a symlink", path)
-	}
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+func openUsageFile(path string) (*os.File, int64, error) {
+	file, size, err := openAppendAtLineEnd(path)
 	if err != nil {
-		return nil, 0, fmt.Errorf("observe: open usage file: %w", err)
+		return nil, 0, fmt.Errorf("observe: usage file: %w", err)
 	}
-	if err := file.Chmod(0o600); err != nil {
-		_ = file.Close()
-		return nil, 0, fmt.Errorf("observe: restrict usage file: %w", err)
-	}
-	info, err := file.Stat()
-	if err != nil {
-		_ = file.Close()
-		return nil, 0, fmt.Errorf("observe: stat usage file: %w", err)
-	}
-	return file, info.Size(), nil
+	return file, size, nil
 }
 
 func (w *UsageWriter) rotate(file *os.File) error {

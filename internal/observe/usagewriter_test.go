@@ -279,3 +279,43 @@ func TestUsageWriterConfigValidation(t *testing.T) {
 		}
 	}
 }
+
+func TestUsageWriterEndsAPartialLastLineBeforeTheNextRecord(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, validUsageInstance().InstanceID, usageFileName)
+	const partial = `{"schema_version":1,"tool":"sql"`
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(partial), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w := newUsageWriter(t, dir, nil)
+	if !w.Record(usageTestRecord(1)) {
+		t.Fatal("record dropped")
+	}
+	if err := w.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines = %q, want the partial line and the record", raw)
+	}
+	if lines[0] != partial {
+		t.Fatalf("first line = %q, want the partial line %q", lines[0], partial)
+	}
+	var record UsageRecord
+	if err := json.Unmarshal([]byte(lines[1]), &record); err != nil {
+		t.Fatalf("second line %q does not decode: %v", lines[1], err)
+	}
+	if err := record.Validate(); err != nil {
+		t.Fatalf("second line does not validate: %v", err)
+	}
+	if record.Rows != 1 {
+		t.Fatalf("record rows = %d, want 1", record.Rows)
+	}
+}
