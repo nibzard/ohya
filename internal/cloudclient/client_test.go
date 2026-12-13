@@ -151,6 +151,7 @@ func (s *exportServer) start(t *testing.T) *Client {
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/hubs/hub-1/exports/exp-1":
 			s.downloadAuth.Store(r.Header.Get("Authorization"))
+			time.Sleep(s.delay)
 			if s.prefix > 0 {
 				_, _ = w.Write(s.archive[:s.prefix])
 				if s.hang {
@@ -524,7 +525,7 @@ func TestExportKeepsTheOutputDirectoryCleanAfterAFailure(t *testing.T) {
 			{name: "hub.db", kind: tar.TypeDir}, {name: "manifest.json", data: []byte(`{"files":{}}`)},
 		}, wantText: "unsafe archive path"},
 		{name: "corrupt database", members: exportMembers("hub.db", badDB, "manifest.json", manifestFor(map[string][]byte{"hub.db": badDB})), wantText: "integrity check failed"},
-		{name: "member shorter than its header", members: exportMembers("registry.db", regRaw, "manifest.json", goodManifest), prefix: 64 << 10},
+		{name: "member shorter than its header", members: exportMembers("registry.db", regRaw, "manifest.json", goodManifest), prefix: 64 << 10, wantText: "unexpected EOF"},
 		{name: "file larger than the free space", raw: headerOnlyArchive(t, "hub.db", 1<<62), wantText: "free"},
 	}
 	for _, tc := range cases {
@@ -557,8 +558,12 @@ func TestExportHasNoFixedTimeout(t *testing.T) {
 	archive, sum := writeArchive(t, exportMembers("hub.db", sqliteFile(t), "manifest.json", manifestFor(map[string][]byte{})))
 	cl := (&exportServer{archive: archive, sha: sum, delay: 150 * time.Millisecond}).start(t)
 	cl.HTTP = &http.Client{Timeout: 20 * time.Millisecond}
-	if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", filepath.Join(t.TempDir(), "export")); err != nil {
+	outDir := filepath.Join(t.TempDir(), "export")
+	if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", outDir); err != nil {
 		t.Fatalf("ExportAndVerify: %v", err)
+	}
+	if got := outputDirNames(t, outDir); !slices.Equal(got, []string{"hub.db", "manifest.json"}) {
+		t.Fatalf("the output directory holds %v; the download did not finish", got)
 	}
 }
 
