@@ -697,6 +697,7 @@ func TestSyncStopsWhenTheDiskRunsFull(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := spaceReserve
+	t.Cleanup(func() { spaceReserve = old })
 	spaceReserve = 1 << 50
 	if _, err := Sync(ctx, SyncOptions{Dir: dir}); !errors.Is(err, ErrDiskSpace) {
 		t.Fatalf("err = %v, want ErrDiskSpace", err)
@@ -964,6 +965,7 @@ func TestApplyPageDeltaChecksTheSpaceForGrowth(t *testing.T) {
 	guard := &spaceGuard{dir: dir, next: guardStep}
 
 	old := spaceReserve
+	t.Cleanup(func() { spaceReserve = old })
 	spaceReserve = 1 << 50
 	_, err = applyPageDelta(f, dec, bytes.NewReader(delta), 1, 1, guard)
 	spaceReserve = old
