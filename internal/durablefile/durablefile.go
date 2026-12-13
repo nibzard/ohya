@@ -7,12 +7,23 @@ import (
 )
 
 func Write(path string, data []byte) error {
+	return WriteMode(path, data, 0o600)
+}
+
+func WriteMode(path string, data []byte, mode os.FileMode) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
 	if err != nil {
 		return fmt.Errorf("durablefile: create temporary file in %s: %w", dir, err)
 	}
 	name := tmp.Name()
+	if perm := mode.Perm(); perm != 0o600 {
+		if err := tmp.Chmod(perm); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(name)
+			return fmt.Errorf("durablefile: set mode of %s: %w", name, err)
+		}
+	}
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		_ = os.Remove(name)

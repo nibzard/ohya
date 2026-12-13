@@ -101,3 +101,41 @@ func TestWriteFailsOnMissingDirectory(t *testing.T) {
 		t.Fatal("Write succeeded, want an error for a missing directory")
 	}
 }
+
+func TestWriteModeSetsThePermissionBits(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.json")
+	withMode := func(mode os.FileMode) func(string, []byte) error {
+		return func(p string, data []byte) error { return WriteMode(p, data, mode) }
+	}
+	steps := []struct {
+		write func(string, []byte) error
+		want  os.FileMode
+	}{
+		{withMode(0o664), 0o664},
+		{Write, 0o600},
+		{withMode(0o4664), 0o664},
+	}
+	for i, step := range steps {
+		if err := step.write(path, []byte("content")); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if perm := info.Mode().Perm(); perm != step.want {
+			t.Fatalf("step %d: permissions = %o, want %o", i, perm, step.want)
+		}
+		if got := info.Mode() & (os.ModeSetuid | os.ModeSetgid | os.ModeSticky); got != 0 {
+			t.Fatalf("step %d: special bits = %v", i, got)
+		}
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "config.json" {
+		t.Fatalf("directory holds %v, want only config.json", entries)
+	}
+}

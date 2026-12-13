@@ -73,7 +73,7 @@ func replaceTOML(path string, original, updated []byte) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	return durablefile.Write(path, updated)
+	return writeUserFile(path, updated)
 }
 
 func ownedTOML(raw []byte, r tomlReceipt) ([]byte, error) {

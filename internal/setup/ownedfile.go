@@ -100,7 +100,15 @@ func ApplyFile(path, receiptPath string, content []byte) (bool, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return false, err
 	}
-	return true, durablefile.Write(path, content)
+	return true, writeUserFile(path, content)
+}
+
+func writeUserFile(path string, data []byte) error {
+	mode := os.FileMode(0o600)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	return durablefile.WriteMode(path, data, mode)
 }
 
 func RemoveFile(receiptPath string) (bool, error) {

@@ -25,6 +25,12 @@ the client entry is changed. It records both the intended entry and the prior
 owned value so an interrupted update can resume. An existing unowned entry is
 a conflict. Removal preserves entries edited after setup.
 
+A rewrite keeps the permission bits of the file that it replaces (2026-12-13).
+The durable write made each rewritten file owner-only, so a client
+configuration file or a shell profile with mode 0644 or 0664 became 0600. The
+temporary file now gets the mode of the old file before it replaces that file.
+A new file, a receipt, and a backup stay owner-only.
+
 Setup must serialize its own operations. Optimistic rereads detect external
 edits before replacement; they cannot provide a transaction with an unrelated
 client process. Configuration adapters must report conflicts and avoid whole

@@ -174,7 +174,7 @@ func ApplyProfile(state string, p Profile) (bool, error) {
 	if !bytes.Equal(raw, latest) {
 		return false, errors.New("profile changed during setup")
 	}
-	return true, durablefile.Write(p.Path, updated)
+	return true, writeUserFile(p.Path, updated)
 }
 
 func RemoveProfiles(state string) ([]Result, error) {
@@ -215,7 +215,7 @@ func RemoveProfiles(state string) ([]Result, error) {
 						err = nil
 					}
 				} else if err == nil && !bytes.Equal(current, base) {
-					err = durablefile.Write(r.Path, base)
+					err = writeUserFile(r.Path, base)
 				}
 				if err == nil {
 					err = os.Remove(path)

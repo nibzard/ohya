@@ -140,7 +140,7 @@ func writeEntry(e JSONEntry, root, children map[string]json.RawMessage, original
 	if err := os.MkdirAll(filepath.Dir(e.Path), 0o700); err != nil {
 		return err
 	}
-	return durablefile.Write(e.Path, append(output, '\n'))
+	return writeUserFile(e.Path, append(output, '\n'))
 }
 
 func ApplyJSONEntry(e JSONEntry, receiptPath string) (bool, error) {
