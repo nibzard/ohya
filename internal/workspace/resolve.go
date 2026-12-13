@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"unicode/utf8"
 )
 
 const maxConfigBytes = 1 << 20
@@ -30,9 +31,24 @@ type repository struct {
 	linked bool
 }
 
+func PathProblem(path string) error {
+	switch {
+	case path == "":
+		return errors.New("empty path")
+	case len(path) > MaxPathBytes:
+		return fmt.Errorf("path of %d bytes exceeds %d", len(path), MaxPathBytes)
+	case !utf8.ValidString(path) || strings.ContainsRune(path, 0):
+		return errors.New("path is not valid text")
+	}
+	return nil
+}
+
 func Resolve(path string) (Observation, error) {
 	none := Observation{Path: path}
-	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+	if problem := PathProblem(path); problem != nil {
+		return none, fmt.Errorf("workspace: resolve %q: %w", path, problem)
+	}
+	if !filepath.IsAbs(path) {
 		return none, nil
 	}
 	if _, err := os.Stat(path); err != nil {

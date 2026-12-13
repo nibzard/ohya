@@ -238,6 +238,14 @@ until that place is a root. Files that are already missing at startup,
 for example sessions that the agent deleted while ohya was stopped, print
 one line with their count and the first path.
 
+The device also observes the repository of each session working directory
+([ADR 0009](adr/0009-workspace-repository-observations.md)). A directory
+that cannot be read is one failure: the log reports how many directories
+stay pending, and the other directories of the pass are observed. A path
+that the hub refuses — empty, longer than 4,096 bytes, or not valid text
+— fails in the same way, so one such path never blocks the observations
+of the other sessions.
+
 Repeatable `--exclude GLOB` flags (on `ohya ingest`, `ohya join`, and
 `ohya setup`, which passes them into the service it writes) drop matching
 session files at discovery — the single enforcement point in front of

@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/nibzard/ohya/internal/workspace"
 )
 
 var ErrSourceWorkspaceRejected = errors.New("store: source workspace rejected")
@@ -23,7 +25,7 @@ func (d *DB) SetSourceWorkspace(ctx context.Context, deviceID, sourceID, path st
 	case sourceID == "":
 		return fmt.Errorf("store: set source workspace: empty source ID: %w", ErrSourceWorkspaceRejected)
 	}
-	if err := workspacePathProblem(path); err != nil {
+	if err := workspace.PathProblem(path); err != nil {
 		return fmt.Errorf("store: set source workspace %s: %v: %w", sourceID, err, ErrSourceWorkspaceRejected)
 	}
 	txStart := time.Now()

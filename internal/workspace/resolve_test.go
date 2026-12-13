@@ -256,11 +256,29 @@ func TestResolveWithoutRepository(t *testing.T) {
 		plain,
 		prunedWorktree,
 		"relative/path",
-		"",
 	} {
 		if got := resolve(t, path); got != "" {
 			t.Errorf("Resolve(%q) = %q, want no repository", path, got)
 		}
+	}
+}
+
+func TestResolveRejectsAPathThatTheHubRefuses(t *testing.T) {
+	for name, path := range map[string]string{
+		"empty path":             "",
+		"NUL byte":               filepath.Join(t.TempDir(), "repo\x00root"),
+		"invalid UTF-8":          filepath.Join(t.TempDir(), "repo\xff"),
+		"more than MaxPathBytes": "/" + strings.Repeat("a", MaxPathBytes),
+	} {
+		t.Run(name, func(t *testing.T) {
+			o, err := Resolve(path)
+			if err == nil {
+				t.Fatalf("Resolve(%q) = %+v, want an error for a path that the hub refuses", path, o)
+			}
+			if o.Repo != "" {
+				t.Fatalf("Resolve(%q) reports the repository %q", path, o.Repo)
+			}
+		})
 	}
 }
 

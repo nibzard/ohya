@@ -5,9 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/nibzard/ohya/internal/workspace"
 )
@@ -103,24 +101,12 @@ func observeWorkspace(ctx context.Context, tx *sql.Tx, deviceID string, o worksp
 }
 
 func validObservation(o workspace.Observation) error {
-	if err := workspacePathProblem(o.Path); err != nil {
+	if err := workspace.PathProblem(o.Path); err != nil {
 		return fmt.Errorf("store: observe workspace: %v: %w", err, ErrObservationRejected)
 	}
 	if o.Repo != "" && workspace.NormalizeRemote(o.Repo) != o.Repo {
 		return fmt.Errorf("store: observe workspace %q: repository %q is not in normalized form: %w",
 			o.Path, o.Repo, ErrObservationRejected)
-	}
-	return nil
-}
-
-func workspacePathProblem(path string) error {
-	switch {
-	case path == "":
-		return errors.New("empty path")
-	case len(path) > workspace.MaxPathBytes:
-		return fmt.Errorf("path of %d bytes exceeds %d", len(path), workspace.MaxPathBytes)
-	case !utf8.ValidString(path) || strings.ContainsRune(path, 0):
-		return errors.New("path is not valid text")
 	}
 	return nil
 }

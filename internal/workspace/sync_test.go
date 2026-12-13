@@ -3,7 +3,9 @@ package workspace
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -61,6 +63,40 @@ func TestSyncStopsWhenOnlyFailedPathsRemain(t *testing.T) {
 	}
 	if _, ok := hub.observed["/locked"]; ok {
 		t.Fatal("a failed path was observed")
+	}
+}
+
+type refusingHub struct {
+	fakeHub
+	refused bool
+}
+
+func (h *refusingHub) exchange(ctx context.Context, obs []Observation) ([]string, error) {
+	for _, o := range obs {
+		if strings.ContainsRune(o.Path, 0) {
+			h.refused = true
+			return nil, errors.New("hub: workspace observation rejected")
+		}
+	}
+	return h.fakeHub.exchange(ctx, obs)
+}
+
+func TestSyncKeepsAPathWithANulByteOutOfTheBatch(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "repo\x00root")
+	hub := &refusingHub{fakeHub: fakeHub{pending: []string{bad, dir}, observed: map[string]string{}}}
+	res, err := Sync(context.Background(), hub.exchange, Resolve)
+	if err != nil {
+		t.Fatalf("sync = %v; the hub refused the batch", err)
+	}
+	if res.Observed != 1 || len(res.Failures) != 1 {
+		t.Fatalf("result %+v; want one observed path and one failure", res)
+	}
+	if _, ok := hub.observed[bad]; ok {
+		t.Fatal("the hub received the path with the NUL byte")
+	}
+	if _, ok := hub.observed[dir]; !ok {
+		t.Fatal("the hub received no observation of the valid path")
 	}
 }
 
