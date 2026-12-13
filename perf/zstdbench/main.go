@@ -185,10 +185,11 @@ func benchConfig(cfg config, dict []byte, records [][]byte, seconds float64) (re
 	defer enc.Close()
 
 	blocks := hubdata.BuildBlocks(records, cfg.block)
-	r.blocks = len(blocks)
-	if r.blocks > 0 {
-		r.meanSize = float64(sumLen(blocks)) / float64(r.blocks)
+	if len(blocks) == 0 {
+		return r, fmt.Errorf("%s: the measure half holds no block", cfg.name)
 	}
+	r.blocks = len(blocks)
+	r.meanSize = float64(sumLen(blocks)) / float64(r.blocks)
 	type pair struct {
 		raw  []byte
 		comp []byte

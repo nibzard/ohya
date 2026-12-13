@@ -98,7 +98,8 @@ Builds 64 KB and 1 MB blocks from the largest hub sessions, compresses
 them with `klauspost/compress` zstd level 3 with and without a trained
 dictionary, verifies a byte-exact round trip, and times repeated
 single-goroutine `DecodeAll` calls. Reports MB/s and microseconds per
-block. The library version is the one linked into this module, the
+block. A measure half without a block stops the program with an error.
+The library version is the one linked into this module, the
 same code the ohya binary carries through `tailscale.com`.
 
 ## Compressed upload drain and dictionary evaluation
