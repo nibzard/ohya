@@ -176,6 +176,9 @@ func TestConfigureServicePreparesStderrLogAndPrunesStaleTelemetry(t *testing.T) 
 		t.Fatal(err)
 	}
 	live := seedObserveInstance(t, o.Clients.State, strings.Repeat("8", 32), os.Getpid(), time.Minute)
+	if err := os.Chtimes(live, old, old); err != nil {
+		t.Fatal(err)
+	}
 	o.LoadedService = func(context.Context, []string) error { return errors.New("not loaded") }
 	o.RunService = func(context.Context, []string) error { return nil }
 	results := configureService(context.Background(), o, service)
