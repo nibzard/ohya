@@ -468,8 +468,8 @@ func assertRecipesThatDBMDRepeats(t *testing.T, e *memory.Engine, r publishedRec
 	if agent := cell(t, fts, 0, "agent"); agent != "claude-code" {
 		t.Fatalf("full-text agent = %v, want claude-code", agent)
 	}
-	if utc, ok := cell(t, fts, 0, "utc_time").(string); !ok || len(utc) != len("2006-01-02 15:04:05") || utc[4] != '-' || utc[13] != ':' {
-		t.Fatalf("full-text utc_time = %v, want formatted UTC timestamp", utc)
+	if want := utcDatetime(storedMilliseconds(t, e, "SELECT time_ms FROM events WHERE id = 2", "time_ms")); cell(t, fts, 0, "utc_time") != want {
+		t.Fatalf("full-text utc_time = %v, want %v, the UTC date-time of event 2", cell(t, fts, 0, "utc_time"), want)
 	}
 	if excerpt, ok := cell(t, fts, 0, "excerpt").(string); !ok || !strings.Contains(excerpt, "[authentication]") {
 		t.Fatalf("full-text snippet = %v, want highlighted match", excerpt)
