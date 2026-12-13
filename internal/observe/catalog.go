@@ -43,6 +43,8 @@ var labelSets = map[string]LabelValues{
 	"write_target":    {Values: []string{"snapshot", "history", "log", "usage", "other"}, Fallback: "other"},
 }
 
+const metricsDroppedCounter = "instrumentation_metrics_dropped"
+
 var Catalog = []Metric{
 	{Name: "discovery_scans", Kind: Counter, Help: "completed source discovery scans"},
 	{Name: "discovery_candidates", Kind: Counter, Help: "candidate files found by discovery scans; not a valid-source count"},
@@ -121,7 +123,7 @@ var Catalog = []Metric{
 	{Name: "instrumentation_queue_depth", Kind: Gauge, Help: "pending entries in the bounded log queue"},
 	{Name: "instrumentation_last_publish_ms", Kind: Gauge, Help: "monotonic milliseconds of the last successful snapshot publication"},
 	{Name: "instrumentation_publish_duration", Kind: Duration, Help: "snapshot publication wall time"},
-	{Name: "instrumentation_metrics_dropped", Kind: Counter, Help: "recorder calls dropped for unknown metrics, kinds, or labels"},
+	{Name: metricsDroppedCounter, Kind: Counter, Help: "recorder calls dropped for an unknown metric, kind, or label, or for a negative duration"},
 }
 
 var catalogIndex = func() map[string]Metric {

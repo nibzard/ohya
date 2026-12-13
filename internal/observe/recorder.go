@@ -137,9 +137,12 @@ func (r *Recorder) DroppedMetrics() uint64 {
 func (r *Recorder) Snapshot() Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	counters := make(map[string]uint64, len(r.counters))
+	counters := make(map[string]uint64, len(r.counters)+1)
 	for key, value := range r.counters {
 		counters[key] = value
+	}
+	if r.dropped > 0 {
+		counters[metricsDroppedCounter] += r.dropped
 	}
 	gauges := make(map[string]float64, len(r.gauges))
 	for key, value := range r.gauges {

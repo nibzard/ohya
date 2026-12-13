@@ -111,8 +111,43 @@ func TestRecorderDropsInvalidCalls(t *testing.T) {
 		t.Fatalf("dropped = %d, want 4", got)
 	}
 	snapshot := recorder.Snapshot()
-	if len(snapshot.Counters) != 0 || len(snapshot.Gauges) != 0 || len(snapshot.Durations) != 0 {
-		t.Errorf("invalid calls must not create series: %v", snapshot)
+	if got := snapshot.Counters["instrumentation_metrics_dropped"]; got != 4 {
+		t.Errorf("instrumentation_metrics_dropped = %d, want 4", got)
+	}
+	if len(snapshot.Counters) != 1 || len(snapshot.Gauges) != 0 || len(snapshot.Durations) != 0 {
+		t.Errorf("invalid calls must create no series but the dropped counter: %v", snapshot)
+	}
+}
+
+func TestSnapshotCountsDroppedCallsThroughEveryDropPath(t *testing.T) {
+	recorder := testRecorder(t)
+	if _, ok := recorder.Snapshot().Counters["instrumentation_metrics_dropped"]; ok {
+		t.Fatal("a recorder that dropped nothing must publish no dropped counter, like every other counter at zero")
+	}
+	recorder.Add("not_a_metric", 1)
+	recorder.Set("ingest_events", 5, "inserted")
+	recorder.Add("ingest_events", 5, "inserted", "extra")
+	recorder.Observe("parse_duration", -time.Second, "codex")
+	recorder.Add("ingest_events", 2, "inserted")
+	data, err := json.Marshal(recorder.Snapshot())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot Snapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if got := snapshot.Counters["instrumentation_metrics_dropped"]; got != 4 {
+		t.Errorf("instrumentation_metrics_dropped = %d, want 4 on the wire", got)
+	}
+	if got := snapshot.Counters["ingest_events{event_result=inserted}"]; got != 2 {
+		t.Errorf("valid calls must still count: ingest_events = %d, want 2", got)
+	}
+	if len(snapshot.Counters) != 2 || len(snapshot.Gauges) != 0 || len(snapshot.Durations) != 0 {
+		t.Errorf("dropped calls must leave only the dropped counter beside valid series: %v", snapshot)
+	}
+	if err := snapshot.Validate(); err != nil {
+		t.Fatalf("snapshot validate: %v", err)
 	}
 }
 
@@ -326,8 +361,11 @@ func TestResolveDropsMetricWithUndeclaredLabel(t *testing.T) {
 	if recorder.DroppedMetrics() != 1 {
 		t.Fatal("an undeclared catalogue label must drop the call, not panic")
 	}
-	if series := len(recorder.Snapshot().Counters); series != 0 {
-		t.Errorf("dropped call created %d series", series)
+	if got := recorder.Snapshot().Counters["instrumentation_metrics_dropped"]; got != 1 {
+		t.Errorf("instrumentation_metrics_dropped = %d, want 1", got)
+	}
+	if series := len(recorder.Snapshot().Counters); series != 1 {
+		t.Errorf("dropped call created %d series, want only the dropped counter", series)
 	}
 }
 

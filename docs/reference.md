@@ -1227,7 +1227,9 @@ application logs below), and, for processes that serve the tools, the
 usage records above. Directories are `0700`, files `0600`, and no
 publication fsyncs: this data is disposable. Counters are cumulative
 since process start and reset on restart; a failed publication is counted and retried on the next
-tick and never blocks ingestion, syncing, or queries. On startup a
+tick and never blocks ingestion, syncing, or queries. A recorder call for an unknown metric, a
+wrong kind, a wrong label count, or a negative duration is dropped, and each snapshot then counts
+these calls in `instrumentation_metrics_dropped`, which is absent until the first drop. On startup a
 publisher removes only provably terminated instances of its own kind,
 keeping at most eight per role and seven days of files, and never removes
 a live instance. Pass `--observe off` to any long-running command to run
