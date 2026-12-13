@@ -2,6 +2,7 @@ package address
 
 import (
 	"context"
+	"errors"
 	"net"
 	"strings"
 	"testing"
@@ -79,5 +80,43 @@ func TestPathInfoRejectsInvalidAddress(t *testing.T) {
 	}
 	if _, err := device.PathInfo(context.Background(), "tcnot-a-tailcat-address"); err == nil || strings.Contains(err.Error(), "tcnot-a-tailcat-address") {
 		t.Fatalf("PathInfo echoed the address text: %v", err)
+	}
+}
+
+func TestPathInfoRejectsSecondHub(t *testing.T) {
+	t.Parallel()
+	region := startLocalDERP(t)
+	hub, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+	ln, err := hub.Listen(context.Background())
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	serveEcho(t, ln)
+	defer hub.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	device := NewDevice(DeviceOptions{})
+	defer device.Close()
+	if _, err := device.PathInfo(ctx, hub.Addr()); err != nil {
+		t.Fatalf("PathInfo for the first hub: %v", err)
+	}
+
+	other, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
+	if err != nil {
+		t.Fatalf("NewHub: %v", err)
+	}
+	ln2, err := other.Listen(context.Background())
+	if err != nil {
+		t.Fatalf("Listen: %v", err)
+	}
+	serveEcho(t, ln2)
+	defer other.Close()
+
+	if _, err := device.PathInfo(ctx, other.Addr()); !errors.Is(err, ErrDeviceBound) {
+		t.Fatalf("PathInfo for a second hub on one device = %v, want ErrDeviceBound", err)
 	}
 }

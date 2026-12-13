@@ -436,12 +436,21 @@ func TestDeviceRejectsSecondHub(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
-	ln2.Close()
-	other.Close()
+	serveEcho(t, ln2)
+	defer other.Close()
 
-	if _, err := device.Dial(ctx, other.Addr()); err == nil {
-		t.Fatalf("Dial must refuse a second hub address on one device")
+	if _, err := device.Dial(ctx, other.Addr()); !errors.Is(err, ErrDeviceBound) {
+		t.Fatalf("Dial of a second hub on one device = %v, want ErrDeviceBound", err)
 	}
+	if _, err := device.PathInfo(ctx, other.Addr()); !errors.Is(err, ErrDeviceBound) {
+		t.Fatalf("PathInfo for a second hub on one device = %v, want ErrDeviceBound", err)
+	}
+	conn, err = device.Dial(ctx, hub.Addr())
+	if err != nil {
+		t.Fatalf("Dial of the first hub after the refusal: %v", err)
+	}
+	exchange(t, conn, "first hub after the refusal")
+	conn.Close()
 }
 
 func TestLoadHubAddrMatchesStartedHub(t *testing.T) {

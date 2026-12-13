@@ -32,7 +32,10 @@ const (
 	dialTimeout = 20 * time.Second
 )
 
-var ErrNoIdentity = errors.New("address: no saved hub identity")
+var (
+	ErrNoIdentity  = errors.New("address: no saved hub identity")
+	ErrDeviceBound = errors.New("address: this device already dials another hub")
+)
 
 type Logf = func(format string, args ...any)
 
@@ -244,7 +247,7 @@ func (d *Device) Dial(ctx context.Context, addr string) (net.Conn, error) {
 	}
 	if d.addr != "" && d.addr != tailcat.Addr(addr) {
 		d.mu.Unlock()
-		return nil, errors.New("address: this device already dials another hub")
+		return nil, ErrDeviceBound
 	}
 	if _, err := tailcat.ParseAddr(tailcat.Addr(addr)); err != nil {
 		d.mu.Unlock()

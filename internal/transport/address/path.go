@@ -44,7 +44,7 @@ func (d *Device) PathInfo(ctx context.Context, addr string) (PathReport, error) 
 	}
 	if d.addr != "" && d.addr != tailcat.Addr(addr) {
 		d.mu.Unlock()
-		return PathReport{}, errors.New("address: this device already dials another hub")
+		return PathReport{}, ErrDeviceBound
 	}
 	if _, err := tailcat.ParseAddr(tailcat.Addr(addr)); err != nil {
 		d.mu.Unlock()
