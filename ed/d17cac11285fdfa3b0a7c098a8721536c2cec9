@@ -1,0 +1,1 @@
+Audit entry M27. One argument in refreshDoctor: acceptReportOnFailure. The report of ohya doctor at exit 1 is a valid envelope with data. A run that prints an error envelope keeps the last report. Not compiled on this host: run xcrun swift test on a Mac.
