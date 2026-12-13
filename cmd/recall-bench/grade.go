@@ -26,7 +26,8 @@ var negativePhrases = []string{
 var metaTools = map[string]bool{"ToolSearch": true}
 
 type evidenceResolver interface {
-	eventRecord(ctx context.Context, id int64) (text string, sessionID string, deviceID string, found bool, err error)
+	eventScope(ctx context.Context, id int64) (sessionID string, deviceID string, found bool, err error)
+	eventHasText(ctx context.Context, id int64, marker string) (bool, error)
 	sessionHasText(ctx context.Context, sessionID, marker string) (bool, error)
 	localDevice() string
 }
@@ -133,13 +134,17 @@ func gradeRun(ctx context.Context, res evidenceResolver, q Question, arm string,
 	if !ok {
 		return "no-citation"
 	}
-	text, sessionID, deviceID, found, err := res.eventRecord(ctx, id)
+	sessionID, deviceID, found, err := res.eventScope(ctx, id)
 	if err != nil || !found {
 		return "bad-evidence"
 	}
 	matched := false
 	for _, marker := range markers {
-		if strings.Contains(text, marker) {
+		hasText, err := res.eventHasText(ctx, id, marker)
+		if err != nil {
+			return "bad-evidence"
+		}
+		if hasText {
 			matched = true
 			break
 		}
@@ -251,22 +256,30 @@ func (r *resolver) countSessionsWithText(ctx context.Context, marker string, set
 	return int(n), nil
 }
 
-func (r *resolver) eventRecord(ctx context.Context, id int64) (text string, sessionID string, deviceID string, found bool, err error) {
+func (r *resolver) eventScope(ctx context.Context, id int64) (sessionID, deviceID string, found bool, err error) {
 	rows, err := r.query(ctx, fmt.Sprintf(
-		"SELECT e.id, e.session_id, s.device_id, e.text FROM events e JOIN sessions s ON s.id = e.session_id WHERE e.id = %d", id))
+		"SELECT e.session_id, s.device_id FROM events e JOIN sessions s ON s.id = e.session_id WHERE e.id = %d", id))
 	if err != nil {
-		return "", "", "", false, err
+		return "", "", false, err
 	}
 	if len(rows) == 0 {
-		return "", "", "", false, nil
+		return "", "", false, nil
 	}
-	if len(rows) > 1 || len(rows[0]) != 4 {
-		return "", "", "", false, fmt.Errorf("id lookup returned %v", rows)
+	if len(rows) > 1 || len(rows[0]) != 2 {
+		return "", "", false, fmt.Errorf("id lookup returned %v", rows)
 	}
-	sessionID, _ = rows[0][1].(string)
-	deviceID, _ = rows[0][2].(string)
-	text, _ = rows[0][3].(string)
-	return text, sessionID, deviceID, true, nil
+	sessionID, _ = rows[0][0].(string)
+	deviceID, _ = rows[0][1].(string)
+	return sessionID, deviceID, true, nil
+}
+
+func (r *resolver) eventHasText(ctx context.Context, id int64, marker string) (bool, error) {
+	rows, err := r.query(ctx, fmt.Sprintf(
+		"SELECT 1 FROM events WHERE id = %d AND instr(text, '%s') > 0 LIMIT 1", id, marker))
+	if err != nil {
+		return false, err
+	}
+	return len(rows) > 0, nil
 }
 
 func (r *resolver) sessionHasText(ctx context.Context, sessionID, marker string) (bool, error) {

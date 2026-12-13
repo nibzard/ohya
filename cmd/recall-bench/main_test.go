@@ -7,6 +7,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/nibzard/ohya/internal/mcpserver"
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func TestParseClaudeStreamCountsUsageToolsAndBytes(t *testing.T) {
@@ -388,9 +395,13 @@ type stubEvidenceResolver struct {
 	}
 }
 
-func (s stubEvidenceResolver) eventRecord(_ context.Context, id int64) (string, string, string, bool, error) {
+func (s stubEvidenceResolver) eventScope(_ context.Context, id int64) (string, string, bool, error) {
 	e, ok := s.events[id]
-	return e.text, e.session, e.device, ok, nil
+	return e.session, e.device, ok, nil
+}
+
+func (s stubEvidenceResolver) eventHasText(_ context.Context, id int64, marker string) (bool, error) {
+	return strings.Contains(s.events[id].text, marker), nil
 }
 
 func (s stubEvidenceResolver) sessionHasText(_ context.Context, _, _ string) (bool, error) {
@@ -441,6 +452,69 @@ func TestGradeRunRejectsLocalEchoOnRemoteOnlyQuestion(t *testing.T) {
 		}
 		if got := gradeRun(context.Background(), res, q, arm, traceMetrics{Answer: "301\nevidence: 20"}); got != "correct" {
 			t.Fatalf("%s remote-device citation = %q, want correct", arm, got)
+		}
+	}
+}
+
+func inProcessResolver(t *testing.T) (*store.DB, *resolver) {
+	t.Helper()
+	hub, readers := memorytest.SeededHub(t)
+	serverTransport, clientTransport := mcp.NewInMemoryTransports()
+	o := memory.Options{WriterID: "recall-bench-test", MaxOutputBytes: mcpserver.DefaultMaxOutputBytes}
+	server := mcpserver.New(memory.New(readers, nil, o), o, false)
+	serverSession, err := server.Connect(context.Background(), serverTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { serverSession.Close() })
+	client := mcp.NewClient(&mcp.Implementation{Name: "recall-bench", Version: "0"}, nil)
+	session, err := client.Connect(context.Background(), clientTransport, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return hub, &resolver{session: session}
+}
+
+func TestGradeRunGradesALongEventThroughTheMCPTool(t *testing.T) {
+	hub, res := inProcessResolver(t)
+	const marker = "Orion-9 deploy freeze"
+	longWithMarker := strings.Repeat("x", mcpserver.DefaultMaxOutputBytes) + " " + marker
+	longWithoutMarker := strings.Repeat("y", mcpserver.DefaultMaxOutputBytes)
+	for _, q := range []string{
+		`INSERT INTO sessions(id,agent,device_id,native_id) VALUES('codex:dev2:sess-2','codex','dev2','sess-2')`,
+		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-2','dev2','codex','/repo/b.jsonl')`,
+	} {
+		if _, err := hub.Writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := hub.Writer().Exec(
+		`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
+		   (3,'claude:dev1:sess-1','src-1',90,3000,'message','assistant',?,'{}'),
+		   (4,'codex:dev2:sess-2','src-2',0,4000,'message','assistant',?,'{}'),
+		   (5,'claude:dev1:sess-1','src-1',190,5000,'message','assistant','the build finished','{}')`,
+		longWithMarker, longWithoutMarker); err != nil {
+		t.Fatal(err)
+	}
+
+	q := Question{
+		Key: "long", Tier: "needle", Prompt: "p",
+		AnswerContains: []string{"freeze"}, EvidenceMarker: marker, ExpectedSessions: 1,
+	}
+	cases := []struct {
+		name string
+		id   string
+		want string
+	}{
+		{"the cited event holds the marker after 45056 bytes", "3", "correct"},
+		{"a long event of another session has no marker", "4", "bad-evidence"},
+		{"a short event of the session that holds the marker", "5", "correct"},
+		{"no such event", "999", "bad-evidence"},
+	}
+	for _, tc := range cases {
+		if got := gradeRun(context.Background(), res, q, armOhya, traceMetrics{Answer: "freeze\nevidence: " + tc.id}); got != tc.want {
+			t.Errorf("%s: grade = %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
