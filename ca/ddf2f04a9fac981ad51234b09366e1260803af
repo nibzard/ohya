@@ -1,0 +1,1 @@
+Audit entry L81. Two guards with the same condition (topology.mode == remote): the copy of the old block in performStatusRefresh, and the write of a fetch that is in flight in refreshRemoteHubIfDue. Not compiled on this host: run xcrun swift test on a Mac.
