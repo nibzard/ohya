@@ -92,8 +92,7 @@ func runBench(args []string) error {
 	atuin := fs.String("atuin", "atuin", "`path` to the Atuin binary the atuin arm runs; its directory is prepended to PATH")
 	skipPreflight := fs.Bool("skip-preflight", false, "run without the canary session-count preflight, for questions over live history")
 	var roots stringSliceFlag
-	roots.values = defaultRoots()
-	fs.Var(&roots, "roots", "transcript root `directory` named to the raw arm; give three in claude,codex,pi order (defaults to the standard home locations)")
+	fs.Var(&roots, "roots", "transcript root `directory` named to the raw arm; comma-separated or repeatable, three in claude,codex,pi order (defaults to the standard home locations)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -103,8 +102,9 @@ func runBench(args []string) error {
 	if *repeats < 1 {
 		return errors.New("-repeats must be at least 1")
 	}
-	if len(roots.values) != 3 {
-		return fmt.Errorf("-roots wants exactly three directories (claude, codex, pi), got %d", len(roots.values))
+	transcriptRoots, err := resolveRoots(roots.values)
+	if err != nil {
+		return err
 	}
 	selected, err := parseArms(arms.values)
 	if err != nil {
@@ -123,7 +123,7 @@ func runBench(args []string) error {
 		repeats:       *repeats,
 		timeout:       *timeout,
 		settleWait:    *settleWait,
-		roots:         roots.values,
+		roots:         transcriptRoots,
 		atuin:         *atuin,
 		skipPreflight: *skipPreflight,
 	})
@@ -158,8 +158,7 @@ func runRecalibrate(args []string) error {
 	hubDB := fs.String("hub-db", "", "path to the hub `database` (default the production ~/.ohya/hub.db)")
 	state := fs.String("state", "", "`directory` for the mcp resolver state (default DIR/resolver-state)")
 	var roots stringSliceFlag
-	roots.values = defaultRoots()
-	fs.Var(&roots, "roots", "transcript root `directory` for the local file count; three in claude,codex,pi order")
+	fs.Var(&roots, "roots", "transcript root `directory` for the local file count; comma-separated or repeatable, three in claude,codex,pi order (defaults to the standard home locations)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -169,8 +168,9 @@ func runRecalibrate(args []string) error {
 	if len(questions.values) == 0 {
 		return errors.New("recalibrate needs -questions files to update")
 	}
-	if len(roots.values) != 3 {
-		return fmt.Errorf("-roots wants exactly three directories (claude, codex, pi), got %d", len(roots.values))
+	transcriptRoots, err := resolveRoots(roots.values)
+	if err != nil {
+		return err
 	}
 	return recalibrate(context.Background(), benchOptions{
 		out:       *out,
@@ -178,7 +178,7 @@ func runRecalibrate(args []string) error {
 		ohya:      *ohya,
 		hubDB:     *hubDB,
 		state:     *state,
-		roots:     roots.values,
+		roots:     transcriptRoots,
 	})
 }
 
@@ -224,6 +224,24 @@ func defaultRoots() []string {
 		filepath.Join(home, ".codex", "sessions"),
 		filepath.Join(home, ".pi", "agent", "sessions"),
 	}
+}
+
+func resolveRoots(given []string) ([]string, error) {
+	if len(given) == 0 {
+		return defaultRoots(), nil
+	}
+	var roots []string
+	for _, value := range given {
+		for _, part := range strings.Split(value, ",") {
+			if part != "" {
+				roots = append(roots, part)
+			}
+		}
+	}
+	if len(roots) != 3 {
+		return nil, fmt.Errorf("-roots wants exactly three directories (claude, codex, pi), got %d", len(roots))
+	}
+	return roots, nil
 }
 
 type stringSliceFlag struct {

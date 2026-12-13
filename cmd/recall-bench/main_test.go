@@ -476,6 +476,50 @@ func TestParseAndRotateArms(t *testing.T) {
 	}
 }
 
+func TestResolveRoots(t *testing.T) {
+	got, err := resolveRoots([]string{"/a", "/b", "/c"})
+	if err != nil || !slices.Equal(got, []string{"/a", "/b", "/c"}) {
+		t.Fatalf("three flags = %v, %v", got, err)
+	}
+	got, err = resolveRoots([]string{"/a,/b", "/c"})
+	if err != nil || !slices.Equal(got, []string{"/a", "/b", "/c"}) {
+		t.Fatalf("comma form = %v, %v", got, err)
+	}
+	got, err = resolveRoots(nil)
+	if err != nil || !slices.Equal(got, defaultRoots()) {
+		t.Fatalf("no flag = %v, %v; want the standard home locations", got, err)
+	}
+	for _, bad := range [][]string{{"/a", "/b"}, {"/a", "/b", "/c", "/d"}, {",,"}} {
+		if _, err := resolveRoots(bad); err == nil || !strings.Contains(err.Error(), "-roots") {
+			t.Errorf("%v: want a -roots error, got %v", bad, err)
+		}
+	}
+}
+
+func TestRunModesAcceptExplicitRoots(t *testing.T) {
+	dir := t.TempDir()
+	self, err := filepath.Abs(os.Args[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := []string{
+		"-roots", filepath.Join(dir, "claude"),
+		"-roots", filepath.Join(dir, "codex") + "," + filepath.Join(dir, "pi"),
+	}
+
+	hubDB := filepath.Join(dir, "missing-hub.db")
+	err = runBench(append([]string{"-out", dir, "-hub-db", hubDB, "-ohya", self, "-claude", self}, roots...))
+	if err == nil || !strings.Contains(err.Error(), hubDB) {
+		t.Fatalf("run with explicit roots must pass the flag check and stop at the hub database, got %v", err)
+	}
+
+	ohya := filepath.Join(dir, "missing-ohya")
+	err = runRecalibrate(append([]string{"-out", dir, "-questions", filepath.Join(dir, "q.json"), "-ohya", ohya}, roots...))
+	if err == nil || !strings.Contains(err.Error(), ohya) {
+		t.Fatalf("recalibrate with explicit roots must pass the flag check and stop at the ohya binary, got %v", err)
+	}
+}
+
 func TestSlimAndBashPromptAndAuditRules(t *testing.T) {
 	q := Question{
 		Key: "k", Tier: "needle", Prompt: "Find the retry ceiling.",
