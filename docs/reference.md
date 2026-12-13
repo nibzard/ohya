@@ -424,6 +424,10 @@ plan summary), `enroll` (create Polar checkout and poll token), `poll`
 `.tar.zst` archive), and `migrate` (chunked seed upload, live page-delta
 catch-up, final delta, and handoff, with `--resume` and `--abort`).
 
+The endpoint must use `https`. `http` is accepted for a loopback address only.
+The client sends the bearer token to the origin of the endpoint only. A
+`download_url` on another host gets no `Authorization` header.
+
 An export streams into a staging directory inside `--out` and needs free
 space for the uncompressed files. `export` moves the files into `--out` after
 it verifies the digest of the archive, the digest of each file in

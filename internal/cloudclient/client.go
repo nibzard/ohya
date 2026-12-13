@@ -12,7 +12,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -104,10 +106,27 @@ func New(endpoint string) (*Client, error) {
 	if endpoint == "" {
 		return nil, errors.New("cloudclient: endpoint URL is required")
 	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, fmt.Errorf("cloudclient: endpoint URL: %w", err)
+	}
+	if !safeEndpointScheme(u) {
+		return nil, fmt.Errorf("cloudclient: endpoint scheme %q is not allowed; use https, or http on a loopback address", u.Scheme)
+	}
+	if u.Host == "" {
+		return nil, errors.New("cloudclient: endpoint URL has no host")
+	}
 	return &Client{
 		Endpoint: endpoint,
 		HTTP:     &http.Client{Timeout: 60 * time.Second},
 	}, nil
+}
+
+func safeEndpointScheme(u *url.URL) bool {
+	if u.Scheme == "https" {
+		return true
+	}
+	return u.Scheme == "http" && net.ParseIP(u.Hostname()).IsLoopback()
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -228,15 +247,22 @@ func (c *Client) ExportAndVerify(ctx context.Context, hubID, token, outDir strin
 		return ExportSummary{}, err
 	}
 
-	dlURL := created.DownloadURL
-	if strings.HasPrefix(dlURL, "/") {
-		dlURL = c.Endpoint + dlURL
-	}
-	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, dlURL, nil)
+	base, err := url.Parse(c.Endpoint)
 	if err != nil {
 		return ExportSummary{}, err
 	}
-	dlReq.Header.Set("Authorization", "Bearer "+token)
+	ref, err := url.Parse(created.DownloadURL)
+	if err != nil {
+		return ExportSummary{}, err
+	}
+	download := base.ResolveReference(ref)
+	dlReq, err := http.NewRequestWithContext(ctx, http.MethodGet, download.String(), nil)
+	if err != nil {
+		return ExportSummary{}, err
+	}
+	if download.Scheme == base.Scheme && download.Host == base.Host {
+		dlReq.Header.Set("Authorization", "Bearer "+token)
+	}
 	resp, err := long.Do(dlReq)
 	if err != nil {
 		return ExportSummary{}, err

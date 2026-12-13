@@ -126,15 +126,20 @@ type archiveMember struct {
 }
 
 type exportServer struct {
-	archive []byte
-	sha     string
-	delay   time.Duration
-	prefix  int
-	hang    bool
+	archive      []byte
+	sha          string
+	delay        time.Duration
+	prefix       int
+	hang         bool
+	downloadURL  func(hub string) string
+	downloadAuth atomic.Value
 }
 
 func (s *exportServer) start(t *testing.T) *Client {
 	t.Helper()
+	if s.downloadURL == nil {
+		s.downloadURL = func(string) string { return "/v1/hubs/hub-1/exports/exp-1" }
+	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/hubs/hub-1/export":
@@ -142,9 +147,10 @@ func (s *exportServer) start(t *testing.T) *Client {
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"export_id": "exp-1", "hub_id": "hub-1", "generation": 1, "sha256": s.sha,
-				"download_url": "/v1/hubs/hub-1/exports/exp-1",
+				"download_url": s.downloadURL("http://" + r.Host),
 			})
 		case r.Method == http.MethodGet && r.URL.Path == "/v1/hubs/hub-1/exports/exp-1":
+			s.downloadAuth.Store(r.Header.Get("Authorization"))
 			if s.prefix > 0 {
 				_, _ = w.Write(s.archive[:s.prefix])
 				if s.hang {
@@ -163,6 +169,71 @@ func (s *exportServer) start(t *testing.T) *Client {
 		t.Fatal(err)
 	}
 	return cl
+}
+
+func TestNewRefusesAnEndpointWithoutHTTPS(t *testing.T) {
+	for _, endpoint := range []string{"https://cloud.example.com", "https://127.0.0.1", "http://127.0.0.1:8080", "http://[::1]:8080/"} {
+		cl, err := New(endpoint)
+		if err != nil || cl.Endpoint != strings.TrimRight(endpoint, "/") {
+			t.Fatalf("New(%q) = %+v, %v; want a client", endpoint, cl, err)
+		}
+	}
+	for _, tc := range []struct{ endpoint, want string }{
+		{"http://cloud.example.com", "https"},
+		{"http://localhost:8080", "https"},
+		{"ftp://cloud.example.com", "https"},
+		{"cloud.example.com", "https"},
+		{"https://", "host"},
+		{"://cloud.example.com", "endpoint URL"},
+		{"", "required"},
+	} {
+		if cl, err := New(tc.endpoint); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("New(%q) = %+v, %v; want an error with %q", tc.endpoint, cl, err, tc.want)
+		}
+	}
+}
+
+func TestExportSendsTheBearerTokenToTheHubOriginOnly(t *testing.T) {
+	archive, sum := writeArchive(t, exportMembers("hub.db", sqliteFile(t), "manifest.json", manifestFor(map[string][]byte{})))
+	var otherAuth atomic.Value
+	var otherHits atomic.Int32
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		otherHits.Add(1)
+		otherAuth.Store(r.Header.Get("Authorization"))
+		_, _ = w.Write(archive)
+	}))
+	t.Cleanup(other.Close)
+	cases := []struct {
+		name          string
+		download      func(hub string) string
+		wantHubAuth   string
+		wantOtherHits int32
+	}{
+		{name: "path on the hub", download: func(string) string { return "/v1/hubs/hub-1/exports/exp-1" }, wantHubAuth: "Bearer tok-1"},
+		{name: "absolute URL of the hub", download: func(hub string) string { return hub + "/v1/hubs/hub-1/exports/exp-1" }, wantHubAuth: "Bearer tok-1"},
+		{name: "URL with another host name", download: func(hub string) string {
+			return strings.Replace(hub, "127.0.0.1", "localhost", 1) + "/v1/hubs/hub-1/exports/exp-1"
+		}},
+		{name: "URL of another origin", download: func(string) string { return other.URL + "/export" }, wantOtherHits: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &exportServer{archive: archive, sha: sum, downloadURL: tc.download}
+			cl := s.start(t)
+			if _, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", filepath.Join(t.TempDir(), "export")); err != nil {
+				t.Fatalf("ExportAndVerify: %v", err)
+			}
+			if got, _ := s.downloadAuth.Load().(string); got != tc.wantHubAuth {
+				t.Fatalf("the hub received Authorization %q; want %q", got, tc.wantHubAuth)
+			}
+			if got := otherHits.Load(); got != tc.wantOtherHits {
+				t.Fatalf("the other origin got %d requests; want %d", got, tc.wantOtherHits)
+			}
+			if got, _ := otherAuth.Load().(string); got != "" {
+				t.Fatalf("the other origin received Authorization %q", got)
+			}
+		})
+	}
 }
 
 func sqliteFile(t *testing.T) []byte {
