@@ -124,6 +124,27 @@ func TestParseCodexTraceNoTurn(t *testing.T) {
 	}
 }
 
+func TestParseCodexTraceRecordsATopLevelError(t *testing.T) {
+	path := writeTemp(t, "events.jsonl", strings.Join([]string{
+		`{"type":"thread.started","thread_id":"t1"}`,
+		`{"type":"error","message":"stream disconnected before completion: error sending request"}`,
+		`{"type":"item.completed","item":{"type":"agent_message","text":"partial answer"}}`,
+	}, "\n")+"\n")
+	_, _, _, problems, notes := parseCodexTrace(path)
+	if len(problems) != 1 || !strings.Contains(problems[0], "codex error event: stream disconnected before completion") {
+		t.Fatalf("a top-level error event must be one problem, got problems=%v notes=%v", problems, notes)
+	}
+}
+
+func TestParseCodexTraceKeepsABenignTopLevelErrorAsNote(t *testing.T) {
+	path := writeTemp(t, "events.jsonl",
+		`{"type":"error","message":"Falling back from WebSockets to HTTPS transport. unexpected status 401 Unauthorized"}`+"\n")
+	_, _, _, problems, notes := parseCodexTrace(path)
+	if len(problems) != 0 || len(notes) != 1 || !strings.Contains(notes[0], "WebSockets") {
+		t.Fatalf("the WebSocket fallback error event must be a note, got problems=%v notes=%v", problems, notes)
+	}
+}
+
 func TestCheckCaseCodexErrorItems(t *testing.T) {
 	decision := caseDef{
 		key:            "explicit-decision",

@@ -279,8 +279,9 @@ func parseCodexTrace(path string) (lastMessage string, turnDone bool, calls []st
 	sc.Buffer(make([]byte, 0, 1<<20), 64<<20)
 	for sc.Scan() {
 		var ev struct {
-			Type string `json:"type"`
-			Item *struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+			Item    *struct {
 				Type    string `json:"type"`
 				Server  string `json:"server"`
 				Tool    string `json:"tool"`
@@ -303,13 +304,10 @@ func parseCodexTrace(path string) (lastMessage string, turnDone bool, calls []st
 			case "agent_message":
 				lastMessage = ev.Item.Text
 			case "error":
-				item := "codex error item: " + truncate(ev.Item.Message, 160)
-				if benignCodexErrorItem(ev.Item.Message) {
-					notes = append(notes, item)
-				} else {
-					problems = append(problems, item)
-				}
+				problems, notes = recordCodexError(ev.Item.Message, "item", problems, notes)
 			}
+		case "error":
+			problems, notes = recordCodexError(ev.Message, "event", problems, notes)
 		case "turn.completed":
 			turnDone = true
 		}
@@ -318,6 +316,14 @@ func parseCodexTrace(path string) (lastMessage string, turnDone bool, calls []st
 		problems = append(problems, "read trace: "+err.Error())
 	}
 	return lastMessage, turnDone, calls, problems, notes
+}
+
+func recordCodexError(message, source string, problems, notes []string) ([]string, []string) {
+	item := "codex error " + source + ": " + truncate(message, 160)
+	if benignCodexErrorItem(message) {
+		return problems, append(notes, item)
+	}
+	return append(problems, item), notes
 }
 
 const webSocketFallbackItem = "Falling back from WebSockets to HTTPS transport."
