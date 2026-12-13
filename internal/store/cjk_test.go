@@ -2,6 +2,9 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
 	"strings"
 	"testing"
 
@@ -88,15 +91,74 @@ func cjkMatch(t *testing.T, hub *DB, word string) []int64 {
 		t.Fatal(err)
 	}
 	defer rows.Close()
+	ids, err := rowIDs(rows)
+	if err != nil {
+		t.Fatalf("read the matches of %q: %v", word, err)
+	}
+	return ids
+}
+
+func rowIDs(rows *sql.Rows) ([]int64, error) {
 	var ids []int64
 	for rows.Next() {
 		var id int64
 		if err := rows.Scan(&id); err != nil {
-			t.Fatal(err)
+			return nil, err
 		}
 		ids = append(ids, id)
 	}
-	return ids
+	return ids, rows.Err()
+}
+
+func TestRowIDsReportsAFailedRead(t *testing.T) {
+	db := sql.OpenDB(rowsConnector{rows: &rowsFailingAfterTheFirst{}})
+	defer db.Close()
+	rows, err := db.Query(`SELECT rowid`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	ids, err := rowIDs(rows)
+	if err == nil {
+		t.Fatalf("ids = %v and no error; the read of the second row failed", ids)
+	}
+}
+
+type rowsFailingAfterTheFirst struct {
+	returned bool
+}
+
+func (r *rowsFailingAfterTheFirst) Columns() []string { return []string{"rowid"} }
+func (r *rowsFailingAfterTheFirst) Close() error      { return nil }
+func (r *rowsFailingAfterTheFirst) Next(dest []driver.Value) error {
+	if r.returned {
+		return errors.New("the read of the next match failed")
+	}
+	r.returned = true
+	dest[0] = int64(10)
+	return nil
+}
+
+type rowsConnector struct{ rows driver.Rows }
+
+func (c rowsConnector) Connect(context.Context) (driver.Conn, error) {
+	return rowsConn{c.rows}, nil
+}
+func (c rowsConnector) Driver() driver.Driver { return rowsDriver{} }
+
+type rowsDriver struct{}
+
+func (rowsDriver) Open(string) (driver.Conn, error) {
+	return nil, errors.New("the connector makes the connections")
+}
+
+type rowsConn struct{ rows driver.Rows }
+
+func (c rowsConn) Prepare(string) (driver.Stmt, error) { return nil, driver.ErrSkip }
+func (c rowsConn) Close() error                        { return nil }
+func (c rowsConn) Begin() (driver.Tx, error)           { return nil, driver.ErrSkip }
+func (c rowsConn) QueryContext(context.Context, string, []driver.NamedValue) (driver.Rows, error) {
+	return c.rows, nil
 }
 
 func TestCJKIndexFollowsEventInsertAndDelete(t *testing.T) {
