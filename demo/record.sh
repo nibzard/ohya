@@ -104,13 +104,20 @@ record_claude() {
   find "$session_dir" -maxdepth 1 -name '*.jsonl' -newermt "@$started" \
     -exec cp {} "$work/claude-projects/$(basename "$session_dir")/" \;
   ohya ingest --once --db "$state/hub.db" --state "$state" \
-    --claude-root "$work/claude-projects" --codex-root '' --pi-root '' --antigravity-root ''
+    --claude-root "$work/claude-projects" --codex-root '' --pi-root '' --antigravity-root '' --opencode-db ''
 }
 
 stop_codex_daemon() {
   pkill -f "$1/packages/app-server-daemon" || true
   sleep 1
 }
+
+stop_scene() {
+  tmux kill-session -t "$pane" 2>/dev/null || true
+  stop_codex_daemon "$work/codex-home"
+}
+
+trap stop_scene EXIT
 
 record_codex() {
   local codex_home=$work/codex-home
@@ -147,4 +154,5 @@ case ${1:-all} in
   all) record_claude && record_codex ;;
   *) echo "usage: $0 [claude|codex|all]" >&2; exit 2 ;;
 esac
+trap - EXIT
 echo "recorded the casts under $work"

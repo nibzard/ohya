@@ -32,7 +32,9 @@ show the logo or large type, so its cards are plain text.
   `OPENAI_API_KEY`. That home holds only the ohya server, so personal
   instructions and usage-limit banners stay out of the scene.
 - The ohya hub is a fresh database under `/tmp/ohya-demo` that holds only
-  the Claude Code session. This keeps unrelated history out of the answer.
+  the Claude Code session. The script turns each other session source of
+  `ohya ingest` off with an empty flag. This keeps unrelated history out of
+  the answer.
 
 ## Rebuild
 
@@ -67,7 +69,9 @@ it.
 - `agg` holds the last frame of a GIF for 3 seconds by default. The build
   sets `--last-frame-duration 0` and adds its own holds.
 - The build finds the row of the zoom target by replaying the Codex output
-  into a tmux pane and reading the screen back.
+  into a tmux pane and reading the screen back. It reads the row before it
+  replaces `final.cast`, `demo.mp4`, and `demo.gif`. It stops when the
+  `Called ohya.sql` call is not on the last screen of the Codex scene.
 - `ffmpeg` shows the last frame of a GIF for only one frame. The build
   holds each scene's last frame with the `tpad` filter instead.
 - The cards take their background color from the `github-dark` terminal
@@ -75,6 +79,8 @@ it.
 - Claude Code draws some spaces as cursor moves. `build.py` matches its
   markers with patterns that allow missing spaces.
 - Codex starts one background app server for each `CODEX_HOME`. The script
-  stops it before it deletes that home.
+  stops it before it deletes that home. A trap on `EXIT` ends the tmux
+  session and the app server of the demo home when the script stops early
+  or when you interrupt it.
 - The script runs its own tmux server with `tmux.conf`. This keeps tmux
   hints out of the agent screens and leaves your tmux sessions alone.

@@ -84,6 +84,12 @@ def scenes(work):
     codex_idle = first(codex, r"Ask\s*Codex")
     codex_sent = first(codex, r"Working")
     codex_done = first(codex, r"Worked\s*for")
+    codex_scene = retime(codex, [
+        (0, codex_idle, 1000),
+        (codex_idle, codex_sent, TYPING_SPEED),
+        (codex_sent, codex_done, WORK_SPEED),
+        (codex_done, codex_done + 1.0, 1),
+    ])
     return [
         ("card", "opening"),
         ("card", "claude"),
@@ -93,14 +99,18 @@ def scenes(work):
             (claude_done, claude_done + 0.5, 1),
         ]), 2.0, None),
         ("card", "codex"),
-        ("scene", retime(codex, [
-            (0, codex_idle, 1000),
-            (codex_idle, codex_sent, TYPING_SPEED),
-            (codex_sent, codex_done, WORK_SPEED),
-            (codex_done, codex_done + 1.0, 1),
-        ]), 4.0, r"Called\s*ohya\.sql"),
+        ("scene", codex_scene, 4.0, zoom_row(codex_scene)),
         ("card", "closing"),
     ]
+
+
+def zoom_row(events):
+    with tempfile.TemporaryDirectory() as name:
+        lines = screen_lines(events, Path(name))
+    row = next((n for n, line in enumerate(lines) if re.search(r"Called\s*ohya\.sql", line)), None)
+    if row is None:
+        raise SystemExit("the zoom target is not on the last screen of the Codex scene")
+    return row
 
 
 def text_card(items):
@@ -136,9 +146,9 @@ def build_cast(parts, path):
             events.append([clock, "o", text_card(items)])
             clock += seconds
         else:
-            (moved, length), hold, focus = part[1:]
+            (moved, length), hold, row = part[1:]
             events.extend([clock + t, kind, data] for t, kind, data in moved)
-            clock += length + hold + (sum(ZOOM_SECONDS) if focus else 0)
+            clock += length + hold + (sum(ZOOM_SECONDS) if row is not None else 0)
     events.append([clock, "o", "\x1b[0m"])
     write_cast(path, events)
 
@@ -186,13 +196,14 @@ def screen_lines(events, tmp):
     command = f"sleep 1; cat {shlex.quote(str(stream))}; sleep 60"
     subprocess.run([*tmux, "new-session", "-d", "-s", "screen", "-x", str(WIDTH), "-y", str(HEIGHT), command],
                    check=True)
-    subprocess.run([*tmux, "set", "-t", "screen", "window-size", "manual"], check=True)
-    subprocess.run([*tmux, "resize-window", "-t", "screen", "-x", str(WIDTH), "-y", str(HEIGHT)], check=True)
-    time.sleep(3)
-    lines = subprocess.run([*tmux, "capture-pane", "-p", "-t", "screen"], check=True,
-                           capture_output=True, text=True).stdout.splitlines()
-    subprocess.run([*tmux, "kill-server"], check=True)
-    return lines
+    try:
+        subprocess.run([*tmux, "set", "-t", "screen", "window-size", "manual"], check=True)
+        subprocess.run([*tmux, "resize-window", "-t", "screen", "-x", str(WIDTH), "-y", str(HEIGHT)], check=True)
+        time.sleep(3)
+        return subprocess.run([*tmux, "capture-pane", "-p", "-t", "screen"], check=True,
+                              capture_output=True, text=True).stdout.splitlines()
+    finally:
+        subprocess.run([*tmux, "kill-server"], check=True)
 
 
 def last_frame(gif):
@@ -230,14 +241,13 @@ def build_video(parts, out):
             if part[0] == "card":
                 clips.append(part)
                 continue
-            (events, _), hold, focus = part[1:]
+            (events, _), hold, row = part[1:]
             cast, gif = tmp / f"scene-{i}.cast", tmp / f"scene-{i}.gif"
             write_cast(cast, events)
             subprocess.run([*AGG, str(cast), str(gif)], check=True, capture_output=True)
-            if not focus:
+            if row is None:
                 clips.append(("scene", gif, hold))
                 continue
-            row = next(n for n, line in enumerate(screen_lines(events, tmp)) if re.search(focus, line))
             final = tmp / f"final-{i}.png"
             last_frame(gif).save(final)
             clips += [("scene", gif, 0), ("frames", zoom_frames(last_frame(gif), row, tmp)), ("still", final, hold)]
