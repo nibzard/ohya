@@ -39,17 +39,25 @@ class Relay:
 
             def forward(self):
                 started = time.time()
+                error = None
                 if self.headers.get('Authorization') == 'Bearer ' + relay.key:
-                    status, size = relay.pass_on(self)
+                    try:
+                        status, size = relay.pass_on(self)
+                    except (OSError, http.client.HTTPException) as exc:
+                        status, size = None, None
+                        error = '%s: %s' % (type(exc).__name__, exc)
                 else:
                     self.send_error(401)
                     status, size = 401, 0
                 self.close_connection = True
                 if relay.log:
-                    relay.log.write(json.dumps({
+                    row = {
                         't': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
                         'method': self.command, 'path': self.path[:80], 'status': status,
-                        'bytes': size, 'seconds': round(time.time() - started, 1)}) + '\n')
+                        'bytes': size, 'seconds': round(time.time() - started, 1)}
+                    if error:
+                        row['error'] = error
+                    relay.log.write(json.dumps(row) + '\n')
                     relay.log.flush()
 
         self.server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -88,20 +96,27 @@ class Relay:
             if k.lower() not in DROP_RESPONSE:
                 h.send_header(k, v)
         h.send_header('Connection', 'close')
-        h.end_headers()
         size = 0
         try:
-            while True:
-                chunk = resp.read1(CHUNK)
-                if not chunk:
-                    break
-                h.wfile.write(chunk)
-                size += len(chunk)
-                h.wfile.flush()
-        except OSError:
-            pass
-        conn.close()
+            if self.delivers(h, h.end_headers):
+                while True:
+                    chunk = resp.read1(CHUNK)
+                    if not chunk:
+                        break
+                    if not self.delivers(h, h.wfile.write, chunk):
+                        break
+                    size += len(chunk)
+        finally:
+            conn.close()
         return resp.status, size
+
+    @staticmethod
+    def delivers(h, write, *args):
+        try:
+            write(*args)
+        except OSError:
+            return False
+        return True
 
     def env(self):
         return {'ANTHROPIC_BASE_URL': self.url, 'ANTHROPIC_AUTH_TOKEN': self.key}
@@ -111,3 +126,7 @@ class Relay:
         self.server.server_close()
         if self.log:
             self.log.close()
+
+
+def relay_bad(rows):
+    return sum(1 for row in rows if row.get('error') or not 200 <= row['status'] < 300)

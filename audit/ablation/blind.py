@@ -4,10 +4,11 @@
 Usage: python3 audit/ablation/blind.py [--check]
 
 The view has no condition and no task. It reads named fields of score.json and judge.json
-of each run, and the status of each answer in logs/relay.jsonl. A run needs a repeat when
-its session has an error of the API, an error of the relay, or ends without a result and
-without a timeout: no exit code, or a negative exit code (protocol, amendments 24 and 37).
---check prints the view."""
+of each run, and the status of each answer in logs/relay.jsonl. An answer with an error
+field or with a status outside 200 to 299 is an error of the relay. A run needs a repeat
+when its session has an error of the API, an error of the relay, or ends without a result
+and without a timeout: no exit code, or a negative exit code (protocol, amendments 24 and
+37). --check prints the view."""
 
 import json
 import sys
@@ -15,6 +16,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import endpoint  # noqa: E402
+
 RUNS = Path('/home/agent/ohya-ablation-runs/runs')
 METRICS = HERE.parent / 'metrics.json'
 NOTICED_UTC = '2026-12-06T20:49:58Z'
@@ -30,8 +34,7 @@ def load(path):
 def relay(run):
     path = run / 'logs' / 'relay.jsonl'
     rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-    bad = sum(1 for x in rows if not 200 <= x['status'] < 300)
-    return len(rows), bad, rows[0]['t'] if rows else None
+    return len(rows), endpoint.relay_bad(rows), rows[0]['t'] if rows else None
 
 
 def record(run_id):

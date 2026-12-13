@@ -477,7 +477,7 @@ def cmd_extend(args):
 def relay_stats(run):
     path = run / 'logs' / 'relay.jsonl'
     rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-    return len(rows), sum(1 for x in rows if not 200 <= x['status'] < 300)
+    return len(rows), endpoint.relay_bad(rows)
 
 
 def cmd_status():
