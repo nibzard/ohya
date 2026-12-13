@@ -27,6 +27,14 @@ import (
 	"github.com/nibzard/ohya/internal/store"
 )
 
+var emptyZstdFrame = func() []byte {
+	enc, err := zstd.NewWriter(nil)
+	if err != nil {
+		panic(err)
+	}
+	return enc.EncodeAll(nil, nil)
+}()
+
 type fakeDelta struct {
 	BasePos       uint64
 	Pos           uint64
@@ -52,6 +60,7 @@ type fakeReplicaServer struct {
 	deltas      []fakeDelta
 	minRetained int
 	onSeedHook  func()
+	duringSeed  func()
 
 	seedRequests    int
 	deltaReplies    int
@@ -121,7 +130,19 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Committed-At-MS", strconv.FormatInt(f.committedMS, 10))
 		w.Header().Set("X-Payload-SHA256", f.seedSHA)
 		w.Header().Set("X-DB-SHA256", f.dbSHA)
+		if f.duringSeed == nil {
+			_, _ = w.Write(f.seedComp)
+			return
+		}
+		sum := sha256.Sum256(append(append([]byte{}, f.seedComp...), emptyZstdFrame...))
+		w.Header().Set("X-Payload-SHA256", hex.EncodeToString(sum[:]))
 		_, _ = w.Write(f.seedComp)
+		w.(http.Flusher).Flush()
+		hook := f.duringSeed
+		f.mu.Unlock()
+		hook()
+		f.mu.Lock()
+		_, _ = w.Write(emptyZstdFrame)
 	case "deltas":
 		f.deltaReplies++
 		after, _ := strconv.ParseUint(r.URL.Query().Get("after"), 10, 64)
@@ -337,6 +358,33 @@ func queryReplicaCount(t *testing.T, replicaDir, match string) int {
 	return cnt
 }
 
+func readLiveReplica(replicaDir, match string) error {
+	staging := DBPath(replicaDir) + stagingSuffix
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if info, err := os.Stat(staging); err == nil && info.Size() > 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("the download wrote nothing to %s", staging)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	r, err := OpenReader(replicaDir)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	var cnt int
+	if err := r.QueryRow(`SELECT count(*) FROM events_fts WHERE events_fts MATCH ?`, match).Scan(&cnt); err != nil {
+		return err
+	}
+	if cnt != 1 {
+		return fmt.Errorf("the live replica holds %d rows for %q during the download; want 1", cnt, match)
+	}
+	return nil
+}
+
 func TestReplicaSeedDeltaOfflineReseed410Conflict409AndCrashRecovery(t *testing.T) {
 	ctx := context.Background()
 	primaryDB, primaryPath := createTestPrimaryDB(t, t.TempDir())
@@ -399,9 +447,13 @@ func TestReplicaSeedDeltaOfflineReseed410Conflict409AndCrashRecovery(t *testing.
 	if err != nil || stCrash.AppliedPosition != 2 {
 		t.Fatalf("expected state file to still point to pos 2 before publish, got %+v err=%v", stCrash, err)
 	}
+	seedsBefore := fakeSrv.seedRequests
 	resRec, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(25 * time.Second) }})
-	if err != nil || resRec.State.AppliedPosition != 3 {
-		t.Fatalf("crash recovery sync failed = (%+v, %v)", resRec, err)
+	if err != nil || resRec.Action != "up_to_date" || resRec.State.AppliedPosition != 3 {
+		t.Fatalf("crash recovery sync = (%+v, %v); want the committed position 3 and no transfer", resRec, err)
+	}
+	if got := fakeSrv.seedRequests - seedsBefore; got != 0 {
+		t.Fatalf("the sync after a crash asked for a seed %d times; the published database must need none", got)
 	}
 
 	for _, id := range []string{"e4", "e5", "e6"} {
@@ -410,16 +462,14 @@ func TestReplicaSeedDeltaOfflineReseed410Conflict409AndCrashRecovery(t *testing.
 			t.Fatal(err)
 		}
 	}
-	readableDuringDownload := false
-	fakeSrv.onSeedHook = func() {
-		if cnt := queryReplicaCount(t, repDir, "gamma"); cnt == 1 {
-			readableDuringDownload = true
-		}
+	var liveDuringDownload error
+	fakeSrv.duringSeed = func() {
+		liveDuringDownload = readLiveReplica(repDir, "gamma")
 	}
 	res410, err := Sync(ctx, SyncOptions{Dir: repDir, Now: func() time.Time { return t0.Add(35 * time.Second) }})
-	fakeSrv.onSeedHook = nil
-	if err != nil || res410.Action != "reseeded" || !readableDuringDownload {
-		t.Fatalf("expected staged reseed after 410 Gone with readable prior db, got (%+v, readable=%v, err=%v)", res410, readableDuringDownload, err)
+	fakeSrv.duringSeed = nil
+	if err != nil || res410.Action != "reseeded" || liveDuringDownload != nil {
+		t.Fatalf("expected staged reseed after 410 Gone with readable prior db, got (%+v, read during the download=%v, err=%v)", res410, liveDuringDownload, err)
 	}
 	if cnt := queryReplicaCount(t, repDir, "e6"); cnt != 1 {
 		t.Fatalf("expected reseeded record e6, got %d", cnt)
