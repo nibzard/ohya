@@ -13,7 +13,8 @@ final class OhyaMenuBarCoreTests: XCTestCase {
         XCTAssertNil(localInvite.id)
         XCTAssertEqual(remoteInvite.id, "invite-id")
         XCTAssertEqual(remoteInvite.code, "remote-code")
-        XCTAssertEqual(localInvite.expiresAt, remoteInvite.expiresAt)
+        XCTAssertEqual(localInvite.expiresAt, "2026-12-08T10:15:00Z")
+        XCTAssertEqual(remoteInvite.expiresAt, "2026-12-08T10:15:00Z")
     }
 
     func testDecodeRemoteInviteStatus() throws {

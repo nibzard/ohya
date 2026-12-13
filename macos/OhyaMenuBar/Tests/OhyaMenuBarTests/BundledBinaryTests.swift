@@ -24,6 +24,7 @@ final class BundledBinaryTests: XCTestCase {
 
         let binary = dir.appendingPathComponent("ohya")
         try Data("#!/bin/sh\n".utf8).write(to: binary)
+        XCTAssertNil(BinaryLocator.bundledBinary(bundleExecutableDir: dir.path), "a file without the executable bit is not the bundled binary")
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
         XCTAssertEqual(BinaryLocator.bundledBinary(bundleExecutableDir: dir.path), binary.path)
     }

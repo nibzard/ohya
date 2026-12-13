@@ -14,7 +14,7 @@ final class RunnerCancellationTests: XCTestCase {
             )
         }
         let pid = try await waitForPID(at: pidFile)
-        let started = Date()
+        let started = ContinuousClock.now
         task.cancel()
 
         do {
@@ -22,8 +22,8 @@ final class RunnerCancellationTests: XCTestCase {
             XCTFail("a cancelled run returned a result")
         } catch is CancellationError {
         }
-        XCTAssertLessThan(Date().timeIntervalSince(started), 5)
-        XCTAssertNotEqual(kill(pid, 0), 0, "the process is still running after cancellation")
+        XCTAssertLessThan(started.duration(to: .now), .seconds(5))
+        XCTAssertNotEqual(kill(pid, 0), 0, "the child is still running: the runner returned before it reaped the child")
     }
 
     func testACancelledTaskDoesNotLaunchTheProcess() async throws {
