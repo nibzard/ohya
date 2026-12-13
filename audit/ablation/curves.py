@@ -6,7 +6,9 @@ Usage: python3 audit/ablation/curves.py
 Run this after `harness.py reveal`. Before the reveal, the mapping of a run to
 its task and its condition is blind. The script reads the mapping from
 results/summary.json, reads the redacted stream of each run, and writes the
-series under metrics.json["ablation"]["context_series"].
+series under metrics.json["ablation"]["context_series"]. The script stops with
+exit code 1 and writes nothing when a run has no stream or when its series does
+not match its score.
 """
 import json
 import os
@@ -42,23 +44,23 @@ def main():
     if not summary_path.exists():
         raise SystemExit('no results/summary.json: run harness.py reveal first')
     payload = json.loads(summary_path.read_text())
-    series, mismatch = {}, []
+    series, problems = {}, []
     for run in payload['runs']:
         path = RUNS / run['id'] / 'stream.jsonl'
         if not path.exists():
-            mismatch.append('%s has no stream' % run['id'])
+            problems.append('%s has no stream' % run['id'])
             continue
         values = context_series(path)
         series[run['id']] = values
         if (max(values) if values else 0) != run['peak_context'] or len(values) != run['requests']:
-            mismatch.append('%s: series has %d requests and a peak of %s; the score has %s and %s' % (
+            problems.append('%s: series has %d requests and a peak of %s; the score has %s and %s' % (
                 run['id'], len(values), max(values) if values else 0, run['requests'], run['peak_context']))
+    if problems:
+        raise SystemExit('\n'.join(problems))
     metrics = json.loads(METRICS.read_text())
     metrics.setdefault('ablation', {})['context_series'] = series
     METRICS.write_text(json.dumps(metrics, indent=1, sort_keys=True) + '\n')
     print('kept the series of %d runs' % len(series))
-    for line in mismatch:
-        print(line)
 
 
 if __name__ == '__main__':
