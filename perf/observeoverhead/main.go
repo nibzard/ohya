@@ -183,17 +183,27 @@ func runOnce(opts options, bin, root string, rep int, side, corpusDir string, ex
 	res.events = counts
 	observeDir := filepath.Join(stateDir, "observe")
 
-	idleStart := procSnapshot(cmd.Process.Pid)
+	idleStart, err := procSnapshot(cmd.Process.Pid)
+	if err != nil {
+		return res, err
+	}
 	writesAtStart := idleStart.writeBytes
 	deadline := time.Now().Add(opts.idle)
 	var steady int64
 	for time.Now().Before(deadline) {
 		time.Sleep(time.Second)
-		if rss := procRSSKiB(cmd.Process.Pid); rss > steady {
+		rss, err := procRSSKiB(cmd.Process.Pid)
+		if err != nil {
+			return res, err
+		}
+		if rss > steady {
 			steady = rss
 		}
 	}
-	idleEnd := procSnapshot(cmd.Process.Pid)
+	idleEnd, err := procSnapshot(cmd.Process.Pid)
+	if err != nil {
+		return res, err
+	}
 	res.steadyKiB = steady
 	res.idleCPU = idleEnd.cpuSec - idleStart.cpuSec
 	if delta := idleEnd.writeBytes - writesAtStart; delta >= 0 {
@@ -473,65 +483,74 @@ type procSample struct {
 	cpuSec     float64
 }
 
-func procSnapshot(pid int) procSample {
-	rss, cpu := procResources(pid)
-	_ = rss
-	return procSample{writeBytes: procIOField(pid, "write_bytes"), cpuSec: cpu}
+func procSnapshot(pid int) (procSample, error) {
+	cpuSec, err := procCPUSec(pid)
+	if err != nil {
+		return procSample{}, err
+	}
+	writeBytes, err := procIOField(pid, "write_bytes")
+	if err != nil {
+		return procSample{}, err
+	}
+	return procSample{writeBytes: writeBytes, cpuSec: cpuSec}, nil
 }
 
-func procRSSKiB(pid int) int64 {
+func procRSSKiB(pid int) (int64, error) {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/status", pid))
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, "VmRSS:") {
 			fields := strings.Fields(line)
 			if len(fields) >= 2 {
-				n, err := strconv.ParseInt(fields[1], 10, 64)
-				if err == nil {
-					return n
-				}
+				return strconv.ParseInt(fields[1], 10, 64)
 			}
 		}
 	}
-	return 0
+	return 0, fmt.Errorf("/proc/%d/status has no VmRSS value", pid)
 }
 
-func procResources(pid int) (rssKiB int64, cpuSec float64) {
-	rssKiB = procRSSKiB(pid)
+func procCPUSec(pid int) (float64, error) {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {
-		return rssKiB, 0
+		return 0, err
 	}
-	if idx := strings.LastIndexByte(string(data), ')'); idx >= 0 && idx+2 <= len(data) {
-		fields := strings.Fields(string(data[idx+2:]))
-		if len(fields) >= 13 {
-			utime, _ := strconv.ParseFloat(fields[11], 64)
-			stime, _ := strconv.ParseFloat(fields[12], 64)
-			cpuSec = (utime + stime) / 100
-		}
+	idx := strings.LastIndexByte(string(data), ')')
+	if idx < 0 || idx+2 > len(data) {
+		return 0, fmt.Errorf("/proc/%d/stat has no fields after the command", pid)
 	}
-	return rssKiB, cpuSec
+	fields := strings.Fields(string(data[idx+2:]))
+	if len(fields) < 13 {
+		return 0, fmt.Errorf("/proc/%d/stat has %d fields after the command, want 13", pid, len(fields))
+	}
+	utime, err := strconv.ParseFloat(fields[11], 64)
+	if err != nil {
+		return 0, fmt.Errorf("/proc/%d/stat: utime %q: %w", pid, fields[11], err)
+	}
+	stime, err := strconv.ParseFloat(fields[12], 64)
+	if err != nil {
+		return 0, fmt.Errorf("/proc/%d/stat: stime %q: %w", pid, fields[12], err)
+	}
+	return (utime + stime) / 100, nil
 }
 
-func procIOField(pid int, name string) int64 {
+func procIOField(pid int, name string) (int64, error) {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/io", pid))
 	if err != nil {
-		return 0
+		return 0, err
 	}
 	for _, line := range strings.Split(string(data), "\n") {
 		if strings.HasPrefix(line, name+":") {
 			fields := strings.Fields(line)
 			if len(fields) >= 2 {
-				n, err := strconv.ParseInt(fields[1], 10, 64)
-				if err == nil {
-					return n
+				if n, err := strconv.ParseInt(fields[1], 10, 64); err == nil {
+					return n, nil
 				}
 			}
 		}
 	}
-	return 0
+	return 0, fmt.Errorf("/proc/%d/io has no %s value", pid, name)
 }
 
 func treeBytes(root string) int64 {

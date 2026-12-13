@@ -62,14 +62,42 @@ func TestWriteStopFixtures(t *testing.T) {
 
 func TestProcReadingsOnSelf(t *testing.T) {
 	if runtime.GOOS != "linux" {
-		t.Skip("procRSSKiB reads /proc/<pid>/status")
+		t.Skip("the readers read /proc/<pid>")
 	}
-	if rss := procRSSKiB(os.Getpid()); rss <= 0 {
-		t.Fatalf("procRSSKiB(self) = %d, want positive", rss)
+	rss, err := procRSSKiB(os.Getpid())
+	if err != nil || rss <= 0 {
+		t.Fatalf("procRSSKiB(self) = %d, %v; want a positive value", rss, err)
 	}
-	sample := procSnapshot(os.Getpid())
-	if sample.writeBytes < 0 || sample.cpuSec < 0 {
-		t.Fatalf("procSnapshot(self) = %+v, want non-negative fields", sample)
+	cpu, err := procCPUSec(os.Getpid())
+	if err != nil || cpu < 0 {
+		t.Fatalf("procCPUSec(self) = %v, %v; want no error", cpu, err)
+	}
+	written, err := procIOField(os.Getpid(), "write_bytes")
+	if err != nil || written < 0 {
+		t.Fatalf("procIOField(self, write_bytes) = %d, %v; want no error", written, err)
+	}
+	sample, err := procSnapshot(os.Getpid())
+	if err != nil || sample.writeBytes < written || sample.cpuSec < cpu {
+		t.Fatalf("procSnapshot(self) = %+v, %v; want the readings of this process or more", sample, err)
+	}
+}
+
+func TestProcReadingsFailForAMissingProcess(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("the readers read /proc/<pid>")
+	}
+	const missing = 1<<31 - 1
+	if _, err := procRSSKiB(missing); err == nil {
+		t.Error("procRSSKiB of a missing process must fail")
+	}
+	if _, err := procCPUSec(missing); err == nil {
+		t.Error("procCPUSec of a missing process must fail")
+	}
+	if _, err := procIOField(missing, "write_bytes"); err == nil {
+		t.Error("procIOField of a missing process must fail")
+	}
+	if _, err := procSnapshot(missing); err == nil {
+		t.Error("procSnapshot of a missing process must fail")
 	}
 }
 
@@ -141,6 +169,19 @@ func TestRunOnceStopsTheDaemonWhenAProbeFails(t *testing.T) {
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
 	if err := syscall.Kill(pid, 0); err == nil {
 		t.Fatalf("the ingest daemon %d still runs after runOnce returned its error", pid)
+	}
+}
+
+func TestRunOnceNamesAMissingProcReading(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("runOnce reads /proc/<pid> of the daemon")
+	}
+	root := t.TempDir()
+	bin := writeStandInDaemon(t, root, filepath.Join(root, "daemon.pid"), 0, false)
+
+	_, err := runOnce(standInOptions(), bin, standInRoot(t), 1, "on", "", 1)
+	if err == nil || !strings.Contains(err.Error(), "/proc/") {
+		t.Fatalf("want the error that names the missing reading of /proc, got %v", err)
 	}
 }
 
