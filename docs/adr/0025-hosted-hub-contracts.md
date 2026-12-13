@@ -23,7 +23,8 @@ the open-source `ohya` core and the private `ohya-cloud` control plane.
 - `ohya` (public, MIT) owns general-purpose hub and client primitives:
   - `ohya serve` flags (`--max-db-bytes`, `--read-only`, `--hub-id`,
     `--generation`, `--derp-region-file`),
-  - wire protocol quota rejection (`CodeQuotaExceeded = 15`),
+  - wire protocol quota rejection (`CodeQuotaExceeded = 15`) and read-only
+    refusal (`CodeReadOnly = 16`),
   - paced backup (`store.BackupWithOptions`) and restore reconciliation
     (`store.ReconcilePurgedSource`, `registry.ReconcileRevocation`),
   - cloud client enrollment, seeded migration, verified export, and optional
@@ -91,8 +92,9 @@ the replacement writer.
   available so the owner can search, export, or purge history.
 - When `--read-only` is set (for example during billing grace expiry / export
   window or pre-cutover migration verification), all mutating frames
-  (`registration`, `batch`, `annotate`, `workspaces`, `sourceWorkspace`) fail
-  deterministically with `CodeRejected` while read-only queries continue.
+  (`registration`, `sourceWorkspace`, `batch` with records, `annotate`,
+  `workspaces` with observations) fail deterministically with `CodeReadOnly`
+  (`16`) while read-only queries, cursor probes, and `probes` continue.
 
 ### 6. Post-backup decision reconciliation
 
@@ -118,6 +120,30 @@ handshake and before each frame, and never `CodeAuth`: a fault of the hub
 must not make a device drop its pairing. Shared operational logs never
 record transcript text, SQL statements, raw filesystem paths, join codes,
 device credentials, encryption keys, or replica tokens.
+
+## Amendment (2026-12-13): read-only mode has its own code
+
+The endpoint answered every mutating frame of a read-only hub with
+`CodeRejected`. The uploader treats that code as a deterministic conflict,
+so each source that tried to register or to upload in a read-only window
+stayed blocked until the process restarted. The source did not resume
+after the hub accepted writes again.
+
+The hub now answers `CodeReadOnly` (16) for a registration, a source
+workspace, a batch with records, an annotate request, and workspace
+observations. The connection stays open, no row commits, and no checkpoint
+advances. The uploader treats the answer like the quota refusal: the source
+pauses, tries again after the recheck interval of the quota (30 seconds by
+default) and on each new connection, and never enters its blocked state.
+`ohya annotate --remote` reports `annotate_rejected` with a hint, and the
+device-side usage record counts the call as `rejected`.
+
+A hub below this change answers `CodeRejected`, and a new device keeps its
+old behavior for that code: the source is blocked. A device below this
+change does not know `CodeReadOnly`. It treats the answer as an
+incompatible hub, ends its upload loop, and tries again at its next start.
+Upgrade the devices with the hub, or accept that a device below the change
+starts again during a read-only window.
 
 ## Consequences
 

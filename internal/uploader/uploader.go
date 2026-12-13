@@ -82,7 +82,7 @@ type Uploader struct {
 	unregistered   map[string]bool
 	blocked        map[string]hubsync.ErrorCode
 	purged         map[string]purgedState
-	quotaBlocked   map[string]time.Time
+	paused         map[string]time.Time
 	stops          map[string]stopMark
 	idle           map[string]stopMark
 	seen           map[string]int64
@@ -173,7 +173,7 @@ func New(w *watch.Watcher, cred device.Credential, dial Dialer, opts Options) (*
 		watcher: w, credential: cred, dial: dial, opts: opts, log: log, observer: observer,
 		events: opts.Events,
 		ready:  map[string]bool{}, unregistered: map[string]bool{}, blocked: map[string]hubsync.ErrorCode{},
-		purged: map[string]purgedState{}, quotaBlocked: map[string]time.Time{},
+		purged: map[string]purgedState{}, paused: map[string]time.Time{},
 		stops: map[string]stopMark{}, idle: map[string]stopMark{}, seen: map[string]int64{},
 		lossReported: map[string]bool{}, gapReported: map[string]int64{},
 		sourceTold: map[string]bool{}, registeredPath: map[string]string{},
@@ -300,7 +300,7 @@ func (u *Uploader) syncWorkspaces(ctx context.Context, inserted bool) error {
 	case errors.As(err, &perr) && perr.Code == hubsync.CodeUnsupported:
 		u.workspacesOff = true
 		u.logf("the hub refused workspace observations for agent %s: %v", u.opts.Agent, perr)
-	case errors.As(err, &perr) && perr.Code == hubsync.CodeRejected:
+	case errors.As(err, &perr) && (perr.Code == hubsync.CodeRejected || perr.Code == hubsync.CodeReadOnly):
 		u.workspacesDue = false
 		u.logf("the hub rejected workspace observations: %v", perr)
 	case errors.As(err, &perr):
@@ -354,7 +354,7 @@ func (u *Uploader) noteLoss(o watch.Outcome) (missingAtStartup bool) {
 		delete(u.stops, old)
 		delete(u.blocked, old)
 		delete(u.purged, old)
-		delete(u.quotaBlocked, old)
+		delete(u.paused, old)
 		delete(u.idle, old)
 		delete(u.ready, old)
 		delete(u.sourceTold, old)
@@ -436,7 +436,7 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 	if p, isPurged := u.purged[o.SourceID]; isPurged && !u.shouldRecheckPurged(o, p, time.Now()) {
 		return nil
 	}
-	if nextCheck, quotaHeld := u.quotaBlocked[o.SourceID]; quotaHeld && time.Now().Before(nextCheck) {
+	if nextCheck, held := u.paused[o.SourceID]; held && time.Now().Before(nextCheck) {
 		return nil
 	}
 	if u.registeredPath[o.SourceID] != o.Path {
@@ -494,7 +494,7 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 			continue
 		}
 		u.observer.Add("upload_batches", 1, "successful")
-		delete(u.quotaBlocked, o.SourceID)
+		delete(u.paused, o.SourceID)
 		if ack.Cursor < o.Cursor {
 			cursor, ok := u.reconcile(o, ack.Cursor)
 			if !ok {
@@ -897,20 +897,34 @@ func (u *Uploader) sourceRefused(o watch.Outcome, perr *hubsync.Error) error {
 	case hubsync.CodeQuotaExceeded:
 		u.markQuotaExceeded(o, perr.Message)
 		return nil
+	case hubsync.CodeReadOnly:
+		u.markReadOnly(o, perr.Message)
+		return nil
 	default:
 		return connError(perr)
 	}
 }
 
-func (u *Uploader) markQuotaExceeded(o watch.Outcome, reason string) {
-	_, already := u.quotaBlocked[o.SourceID]
+func (u *Uploader) pause(o watch.Outcome) bool {
+	_, already := u.paused[o.SourceID]
 	var nextCheck time.Time
 	if u.opts.QuotaRecheckInterval > 0 {
 		nextCheck = time.Now().Add(u.opts.QuotaRecheckInterval)
 	}
-	u.quotaBlocked[o.SourceID] = nextCheck
-	if !already {
+	u.paused[o.SourceID] = nextCheck
+	return already
+}
+
+func (u *Uploader) markQuotaExceeded(o watch.Outcome, reason string) {
+	if !u.pause(o) {
 		u.logf("%s: hub storage quota reached for source %s at protected cursor %d; uploads paused without advancing checkpoint: %s",
+			o.Path, o.SourceID, o.Cursor, reason)
+	}
+}
+
+func (u *Uploader) markReadOnly(o watch.Outcome, reason string) {
+	if !u.pause(o) {
+		u.logf("%s: source %s waits at cursor %d: %s; uploads retry when the hub accepts writes, without advancing the checkpoint",
 			o.Path, o.SourceID, o.Cursor, reason)
 	}
 }
@@ -1079,8 +1093,8 @@ func (u *Uploader) dialHello(ctx context.Context) error {
 		p.recheckDue = true
 		u.purged[id] = p
 	}
-	for id := range u.quotaBlocked {
-		u.quotaBlocked[id] = time.Time{}
+	for id := range u.paused {
+		u.paused[id] = time.Time{}
 	}
 	u.workspacesDue = true
 	return nil

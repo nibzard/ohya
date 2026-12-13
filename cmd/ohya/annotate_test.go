@@ -678,6 +678,7 @@ func TestAnnotateApplyErrorClassification(t *testing.T) {
 		{"remote busy", &hubsync.Error{Code: hubsync.CodeBusy, Message: "busy"}, "server_busy", "retry once an active request finishes or a connection to the hub closes"},
 		{"remote too large", &hubsync.Error{Code: hubsync.CodeTooLarge, Message: "too large"}, "annotate_too_large", tooLarge},
 		{"remote rejected", &hubsync.Error{Code: hubsync.CodeRejected, Message: "rejected"}, "annotate_rejected", ""},
+		{"remote read-only", &hubsync.Error{Code: hubsync.CodeReadOnly, Message: "hub is in read-only mode"}, "annotate_rejected", "the hub is in read-only mode; retry when the hub accepts writes again"},
 		{"too large sentinel", hubsync.ErrTooLarge, "annotate_too_large", tooLarge},
 		{"transport failure", fmt.Errorf("hubsync: remote annotate: %w: hubsync: read frame: %w", hubsync.ErrTransport, os.ErrDeadlineExceeded), "annotate_unreachable", retry},
 		{"generic failure", errors.New("boom"), "annotate_failed", ""},

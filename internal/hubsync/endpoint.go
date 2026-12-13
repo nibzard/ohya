@@ -375,7 +375,7 @@ func (e *Endpoint) handleRegistration(ctx context.Context, w io.Writer, deviceID
 		return true
 	}
 	if e.opts.ReadOnly {
-		return WriteError(w, CodeRejected, "hub is in read-only mode") != nil
+		return WriteError(w, CodeReadOnly, "hub is in read-only mode") != nil
 	}
 	if !events.Supported(reg.Agent) {
 		return WriteError(w, CodeUnsupported,
@@ -400,7 +400,7 @@ func (e *Endpoint) handleSourceWorkspace(ctx context.Context, w io.Writer, devic
 		return true
 	}
 	if e.opts.ReadOnly {
-		return WriteError(w, CodeRejected, "hub is in read-only mode") != nil
+		return WriteError(w, CodeReadOnly, "hub is in read-only mode") != nil
 	}
 	storeStart := time.Now()
 	err := Retry(ctx, e.opts.Retry, permanentStoreError, func() error {
@@ -425,7 +425,7 @@ func (e *Endpoint) handleBatch(ctx context.Context, w io.Writer, deviceID string
 	}
 	if len(b.Records) > 0 {
 		if e.opts.ReadOnly {
-			return WriteError(w, CodeRejected, "hub is in read-only mode") != nil
+			return WriteError(w, CodeReadOnly, "hub is in read-only mode") != nil
 		}
 		if e.quotaExceeded() {
 			return WriteError(w, CodeQuotaExceeded, "hub storage quota reached; export or purge history to resume") != nil
@@ -606,7 +606,7 @@ func (e *Endpoint) handleAnnotate(ctx context.Context, w io.Writer, deviceID str
 			"this endpoint serves the upload protocol only; query and annotate frames are not enabled") != nil
 	}
 	if e.opts.ReadOnly {
-		return WriteError(w, CodeRejected, "hub is in read-only mode") != nil
+		return WriteError(w, CodeReadOnly, "hub is in read-only mode") != nil
 	}
 	if e.quotaExceeded() {
 		return WriteError(w, CodeQuotaExceeded, "hub storage quota reached; export or purge history to resume") != nil
@@ -630,7 +630,7 @@ func (e *Endpoint) handleWorkspaces(ctx context.Context, wr io.Writer, deviceID 
 		return true
 	}
 	if e.opts.ReadOnly && len(w.Observations) > 0 {
-		return WriteError(wr, CodeRejected, "hub is in read-only mode") != nil
+		return WriteError(wr, CodeReadOnly, "hub is in read-only mode") != nil
 	}
 	if !events.Supported(w.Agent) {
 		return WriteError(wr, CodeUnsupported,

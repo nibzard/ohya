@@ -100,6 +100,7 @@ const (
 	CodeInvitePermission
 	CodeInviteNotFound
 	CodeQuotaExceeded
+	CodeReadOnly
 )
 
 func (c ErrorCode) String() string {
@@ -134,6 +135,8 @@ func (c ErrorCode) String() string {
 		return "invite-not-found"
 	case CodeQuotaExceeded:
 		return "quota-exceeded"
+	case CodeReadOnly:
+		return "read-only"
 	default:
 		return fmt.Sprintf("code(%d)", uint8(c))
 	}

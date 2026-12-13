@@ -40,12 +40,26 @@ together.
 ## Source registration
 
 `Registration.tla` models one source that needs registration. A temporary
-storage failure leaves it eligible for another registration attempt. An
-unsupported parser holds the source until the device reconnects. A device
-can probe only after the hub acknowledges registration. The liveness
-property assumes the store recovers, the hub supports the parser after an
-upgrade, and the device reconnects to a stable hub. Ownership conflicts,
-purges, and cursor reconciliation stay in the sync and authorization models.
+storage failure or a read-only hub
+([ADR 0025](../docs/adr/0025-hosted-hub-contracts.md), section 5) leaves
+it eligible for another registration attempt: the hub answers
+`CodeReadOnly`, and the uploader pauses the source instead of blocking
+it. An unsupported parser holds the source until the device reconnects.
+A device can probe only after the hub acknowledges registration.
+`ReadOnlyRefusesRegistration` states that a read-only hub acknowledges
+no registration. `ReadOnlyIsTemporary` states that a connected source
+with a ready store and a supported parser becomes ready after a
+read-only window, with no reconnect. The liveness properties assume the
+store recovers, the hub accepts writes again, the hub supports the parser
+after an upgrade, and the device reconnects to a stable hub. Ownership
+conflicts, purges, and cursor reconciliation stay in the sync and
+authorization models.
+
+One mutation, run on 2026-12-13 against `Registration.cfg` when the
+read-only window was added, was caught by `ReadOnlyRefusesRegistration`
+and, in a second run without that invariant, by
+`ReadOnlyIsTemporary`: a read-only refusal holds the source like an
+unsupported parser, which is the contract that `CodeReadOnly` replaces.
 
 ## Remote invitations
 
@@ -314,6 +328,10 @@ in-memory cursor and `FlushCheckpoint` were added, was caught:
 - Authorization, pairing, and revocation: `Auth.tla`, below.
 - Hub cursor regression after backup restoration: detected and replayed
   by the uploader, tested in Go (`internal/uploader`, T019).
+- The pause of a batch upload during a read-only window of the hub: the
+  uploader treats `CodeReadOnly` like the quota refusal, and Go tests
+  pin it (`internal/uploader`). `Registration.tla` covers the refusal of
+  the registration.
 - Finite bounds only: TLC checks the models listed above, not all sizes.
 
 # Authorization model

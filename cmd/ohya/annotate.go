@@ -253,6 +253,8 @@ func annotateApply(ctx context.Context, backend annotateBackend, writerID string
 			return res, classify(err, "annotate_too_large", "keep the annotate request to at most 1 MiB")
 		case hubsync.CodeRejected:
 			return res, classify(err, "annotate_rejected", "")
+		case hubsync.CodeReadOnly:
+			return res, classify(err, "annotate_rejected", "the hub is in read-only mode; retry when the hub accepts writes again")
 		}
 	}
 	return res, classify(fmt.Errorf("annotate failed: %w", err), "annotate_failed", "")

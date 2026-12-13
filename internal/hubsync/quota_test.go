@@ -109,8 +109,8 @@ func TestCodeQuotaExceededAndReadOnlyEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, perr, err = ReadReply(roConn)
-	if err != nil || perr == nil || perr.Code != CodeRejected {
-		t.Fatalf("readonly registration = (%+v, %v), want CodeRejected", perr, err)
+	if err != nil || perr == nil || perr.Code != CodeReadOnly {
+		t.Fatalf("readonly registration = (%+v, %v), want CodeReadOnly", perr, err)
 	}
 	if err := WriteQuery(roConn, "SELECT count(*) FROM sessions"); err != nil {
 		t.Fatal(err)

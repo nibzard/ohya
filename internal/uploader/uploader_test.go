@@ -1233,6 +1233,7 @@ type oldHub struct {
 	t                 *testing.T
 	caps              hubsync.Capabilities
 	refuseWorkspace   atomic.Bool
+	readOnly          atomic.Bool
 	registrationError atomic.Uint32
 	ln                net.Listener
 	mu                sync.Mutex
@@ -1332,6 +1333,10 @@ func (h *oldHub) serve(c net.Conn) {
 				_ = hubsync.WriteError(c, code, "registration refused")
 				continue
 			}
+			if h.readOnly.Load() {
+				_ = hubsync.WriteError(c, hubsync.CodeReadOnly, "hub is in read-only mode")
+				continue
+			}
 			_ = hubsync.WriteAck(c, hubsync.Ack{})
 		case frame.SourceWorkspace != nil:
 			if h.refuseWorkspace.Load() {
@@ -1344,6 +1349,10 @@ func (h *oldHub) serve(c net.Conn) {
 			_ = hubsync.WriteWelcome(c, *frame.Capabilities&h.caps)
 		case frame.Batch != nil:
 			b := frame.Batch
+			if len(b.Records) > 0 && h.readOnly.Load() {
+				_ = hubsync.WriteError(c, hubsync.CodeReadOnly, "hub is in read-only mode")
+				continue
+			}
 			if len(b.Records) == 0 && h.registrationError.Load() != 0 {
 				_ = hubsync.WriteError(c, hubsync.CodeUnknownSource, "registration did not commit")
 				continue

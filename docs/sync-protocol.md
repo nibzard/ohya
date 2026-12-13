@@ -204,6 +204,7 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 | `CodeInvitePermission` | 13 | The device is not permitted to issue or check remote invitations | Stays open |
 | `CodeInviteNotFound` | 14 | The requested remote invitation was not found | Stays open |
 | `CodeQuotaExceeded` | 15 | The hub database reached its storage quota; mutation rejected without advancing checkpoints | Stays open |
+| `CodeReadOnly` | 16 | The hub serves reads only: a registration, a source workspace, a batch with records, an annotate request, or workspace observations are refused until the hub accepts writes again ([ADR 0025](adr/0025-hosted-hub-contracts.md)) | Stays open |
 
 ## Hub endpoint
 
@@ -298,6 +299,12 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   `CodeUnknownSource`, a source of another device gets `CodeOwnership`, and a
   purged source or a path that fails the workspace checks gets
   `CodeRejected`. For these three the connection stays open.
+- A hub that serves with `--read-only` answers `CodeReadOnly` to each
+  frame that writes: a registration, a source workspace, a batch with
+  records, an annotate request, and workspace observations. Cursor
+  probes, `probes`, queries, and a `workspaces` frame without
+  observations are answered. No row commits, and the connection stays
+  open.
 - Query and annotate outcomes are always answered in band, and the connection
   stays open. Policy and input rejections map to `CodeRejected`, contention
   to `CodeBusy`, an expired execution deadline to `CodeDeadline`, and other
@@ -315,7 +322,10 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   and records the call as `sql_error`. The device-side record of a hub
   deadline is exact only after the device has this code too. The storage
   quota of the hub answers an annotate with `CodeQuotaExceeded`; the device
-  records that call as `rejected`.
+  records that call as `rejected`. An annotate request on a hub in read-only
+  mode gets `CodeReadOnly`: the session returns it without a retry and keeps
+  the connection, `ohya annotate` reports `annotate_rejected` with a hint,
+  and the device-side record counts the call as `rejected`.
 - Cancelling `Serve` closes every connection and waits for the handlers and
   for the pending overload replies. A batch in flight either commits or
   leaves the cursor unchanged.
@@ -346,7 +356,10 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   registers the source and probes again. A source without a checkpoint is
   registered first and probed after the acknowledgment. A temporary
   registration refusal leaves the source awaiting registration on the next
-  pass. A parser refusal lasts for the connection, so a reconnect after a
+  pass. A refusal of a hub in read-only mode (`CodeReadOnly`) pauses the
+  source: it tries again after the recheck interval of the quota (30
+  seconds by default) and on each new connection, and it is never
+  blocked. A parser refusal lasts for the connection, so a reconnect after a
   hub upgrade can register the source. A hub cursor ahead of
   the checkpoint is a lost acknowledgment and is persisted. A hub cursor
   behind it is a regression, for example after a backup restore:
@@ -372,7 +385,12 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   source locally, because sending it would close the connection. A parse
   stop is not sent again until the file grows. A source refused for a
   permanent ownership or content conflict is blocked for the rest of the
-  process. A changed file is a new source and starts clean. A purge refusal pauses
+  process. A refusal of a read-only hub, on a registration or on a batch
+  with records, is temporary: the source waits like a source that reached
+  the storage quota and resumes without a restart of the device. A device
+  below this code treats the answer as an incompatible hub: its upload
+  loop ends, and its next start tries again. A changed
+  file is a new source and starts clean. A purge refusal pauses
   only that source. The uploader records the refusal and preserves the
   device's file and checkpoint. It probes again on reconnect, when the file
   changes, or on the first poll after 30 seconds. After re-admission, the
