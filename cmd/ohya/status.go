@@ -123,6 +123,7 @@ type statusInstance struct {
 	Gauges        map[string]float64               `json:"gauges,omitempty"`
 	Durations     map[string]observe.HistogramData `json:"durations,omitempty"`
 	Resources     map[string]observe.Reading       `json:"resources,omitempty"`
+	WriteErrors   map[string]observe.WriteError    `json:"write_errors,omitempty"`
 	Truncated     bool                             `json:"truncated,omitempty"`
 	Stopped       bool                             `json:"stopped,omitempty"`
 	Retained      bool                             `json:"retained,omitempty"`
@@ -744,6 +745,7 @@ func buildStatusInstance(view observe.InstanceView, nowMS int64, probe func(int)
 	instance.Gauges = snapshot.Gauges
 	instance.Durations = snapshot.Durations
 	instance.Resources = snapshot.Resources
+	instance.WriteErrors = snapshot.WriteErrors
 	instance.Truncated = snapshot.Truncated
 	if snapshot.Stopped {
 		instance.Process = "stopped"
@@ -873,6 +875,9 @@ func instanceFindings(instances []statusInstance, nowMS int64) []statusFinding {
 				Hint: "start or restart the process to resume publication; a terminated instance is cleaned up after retention",
 			})
 		}
+		if finding, ok := telemetryWriteFinding(instance); ok {
+			out = append(out, finding)
+		}
 		refreshFailures := statusAgentGauge(instance.Gauges, "source_refresh_failures")
 		for _, agent := range slices.Sorted(maps.Keys(refreshFailures)) {
 			if failures := refreshFailures[agent]; failures > 0 {
@@ -910,6 +915,34 @@ func instanceFindings(instances []statusInstance, nowMS int64) []statusFinding {
 		}
 	}
 	return out
+}
+
+func telemetryWriteFinding(instance statusInstance) (statusFinding, bool) {
+	const counterPrefix = "instrumentation_write_errors{write_target="
+	counts := map[string]uint64{}
+	for key, count := range instance.Counters {
+		if target, ok := strings.CutPrefix(key, counterPrefix); ok && count > 0 {
+			counts[strings.TrimSuffix(target, "}")] = count
+		}
+	}
+	if len(counts) == 0 {
+		return statusFinding{}, false
+	}
+	var total uint64
+	parts := make([]string, 0, len(counts))
+	for _, target := range slices.Sorted(maps.Keys(counts)) {
+		total += counts[target]
+		part := fmt.Sprintf("%s %d", target, counts[target])
+		if failure, ok := instance.WriteErrors[target]; ok && failure.Code != "" {
+			part += " " + failure.Code
+		}
+		parts = append(parts, part)
+	}
+	return statusFinding{
+		Code: "telemetry_write_failed", Severity: sevWarn,
+		Evidence: fmt.Sprintf("instance %s counts %d failed telemetry writes since start (%s)", shortID(instance.InstanceID), total, strings.Join(parts, ", ")),
+		Hint:     "telemetry of this instance is incomplete; check the owner, permissions, and free space of its observe directory; the process prints the first failed write to stderr when it exits",
+	}, true
 }
 
 func safeUploadBytes(instance statusInstance) map[string]float64 {

@@ -1,13 +1,19 @@
 package observe
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -252,6 +258,129 @@ func TestPublisherRecordsOwnGaugesAndSurvivesWriteFailures(t *testing.T) {
 	}
 	if failing.Recorder.Add("discovery_scans", 1); failing.Recorder.Snapshot().Counters["discovery_scans"] != 1 {
 		t.Error("recorder must keep working after publish failures")
+	}
+}
+
+func TestWriteErrorCodeNamesTheCauseWithoutTheErrorText(t *testing.T) {
+	pathError := func(errno syscall.Errno) error {
+		return &fs.PathError{Op: "write", Path: "/state/observe/instance/snapshot.json", Err: errno}
+	}
+	cases := []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"symlink", fmt.Errorf("%w: %s", errSymlink, "/state/observe/instance/snapshot.json"), WriteErrorSymlink},
+		{"too large", fmt.Errorf("observe: snapshot of 9 bytes exceeds the 8 byte bound: %w", errSnapshotTooLarge), WriteErrorTooLarge},
+		{"access denied", pathError(syscall.EACCES), WriteErrorPermission},
+		{"operation not permitted", pathError(syscall.EPERM), WriteErrorPermission},
+		{"no space", pathError(syscall.ENOSPC), WriteErrorNoSpace},
+		{"quota", pathError(syscall.EDQUOT), WriteErrorNoSpace},
+		{"read only", pathError(syscall.EROFS), WriteErrorReadOnly},
+		{"permission", fmt.Errorf("observe: replace instance file: %w", os.ErrPermission), WriteErrorPermission},
+		{"not found", pathError(syscall.ENOENT), WriteErrorNotFound},
+		{"joined", errors.Join(errors.New("first"), os.ErrPermission), WriteErrorPermission},
+		{"other", errors.New("observe: read observe directory: input/output error"), WriteErrorOther},
+	}
+	for _, tc := range cases {
+		if got := writeErrorCode(tc.err); got != tc.want {
+			t.Errorf("%s: code = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestSnapshotValidateRejectsUnknownWriteErrors(t *testing.T) {
+	base := func(target, code string, count uint64) Snapshot {
+		snapshot := testRecorder(t).Snapshot()
+		snapshot.WriteErrors = map[string]WriteError{target: {Code: code, Count: count}}
+		return snapshot
+	}
+	if err := base("history", WriteErrorPermission, 2).Validate(); err != nil {
+		t.Fatalf("a known target, code, and count must validate: %v", err)
+	}
+	for name, snapshot := range map[string]Snapshot{
+		"unknown target": base("transcript", WriteErrorOther, 1),
+		"unknown code":   base("history", "open /state/observe/x: permission denied, token sk-live-9f3a", 1),
+		"empty code":     base("history", "", 1),
+		"zero count":     base("history", WriteErrorOther, 0),
+	} {
+		if err := snapshot.Validate(); err == nil {
+			t.Errorf("%s: snapshot with %v must fail validation", name, snapshot.WriteErrors)
+		}
+	}
+}
+
+func TestPublisherPutsTheFirstWriteErrorCodeIntoTheNextSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testPublisherConfig(t, dir)
+	cfg.Interval = time.Hour
+	const secret = "sk-live-9f3a owner@example"
+	var failSnapshot atomic.Bool
+	failSnapshot.Store(true)
+	cfg.snapshotWriter = func(path string, data []byte) error {
+		if failSnapshot.Load() {
+			return fmt.Errorf("observe: replace instance file: %s: %w", secret, os.ErrPermission)
+		}
+		return writeInstanceFile(path, data)
+	}
+	publisher, err := NewPublisher(cfg)
+	if err != nil {
+		t.Fatalf("NewPublisher: %v", err)
+	}
+	t.Cleanup(func() { _ = publisher.Close() })
+	publisher.appendHistory = func(path string, data []byte) error {
+		return fmt.Errorf("%w: %s", errSymlink, path)
+	}
+	publisher.recordHistory(publisher.publish(false), true)
+	publisher.publish(false)
+	failSnapshot.Store(false)
+	publisher.appendHistory = appendInstanceFile
+	final := publisher.publish(true)
+
+	want := map[string]WriteError{
+		"snapshot": {Code: WriteErrorPermission, Count: 3},
+		"history":  {Code: WriteErrorSymlink, Count: 1},
+	}
+	if !reflect.DeepEqual(final.WriteErrors, want) {
+		t.Fatalf("in-memory write errors = %+v, want %+v", final.WriteErrors, want)
+	}
+	raw, err := os.ReadFile(filepath.Join(publisher.Dir(), snapshotFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(secret)) {
+		t.Fatalf("the snapshot holds the text of the failed write: %s", raw)
+	}
+	snapshot := readSnapshotFile(t, publisher.Dir())
+	if !reflect.DeepEqual(snapshot.WriteErrors, want) {
+		t.Fatalf("published write errors = %+v, want %+v", snapshot.WriteErrors, want)
+	}
+	if got := snapshot.Counters["instrumentation_write_errors{write_target=snapshot}"]; got != 3 {
+		t.Errorf("counter = %d, want 3, the count that write_errors reports", got)
+	}
+	closeErr := publisher.Close()
+	if closeErr == nil || !strings.Contains(closeErr.Error(), secret) {
+		t.Errorf("Close must keep the first error text for the owner of the process: %v", closeErr)
+	}
+}
+
+func TestPublisherOmitsWriteErrorsWhileEveryWriteSucceeds(t *testing.T) {
+	dir := t.TempDir()
+	cfg := testPublisherConfig(t, dir)
+	publisher, err := NewPublisher(cfg)
+	if err != nil {
+		t.Fatalf("NewPublisher: %v", err)
+	}
+	t.Cleanup(func() { _ = publisher.Close() })
+	raw, err := os.ReadFile(filepath.Join(publisher.Dir(), snapshotFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(raw, []byte(`"write_errors"`)) {
+		t.Fatalf("a publisher without failed writes must publish no write_errors field: %s", raw)
+	}
+	if err := publisher.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 }
 

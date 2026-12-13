@@ -34,6 +34,11 @@ func (r Reading) Validate() error {
 	return nil
 }
 
+type WriteError struct {
+	Code  string `json:"code"`
+	Count uint64 `json:"count"`
+}
+
 type Snapshot struct {
 	FormatVersion int                      `json:"format_version"`
 	Instance      Instance                 `json:"instance"`
@@ -43,6 +48,7 @@ type Snapshot struct {
 	Gauges        map[string]float64       `json:"gauges"`
 	Durations     map[string]HistogramData `json:"durations"`
 	Resources     map[string]Reading       `json:"resources"`
+	WriteErrors   map[string]WriteError    `json:"write_errors,omitempty"`
 	Truncated     bool                     `json:"truncated,omitempty"`
 	Stopped       bool                     `json:"stopped,omitempty"`
 }
@@ -222,6 +228,11 @@ func (s Snapshot) Validate() error {
 	for name, reading := range s.Resources {
 		if err := reading.Validate(); err != nil {
 			return fmt.Errorf("observe: resource %s: %w", name, err)
+		}
+	}
+	for target, failure := range s.WriteErrors {
+		if err := failure.validate(target); err != nil {
+			return err
 		}
 	}
 	return nil

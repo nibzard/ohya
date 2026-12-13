@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -29,6 +31,56 @@ const (
 	snapshotFileName = "snapshot.json"
 	historyFileName  = "history.jsonl"
 )
+
+const (
+	WriteErrorSymlink    = "symlink"
+	WriteErrorPermission = "permission"
+	WriteErrorReadOnly   = "read_only"
+	WriteErrorNoSpace    = "no_space"
+	WriteErrorNotFound   = "not_found"
+	WriteErrorTooLarge   = "too_large"
+	WriteErrorOther      = "other"
+)
+
+var (
+	errSymlink          = errors.New("observe: file is a symlink")
+	errSnapshotTooLarge = errors.New("observe: snapshot exceeds the byte bound")
+	writeErrorCodes     = stringSet(WriteErrorSymlink, WriteErrorPermission, WriteErrorReadOnly,
+		WriteErrorNoSpace, WriteErrorNotFound, WriteErrorTooLarge, WriteErrorOther)
+)
+
+func writeErrorCode(err error) string {
+	switch {
+	case errors.Is(err, errSymlink):
+		return WriteErrorSymlink
+	case errors.Is(err, errSnapshotTooLarge):
+		return WriteErrorTooLarge
+	case errors.Is(err, syscall.ENOSPC), errors.Is(err, syscall.EDQUOT):
+		return WriteErrorNoSpace
+	case errors.Is(err, syscall.EROFS):
+		return WriteErrorReadOnly
+	case errors.Is(err, fs.ErrPermission):
+		return WriteErrorPermission
+	case errors.Is(err, fs.ErrNotExist):
+		return WriteErrorNotFound
+	default:
+		return WriteErrorOther
+	}
+}
+
+func (e WriteError) validate(target string) error {
+	set, declared := labelSets["write_target"]
+	if !declared || !labelContains(set.Values, target) {
+		return fmt.Errorf("observe: snapshot write error target %q is outside the write target set", target)
+	}
+	if !writeErrorCodes[e.Code] {
+		return fmt.Errorf("observe: snapshot write error code %q is unknown", e.Code)
+	}
+	if e.Count == 0 {
+		return errors.New("observe: snapshot write error needs a count")
+	}
+	return nil
+}
 
 type PublisherConfig struct {
 	Dir              string
@@ -53,6 +105,7 @@ type Publisher struct {
 	closeOnce         sync.Once
 	mu                sync.Mutex
 	writeErrs         map[string]uint64
+	writeCodes        map[string]string
 	lastErr           error
 	nextHistoryMono   time.Duration
 	lastHistoryWallMS int64
@@ -107,6 +160,7 @@ func NewPublisher(cfg PublisherConfig) (*Publisher, error) {
 		stop:          make(chan struct{}),
 		done:          make(chan struct{}),
 		writeErrs:     make(map[string]uint64),
+		writeCodes:    make(map[string]string),
 		writeSnapshot: writeSnapshot,
 		appendHistory: appendInstanceFile,
 	}
@@ -186,6 +240,7 @@ func (p *Publisher) publish(stopped bool) Snapshot {
 	start := time.Now()
 	snapshot := p.cfg.Recorder.Snapshot()
 	snapshot.Stopped = stopped
+	snapshot.WriteErrors = p.recordedWriteErrors()
 	data, err := json.Marshal(snapshot)
 	if err == nil && int64(len(data)) > p.cfg.MaxSnapshotBytes {
 		reduced := snapshot
@@ -196,7 +251,7 @@ func (p *Publisher) publish(stopped bool) Snapshot {
 		data, err = json.Marshal(reduced)
 	}
 	if err == nil && int64(len(data)) > p.cfg.MaxSnapshotBytes {
-		err = fmt.Errorf("observe: snapshot of %d bytes exceeds the %d byte bound", len(data), p.cfg.MaxSnapshotBytes)
+		err = fmt.Errorf("observe: snapshot of %d bytes exceeds the %d byte bound: %w", len(data), p.cfg.MaxSnapshotBytes, errSnapshotTooLarge)
 	}
 	if err == nil {
 		err = p.writeSnapshot(filepath.Join(p.dir, snapshotFileName), data)
@@ -260,7 +315,7 @@ func (p *Publisher) pruneHistory(nowMS int64) {
 		return
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
-		p.recordWriteError("history", fmt.Errorf("observe: history file %s is a symlink", path))
+		p.recordWriteError("history", fmt.Errorf("%w: %s", errSymlink, path))
 		return
 	}
 	if info.Size() <= p.cfg.MaxHistoryBytes {
@@ -336,9 +391,25 @@ func (p *Publisher) recordWriteError(target string, err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.writeErrs[target]++
+	if p.writeErrs[target] == 1 {
+		p.writeCodes[target] = writeErrorCode(err)
+	}
 	if p.lastErr == nil {
 		p.lastErr = err
 	}
+}
+
+func (p *Publisher) recordedWriteErrors() map[string]WriteError {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.writeErrs) == 0 {
+		return nil
+	}
+	out := make(map[string]WriteError, len(p.writeErrs))
+	for target, count := range p.writeErrs {
+		out[target] = WriteError{Code: p.writeCodes[target], Count: count}
+	}
+	return out
 }
 
 func writeInstanceFile(path string, data []byte) error {
@@ -365,7 +436,7 @@ func writeInstanceFile(path string, data []byte) error {
 	}
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
 		_ = os.Remove(name)
-		return fmt.Errorf("observe: instance file %s is a symlink", path)
+		return fmt.Errorf("%w: %s", errSymlink, path)
 	}
 	if err := os.Rename(name, path); err != nil {
 		_ = os.Remove(name)
@@ -376,7 +447,7 @@ func writeInstanceFile(path string, data []byte) error {
 
 func appendInstanceFile(path string, data []byte) error {
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("observe: instance file %s is a symlink", path)
+		return fmt.Errorf("%w: %s", errSymlink, path)
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {

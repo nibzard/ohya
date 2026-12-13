@@ -1229,7 +1229,11 @@ publication fsyncs: this data is disposable. Counters are cumulative
 since process start and reset on restart; a failed publication is counted and retried on the next
 tick and never blocks ingestion, syncing, or queries. A recorder call for an unknown metric, a
 wrong kind, a wrong label count, or a negative duration is dropped, and each snapshot then counts
-these calls in `instrumentation_metrics_dropped`, which is absent until the first drop. On startup a
+these calls in `instrumentation_metrics_dropped`, which is absent until the first drop. After a
+failed write, each later snapshot holds `write_errors`, one entry per failed target (`snapshot`,
+`history`, `other`) with the count and a cause code: `symlink`, `permission`, `read_only`,
+`no_space`, `not_found`, `too_large`, or `other`. The text of the error never enters a snapshot;
+the process prints the first one to stderr when it exits. On startup a
 publisher removes only provably terminated instances of its own kind,
 keeping at most eight per role and seven days of files, and never removes
 a live instance. Pass `--observe off` to any long-running command to run
@@ -1282,13 +1286,16 @@ their observation time
 active instances with freshness, liveness, clean-shutdown state
 (`stopped`), source-state gauges, per-agent counts of files skipped by
 `--exclude`, pending and upload backlog in bytes, resource readings, and
-the raw counters, gauges, duration histograms, and resources from the
-snapshot. Findings carry a stable code, severity, evidence, and hint:
+the raw counters, gauges, duration histograms, resources, and
+`write_errors` cause codes from the snapshot. Findings carry a stable
+code, severity, evidence, and hint:
 `instance_terminated`, `instance_stale`, `instance_unreadable`,
 `instance_unsupported_version`, `not_set_up` (no owned service and no
 running instance), `no_instances`, `multiple_instances`,
 `pending_backlog`, `upload_backlog`, `sources_stopped`,
-`discovery_truncated`, `device_identity_unusable` (error),
+`discovery_truncated`, `telemetry_write_failed` (the evidence names
+each failed target with its count and cause code),
+`device_identity_unusable` (error),
 `device_identity_mismatch` (error), `remote_status_unsupported`,
 `remote_status_failed`. Instances are never merged; a null value and a
 zero value stay distinct. `--remote` opens one short-lived authenticated
