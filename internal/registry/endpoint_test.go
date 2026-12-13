@@ -5,12 +5,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -174,8 +176,15 @@ func (d *deviceClient) wantError(code hubsync.ErrorCode, sub string) {
 func (d *deviceClient) expectClosed() {
 	d.t.Helper()
 	d.deadline()
-	if _, _, err := hubsync.ReadReply(d.br); err == nil {
+	_, _, err := hubsync.ReadReply(d.br)
+	var ne net.Error
+	switch {
+	case err == nil:
 		d.t.Fatal("connection is still open; want the hub to close it")
+	case errors.As(err, &ne) && ne.Timeout():
+		d.t.Fatalf("the hub holds the connection open in silence until the read deadline; want a close: %v", err)
+	case !errors.Is(err, io.EOF) && !errors.Is(err, syscall.ECONNRESET):
+		d.t.Fatalf("read after the hub closed the connection = %v; want an end of file or a reset", err)
 	}
 }
 
