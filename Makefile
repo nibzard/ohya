@@ -47,7 +47,7 @@ memory-e2e: build
 # deliberately, never from check.
 recall-bench: build
 	@d=$$(date -u +%Y%m%dT%H%MZ); mkdir -p recall-runs; \
-	go run ./cmd/recall-bench plant -out recall-runs/$$d; \
+	go run ./cmd/recall-bench plant -out recall-runs/$$d && \
 	go run ./cmd/recall-bench run -out recall-runs/$$d \
 		-questions questions/recall-bench-curated.json -ohya bin/ohya
 
