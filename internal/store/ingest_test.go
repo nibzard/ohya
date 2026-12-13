@@ -928,15 +928,6 @@ func TestIngestKeepsAFailedWriteThatNoTableCheckExplains(t *testing.T) {
 
 func TestTheHubGivesTheIdOfADeletedEventToNoNewEvent(t *testing.T) {
 	ctx := context.Background()
-	eventIDAt := func(t *testing.T, hub *DB, source string, offset int64) int64 {
-		t.Helper()
-		var id int64
-		if err := hub.Writer().QueryRow(`SELECT id FROM events WHERE source_id = ? AND source_offset = ?`,
-			source, offset).Scan(&id); err != nil {
-			t.Fatal(err)
-		}
-		return id
-	}
 
 	t.Run("after a purge", func(t *testing.T) {
 		hub := ingestHub(t)
