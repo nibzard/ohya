@@ -134,17 +134,20 @@ func TestSplitHalvesCoversAllRecords(t *testing.T) {
 
 func TestDictSamplesCapsCountAndSize(t *testing.T) {
 	var records [][]byte
-	for i := 0; i < 100; i++ {
+	for i := 0; i < 101; i++ {
+		if i == 50 {
+			records = append(records, []byte(strings.Repeat("y", 200000)))
+			continue
+		}
 		records = append(records, []byte(strings.Repeat("x", 100+i)))
 	}
-	records = append(records, []byte(strings.Repeat("y", 200000)))
 	got := DictSamples(records, 10, 64000)
 	if len(got) != 10 {
 		t.Fatalf("samples = %d, want 10", len(got))
 	}
-	for _, s := range got {
+	for i, s := range got {
 		if len(s) > 64000 {
-			t.Fatalf("oversized sample kept")
+			t.Fatalf("sample %d has %d bytes; the sampler must skip each record over %d bytes", i, len(s), 64000)
 		}
 	}
 }
