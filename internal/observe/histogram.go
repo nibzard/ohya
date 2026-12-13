@@ -18,7 +18,7 @@ type HistogramData struct {
 }
 
 func (d HistogramData) Quantile(p float64) (float64, bool) {
-	if d.Count < MinQuantileSamples || p < 0 || p > 1 || math.IsNaN(p) || len(d.Buckets) != len(d.BoundsMS)+1 {
+	if d.Count < MinQuantileSamples || p < 0 || p > 1 || math.IsNaN(p) || len(d.BoundsMS) == 0 || len(d.Buckets) != len(d.BoundsMS)+1 {
 		return 0, false
 	}
 	rank := p * float64(d.Count)

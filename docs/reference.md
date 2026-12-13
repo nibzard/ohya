@@ -1320,7 +1320,8 @@ not transcripts. Per instance it reports the sample count, observed and
 requested durations, missing-minute gaps, counter deltas between the
 first and last sample in the window, rates per second whose denominator
 is the monotonic time the process actually ran, and duration histogram
-deltas with p50/p95 bucket estimates — null below twenty observations.
+deltas with p50/p95 bucket estimates — null below twenty observations or
+without bucket bounds.
 Percentiles are never averaged between instances, and a window the
 history does not cover is reported as partial rather than manufactured
 from less data. Windows anchor against the nearest pre-window minute sample

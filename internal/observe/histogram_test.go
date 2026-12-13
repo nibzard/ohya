@@ -149,3 +149,16 @@ func TestQuantileRejectsMalformedHistogram(t *testing.T) {
 		t.Error("bucket count mismatch must make quantiles unavailable")
 	}
 }
+
+func TestQuantileIsUnavailableWithoutBounds(t *testing.T) {
+	for name, data := range map[string]HistogramData{
+		"one overflow bucket": {Buckets: []uint64{25}, Count: 25},
+		"nil bounds decoded":  {BoundsMS: nil, Buckets: []uint64{25}, Count: 25},
+	} {
+		for _, p := range []float64{0.5, 0.95} {
+			if estimate, ok := data.Quantile(p); ok {
+				t.Errorf("%s: quantile(%g) = %f, want unavailable for a histogram without bounds", name, p, estimate)
+			}
+		}
+	}
+}
