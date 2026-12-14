@@ -1,0 +1,7 @@
+Audit entries L17 and L18 of the bug audit of 2026-12-11.
+Discovery follows symlinks also for join. A directory that vanishes
+between ReadDir and the stat of a child is skipped.
+L17 has no failing proof: the race cannot be triggered in a test. The
+tests cover a vanished cached child and a missing root.
+Commit 93d08c0 completes L18: a link loop and a link through a regular
+file are skipped too.
