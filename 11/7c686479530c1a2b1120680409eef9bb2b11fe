@@ -1,0 +1,4 @@
+Audit entry L13 of the bug audit of 2026-12-11.
+ohya secrets scan opens the hub through openReadOnlyHub. A missing or
+unopenable database reports database_open_failed: the envelope with
+--json, the message with exit 1 in text.
