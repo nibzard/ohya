@@ -372,9 +372,7 @@ func remoteUsageOutcome(err error, result memory.Result) string {
 			return observe.UsageOutcomeBusy
 		case CodeDeadline:
 			return observe.UsageOutcomeTimeout
-		case CodeRejected, CodeTooLarge, CodeQuotaExceeded:
-			return observe.UsageOutcomeRejected
-		case CodeReadOnly:
+		case CodeRejected, CodeTooLarge, CodeQuotaExceeded, CodeReadOnly:
 			return observe.UsageOutcomeRejected
 		}
 	}
