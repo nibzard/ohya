@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L89 (fix): fixed. Commit: f5b6858. Test: internal/uploader TestPurgeReallowResumesCodexHeaderFirstSourceAndReDerives. The test asserts the report of ReDerive (1 event) and the parser version of the kept event; a mutation that plans no source fails it.
+L89 (repair): fixed earlier (f5b6858), verified by the review. Commit: f5b6858. Test: -. No change in this repair.
