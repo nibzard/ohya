@@ -34,6 +34,7 @@ type agentRoot struct {
 type agentDir struct {
 	dir      string
 	optional bool
+	flag     string
 }
 
 type ingestOptions struct {
@@ -94,7 +95,7 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 			case !errors.Is(err, os.ErrNotExist):
 				return fmt.Errorf("stat %s: %w", d.dir, err)
 			case !d.optional && !o.allowEmpty:
-				return classify(fmt.Errorf("%s session directory %s does not exist; pass --%s", root.agent, d.dir, root.flag),
+				return classify(fmt.Errorf("%s session directory %s does not exist; pass --%s", root.agent, d.dir, d.flagOr(root.flag)),
 					"missing_agent_root", "pass the named --<agent>-root flag, or create the directory")
 			}
 		}

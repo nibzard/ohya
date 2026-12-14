@@ -229,6 +229,17 @@ func runSetupCommandWith(args []string, stdout, stderr io.Writer, rt setupRuntim
 		preferences.Flags[root.name] = dir
 		serviceArgs = append(serviceArgs, "--"+root.name, dir)
 	}
+	archived := *flags.roots.codexArchived
+	if archived != "" {
+		if archived, err = filepath.Abs(archived); err != nil {
+			return err
+		}
+	}
+	preferences.Flags[codexArchivedFlag] = archived
+	serviceDefaultArchived := filepath.Join(home, ".codex", "archived_sessions")
+	if archived != serviceDefaultArchived {
+		serviceArgs = append(serviceArgs, "--"+codexArchivedFlag, archived)
+	}
 	for _, glob := range *flags.excludes {
 		serviceArgs = append(serviceArgs, "--exclude", glob)
 	}

@@ -439,6 +439,59 @@ func TestIngestCodexDiscoversBothDefaultRoots(t *testing.T) {
 	}
 }
 
+func TestIngestCodexArchivedRootFlag(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	home := t.TempDir()
+	archived := filepath.Join(home, ".codex", "archived_sessions")
+	copyCodexFixture(t, filepath.Join(archived, "rollout-2026-11-13T08-00-00-"+codexSubThread+".jsonl"), "subagent-session.jsonl")
+	for _, tc := range []struct {
+		name     string
+		args     []string
+		wantText string
+		wantErr  string
+	}{
+		{name: "the flag names another archived directory", args: []string{"--codex-archived-root", archived},
+			wantText: "ohya: imported 5 events from 1 sources\n"},
+		{name: "an empty flag watches no archived directory", args: []string{"--codex-archived-root", ""},
+			wantErr: "no agent session directory exists; pass --codex-root"},
+		{name: "a missing archived directory names its flag", args: []string{"--codex-archived-root", filepath.Join(home, "absent")},
+			wantErr: "pass --codex-archived-root"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := flag.NewFlagSet("ingest", flag.ContinueOnError)
+			fs.SetOutput(io.Discard)
+			f := newAgentRootFlags(fs, home)
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			var roots []agentRoot
+			for _, r := range f.roots(fs) {
+				if r.agent == codex.AgentName {
+					roots = append(roots, r)
+				}
+			}
+			dir := t.TempDir()
+			var stdout, stderr bytes.Buffer
+			err := runIngest(context.Background(), ingestOptions{
+				dbPath: filepath.Join(dir, "hub.db"), stateDir: filepath.Join(dir, "state"),
+				once: true, roots: roots, stdout: &stdout, stderr: &stderr,
+			})
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("ingest returned %v; want an error that holds %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stdout.String() != tc.wantText {
+				t.Fatalf("summary = %q, want %q", stdout.String(), tc.wantText)
+			}
+		})
+	}
+}
+
 func TestIngestCodexMoveBetweenDefaultRootsKeepsCheckpoint(t *testing.T) {
 	for _, tc := range []struct {
 		name string

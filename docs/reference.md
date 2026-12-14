@@ -206,7 +206,8 @@ to 45 seconds.
 two Codex directories, `$CODEX_HOME/sessions` and
 `$CODEX_HOME/archived_sessions`, or `~/.codex/sessions` and
 `~/.codex/archived_sessions` (`--codex-root` overrides the sessions
-directory; the archived root is watched in addition), and the Pi agent
+directory; `--codex-archived-root` overrides the archived directory, and an
+empty value watches none), and the Pi agent
 sessions root, `$PI_CODING_AGENT_SESSION_DIR`, `$PI_CODING_AGENT_DIR/sessions`
 or `~/.pi/agent/sessions` (override with `--pi-root`), and the Antigravity
 (`agy`) brain root, `$AGY_DATA_DIR/brain` or
@@ -238,7 +239,9 @@ database path you pass that does not exist fails with the same
 present, unless you pass `--allow-empty`. An empty value (`--claude-root ''`,
 `--codex-root ''`, `--pi-root ''`, `--antigravity-root ''`, `--opencode-db ''`) is the per-machine
 opt-out: this machine watches and uploads none of that agent's sessions, while
-every other paired machine keeps its own. The choice is per machine and per
+every other paired machine keeps its own. An empty `--codex-archived-root ''`
+opts out of the archived Codex directory alone; `--codex-root ''` opts out of
+both Codex directories. The choice is per machine and per
 agent, not per account, and it applies equally to `ohya ingest` and `ohya join`
 — a laptop that opts out of Codex still receives the Codex sessions other
 machines upload, because memory on the hub stays shared.
@@ -375,7 +378,7 @@ the `ohya1.` format. Join dials the hub on its own (a fresh transport key
 per process; no shared node), pairs the device identity, checks the
 returned device ID, saves the hub address next to `credential.json` in the
 join state, and then watches the same agent roots as `ohya ingest` (same
-`--claude-root`, `--codex-root`, `--pi-root`, `--antigravity-root`, `--opencode-db` flags;
+`--claude-root`, `--codex-root`, `--codex-archived-root`, `--pi-root`, `--antigravity-root`, `--opencode-db` flags;
 `--state` defaults to `~/.ohya/join`). A device that already holds a credential
 sends its hello
 to the address in the new code first: when the hub accepts, the device
@@ -1697,7 +1700,11 @@ service and PATH choices. Reruns reuse them. Explicit flags override saved
 choices. For example, use `--agents auto` to resume automatic discovery, or
 `--no-service=false` to enable the service after a previous skipped setup.
 An empty root still disables that source, and `--exclude ''` clears saved
-exclude globs. Provider secrets are never saved.
+exclude globs. Provider secrets are never saved. The service receives
+`--codex-archived-root` when the archived Codex directory is not the default
+`~/.codex/archived_sessions`, for example under a custom `CODEX_HOME`; the
+unit sets no `CODEX_HOME`, so without the flag the service would watch the
+default directory.
 
 Before local setup restarts ingestion or opens an existing database whose
 schema is older or newer than this build, it saves an owner-only SQLite

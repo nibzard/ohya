@@ -35,23 +35,30 @@ func TestAgentRootFlags(t *testing.T) {
 
 func TestCodexRootFlags(t *testing.T) {
 	home := t.TempDir()
+	sessions := filepath.Join(home, ".codex", "sessions")
 	archived := filepath.Join(home, ".codex", "archived_sessions")
 	for _, tc := range []struct {
-		name                string
-		codexHome           string
-		args                []string
-		wantDirs            []string
-		wantPrimaryOptional bool
+		name         string
+		codexHome    string
+		args         []string
+		wantDirs     []string
+		wantOptional []bool
 	}{
-		{name: "defaults", codexHome: "", wantDirs: []string{
-			filepath.Join(home, ".codex", "sessions"), archived}, wantPrimaryOptional: true},
+		{name: "defaults", codexHome: "", wantDirs: []string{sessions, archived}, wantOptional: []bool{true, true}},
 		{name: "CODEX_HOME", codexHome: "/opt/codex", wantDirs: []string{
 			filepath.Join("/opt/codex", "sessions"), filepath.Join("/opt/codex", "archived_sessions")},
-			wantPrimaryOptional: true},
+			wantOptional: []bool{true, true}},
 		{name: "explicit sessions keeps archived", args: []string{"--codex-root", "/elsewhere/sessions"},
-			wantDirs: []string{"/elsewhere/sessions", archived}},
+			wantDirs: []string{"/elsewhere/sessions", archived}, wantOptional: []bool{false, true}},
+		{name: "explicit archived root", args: []string{"--codex-archived-root", "/elsewhere/archived"},
+			wantDirs: []string{sessions, "/elsewhere/archived"}, wantOptional: []bool{true, false}},
 		{name: "sessions set to the archived dir watches it once", args: []string{"--codex-root", archived},
-			wantDirs: []string{archived}},
+			wantDirs: []string{archived}, wantOptional: []bool{false}},
+		{name: "archived set to the sessions dir watches it once",
+			args:     []string{"--codex-root", "/elsewhere/sessions", "--codex-archived-root", "/elsewhere/sessions/"},
+			wantDirs: []string{"/elsewhere/sessions"}, wantOptional: []bool{false}},
+		{name: "empty archived root watches sessions only", args: []string{"--codex-archived-root", ""},
+			wantDirs: []string{sessions}, wantOptional: []bool{true}},
 		{name: "empty disables codex", args: []string{"--codex-root", ""}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,13 +90,13 @@ func TestCodexRootFlags(t *testing.T) {
 			if !slices.Equal(dirs, tc.wantDirs) {
 				t.Fatalf("dirs = %v, want %v", dirs, tc.wantDirs)
 			}
-			if got.dirs[0].optional != tc.wantPrimaryOptional {
-				t.Fatalf("primary dir optional = %v, want %v", got.dirs[0].optional, tc.wantPrimaryOptional)
-			}
-			for _, d := range got.dirs[1:] {
-				if !d.optional {
-					t.Fatalf("extra dir %s must be optional", d.dir)
+			for i, d := range got.dirs {
+				if d.optional != tc.wantOptional[i] {
+					t.Fatalf("dir %s optional = %v, want %v", d.dir, d.optional, tc.wantOptional[i])
 				}
+			}
+			if len(got.dirs) > 1 && (got.dirs[1].flag != codexArchivedFlag || got.flag != "codex-root") {
+				t.Fatalf("codex flags = %q and %q, want --codex-root and --%s", got.flag, got.dirs[1].flag, codexArchivedFlag)
 			}
 		})
 	}

@@ -11,21 +11,29 @@ import (
 	"github.com/nibzard/ohya/internal/pi"
 )
 
+const codexArchivedFlag = "codex-archived-root"
+
 type agentRootFlags struct {
 	claude, codex, pi, antigravity, opencode *string
-	codexArchived                            string
+	codexArchived                            *string
 }
 
 func newAgentRootFlags(fs *flag.FlagSet, home string) agentRootFlags {
 	return agentRootFlags{
-		claude:      fs.String("claude-root", filepath.Join(home, ".claude", "projects"), "Claude Code projects `directory` to watch; empty disables Claude Code"),
-		codex:       fs.String("codex-root", defaultCodexRoot(home), "Codex sessions `directory` to watch; empty disables Codex; $CODEX_HOME/archived_sessions is watched in addition"),
-		pi:          fs.String("pi-root", defaultPiRoot(home), "Pi agent sessions `directory` to watch; empty disables Pi"),
-		antigravity: fs.String("antigravity-root", defaultAntigravityRoot(home), "Antigravity brain `directory` to watch; empty disables Antigravity"),
-		opencode:    fs.String("opencode-db", defaultOpenCodeDatabase(home), "OpenCode SQLite `file` to read; empty disables OpenCode; ohya mirrors its sessions under the state directory"),
-
-		codexArchived: defaultCodexArchivedRoot(home),
+		claude:        fs.String("claude-root", filepath.Join(home, ".claude", "projects"), "Claude Code projects `directory` to watch; empty disables Claude Code"),
+		codex:         fs.String("codex-root", defaultCodexRoot(home), "Codex sessions `directory` to watch; empty disables Codex"),
+		codexArchived: fs.String(codexArchivedFlag, defaultCodexArchivedRoot(home), "Codex archived sessions `directory` to watch in addition to --codex-root; empty watches none"),
+		pi:            fs.String("pi-root", defaultPiRoot(home), "Pi agent sessions `directory` to watch; empty disables Pi"),
+		antigravity:   fs.String("antigravity-root", defaultAntigravityRoot(home), "Antigravity brain `directory` to watch; empty disables Antigravity"),
+		opencode:      fs.String("opencode-db", defaultOpenCodeDatabase(home), "OpenCode SQLite `file` to read; empty disables OpenCode; ohya mirrors its sessions under the state directory"),
 	}
+}
+
+func (d agentDir) flagOr(primary string) string {
+	if d.flag != "" {
+		return d.flag
+	}
+	return primary
 }
 
 func (f agentRootFlags) roots(fs *flag.FlagSet) []agentRoot {
@@ -42,7 +50,7 @@ func (f agentRootFlags) roots(fs *flag.FlagSet) []agentRoot {
 		{agent: codex.AgentName, flag: "codex-root",
 			dirs: []agentDir{
 				{dir: *f.codex, optional: !explicit["codex-root"]},
-				{dir: f.codexArchived, optional: true},
+				{dir: *f.codexArchived, optional: !explicit[codexArchivedFlag], flag: codexArchivedFlag},
 			}},
 		{agent: pi.AgentName, flag: "pi-root",
 			dirs: []agentDir{{dir: *f.pi, optional: !explicit["pi-root"]}}},
@@ -54,7 +62,7 @@ func (f agentRootFlags) roots(fs *flag.FlagSet) []agentRoot {
 		if r.dirs[0].dir == "" {
 			continue
 		}
-		if len(r.dirs) > 1 && filepath.Clean(r.dirs[1].dir) == filepath.Clean(r.dirs[0].dir) {
+		if len(r.dirs) > 1 && (r.dirs[1].dir == "" || filepath.Clean(r.dirs[1].dir) == filepath.Clean(r.dirs[0].dir)) {
 			r.dirs = r.dirs[:1]
 		}
 		root := agentRoot{agent: r.agent, flag: r.flag, dirs: r.dirs}

@@ -232,6 +232,38 @@ func TestSetupServicePreservesExcludeFlags(t *testing.T) {
 	}
 }
 
+func TestSetupServicePassesTheCodexArchivedRoot(t *testing.T) {
+	run, state := setupServiceHarness(t)
+	codexHome := filepath.Join(t.TempDir(), "codex")
+	t.Setenv("CODEX_HOME", codexHome)
+	unit := run()
+	for _, want := range []string{`"--codex-root" "` + filepath.Join(codexHome, "sessions") + `"`, `"--codex-archived-root" "` + filepath.Join(codexHome, "archived_sessions") + `"`} {
+		if !strings.Contains(unit, want) {
+			t.Fatalf("the unit lacks %s:\n%s", want, unit)
+		}
+	}
+
+	t.Setenv("CODEX_HOME", "")
+	if rerun := run(); rerun != unit {
+		t.Fatalf("a rerun without CODEX_HOME changed the roots of the service:\n%s\n%s", unit, rerun)
+	}
+	saved, err := setup.LoadPreferences(state)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Flags["codex-archived-root"] != filepath.Join(codexHome, "archived_sessions") {
+		t.Fatalf("saved archived root = %q", saved.Flags["codex-archived-root"])
+	}
+}
+
+func TestSetupServiceOmitsTheDefaultCodexArchivedRoot(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	run, _ := setupServiceHarness(t)
+	if unit := run(); strings.Contains(unit, "--codex-archived-root") {
+		t.Fatalf("the default archived root was passed to the service:\n%s", unit)
+	}
+}
+
 func TestPrintSetupResultMarksHealthyStatusesAsSuccess(t *testing.T) {
 	t.Setenv("FORCE_COLOR", "1")
 	t.Setenv("NO_COLOR", "")

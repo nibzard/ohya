@@ -10,7 +10,7 @@ import (
 
 func TestSetupPreservesChoicesAndExplicitOverrides(t *testing.T) {
 	state := t.TempDir()
-	saved := setup.Preferences{Flags: map[string]string{"agents": "codex", "no-service": "true", "no-agents": "false", "no-modify-path": "true", "claude-root": "", "codex-root": filepath.Join(state, "session history"), "exclude": "/one/*\n/two/*"}, Homes: map[string]string{"CODEX_HOME": filepath.Join(state, "custom codex")}}
+	saved := setup.Preferences{Flags: map[string]string{"agents": "codex", "no-service": "true", "no-agents": "false", "no-modify-path": "true", "claude-root": "", "codex-root": filepath.Join(state, "session history"), "codex-archived-root": filepath.Join(state, "archived history"), "exclude": "/one/*\n/two/*"}, Homes: map[string]string{"CODEX_HOME": filepath.Join(state, "custom codex")}}
 	if err := setup.SavePreferences(state, saved); err != nil {
 		t.Fatal(err)
 	}
@@ -27,7 +27,7 @@ func TestSetupPreservesChoicesAndExplicitOverrides(t *testing.T) {
 		newExcludeFlag(fs)
 		args := []string{}
 		if override {
-			args = []string{"--no-service=false", "--agents=auto", "--codex-root=", "--exclude", "/three/*"}
+			args = []string{"--no-service=false", "--agents=auto", "--codex-root=", "--codex-archived-root=", "--exclude", "/three/*"}
 		}
 		if err := fs.Parse(args); err != nil {
 			t.Fatal(err)
@@ -37,12 +37,12 @@ func TestSetupPreservesChoicesAndExplicitOverrides(t *testing.T) {
 			t.Fatal(err)
 		}
 		expectedAgent, expectedService, expectedRoot := "codex", "true", saved.Flags["codex-root"]
-		expectedExclude := saved.Flags["exclude"]
+		expectedArchived, expectedExclude := saved.Flags["codex-archived-root"], saved.Flags["exclude"]
 		if override {
 			expectedAgent, expectedService, expectedRoot = "auto", "false", ""
-			expectedExclude = "/three/*"
+			expectedArchived, expectedExclude = "", "/three/*"
 		}
-		if got.Flags["agents"] != expectedAgent || got.Flags["no-service"] != expectedService || got.Flags["codex-root"] != expectedRoot || got.Flags["claude-root"] != "" || got.Flags["exclude"] != expectedExclude || got.Homes["CODEX_HOME"] != saved.Homes["CODEX_HOME"] {
+		if got.Flags["agents"] != expectedAgent || got.Flags["no-service"] != expectedService || got.Flags["codex-root"] != expectedRoot || got.Flags["codex-archived-root"] != expectedArchived || got.Flags["claude-root"] != "" || got.Flags["exclude"] != expectedExclude || got.Homes["CODEX_HOME"] != saved.Homes["CODEX_HOME"] {
 			t.Fatalf("choices %+v", got)
 		}
 	}
