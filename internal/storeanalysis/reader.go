@@ -18,9 +18,10 @@ var errBlock = errors.New("invalid benchmark block")
 var errDerive = errors.New("cannot reproduce original parser output")
 
 type payload struct {
-	raw  string
-	text sql.NullString
-	meta string
+	raw      string
+	restored bool
+	text     sql.NullString
+	meta     string
 }
 
 func (p payload) appendTo(dst []byte, joint bool) []byte {
@@ -83,12 +84,14 @@ func unpack(data []byte, joint bool) ([]payload, error) {
 }
 
 type reads struct {
+	TextFrames   int
 	Blocks       int
 	DecodedBytes int64
 	Parsed       int
 }
 
 type blockReader struct {
+	factored     bool
 	deriveFailed bool
 	joint        bool
 	decoder      *zstd.Decoder
@@ -151,19 +154,22 @@ func (r *blockReader) load(conn *sqlite3.SQLiteConn, block int64) error {
 	return nil
 }
 
+func (r *blockReader) decodeText(frame []byte) (string, error) {
+	data, err := r.decoder.DecodeAll(frame, nil)
+	if err != nil {
+		return "", errBlock
+	}
+	r.reads.Blocks++
+	r.reads.TextFrames++
+	r.reads.DecodedBytes += int64(len(data))
+	return string(data), nil
+}
+
 func (r *blockReader) register(c *sqlite3.SQLiteConn) error {
-	if err := c.RegisterFunc("bench_text", func(frame []byte) (string, error) {
-		data, err := r.decoder.DecodeAll(frame, nil)
-		if err != nil {
-			return "", errBlock
-		}
-		r.reads.Blocks++
-		r.reads.DecodedBytes += int64(len(data))
-		return string(data), nil
-	}, false); err != nil {
+	if err := c.RegisterFunc("bench_text", r.decodeText, false); err != nil {
 		return err
 	}
-	return c.RegisterFunc("bench_field", func(block, slot, column, offset, duplicate, version int64, agent, native, source, path string) (any, error) {
+	return c.RegisterFunc("bench_field", func(block, slot, column, offset, duplicate, version int64, agent, native, source, path string, packed []byte) (any, error) {
 		if block != r.block {
 			if err := r.load(c, block); err != nil {
 				return nil, err
@@ -173,6 +179,14 @@ func (r *blockReader) register(c *sqlite3.SQLiteConn) error {
 			return nil, errBlock
 		}
 		p := &r.slots[slot]
+		if r.factored && !p.restored {
+			raw, err := r.restore(p.raw, packed)
+			if err != nil {
+				return nil, err
+			}
+			p.raw = raw
+			p.restored = true
+		}
 		if column == 0 {
 			return p.raw, nil
 		}

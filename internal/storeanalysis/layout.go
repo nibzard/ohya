@@ -79,11 +79,12 @@ func (c scratchConnector) Connect(context.Context) (driver.Conn, error) {
 }
 
 type layout struct {
-	name  string
-	size  int
-	joint bool
-	split bool
-	dict  []byte
+	name     string
+	size     int
+	joint    bool
+	split    bool
+	factored bool
+	dict     []byte
 }
 
 const catalog = `PRAGMA temp_store=MEMORY;
@@ -108,8 +109,12 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
  CREATE INDEX replay ON %[1]s(session_id,ordinal) WHERE ordinal IS NOT NULL AND duplicate_of IS NULL;
  CREATE INDEX duplicates ON %[1]s(duplicate_of) WHERE duplicate_of IS NOT NULL;`, table, kind, fields)
 	if l.size > 0 {
+		packed := "x''"
+		if l.factored {
+			packed = "coalesce(d.packed,x'')"
+		}
 		col := func(n int) string {
-			return fmt.Sprintf("CAST(bench_field(d.block,d.slot,%d,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,s.agent,s.native,f.id,f.path) AS TEXT)", n)
+			return fmt.Sprintf("CAST(bench_field(d.block,d.slot,%d,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,s.agent,s.native,f.id,f.path,%s) AS TEXT)", n, packed)
 		}
 		text := "CASE WHEN d.has_text THEN " + col(1) + " END"
 		if l.split {
@@ -206,6 +211,9 @@ func insertBatch(ctx context.Context, tx *sql.Tx, l layout, records []sampleEven
 		if l.size == 0 {
 			_, err = tx.ExecContext(ctx, "INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", e.id, e.session, e.source, e.offset, e.stamp, e.kind, e.role, e.tool, e.ordinal, e.duplicate, e.version, e.text, e.raw, e.meta)
 		} else {
+			if l.factored {
+				e.raw = factor(e.raw, e.text.String)
+			}
 			encoded := e.appendTo(nil, l.joint)
 			if slot > 0 && (len(data)+len(encoded) > l.size || slot >= 500 || records[i-1].session != e.session || records[i-1].source != e.source || records[i-1].id+1 != e.id) {
 				if err := flush(); err != nil {

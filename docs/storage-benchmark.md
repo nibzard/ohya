@@ -8,7 +8,7 @@ make build
 ```
 
 The command opens the hub read-only. Use `--db PATH` for another hub.
-It takes one sample and builds 16 disposable SQLite databases in memory by default,
+It takes one sample and builds 18 disposable SQLite databases in memory by default,
 one at a time. It prints aggregate JSON. It never runs SQL from transcripts
 or exposes the experimental readers through the live SQL tool.
 
@@ -42,15 +42,32 @@ compression and query results.
   `-no-dict` variant omits the dictionary from both types of frames.
   The other variant uses the same prefix dictionary for both.
   Snippets decode only the text frame. Metadata still needs the parser.
-  The block counter includes text frames.
+  The block counter includes text frames. `TextFrames` counts that subset.
+- `split-64KiB-factored` and `split-256KiB-factored` reuse the text frame
+  to reconstruct originals. Neither uses a dictionary. For text of at
+  least 64 bytes, the writer looks for its exact quoted JSON encoding
+  with HTML escaping disabled. If found, it replaces the first match
+  with an insertion offset and a SHA-256 digest of the original record.
+  All other records keep their original bytes. The reader reinserts
+  the quoted string and verifies the digest before returning the record.
+  This makes the text frame essential for recovery of matching records.
 
 `BlockFrameBytes` and `TextFrameBytes` count compressed payload bytes
 before synthetic writes. `DictionaryBytes` counts the shared prefix once.
 Zero values are omitted. These counters exclude indexes, checksums and
 SQLite page overhead. Use `DatabaseBytes` to compare total space.
 
+`Pages` reports bytes before synthetic writes. A transaction measures
+how many pages each table and its indexes release in the disposable
+database. It rolls back before verification. `Search` includes the full
+search index. `Blocks` includes archive frames and checksums. `Events`
+includes the Event table or directory, its indexes and any separate
+text frames. `Free` counts reusable pages. `Other` includes the schema,
+catalog, markers and any dictionary. Together they equal `DatabaseBytes`.
+
 All compressed layouts store integer references. Only the split layouts
-use a nullable text frame in place of a flag for non-null text. A private SQLite function reads blocks on the same connection.
+use a nullable text frame in place of a flag for non-null text.
+A private SQLite function reads blocks on the same connection.
 Each archive block load checks the SHA-256 digest of the decoded bytes. The reader keeps
 one decoded block and any fields already parsed from it. The benchmark
 checks every reconstructed Event against its input before timing queries.
@@ -258,3 +275,47 @@ database, everything outside the raw frames took 12.61 MiB. Further
 changes to block size alone are unlikely to reach that target. Measure
 index and directory pages separately and test on larger samples before
 extrapolating to the whole hub.
+
+## Reusing exact text on December 14, 2026
+
+This disk run sampled 20,000 Events from 106 Sessions and 117 Sources.
+All 18 layouts reconstructed the sample and verified 20,640 Events
+after 40 synthetic commits. Search results matched the control.
+The table shows allocated MiB before the writes and concurrent query
+times with an empty decoded block cache. Each query ran 20 times.
+The layouts ran once in a fixed order.
+
+| Layout | Total | Search | Events | Blocks | Free | Other | Search p95 ms | Record p95 ms | Analytics median ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| current | 122.22 | 6.31 | 111.70 | 0.00 | 4.13 | 0.08 | 11.66 | 0.034 | 2.17 |
+| joint-64KiB | 36.32 | 6.31 | 1.80 | 24.00 | 4.13 | 0.08 | 14.00 | 0.211 | 9.04 |
+| raw-1024KiB | 29.11 | 6.31 | 1.80 | 16.79 | 4.13 | 0.08 | 30.53 | 1.543 | 7.55 |
+| split-64KiB-no-dict | 41.48 | 6.31 | 10.06 | 20.89 | 4.13 | 0.08 | 11.67 | 0.333 | 7.87 |
+| split-256KiB-no-dict | 38.51 | 6.31 | 10.05 | 17.93 | 4.13 | 0.08 | 13.41 | 0.495 | 7.78 |
+| split-64KiB-factored | 38.39 | 6.31 | 10.06 | 17.80 | 4.13 | 0.08 | 11.68 | 0.220 | 8.84 |
+| split-256KiB-factored | 36.19 | 6.31 | 10.06 | 15.61 | 4.13 | 0.08 | 12.28 | 0.528 | 8.79 |
+
+Compare each factored layout with the same block size without a dictionary.
+At 64 KiB, reusing text saved 3.09 MiB (7.4%). At 256 KiB, it saved
+2.32 MiB (6.0%). It left the search index and text frames intact.
+The 64 KiB variant reduced cold reads from 65.11 MiB for the control
+to 23.29 MiB. Its batch p95 was 6.57 ms versus 6.60 ms for the control.
+
+The 64 KiB variant is a candidate for interactive search. Its search
+p95 was within 1% of the control in this run. Original-record p95 was
+6.5 times higher. The 20 analytics queries decoded 2,150 extra text
+frames to restore originals. Moving to 256 KiB saved another 2.20 MiB
+and more than doubled original-record p95. Both variants miss the
+[performance gate](../plans/004-storage-efficiency.md).
+
+Reusable pages accounted for 4.13 MiB in every layout. Excluding them
+from both sides, the control used 118.09 MiB and the smallest layout
+used 24.98 MiB. The latter spent 16.79 MiB on original records, 6.31 MiB
+on search and 1.80 MiB on the directory. Even removing search entirely
+would miss a tenfold reduction. Keep search intact.
+
+A future experiment should measure repeated reads of the same Session
+with a bounded cache of reconstructed records. Compare cold reads,
+repeat reads and peak memory separately. Before any migration, test
+recovery when a text frame is missing or damaged. A factored archive
+cannot regenerate that frame from the remaining original bytes.

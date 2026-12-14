@@ -28,7 +28,7 @@ func TestDiskReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Layouts) != 16 {
+	if len(report.Layouts) != 18 {
 		t.Fatal(len(report.Layouts))
 	}
 	for _, l := range report.Layouts {

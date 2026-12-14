@@ -16,11 +16,11 @@ How to use this file:
   the backlog; use this file for unresolved working knowledge.
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
-- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). All 16
-  layouts passed disk checks with 20,000 Events and 640 synthetic writes.
-  At 64 KiB, separate text without a dictionary kept record p95 under
-  0.25 ms. Measure search and directory pages separately. Test the
-  [plan 004](plans/004-storage-efficiency.md) workloads on other hubs.
+- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). All 18
+  layouts passed disk checks. Reusing exact text saved 7.4% over
+  separate text at 64 KiB. It makes text frames essential for recovery.
+  Test damaged frames and repeated Session reads before the
+  [plan 004](plans/004-storage-efficiency.md) decision.
   Keep bulk JSON analysis separate. Three Sessions made 85% of explicit
   raw queries in 30 days. See `/notes/2026-12-14-ohya-hub-storage.md`.
 

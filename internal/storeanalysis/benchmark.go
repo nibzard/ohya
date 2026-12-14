@@ -23,6 +23,7 @@ type BenchmarkReport struct {
 }
 
 type LayoutResult struct {
+	Pages           PageUsage
 	Name            string
 	DatabaseBytes   int64
 	BlockFrameBytes int64 `json:",omitempty"`
@@ -193,6 +194,7 @@ func measure(ctx context.Context, db preparer, r *blockReader, w workload, recor
 			q.Runs++
 			q.Rows += got.rows
 			q.Blocks += r.reads.Blocks
+			q.TextFrames += r.reads.TextFrames
 			q.DecodedBytes += r.reads.DecodedBytes
 			q.Parsed += r.reads.Parsed
 			times[j] = append(times[j], elapsed)
@@ -215,6 +217,7 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 		return result, err
 	}
 	defer r.decoder.Close()
+	r.factored = l.factored
 	db := sql.OpenDB(scratchConnector{driver: &sqlite3.SQLiteDriver{ConnectHook: r.register}, dsn: scratchDSN(path)})
 	db.SetMaxOpenConns(1)
 	defer db.Close()
@@ -228,6 +231,10 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 	}
 	result.BuildMS = time.Since(start).Milliseconds()
 	if err = db.QueryRowContext(ctx, "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size").Scan(&result.DatabaseBytes); err != nil {
+		return result, err
+	}
+	result.Pages, err = scratchPages(ctx, db, l.size > 0)
+	if err != nil {
 		return result, err
 	}
 	result.DictionaryBytes = len(l.dict)
@@ -312,6 +319,9 @@ func benchmark(ctx context.Context, hub *sql.DB, ranges int, dir string) (Benchm
 			layout{name: name + "-no-dict", size: kib << 10, split: true},
 			layout{name: name, size: kib << 10, split: true, dict: dict},
 		)
+	}
+	for _, kib := range []int{64, 256} {
+		layouts = append(layouts, layout{name: fmt.Sprintf("split-%dKiB-factored", kib), size: kib << 10, split: true, factored: true})
 	}
 	expected := map[string][]answer{}
 	for _, l := range layouts {

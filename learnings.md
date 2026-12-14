@@ -2,6 +2,12 @@
 
 ## 2026-12-14 · Hub storage
 
+- [Page accounting](docs/storage-benchmark.md) found 4.13 MiB of
+  reusable pages in every scratch database. Compare both allocated
+  and occupied space. Reusing exact quoted text saved 3.09 MiB at
+  64 KiB. This makes the compressed text part of the original record.
+  A rebuild must restore both parts before running the parser.
+
 - [Separate text frames](docs/storage-benchmark.md) reduced search p95
   from 29.80 to 9.08 ms with 1 MiB raw blocks and no dictionary.
   The prefix dictionary saved only 1.5% to 2.7% of total space across
