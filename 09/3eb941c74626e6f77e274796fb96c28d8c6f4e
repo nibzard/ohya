@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit audit-demo.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M41 (fix): fixed. Commit: 093eb94. Test: audit.ablation.test_endpoint (6 tests, real sockets on 127.0.0.1). `logs/relay.jsonl` gets a new row shape (`status: null`, `bytes: null`, `error`); an agent that leaves before the answer ends is not an error of the relay, so a run at the time limit stays in the set.
