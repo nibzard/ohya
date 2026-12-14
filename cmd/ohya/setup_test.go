@@ -88,6 +88,7 @@ func TestManagedIngestWaitsForMissingRoots(t *testing.T) {
 
 func TestRemoteSetupDryRunAndSecretHandling(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
+	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("OHYA_TEST_JOIN_CODE", "ohya1.synthetic-one-time-code.tcaddress")
 	var stdout, stderr bytes.Buffer
 	code := cliMain([]string{"setup", "--dry-run", "--no-agents", "--no-service", "--no-modify-path", "--state", state, "--join-code-env", "OHYA_TEST_JOIN_CODE", "--json"}, &stdout, &stderr)
@@ -109,7 +110,7 @@ func TestRemoteSetupDryRunAndSecretHandling(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	code = cliMain([]string{"setup", "--local", "--remote", "--dry-run", "--json"}, &stdout, &stderr)
+	code = cliMain([]string{"setup", "--local", "--remote", "--dry-run", "--state", state, "--json"}, &stdout, &stderr)
 	if code != 2 {
 		t.Fatalf("conflicting mode exit %d", code)
 	}
@@ -161,13 +162,24 @@ func TestSetupPreservesStablePackageManagerLink(t *testing.T) {
 	}
 }
 
-func TestSetupServicePreservesExcludeFlags(t *testing.T) {
+func childRunWrapper(t *testing.T) string {
+	t.Helper()
+	wrapper := filepath.Join(t.TempDir(), "ohya-wrapper")
+	quoted := "'" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "'"
+	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec "+quoted+" child-run \"$@\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return wrapper
+}
+
+func setupServiceHarness(t *testing.T) (run func(extra ...string) string, state string) {
+	t.Helper()
 	home := filepath.Join(t.TempDir(), "home")
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", home)
-	state := filepath.Join(t.TempDir(), "state")
+	state = filepath.Join(t.TempDir(), "state")
 	previous := serviceRunnersHook
 	serviceRunnersHook = func() (func(context.Context, []string) error, func(context.Context, []string) error) {
 		notLoaded := func(context.Context, []string) error { return errors.New("not loaded in tests") }
@@ -175,37 +187,40 @@ func TestSetupServicePreservesExcludeFlags(t *testing.T) {
 		return noOp, notLoaded
 	}
 	t.Cleanup(func() { serviceRunnersHook = previous })
-
-	guardian := filepath.Join(home, "guardian", "*")
-	secret := "/opt/sessions/secret-*.jsonl"
-	run := func(extra ...string) {
-		t.Helper()
-		args := append([]string{"setup", "--state", state, "--binary", "/nonexistent-ohya", "--no-agents", "--no-modify-path"}, extra...)
-		var stdout, stderr bytes.Buffer
-		cliMain(args, &stdout, &stderr)
-	}
-	run("--exclude", guardian, "--exclude", secret)
-
-	service, err := setup.ServicePlan(runtime.GOOS, home, state, "/nonexistent-ohya", nil)
+	binary := childRunWrapper(t)
+	service, err := setup.ServicePlan(runtime.GOOS, home, state, binary, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := os.ReadFile(service.Path)
-	if err != nil {
-		t.Fatalf("service file: %v", err)
+	run = func(extra ...string) string {
+		t.Helper()
+		args := append([]string{"setup", "--state", state, "--binary", binary, "--no-agents", "--no-modify-path"}, extra...)
+		var stdout, stderr bytes.Buffer
+		if code := cliMain(args, &stdout, &stderr); code != 0 {
+			t.Fatalf("setup exited with %d; stdout:\n%s\nstderr:\n%s", code, stdout.String(), stderr.String())
+		}
+		unit, err := os.ReadFile(service.Path)
+		if err != nil {
+			t.Fatalf("service file: %v", err)
+		}
+		return string(unit)
 	}
+	return run, state
+}
+
+func TestSetupServicePreservesExcludeFlags(t *testing.T) {
+	run, state := setupServiceHarness(t)
+
+	guardian := filepath.Join(t.TempDir(), "guardian", "*")
+	secret := "/opt/sessions/secret-*.jsonl"
+	first := run("--exclude", guardian, "--exclude", secret)
 	for _, want := range []string{"--exclude", guardian, secret} {
-		if !strings.Contains(string(first), want) {
+		if !strings.Contains(first, want) {
 			t.Fatalf("planned unit lacks %s:\n%s", want, first)
 		}
 	}
 
-	run()
-	regenerated, err := os.ReadFile(service.Path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !bytes.Equal(first, regenerated) {
+	if regenerated := run(); regenerated != first {
 		t.Fatalf("a regenerated service lost the exclude flags:\n%s\n%s", first, regenerated)
 	}
 	saved, err := setup.LoadPreferences(state)
