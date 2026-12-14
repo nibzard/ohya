@@ -8,7 +8,7 @@ make build
 ```
 
 The command opens the hub read-only. Use `--db PATH` for another hub.
-It takes one sample and builds nine disposable SQLite databases in memory by default,
+It takes one sample and builds 16 disposable SQLite databases in memory by default,
 one at a time. It prints aggregate JSON. It never runs SQL from transcripts
 or exposes the experimental readers through the live SQL tool.
 
@@ -37,13 +37,20 @@ compression and query results.
   first 64 KiB of sampled raw bytes as a shared Zstandard dictionary.
   The scratch database includes the dictionary. This is a sample prefix,
   not a trained dictionary.
-- `split-1024KiB` keeps raw records in 1 MiB blocks. It compresses text
-  separately for each Event. Both use the same prefix dictionary.
+- `split` compresses text separately for each Event. It stores original
+  records in blocks of 16, 64, 256 or 1,024 KiB. For each size, the
+  `-no-dict` variant omits the dictionary from both types of frames.
+  The other variant uses the same prefix dictionary for both.
   Snippets decode only the text frame. Metadata still needs the parser.
   The block counter includes text frames.
 
-The other compressed layouts store integer references and a flag for non-null
-text. A private SQLite function reads blocks on the same connection.
+`BlockFrameBytes` and `TextFrameBytes` count compressed payload bytes
+before synthetic writes. `DictionaryBytes` counts the shared prefix once.
+Zero values are omitted. These counters exclude indexes, checksums and
+SQLite page overhead. Use `DatabaseBytes` to compare total space.
+
+All compressed layouts store integer references. Only the split layouts
+use a nullable text frame in place of a flag for non-null text. A private SQLite function reads blocks on the same connection.
 Each archive block load checks the SHA-256 digest of the decoded bytes. The reader keeps
 one decoded block and any fields already parsed from it. The benchmark
 checks every reconstructed Event against its input before timing queries.
@@ -203,3 +210,51 @@ Do not infer sustained write throughput from these timings. Other tests
 ran on this host during the comparison. The control batch median was
 4.42 ms in an earlier pilot and 15.33 ms here. Repeat on an idle device
 with a representative stream of writes before choosing a layout.
+
+## Block size and dictionary experiment on December 14, 2026
+
+The same disk command sampled 20,000 Events from 108 Sessions and
+122 Sources. All 16 layouts passed verification before and after 640
+synthetic writes. The project tests started after this run. The same
+host serves other work. Each layout ran once in a fixed order.
+
+These are concurrent timings with an empty decoded block cache.
+The control stores ordinary rows. Zeroes in the frame columns mean
+the layout has no frames of that type. Joint blocks include text.
+
+| Layout | Total MiB | Blocks MiB | Text MiB | Search p95 ms | Record p95 ms | Analytics median ms | Batch p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| current | 122.72 | 0.00 | 0.00 | 8.95 | 0.039 | 1.96 | 6.49 |
+| raw-64KiB | 33.45 | 20.25 | 0.00 | 12.30 | 0.199 | 6.72 | 6.23 |
+| joint-64KiB | 36.48 | 22.99 | 0.00 | 10.76 | 0.238 | 7.87 | 7.19 |
+| raw-256KiB | 30.46 | 17.73 | 0.00 | 14.19 | 0.494 | 7.49 | 6.75 |
+| joint-256KiB | 32.77 | 20.00 | 0.00 | 13.27 | 0.465 | 7.74 | 5.96 |
+| raw-1024KiB | 29.22 | 16.61 | 0.00 | 29.80 | 1.546 | 6.86 | 6.48 |
+| joint-1024KiB | 31.00 | 18.39 | 0.00 | 29.06 | 1.561 | 7.49 | 5.44 |
+| record-dictionary | 44.61 | 28.19 | 0.00 | 9.54 | 0.098 | 13.80 | 6.71 |
+| split-16KiB-no-dict | 47.11 | 24.03 | 6.97 | 9.65 | 0.130 | 8.15 | 6.76 |
+| split-16KiB | 45.84 | 22.91 | 6.77 | 8.90 | 0.139 | 8.82 | 7.97 |
+| split-64KiB-no-dict | 41.54 | 20.25 | 6.97 | 10.37 | 0.224 | 6.75 | 6.54 |
+| split-64KiB | 40.67 | 19.63 | 6.77 | 9.35 | 0.248 | 8.26 | 6.59 |
+| split-256KiB-no-dict | 38.54 | 17.73 | 6.97 | 8.92 | 0.723 | 6.87 | 6.70 |
+| split-256KiB | 37.90 | 17.30 | 6.77 | 9.51 | 0.605 | 7.51 | 5.18 |
+| split-1024KiB-no-dict | 37.31 | 16.61 | 6.97 | 9.08 | 1.604 | 7.03 | 5.64 |
+| split-1024KiB | 36.75 | 16.23 | 6.77 | 9.03 | 1.855 | 7.43 | 6.43 |
+
+At 1,024 KiB without a dictionary, separate text reduced search p95
+from 29.80 to 9.08 ms. It added 8.09 MiB. The prefix dictionary then
+saved 0.56 MiB. Across all four sizes, it saved 1.5% to 2.7% of the
+database. The text frames alone fell from 6.97 to 6.77 MiB.
+
+Use 64 KiB without a dictionary as a starting point for further tests
+of random reads. Compared with 1,024 KiB without a dictionary, it cost
+4.23 MiB and cut record p95 from 1.604 to 0.224 ms. The control took
+0.039 ms. Analytics still took over three times as long as the control.
+Measure actual query frequencies and repeat on other hubs before choosing.
+
+A tenfold reduction in this sample requires 12.27 MiB in total.
+The smallest compressed originals alone took 16.23 MiB. In the smallest
+database, everything outside the raw frames took 12.61 MiB. Further
+changes to block size alone are unlikely to reach that target. Measure
+index and directory pages separately and test on larger samples before
+extrapolating to the whole hub.

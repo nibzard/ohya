@@ -61,15 +61,20 @@ func TestBenchmarkReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Layouts) != 9 || report.Events < 5 {
+	if len(report.Layouts) != 16 || report.Events < 5 {
 		t.Fatal("missing layout or records")
 	}
+	byName := map[string]LayoutResult{}
 	for _, l := range report.Layouts {
+		byName[l.Name] = l
+		if (l.BlockFrameBytes > 0) != (l.Name != "current") || (l.TextFrameBytes > 0) != strings.HasPrefix(l.Name, "split-") {
+			t.Fatalf("unexpected frame sizes for %s", l.Name)
+		}
 		if l.Rejected != "" || l.Verified != report.Events || l.DatabaseBytes <= 0 || len(l.Queries) != 2*len(workloads()) {
 			t.Fatalf("%+v", l)
 		}
 		for _, q := range l.Queries {
-			if l.Name == "split-1024KiB" && q.Name == "search-cli" && (q.Parsed != 0 || q.Blocks > q.Rows) {
+			if strings.HasPrefix(l.Name, "split-") && q.Name == "search-cli" && (q.Parsed != 0 || q.Blocks > q.Rows) {
 				t.Fatal(q)
 			}
 			if q.Name == "search-ranked" && (q.Blocks > q.Rows || q.Parsed > q.Rows) {
@@ -82,6 +87,18 @@ func TestBenchmarkReaders(t *testing.T) {
 				if q.Cache == "empty" && q.Blocks != q.Runs || q.Cache == "repeat" && q.Blocks != 0 {
 					t.Fatal(q)
 				}
+			}
+		}
+	}
+	for _, suffix := range []string{"", "-no-dict"} {
+		reference := byName["split-1024KiB"+suffix]
+		for _, size := range []string{"16KiB", "64KiB", "256KiB", "1024KiB"} {
+			split := byName["split-"+size+suffix]
+			if split.Name == "" || split.TextFrameBytes != reference.TextFrameBytes || (split.DictionaryBytes > 0) != (suffix == "") {
+				t.Fatalf("inconsistent split layout for %s%s", size, suffix)
+			}
+			if raw, ok := byName["raw-"+size]; ok && suffix == "-no-dict" && split.BlockFrameBytes != raw.BlockFrameBytes {
+				t.Fatalf("separate text changed raw blocks for %s", size)
 			}
 		}
 	}

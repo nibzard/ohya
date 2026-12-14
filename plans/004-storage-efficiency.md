@@ -64,7 +64,7 @@ analysis scripts. Keep scripts and results in `perf/` and the summary in
 ## Proposed implementation sequence, 2026-12-14
 
 The [offline reader benchmark](../docs/storage-benchmark.md) now compares
-nine layouts in memory or on disk with concurrent synthetic writes.
+16 layouts in memory or on disk with concurrent synthetic writes.
 Live ingestion, authorization and recovery remain open.
 Keep the hub format
 unchanged until the benchmark, recovery tests and usage evidence support
@@ -114,6 +114,7 @@ under identical queries and limits.
 | Raw blocks | Original bytes and a compact directory | Can a versioned parser reproduce derived fields at acceptable cost? |
 | Joint blocks | Originals, text and metadata together | Does faster retrieval justify the extra bytes? |
 | Per-record compression | Independent records with a versioned dictionary | Does random access justify the larger footprint? |
+| Separate text | Raw blocks and one text frame per Event | What does independent snippet access cost? |
 
 Test 256 KiB and 1 MiB blocks first. Close each block on record boundaries
 within one Source and Session. Preserve order and use separate bounded

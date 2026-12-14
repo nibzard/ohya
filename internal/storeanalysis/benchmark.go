@@ -23,13 +23,16 @@ type BenchmarkReport struct {
 }
 
 type LayoutResult struct {
-	Name          string
-	DatabaseBytes int64
-	BuildMS       int64
-	Verified      int
-	Rejected      string        `json:",omitempty"`
-	Queries       []QueryResult `json:",omitempty"`
-	Disk          *DiskResult   `json:",omitempty"`
+	Name            string
+	DatabaseBytes   int64
+	BlockFrameBytes int64 `json:",omitempty"`
+	TextFrameBytes  int64 `json:",omitempty"`
+	DictionaryBytes int   `json:",omitempty"`
+	BuildMS         int64
+	Verified        int
+	Rejected        string        `json:",omitempty"`
+	Queries         []QueryResult `json:",omitempty"`
+	Disk            *DiskResult   `json:",omitempty"`
 }
 
 type QueryResult struct {
@@ -227,6 +230,17 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 	if err = db.QueryRowContext(ctx, "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size").Scan(&result.DatabaseBytes); err != nil {
 		return result, err
 	}
+	result.DictionaryBytes = len(l.dict)
+	if l.size > 0 {
+		if err = db.QueryRowContext(ctx, "SELECT coalesce(sum(length(frame)),0) FROM blocks").Scan(&result.BlockFrameBytes); err != nil {
+			return result, err
+		}
+	}
+	if l.split {
+		if err = db.QueryRowContext(ctx, "SELECT coalesce(sum(length(packed)),0) FROM directory").Scan(&result.TextFrameBytes); err != nil {
+			return result, err
+		}
+	}
 	var buildBytes int64
 	if path != "" {
 		buildBytes, err = store.DatabaseBytes(path)
@@ -292,7 +306,13 @@ func benchmark(ctx context.Context, hub *sql.DB, ranges int, dir string) (Benchm
 		layouts = append(layouts, layout{name: fmt.Sprintf("raw-%dKiB", size>>10), size: size}, layout{name: fmt.Sprintf("joint-%dKiB", size>>10), size: size, joint: true})
 	}
 	layouts = append(layouts, layout{name: "record-dictionary", size: 1, joint: true, dict: dict})
-	layouts = append(layouts, layout{name: "split-1024KiB", size: 1 << 20, split: true, dict: dict})
+	for _, kib := range []int{16, 64, 256, 1024} {
+		name := fmt.Sprintf("split-%dKiB", kib)
+		layouts = append(layouts,
+			layout{name: name + "-no-dict", size: kib << 10, split: true},
+			layout{name: name, size: kib << 10, split: true, dict: dict},
+		)
+	}
 	expected := map[string][]answer{}
 	for _, l := range layouts {
 		result, err := benchmarkLayout(ctx, dir, l, records, expected)

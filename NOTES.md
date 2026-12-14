@@ -16,11 +16,11 @@ How to use this file:
   the backlog; use this file for unresolved working knowledge.
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
-- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). All nine
+- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). All 16
   layouts passed disk checks with 20,000 Events and 640 synthetic writes.
-  Separate compressed text kept search p95 within 4% of the control.
-  Test smaller raw blocks for record lookups. Repeat writes on an idle
-  host before the [plan 004](plans/004-storage-efficiency.md) decision.
+  At 64 KiB, separate text without a dictionary kept record p95 under
+  0.25 ms. Measure search and directory pages separately. Test the
+  [plan 004](plans/004-storage-efficiency.md) workloads on other hubs.
   Keep bulk JSON analysis separate. Three Sessions made 85% of explicit
   raw queries in 30 days. See `/notes/2026-12-14-ohya-hub-storage.md`.
 
