@@ -1,0 +1,4 @@
+Repair of the review of the fix for audit entry L16.
+The purge test now covers a missing file in an existing directory for
+the dry run, --apply, and the JSON form. The review found that the
+scenario of the entry had no test.
