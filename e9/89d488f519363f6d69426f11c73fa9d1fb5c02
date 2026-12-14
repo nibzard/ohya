@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L126 (fix): fixed. Commit: e989d48. Test: TestDeviceRejectsSecondHub, TestPathInfoRejectsSecondHub. Dial and PathInfo return one sentinel, ErrDeviceBound. The test keeps the second hub alive, checks the sentinel, and proves that the first hub still works. With a mutation that rebinds the address, the old tests passed and the new tests fail. The test change starts in 35944a9.
