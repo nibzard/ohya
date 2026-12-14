@@ -1,0 +1,10 @@
+Audit entry L91 of the bug audit of 2026-12-11.
+ohya mcp refuses a --db whose file does not exist, before the
+handshake, and creates nothing. Before, it created an empty hub and
+the sql tool answered [[0]].
+ohya setup relied on that side effect. The engine now creates a
+missing database before it verifies the memory tools.
+The coordinator approved the change of internal/setup in this unit as
+an exception of its scope: the two changes must land together.
+Proof: TestMCPRefusesAMissingDatabase and
+TestSetupCreatesAMissingDatabaseBeforeTheVerification.
