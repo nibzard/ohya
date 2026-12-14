@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L88 (fix): fixed. Commit: 7c48fdd. Test: internal/replica TestSyncStopsWhenTheDiskRunsFull, TestApplyPageDeltaChecksTheSpaceForGrowth. Under a mutation of the disk-full error, 4 tests fail with the change and 10 fail without it.
+L88 (repair): fixed earlier (7c48fdd), verified by the review. Commit: 7c48fdd. Test: -. No change in this repair.
