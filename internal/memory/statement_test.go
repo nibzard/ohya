@@ -96,3 +96,46 @@ func FuzzSingleStatement(f *testing.F) {
 		}
 	})
 }
+
+func TestDeniedIdentifiers(t *testing.T) {
+	denied := map[string]bool{
+		"blocks":      true,
+		"directory":   true,
+		"bench_field": true,
+		`weird"name`:  true,
+		"weird`name":  true,
+	}
+	blocked := []string{
+		`SELECT * FROM blocks`,
+		`SELECT * FROM BLOCKS`,
+		`SELECT * FROM "blocks"`,
+		"SELECT * FROM `blocks`",
+		`SELECT * FROM [blocks]`,
+		`SELECT * FROM main.blocks`,
+		`SELECT * FROM "weird""name"`,
+		"SELECT * FROM `weird``name`",
+		`SELECT bench_field(1)`,
+		`SELECT "directory".id FROM directory`,
+	}
+	for _, q := range blocked {
+		if err := CheckDeniedIdentifiers(q, denied); !errors.Is(err, ErrDenied) {
+			t.Errorf("CheckDeniedIdentifiers(%q) = %v, want ErrDenied", q, err)
+		}
+	}
+	allowed := []string{
+		`SELECT * FROM events`,
+		`SELECT 'blocks', 'bench_field' FROM events`,
+		`SELECT json_extract(metadata, '$.blocks') FROM events`,
+		`SELECT id FROM events WHERE text LIKE '%bench_field%'`,
+		`SELECT '''; blocks' FROM events`,
+		"SELECT id FROM events -- blocks\n",
+		`SELECT /* directory bench_field */ id FROM events`,
+		`SELECT x'dead' FROM events`,
+		`SELECT X'beef' FROM events`,
+	}
+	for _, q := range allowed {
+		if err := CheckDeniedIdentifiers(q, denied); err != nil {
+			t.Errorf("CheckDeniedIdentifiers(%q) = %v, want nil", q, err)
+		}
+	}
+}

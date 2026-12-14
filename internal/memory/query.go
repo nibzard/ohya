@@ -53,6 +53,7 @@ type Options struct {
 	MaxConcurrency          int
 	MaxAnnotateRequestBytes int
 	DenyTables              []string
+	DenyIdentifiers         []string
 	Usage                   UsageSink
 	Observer                observe.Observer
 	Events                  observe.EventSink
@@ -101,18 +102,19 @@ const (
 )
 
 type Engine struct {
-	readers    *sql.DB
-	hub        *store.DB
-	options    Options
-	observer   observe.Observer
-	events     observe.EventSink
-	traced     bool
-	deniedTbls map[string]bool
-	spills     *spillWatcher
-	heapLimit  atomic.Bool
-	slots      chan struct{}
-	mu         sync.Mutex
-	active     int64
+	readers     *sql.DB
+	hub         *store.DB
+	options     Options
+	observer    observe.Observer
+	events      observe.EventSink
+	traced      bool
+	deniedTbls  map[string]bool
+	deniedIdent map[string]bool
+	spills      *spillWatcher
+	heapLimit   atomic.Bool
+	slots       chan struct{}
+	mu          sync.Mutex
+	active      int64
 }
 
 func New(readers *sql.DB, hub *store.DB, o Options) *Engine {
@@ -122,20 +124,27 @@ func New(readers *sql.DB, hub *store.DB, o Options) *Engine {
 	for _, t := range o.DenyTables {
 		denied[strings.ToLower(t)] = true
 	}
+	deniedIdents := make(map[string]bool, len(o.DenyIdentifiers))
+	for _, ident := range o.DenyIdentifiers {
+		if ident != "" {
+			deniedIdents[strings.ToLower(ident)] = true
+		}
+	}
 	observer := o.Observer
 	if observer == nil {
 		observer = observe.Disabled
 	}
 	return &Engine{
-		readers:    readers,
-		hub:        hub,
-		options:    o,
-		observer:   observer,
-		events:     o.Events,
-		traced:     o.Usage != nil || o.Observer != nil || o.Events != nil,
-		deniedTbls: denied,
-		spills:     newSpillWatcher(store.SQLiteTempDir),
-		slots:      make(chan struct{}, o.MaxConcurrency),
+		readers:     readers,
+		hub:         hub,
+		options:     o,
+		observer:    observer,
+		events:      o.Events,
+		traced:      o.Usage != nil || o.Observer != nil || o.Events != nil,
+		deniedTbls:  denied,
+		deniedIdent: deniedIdents,
+		spills:      newSpillWatcher(store.SQLiteTempDir),
+		slots:       make(chan struct{}, o.MaxConcurrency),
 	}
 }
 
@@ -169,6 +178,9 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 			ErrQueryTooLarge, len(query), e.options.MaxQueryBytes)
 	}
 	if err := CheckStatement(query); err != nil {
+		return Result{}, err
+	}
+	if err := CheckDeniedIdentifiers(query, e.deniedIdent); err != nil {
 		return Result{}, err
 	}
 	waitStart := time.Now()
@@ -535,7 +547,8 @@ func (e *Engine) authorize(op int, arg1, arg2, _ string) int {
 		}
 		return sqlite3.SQLITE_OK
 	case sqlite3.SQLITE_PRAGMA:
-		if allowedPragmas[strings.ToLower(arg1)] && !e.deniedTbls[strings.ToLower(arg2)] {
+		target := strings.ToLower(arg2)
+		if allowedPragmas[strings.ToLower(arg1)] && !e.deniedTbls[target] && !e.deniedIdent[target] {
 			return sqlite3.SQLITE_OK
 		}
 		return sqlite3.SQLITE_DENY

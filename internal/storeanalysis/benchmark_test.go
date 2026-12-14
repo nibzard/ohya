@@ -62,7 +62,7 @@ func TestBenchmarkReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Layouts) != 21 || report.Events < 5 {
+	if len(report.Layouts) != 22 || report.Events < 5 {
 		t.Fatal("missing layout or records")
 	}
 	byName := map[string]LayoutResult{}

@@ -16,28 +16,23 @@ How to use this file:
   the backlog; use this file for unresolved working knowledge.
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
-- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). A 5-round
-  randomized disk run of the 21-layout suite (`--ranges 40 --rounds 5
-  --seed 14 --usage 30d`, 20,000 Events) split `sessions` table lookups
-  (`0.015 ms` median) from `events-by-session` grouping, added a 1-row
-  `bench_text` cache (1.0 decode/row on `conversation`, down from 2.0),
-  and tested join-free `-direct` layouts (`joint-64KiB-direct`,
-  `split-64KiB-direct`, `split-64KiB-direct-factored` with out-of-line
-  `event_texts`). Direct IDs restored `COVERING INDEX timeline`, dropping
-  `events-by-session` to `1.220–1.224 ms` (`current` `1.221 ms`) and
-  `all/calls` median to `1.218–1.223 ms` (`current` `1.207 ms`).
-  `joint-64KiB-direct` took `40.80 MiB` allocated / `36.68 MiB` occupied
-  (`2.87×` / `3.08×`), smaller than `split-64KiB-direct` (`46.02 MiB`,
-  where `event_texts` added `8.06 MiB` B-tree overhead) and
-  `split-64KiB-direct-factored` (`42.82 MiB`), with no recovery coupling
-  to a separate text table (`TestSplitTextRecoveryDifference` proves
-  factored `raw_json` is lost if `event_texts` is damaged/deleted). Next:
-  test inline-`packed` `split-64KiB` with direct IDs, prototype
-  `internal/memory/query.go` authorizer & decode budgets, run on 2 more
-  hubs, and recheck T099 (129/200 Codex calls) before a
-  [plan 004](plans/004-storage-efficiency.md) decision. Keep bulk JSON
-  analysis separate (3 Sessions made 85% of explicit raw queries in 30d).
-  See `/notes/2026-12-14-ohya-hub-storage.md`.
+- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). Single-hub
+  Plan 004 D1 technical proof is complete (22 layouts +
+  `internal/storeanalysis/compat_test.go`). `split-64KiB-direct-inline`
+  (`46.87 MiB`) saved nothing over out-of-line `event_texts` (`46.78 MiB`)
+  and cost `5.51 MiB` more than `joint-64KiB-direct` (`41.36 MiB` /
+  `3.08×` allocated, `37.22 MiB` / `3.31×` occupied); furthermore, a
+  shifted 40-range hub sample hit historical `parser_version` rows that
+  rejected all non-joint `split` layouts while `joint-64KiB-direct`
+  verified all 5 rounds (`all/calls` median `1.373` vs `1.201 ms`).
+  `TestMemoryEngineCompatibility` and `TestDeniedIdentifiers` proved
+  `events`/`events_settled`, `events_fts` + `events_cjk_fts`,
+  `memory.Options.DenyIdentifiers` + `SQLITE_PRAGMA` isolation (working
+  around `go-sqlite3`'s missing 4th `RegisterAuthorizer` arg),
+  `ErrDecodeBudget`, redaction, and single-snapshot WAL isolation.
+  Remaining D1 gates are external: T099 (129/200 Codex calls) and runs on
+  2 more hubs. Keep bulk JSON analysis separate (3 Sessions made 85% of
+  explicit raw queries in 30d). See `/notes/2026-12-14-ohya-hub-storage.md`.
 
 - Recall during an ingest outage (2026-12-11). A host memory shortage
   killed the ingest service and systemd reached its restart limit. Recall

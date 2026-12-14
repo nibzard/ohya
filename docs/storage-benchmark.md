@@ -1,18 +1,18 @@
 # Benchmark compressed Event readers
 
 > **Current status (December 14, 2026):** Keep the hub schema unchanged. Across
-> five randomized disk rounds after separating `sessions` table lookups from
-> `events-by-session` grouping, adding a 1-row `bench_text` cache, and testing
-> join-free direct-ID layouts: `joint-64KiB-direct` (`2.87×` allocated /
-> `3.08×` occupied) and `split-64KiB-direct` (`2.54×` / `2.70×`) eliminated the
-> `events` view-join penalty (`events-by-session` `1.220–1.224 ms` vs.
-> `1.221 ms` control; `all/calls` median `1.218–1.223 ms` vs. `1.207 ms`).
-> `split-64KiB-no-dict` (`2.85×` / `3.05×`) kept inline text frames smaller than
-> out-of-line `event_texts`, while `joint-64KiB-direct` was smaller still with
-> faster `record`/`metadata` lookups and zero recovery coupling to a separate
-> text table, at higher `search-cli` latency (`8.802` vs. `6.463 ms` p95). See
-> the [join-free direct-ID run](#join-free-direct-ids-and-out-of-line-text-on-december-14-2026)
-> below.
+> the 22-layout suite and `internal/memory` compatibility suite, Plan 004 D1's
+> single-hub technical proof is complete: `joint-64KiB-direct` (`2.87×`–`3.08×`
+> allocated, `3.08×`–`3.31×` occupied) eliminated the `events` view-join tax
+> (`events-by-session` `1.220 ms` vs. `1.221 ms` control), out-performed
+> `split-64KiB-direct-inline` on size (`41.36` vs. `46.87 MiB`), and remained
+> valid when a hub sample contained historical `parser_version` rows that
+> rejected all non-joint `split` layouts. Read compatibility (`events_settled`,
+> `events_fts` + `events_cjk_fts`, `memory.Engine` authorization, decode-byte
+> budgets, redaction, and single-snapshot WAL isolation) passes in
+> `TestMemoryEngineCompatibility`; remaining D1 gates are external (Plan 002
+> T099 Codex calls and two additional hubs). See the [inline-text & parser-version
+> comparison](#inline-text-and-read-compatibility-on-december-14-2026) below.
 
 Run from the checkout on a hub.
 
@@ -22,7 +22,7 @@ make build
 ```
 
 The command opens the hub read-only. Use `--db PATH` for another hub.
-It takes one sample and builds 21 disposable SQLite databases in memory by default,
+It takes one sample and builds 22 disposable SQLite databases in memory by default,
 one at a time. It prints aggregate JSON. It never runs SQL from transcripts
 or exposes the experimental readers through the live SQL tool.
 
@@ -87,14 +87,15 @@ compression and query results.
   decodes that text frame once instead of twice; `restore()` calls the uncached
   decoder directly. Factoring makes the text frame essential for recovery of
   matching records.
-- `joint-64KiB-direct`, `split-64KiB-direct` and `split-64KiB-direct-factored`
-  store text `session_id` and `source_id` directly in `directory` so the
-  `events` view reads `directory` without `JOIN sessions` or `JOIN sources`
-  (passing empty strings for `agent`, `native`, and `path` on `raw_json` /
-  joint reads, and using scalar lookups only when non-joint `metadata` needs
-  the parser). The two split `-direct` layouts store compressed text frames
-  in a separate `event_texts(id INTEGER PRIMARY KEY, frame BLOB)` table
-  instead of inline on `directory`.
+- `joint-64KiB-direct`, `split-64KiB-direct`, `split-64KiB-direct-inline` and
+  `split-64KiB-direct-factored` store text `session_id` and `source_id`
+  directly in `directory` so the `events` view reads `directory` without
+  `JOIN sessions` or `JOIN sources` (passing empty strings for `agent`,
+  `native`, and `path` on `raw_json` / joint reads, and using scalar lookups
+  only when non-joint `metadata` needs the parser). `split-64KiB-direct` and
+  `split-64KiB-direct-factored` store compressed text frames in a separate
+  `event_texts(id INTEGER PRIMARY KEY, frame BLOB)` table, whereas
+  `split-64KiB-direct-inline` stores `packed` blobs inline on `directory`.
 
 `BlockFrameBytes` and `TextFrameBytes` count compressed payload bytes
 before synthetic writes. `DictionaryBytes` counts the shared prefix once.
@@ -621,21 +622,94 @@ the decoded block cache initially empty during concurrent synthetic writes:
 
 ### Next steps toward Plan 004 D1
 
-1. **Test inline `split-64KiB` with direct `TEXT` IDs (or slim `sessions`/`sources`
-   avoidance):** `joint-64KiB-direct` (`40.80 MiB`) beat `split-64KiB-direct`
-   (`46.02 MiB`) because out-of-line `event_texts` pays `8.06 MiB` of
-   row-index overhead. Test `split-64KiB` with direct `TEXT` IDs and inline
-   `packed` blobs (no `event_texts` table) to see whether it combines
-   `split`'s `search-cli` parity (`6.9 ms` p95) with `joint-64KiB-direct`'s
-   `~40 MiB` size and `1.22 ms` `events-by-session`.
-2. **Prototype [query authorization](../internal/memory/query.go) and
-   statement memory bounds:** Verify that `go-sqlite3`'s `RegisterAuthorizer`
-   callback (invoked for `SQLITE_READ` on internal tables and
-   `SQLITE_FUNCTION` on SQL functions) blocks arbitrary SQL from reading
-   `blocks`, `directory`, `event_texts`, or calling decoder functions while
-   allowing reads through the `events` / `events_settled` views, and bound
-   decoded bytes per statement.
-3. **Run on two more hubs and finish Plan 002 T099:** Wait for Plan 002's
+1. Run `split-64KiB-direct-inline` against `joint-64KiB-direct` and prove
+   `internal/memory` read compatibility, authorization isolation, and
+   statement/decode budgets (completed below).
+2. Run on two additional hubs and wait for Plan 002's
    [T099 acceptance gate](../plans/002-usage-instrumentation.md#acceptance-gate-for-plan-004-decisions)
-   (129 of 200 Codex SQL calls in the 30-day window) and measure the leading
-   candidates on two additional hubs (`≥2×` required on all three hubs).
+   (129 of 200 required Codex SQL calls in the 30-day window) before making
+   a Plan 004 D1 decision.
+
+## Inline text and read compatibility on December 14, 2026
+
+### Five-round inline-`packed` comparison
+
+```sh
+./bin/ohya store benchmark --ranges 40 --disk "$DIR" --usage 30d --until 2026-12-14T09:18:11Z --rounds 5 --seed 14 --layouts joint-64KiB-direct,split-64KiB-no-dict,split-64KiB-direct,split-64KiB-direct-inline
+```
+
+- **Environment & sample:** revision `2ea7258` (dirty), Go `go1.27.3`,
+  `linux/amd64`, SQLite `3.54.1`, 8 CPUs, `75,993,539` raw bytes across
+  20,000 Events (`codex`: 12,087; `claude-code`: 7,834; `antigravity`: 63;
+  `pi`: 16) from 151 Sessions and 159 Sources.
+- **Mixed `parser_version` rejection:** As the live hub ingested newer
+  records, the 40-range sample shifted onto older rows whose stored
+  `parser_version` predates the current parsers (`claudecode.OutputVersion = 4`,
+  `codex.OutputVersion = 6`; hub `ohya rederive` is still pending). All three
+  non-joint `split` layouts were rejected after build (`"raw parser did not
+  reproduce stored fields"`), while `joint-64KiB-direct` verified all 20,000
+  sampled Events and 20,704 post-write Events across all five rounds (allocated
+  `41.36 MiB` / `3.08×`, occupied `37.22 MiB` / `3.31×`, cold reads `-66.6%`
+  to `23.98 MiB`, `all/calls` median `1.373 ms` vs. `1.201 ms` control).
+- **Space verdict on `split-64KiB-direct-inline`:** Pre-verification page
+  accounting shows inline `packed` with direct `TEXT` IDs did not save space
+  over out-of-line `event_texts` (`46.87 MiB` vs. `46.78 MiB`), and cost
+  `5.51 MiB` more than `joint-64KiB-direct` (`41.36 MiB`):
+
+| Layout | Alloc MiB | Occ MiB | Search MiB | Events MiB | Texts MiB | Blocks MiB | Free MiB | Other MiB | Status |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `current` | 127.24 | 123.10 | 6.34 | 116.64 | 0.00 | 0.00 | 4.14 | 0.12 | Verified (5 rounds) |
+| `joint-64KiB-direct` | 41.36 (`3.08×`) | 37.22 (`3.31×`) | 6.34 | 6.82 | 0.00 | 23.95 | 4.14 | 0.12 | Verified (5 rounds) |
+| `split-64KiB-no-dict` | 41.78 | 37.64 | 6.34 | 10.21 | 0.00 | 20.96 | 4.14 | 0.12 | Rejected (stale parser) |
+| `split-64KiB-direct` | 46.78 | 42.64 | 6.34 | 6.81 | 8.41 | 20.96 | 4.14 | 0.12 | Rejected (stale parser) |
+| `split-64KiB-direct-inline` | 46.87 | 42.73 | 6.34 | 15.30 | 0.00 | 20.96 | 4.14 | 0.12 | Rejected (stale parser) |
+
+An 8-range in-memory check on `split-64KiB-direct-inline` (`29,380,608` vs.
+`11,800,576` bytes) hit the same historical parser-version rejection. Because
+`joint-64KiB-direct` stores `raw_json`, `text`, and `metadata` together, it
+survives mixed `parser_version` history without a pre-pack `rederive` or
+retaining legacy parsers, while using less space than both split `-direct`
+layouts.
+
+### Read compatibility, authorization, and decode-budget proof
+
+`TestMemoryEngineCompatibility` ([compat_test.go](../internal/storeanalysis/compat_test.go))
+and `TestDeniedIdentifiers` ([statement_test.go](../internal/memory/statement_test.go))
+verify Plan 004 D1's read-compatibility, authorization, and budget rules
+against the live [query engine](../internal/memory/query.go) for both
+`joint-64KiB-direct` and `split-64KiB-direct-inline`:
+
+1. **Authorization boundary (`go-sqlite3` authorizer limit):** Because
+   `github.com/mattn/go-sqlite3`'s `RegisterAuthorizer` exposes `(op, arg1, arg2, arg3)`
+   without SQLite's fourth `triggerOrView` parameter, table/function denial
+   inside the SQLite authorizer cannot distinguish `SELECT * FROM blocks`
+   from expansion of the `events` view. `memory.Options.DenyIdentifiers`
+   enforces lexical identifier checks (`CheckDeniedIdentifiers` in
+   [statement.go](../internal/memory/statement.go)) over unquoted, `"..."`,
+   `` `...` ``, and `[...]` identifiers while skipping comments and string
+   literals, and `Engine.authorize` blocks `SQLITE_PRAGMA` targets matching
+   `DenyIdentifiers` (covering `PRAGMA table_info(blocks)`,
+   `PRAGMA table_info('blocks')`, and `SELECT * FROM pragma_table_info('blocks')`).
+   Queries containing string literals like `LIKE '%blocks%'` or
+   `json_extract(metadata, '$.blocks')` continue to work.
+2. **Logical equivalence, settled views, FTS/CJK, and redaction:** Queries over
+   `events`, `events_settled`, `sessions_settled`, `event_annotations JOIN events`,
+   `events_fts` (`snippet()`, `rank`), and `events_cjk_fts` (`cjk_bigrams()`)
+   run through `memory.Engine.Query` (including `readStatementPlan` in
+   [plan.go](../internal/memory/plan.go)) and return results identical to
+   `current` with secret redaction intact (`AKIA...` redacted via
+   `secrets.Marker`).
+3. **Zero-block directory queries & per-statement decode budgets:** `sessions`,
+   `events-by-session`, `timeline`, and `marker` decode `0` blocks through
+   `memory.Engine.Query`. Setting `blockReader.decodeBudget = 1` triggers
+   `ErrDecodeBudget` on `SELECT raw_json FROM events LIMIT 1` while
+   directory-only queries still succeed (`0` blocks).
+4. **Single-snapshot WAL isolation:** On a disk-backed WAL
+   `split-64KiB-direct-inline` database, an open reader transaction sees its
+   pinned snapshot (`count(*)` and `raw_json` consistent) even after a second
+   writer connection commits a new Event and block.
+
+Plan 004 D1's single-hub technical proof is complete. Remaining gates before
+any D1 decision are external: collecting the remaining Codex SQL calls for
+Plan 002 T099 (`129 / 200` observed) and repeating the benchmark on two
+additional hubs.

@@ -243,7 +243,7 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 	if err = db.QueryRowContext(ctx, "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size").Scan(&result.DatabaseBytes); err != nil {
 		return result, err
 	}
-	result.Pages, err = scratchPages(ctx, db, l.size > 0, l.direct && l.split)
+	result.Pages, err = scratchPages(ctx, db, l.size > 0, l.direct && l.split && !l.inline)
 	if err != nil {
 		return result, err
 	}
@@ -256,7 +256,7 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 	}
 	if l.split {
 		query := "SELECT coalesce(sum(length(packed)),0) FROM directory"
-		if l.direct {
+		if l.direct && !l.inline {
 			query = "SELECT coalesce(sum(length(frame)),0) FROM event_texts"
 		}
 		if err = db.QueryRowContext(ctx, query).Scan(&result.TextFrameBytes); err != nil {
@@ -378,6 +378,7 @@ func RunBenchmark(ctx context.Context, hub *sql.DB, opt BenchmarkOptions) (Bench
 	layouts = append(layouts,
 		layout{name: "joint-64KiB-direct", size: 64 << 10, joint: true, direct: true},
 		layout{name: "split-64KiB-direct", size: 64 << 10, split: true, direct: true},
+		layout{name: "split-64KiB-direct-inline", size: 64 << 10, split: true, direct: true, inline: true},
 		layout{name: "split-64KiB-direct-factored", size: 64 << 10, split: true, direct: true, factored: true},
 	)
 	if len(opt.Layouts) > 0 {

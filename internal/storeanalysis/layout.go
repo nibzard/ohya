@@ -85,6 +85,7 @@ type layout struct {
 	split    bool
 	factored bool
 	direct   bool
+	inline   bool
 	dict     []byte
 }
 
@@ -103,7 +104,7 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
 		if l.direct {
 			kind = "TEXT"
 		}
-		if l.split && !l.direct {
+		if l.split && (!l.direct || l.inline) {
 			fields = "block INTEGER,slot INTEGER,packed BLOB"
 		}
 	}
@@ -116,12 +117,17 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
 	if l.size > 0 {
 		schema += "CREATE TABLE blocks(id INTEGER PRIMARY KEY,frame BLOB,checksum BLOB);"
 		if l.direct {
-			if l.split {
+			outOfLineTexts := l.split && !l.inline
+			if outOfLineTexts {
 				schema += "CREATE TABLE event_texts(id INTEGER PRIMARY KEY,frame BLOB);"
 			}
 			packed := "x''"
 			if l.factored {
-				packed = "coalesce((SELECT t.frame FROM event_texts t WHERE t.id=d.id),x'')"
+				if l.inline {
+					packed = "coalesce(d.packed,x'')"
+				} else {
+					packed = "coalesce((SELECT t.frame FROM event_texts t WHERE t.id=d.id),x'')"
+				}
 			}
 			rawExpr := fmt.Sprintf("CAST(bench_field(d.block,d.slot,0,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,'','',d.source_id,'',%s) AS TEXT)", packed)
 			metaExpr := "CAST(bench_field(d.block,d.slot,2,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,'','',d.source_id,'',x'') AS TEXT)"
@@ -129,7 +135,9 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
 				metaExpr = fmt.Sprintf("CAST(bench_field(d.block,d.slot,2,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,(SELECT s.agent FROM sessions s WHERE s.id=d.session_id),(SELECT s.native FROM sessions s WHERE s.id=d.session_id),d.source_id,(SELECT f.path FROM sources f WHERE f.id=d.source_id),%s) AS TEXT)", packed)
 			}
 			textExpr := "CASE WHEN d.has_text THEN CAST(bench_field(d.block,d.slot,1,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,'','',d.source_id,'',x'') AS TEXT) END"
-			if l.split {
+			if l.split && l.inline {
+				textExpr = "CASE WHEN d.packed IS NOT NULL THEN bench_text(d.id,d.packed) END"
+			} else if l.split {
 				textExpr = "CASE WHEN d.has_text THEN (SELECT bench_text(d.id,t.frame) FROM event_texts t WHERE t.id=d.id) END"
 			}
 			schema += fmt.Sprintf(`CREATE VIEW events AS SELECT d.id,d.session_id,d.source_id,d.source_offset,d.time_ms,d.kind,d.role,d.tool_name,
@@ -269,14 +277,14 @@ func (catalog batchCatalog) insertBatch(ctx context.Context, tx *sql.Tx, l layou
 				sessionRef, sourceRef = e.session, e.source
 			}
 			var text any = e.text.Valid
-			if l.split && !l.direct {
+			if l.split && (!l.direct || l.inline) {
 				text = nil
 				if e.text.Valid {
 					text = enc.EncodeAll([]byte(e.text.String), nil)
 				}
 			}
 			_, err = tx.ExecContext(ctx, "INSERT INTO directory VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", e.id, sessionRef, sourceRef, e.offset, e.stamp, e.kind, e.role, e.tool, e.ordinal, e.duplicate, e.version, block, slot, text)
-			if err == nil && l.direct && l.split && e.text.Valid {
+			if err == nil && l.direct && l.split && !l.inline && e.text.Valid {
 				_, err = tx.ExecContext(ctx, "INSERT INTO event_texts VALUES(?,?)", e.id, enc.EncodeAll([]byte(e.text.String), nil))
 			}
 			data = append(data, encoded...)

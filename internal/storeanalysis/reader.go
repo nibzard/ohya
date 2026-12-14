@@ -16,6 +16,7 @@ import (
 
 var errBlock = errors.New("invalid benchmark block")
 var errDerive = errors.New("cannot reproduce original parser output")
+var ErrDecodeBudget = errors.New("statement exceeded decoded block budget")
 
 type payload struct {
 	raw      string
@@ -100,6 +101,7 @@ type blockReader struct {
 	slots        []payload
 	textID       int64
 	textVal      string
+	decodeBudget int64
 	reads        reads
 }
 
@@ -148,6 +150,9 @@ func (r *blockReader) load(conn *sqlite3.SQLiteConn, block int64) error {
 	if err != nil {
 		return errBlock
 	}
+	if r.decodeBudget > 0 && r.reads.DecodedBytes+int64(len(data)) > r.decodeBudget {
+		return ErrDecodeBudget
+	}
 	h := sha256.Sum256(data)
 	if !bytes.Equal(h[:], checksum) {
 		return errBlock
@@ -167,6 +172,9 @@ func (r *blockReader) decodeText(frame []byte) (string, error) {
 	data, err := r.decoder.DecodeAll(frame, nil)
 	if err != nil {
 		return "", errBlock
+	}
+	if r.decodeBudget > 0 && r.reads.DecodedBytes+int64(len(data)) > r.decodeBudget {
+		return "", ErrDecodeBudget
 	}
 	r.reads.Blocks++
 	r.reads.TextFrames++

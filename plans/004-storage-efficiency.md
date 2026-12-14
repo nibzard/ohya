@@ -64,10 +64,14 @@ analysis scripts. Keep scripts and results in `perf/` and the summary in
 ## Proposed implementation sequence, 2026-12-14
 
 The [offline reader benchmark](../docs/storage-benchmark.md) now compares
-21 layouts in memory or on disk across repeated randomized rounds,
+22 layouts in memory or on disk across repeated randomized rounds,
 concurrent synthetic multi-batch writes (over 1 MiB per batch), passive
 checkpoints, tail reads on fresh snapshots, and usage-weighted latency
-estimates. Live ingestion, authorization and recovery remain open.
+estimates; read compatibility (`events`/`events_settled`, `events_fts` +
+`events_cjk_fts`, `memory.Engine` `DenyIdentifiers` authorization,
+statement/decode budgets, redaction, and single-snapshot WAL isolation)
+is verified in `internal/storeanalysis/compat_test.go`. Live ingestion,
+recovery and the external D1 gates (T099 and two more hubs) remain open.
 Keep the hub format
 unchanged until the benchmark, recovery tests and usage evidence support
 a decision. Use one Go binary and one hub-owned SQLite database.
