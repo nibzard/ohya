@@ -1,0 +1,6 @@
+Audit entry L4 of the bug audit of 2026-12-11.
+diagnose --state without an explicit --db selects hub.db in the state
+directory, by the rule that ohya status already uses (dbFlagExplicit).
+Proof: TestDiagnoseStateDirectorySelectsItsHubDatabase fails without
+the rule, because the artifact then reports the hub.db of the home
+directory.
