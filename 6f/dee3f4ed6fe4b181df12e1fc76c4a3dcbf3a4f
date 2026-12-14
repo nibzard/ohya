@@ -1,0 +1,9 @@
+Audit entry L1 of the bug audit of 2026-12-11.
+The follow of ohya logs replays through the reader of the tailer and
+resumes at the offset where the replay ended. A partial line stays in
+the stream until the rest arrives.
+Proof: TestLogTailerReplayResumesWhereTheReplayEnded,
+TestLogTailerJoinsALineThatArrivesInTwoParts, and
+TestLogsFollowStreamsAnEntryAppendedDuringTheReplay.
+The first subject of this commit had 52 characters; the coordinator
+reworded it before the merge.
