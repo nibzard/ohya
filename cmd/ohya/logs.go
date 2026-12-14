@@ -492,7 +492,7 @@ func followLogs(ctx context.Context, view observe.InstanceView, o logsOptions, s
 	if err != nil {
 		return err
 	}
-	tail := &logTailer{path: path, file: file, info: info, reader: bufio.NewReader(file)}
+	tail := &logTailer{path: path, file: file, info: info}
 	s := styleFor(stdout)
 	emit := func(entry observe.LogEntry) {
 		if !o.matches(entry, 0) {
@@ -505,7 +505,10 @@ func followLogs(ctx context.Context, view observe.InstanceView, o logsOptions, s
 		fmt.Fprintln(stdout, s.wrapHanging(entryTextStyled(s, entry), 2))
 	}
 	sinceMS := o.nowMS() - o.since.Milliseconds()
-	backlog, _, _ := readLogFile(path)
+	backlog, offset, err := tail.replay()
+	if err != nil {
+		return fmt.Errorf("follow instance %s: %w", shortID(view.InstanceID), err)
+	}
 	var replay []observe.LogEntry
 	for _, entry := range backlog {
 		if o.matches(entry, sinceMS) {
@@ -518,10 +521,9 @@ func followLogs(ctx context.Context, view observe.InstanceView, o logsOptions, s
 	for _, entry := range replay {
 		emit(entry)
 	}
-	if _, err := file.Seek(0, io.SeekEnd); err != nil {
-		return err
+	if err := tail.resume(offset); err != nil {
+		return fmt.Errorf("follow instance %s: %w", shortID(view.InstanceID), err)
 	}
-	tail.reader = bufio.NewReader(file)
 	for {
 		entries, err := tail.poll()
 		if err != nil {
@@ -539,10 +541,54 @@ func followLogs(ctx context.Context, view observe.InstanceView, o logsOptions, s
 }
 
 type logTailer struct {
-	path   string
-	file   *os.File
-	info   os.FileInfo
-	reader *bufio.Reader
+	path    string
+	file    *os.File
+	info    os.FileInfo
+	reader  *bufio.Reader
+	partial []byte
+}
+
+func (t *logTailer) replay() ([]observe.LogEntry, int64, error) {
+	if _, err := t.file.Seek(0, io.SeekStart); err != nil {
+		return nil, 0, err
+	}
+	t.reader = bufio.NewReader(io.LimitReader(t.file, logsReadBoundPerFile))
+	entries := []observe.LogEntry{}
+	var torn []byte
+	for {
+		line, err := readLogLine(t.reader)
+		switch {
+		case errors.Is(err, errOversizeLogLine):
+			continue
+		case errors.Is(err, io.EOF) && len(line) > 0:
+			torn = line
+		case err == nil:
+			var entry observe.LogEntry
+			if jerr := json.Unmarshal(line, &entry); jerr == nil && entry.Validate() == nil {
+				entries = append(entries, entry)
+			}
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				return nil, 0, err
+			}
+			break
+		}
+	}
+	position, err := t.file.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return nil, 0, err
+	}
+	return entries, position - int64(t.reader.Buffered()) - int64(len(torn)), nil
+}
+
+func (t *logTailer) resume(offset int64) error {
+	if _, err := t.file.Seek(offset, io.SeekStart); err != nil {
+		return err
+	}
+	t.reader = bufio.NewReader(t.file)
+	t.partial = nil
+	return nil
 }
 
 func (t *logTailer) poll() ([]observe.LogEntry, error) {
@@ -571,17 +617,26 @@ func (t *logTailer) reopen() error {
 	t.file = file
 	t.info = info
 	t.reader = bufio.NewReader(file)
+	t.partial = nil
 	return nil
 }
 
 func (t *logTailer) read() ([]observe.LogEntry, error) {
-	var entries []observe.LogEntry
+	entries := []observe.LogEntry{}
 	for {
 		line, err := readLogLine(t.reader)
-		if errors.Is(err, errOversizeLogLine) {
+		switch {
+		case errors.Is(err, errOversizeLogLine):
+			t.partial = nil
 			continue
-		}
-		if len(line) > 0 {
+		case errors.Is(err, io.EOF) && len(line) > 0:
+			t.partial = append(t.partial, line...)
+			if len(t.partial) > observe.LogLineMaxBytes {
+				t.partial = nil
+			}
+		case err == nil:
+			line = append(t.partial, line...)
+			t.partial = nil
 			var entry observe.LogEntry
 			if jerr := json.Unmarshal(line, &entry); jerr == nil && entry.Validate() == nil {
 				entries = append(entries, entry)

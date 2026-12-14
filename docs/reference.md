@@ -1482,7 +1482,9 @@ report, exit 1 with `--follow`, because there is nothing to stream.
 `--follow` requires exactly one selected instance (`--instance`
 or `--role` disambiguates), replays the lookback window once, then
 streams new entries, follows rotation without re-emitting the rotated
-file, and exits 0 when cancelled. With `--follow --json` each entry is
+file, and exits 0 when cancelled. The stream continues at the end of
+what the replay read, so an entry written while the replay runs is not
+lost; a line that is still being written is held until it is complete. With `--follow --json` each entry is
 one independently versioned envelope per line. Exit 3 marks a partial
 report: no instances, skipped lines, or an unreadable instance.
 

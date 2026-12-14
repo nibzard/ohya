@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -446,5 +447,184 @@ func TestLogsHelpExampleNamesAValidInstanceID(t *testing.T) {
 	}
 	if !observe.ValidInstanceID(strings.TrimPrefix(logsSpec.examples[1], "ohya logs --follow --instance ")) {
 		t.Errorf("the follow example must name an id that --instance accepts: %q", logsSpec.examples[1])
+	}
+}
+
+func appendRawLogLine(instanceDir string, line []byte) error {
+	file, err := os.OpenFile(filepath.Join(instanceDir, "events.jsonl"), os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	_, err = file.Write(line)
+	return err
+}
+
+func appendRawLogLineT(t *testing.T, instanceDir string, line []byte) {
+	t.Helper()
+	if err := appendRawLogLine(instanceDir, line); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func encodedLogLine(t *testing.T, entry observe.LogEntry) []byte {
+	t.Helper()
+	line, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return append(line, '\n')
+}
+
+func openLogTailer(t *testing.T, instanceDir string) *logTailer {
+	t.Helper()
+	path := filepath.Join(instanceDir, "events.jsonl")
+	file, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	info, err := file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &logTailer{path: path, file: file, info: info}
+}
+
+func entryCodes(entries []observe.LogEntry) []string {
+	codes := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		codes = append(codes, entry.EventCode)
+	}
+	return codes
+}
+
+func TestLogTailerReplayResumesWhereTheReplayEnded(t *testing.T) {
+	stateDir := t.TempDir()
+	id := strings.Repeat("3", 32)
+	now := time.Now()
+	startup := logEntryAt(id, "ingest", observe.LevelInfo, observe.EventStartup, now.Add(-3*time.Minute))
+	heartbeat := logEntryAt(id, "ingest", observe.LevelInfo, observe.EventHeartbeat, now.Add(-2*time.Minute))
+	instanceDir := seedLogInstance(t, stateDir, id, "ingest", now.UnixMilli(), []observe.LogEntry{startup, heartbeat})
+	torn := encodedLogLine(t, logEntryAt(id, "uploader", observe.LevelWarn, observe.EventTransportOffline, now.Add(-time.Minute)))
+	appendRawLogLineT(t, instanceDir, torn[:len(torn)/2])
+
+	tail := openLogTailer(t, instanceDir)
+	backlog, offset, err := tail.replay()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := entryCodes(backlog); !slices.Equal(got, []string{string(observe.EventStartup), string(observe.EventHeartbeat)}) {
+		t.Fatalf("replay = %v, want the two complete entries", got)
+	}
+	info, err := tail.file.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := info.Size() - int64(len(torn)/2); offset != want {
+		t.Fatalf("resume offset = %d, want %d: the start of the torn line", offset, want)
+	}
+
+	appendRawLogLineT(t, instanceDir, torn[len(torn)/2:])
+	appendRawLogLineT(t, instanceDir, encodedLogLine(t, logEntryAt(id, "ingest", observe.LevelInfo, observe.EventSummary, now)))
+	if err := tail.resume(offset); err != nil {
+		t.Fatal(err)
+	}
+	streamed, err := tail.read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{string(observe.EventTransportOffline), string(observe.EventSummary)}
+	if got := entryCodes(streamed); !slices.Equal(got, want) {
+		t.Fatalf("stream after the replay = %v, want %v", got, want)
+	}
+}
+
+func TestLogTailerJoinsALineThatArrivesInTwoParts(t *testing.T) {
+	stateDir := t.TempDir()
+	id := strings.Repeat("4", 32)
+	now := time.Now()
+	startup := logEntryAt(id, "ingest", observe.LevelInfo, observe.EventStartup, now.Add(-time.Minute))
+	instanceDir := seedLogInstance(t, stateDir, id, "ingest", now.UnixMilli(), []observe.LogEntry{startup})
+	tail := openLogTailer(t, instanceDir)
+	if err := tail.resume(0); err != nil {
+		t.Fatal(err)
+	}
+	read := func(want ...string) {
+		t.Helper()
+		entries, err := tail.read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := entryCodes(entries); !slices.Equal(got, want) {
+			t.Fatalf("read = %v, want %v", got, want)
+		}
+	}
+	read(string(observe.EventStartup))
+
+	line := encodedLogLine(t, logEntryAt(id, "ingest", observe.LevelInfo, observe.EventHeartbeat, now))
+	appendRawLogLineT(t, instanceDir, line[:40])
+	read()
+	appendRawLogLineT(t, instanceDir, line[40:])
+	read(string(observe.EventHeartbeat))
+	appendRawLogLineT(t, instanceDir, encodedLogLine(t, logEntryAt(id, "ingest", observe.LevelInfo, observe.EventSummary, now)))
+	read(string(observe.EventSummary))
+}
+
+type hookWriter struct {
+	syncBuf
+	hook func()
+}
+
+func (w *hookWriter) Write(p []byte) (int, error) {
+	if w.hook != nil {
+		hook := w.hook
+		w.hook = nil
+		hook()
+	}
+	return w.syncBuf.Write(p)
+}
+
+func TestLogsFollowStreamsAnEntryAppendedDuringTheReplay(t *testing.T) {
+	stateDir := t.TempDir()
+	id := strings.Repeat("5", 32)
+	now := time.Now()
+	instanceDir := seedLogInstance(t, stateDir, id, "ingest", now.UnixMilli(), []observe.LogEntry{
+		logEntryAt(id, "ingest", observe.LevelInfo, observe.EventStartup, now.Add(-3*time.Minute)),
+		logEntryAt(id, "ingest", observe.LevelInfo, observe.EventHeartbeat, now.Add(-2*time.Minute)),
+	})
+	late := encodedLogLine(t, logEntryAt(id, "uploader", observe.LevelWarn, observe.EventTransportOffline, now))
+	var hookErr error
+	stdout := &hookWriter{hook: func() { hookErr = appendRawLogLine(instanceDir, late) }}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- followLogs(ctx, observe.InstanceView{InstanceID: id, Dir: instanceDir}, logsOptions{
+			since: time.Hour,
+			limit: 100,
+			nowMS: func() int64 { return time.Now().UnixMilli() },
+		}, stdout)
+	}()
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(stdout.String(), string(observe.EventTransportOffline)) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("cancelled follow returned %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("cancelled follow did not return")
+	}
+	if hookErr != nil {
+		t.Fatal(hookErr)
+	}
+	for _, code := range []observe.EventCode{observe.EventStartup, observe.EventHeartbeat, observe.EventTransportOffline} {
+		if got := strings.Count(stdout.String(), string(code)); got != 1 {
+			t.Errorf("%s appeared %d times, want once:\n%s", code, got, stdout.String())
+		}
 	}
 }
