@@ -1,14 +1,18 @@
 # Benchmark compressed Event readers
 
 > **Current status (December 14, 2026):** Keep the hub schema unchanged. Across
-> five randomized disk rounds on a 20,000-Event hub sample, `raw-1024KiB`
-> reached `4.16×` smaller allocated space (`4.65×` occupied) but slowed
-> `search-cli` p95 from `7.164` to `28.172 ms`. `split-64KiB-factored` reached
-> `3.09×` allocated (`3.32×` occupied) with near-control `search-cli` p95
-> (`7.452` vs. `7.164 ms`) and `63.3%` lower cold reads, but slowed `sessions`
-> grouping (`1.561` to `9.542 ms` p95 via `events` view joins), `conversation`,
-> `metadata`, `record`, and `analytics`. See the [five-round randomized disk
-> run](#five-round-randomized-disk-run-on-december-14-2026) below.
+> five randomized disk rounds after separating `sessions` table lookups from
+> `events-by-session` grouping, adding a 1-row `bench_text` cache, and testing
+> join-free direct-ID layouts: `joint-64KiB-direct` (`2.87×` allocated /
+> `3.08×` occupied) and `split-64KiB-direct` (`2.54×` / `2.70×`) eliminated the
+> `events` view-join penalty (`events-by-session` `1.220–1.224 ms` vs.
+> `1.221 ms` control; `all/calls` median `1.218–1.223 ms` vs. `1.207 ms`).
+> `split-64KiB-no-dict` (`2.85×` / `3.05×`) kept inline text frames smaller than
+> out-of-line `event_texts`, while `joint-64KiB-direct` was smaller still with
+> faster `record`/`metadata` lookups and zero recovery coupling to a separate
+> text table, at higher `search-cli` latency (`8.802` vs. `6.463 ms` p95). See
+> the [join-free direct-ID run](#join-free-direct-ids-and-out-of-line-text-on-december-14-2026)
+> below.
 
 Run from the checkout on a hub.
 
@@ -18,7 +22,7 @@ make build
 ```
 
 The command opens the hub read-only. Use `--db PATH` for another hub.
-It takes one sample and builds 18 disposable SQLite databases in memory by default,
+It takes one sample and builds 21 disposable SQLite databases in memory by default,
 one at a time. It prints aggregate JSON. It never runs SQL from transcripts
 or exposes the experimental readers through the live SQL tool.
 
@@ -78,8 +82,19 @@ compression and query results.
   the quoted string by decoding the text frame (incrementing `Blocks`
   and `TextFrames`), verifies the digest before returning the record,
   and caches the restored `raw_json` in the single-block cache. Direct
-  `text` reads via `bench_text` remain uncached. This makes the text
-  frame essential for recovery of matching records.
+  `text` reads via `bench_text` keep a one-Event cache (`textID`) so a query
+  that tests and projects `text` on the same row (such as `conversation`)
+  decodes that text frame once instead of twice; `restore()` calls the uncached
+  decoder directly. Factoring makes the text frame essential for recovery of
+  matching records.
+- `joint-64KiB-direct`, `split-64KiB-direct` and `split-64KiB-direct-factored`
+  store text `session_id` and `source_id` directly in `directory` so the
+  `events` view reads `directory` without `JOIN sessions` or `JOIN sources`
+  (passing empty strings for `agent`, `native`, and `path` on `raw_json` /
+  joint reads, and using scalar lookups only when non-joint `metadata` needs
+  the parser). The two split `-direct` layouts store compressed text frames
+  in a separate `event_texts(id INTEGER PRIMARY KEY, frame BLOB)` table
+  instead of inline on `directory`.
 
 `BlockFrameBytes` and `TextFrameBytes` count compressed payload bytes
 before synthetic writes. `DictionaryBytes` counts the shared prefix once.
@@ -90,25 +105,30 @@ SQLite page overhead. Use `DatabaseBytes` (allocated) and `OccupiedBytes`
 `Pages` reports bytes before synthetic writes. A transaction measures
 how many pages each table and its indexes release in the disposable
 database. It rolls back before verification. `Search` includes the full
-search index. `Blocks` includes archive frames and checksums. `Events`
-includes the Event table or directory, its indexes and any separate
-text frames. `Free` counts reusable pages. `FreeBeforeOptimizeBytes`
-measures the freelist immediately before `INSERT INTO events_fts(events_fts)
-VALUES('optimize')`, isolating the ~4.13–4.16 MiB of freelist pages left
-by FTS5 segment merges during index optimization. `Other` includes the
-schema, catalog, markers and any dictionary. Together all five `Pages`
-buckets equal `DatabaseBytes`.
+search index. `Blocks` includes archive frames and checksums. `Texts`
+(omitted when zero) includes the out-of-line `event_texts` table on split
+`-direct` layouts. `Events` includes the Event table or directory, its
+indexes and any inline text frames. `Free` counts reusable pages.
+`FreeBeforeOptimizeBytes` measures the freelist immediately before
+`INSERT INTO events_fts(events_fts) VALUES('optimize')`, isolating the
+~4.13–4.16 MiB of freelist pages left by FTS5 segment merges during index
+optimization. `Other` includes the schema, catalog, markers and any
+dictionary. Together all `Pages` buckets equal `DatabaseBytes`.
 
-All compressed layouts store integer references. Only the split layouts
-use a nullable text frame in place of a flag for non-null text.
+Integer-keyed compressed layouts store integer references in `directory`;
+`-direct` layouts store text `session_id` and `source_id` directly. Only the
+split layouts use a nullable text frame (inline on `directory` or out-of-line
+in `event_texts`) in place of a flag for non-null text.
 A private SQLite function reads blocks on the same connection.
 Each archive block load checks the SHA-256 digest of the decoded bytes. The reader keeps
-one decoded block and any fields already parsed from it. The benchmark
+one decoded block, any fields already parsed from it, and the last decoded
+`bench_text` Event ID. The benchmark
 checks every reconstructed Event against its input before timing queries.
 
-The workload covers Session discovery by grouping sampled Events, a
-marker join, a timeline, single raw and metadata lookups, a conversation,
-JSON analytics over up to 500 IDs and ranked search with snippets. The
+The workload covers `sessions` table recency lookups, `events-by-session`
+grouping across `events`, a marker join, a timeline, single raw and metadata
+lookups, a conversation, JSON analytics over up to 500 IDs and ranked search
+with snippets. The
 marker tests the join pattern without copying annotations. Search rotates
 through five fixed terms. The benchmark checks ordered result digests
 against the control and requires zero block loads for directory queries.
@@ -480,3 +500,142 @@ the decoded block cache initially empty during concurrent synthetic writes:
 3. Recheck Plan 002's [T099 acceptance gate](../plans/002-usage-instrumentation.md#acceptance-gate-for-plan-004-decisions)
    (129 of 200 required Codex SQL calls in this 30-day window) before making
    a Plan 004 D1 decision.
+
+## Join-free direct IDs and out-of-line text on December 14, 2026
+
+This run tested the workload split (`sessions` vs. `events-by-session`), the
+1-row `bench_text` cache, and the three join-free `-direct` layouts against
+the prior candidates across five randomized rounds:
+
+```sh
+./bin/ohya store benchmark --ranges 40 --disk "$DIR" --usage 30d --until 2026-12-14T09:18:11Z --rounds 5 --seed 14 --layouts raw-1024KiB,joint-64KiB-direct,split-64KiB-no-dict,split-64KiB-direct,split-64KiB-direct-factored
+```
+
+- **Environment:** revision `d90f1f5` (dirty), Go `go1.27.3`, `linux/amd64`,
+  SQLite `3.54.1`, 8 CPUs (`GOMAXPROCS=8`), Zstandard `SpeedBetterCompression`,
+  `WAL, synchronous=FULL, cache_size=-8192, mmap_size=0, wal_autocheckpoint=0, passive checkpoints`.
+- **Sample & factoring hit rate:** 20,000 Events (`codex`: 11,865;
+  `claude-code`: 8,020; `pi`: 101; `antigravity`: 14) from 218 Sessions and
+  219 Sources totaling 69,688,338 raw bytes. Non-null text appeared on 9,901
+  Events, and `factor()` matched 4,829 (`48.8%` of text-bearing Events;
+  `24.1%` of all Events). Across the 20 analytics range queries, 10,000 row
+  visits triggered 2,672 extra text-frame decodes (`26.7%`).
+- **Usage mix (30 days ending `2026-12-14T09:18:11Z`):** 1,614 SQL calls
+  total, 1,542 matched (`95.5%`) across 99 Sessions (`claude-code`: 1,485
+  calls / 1,417 matched / 86 Sessions; `codex`: 129 calls / 125 matched /
+  13 Sessions). Call counts: `analytics` 435, `sessions` 287, `search-cli`
+  258, `conversation` 242, `events-by-session` 147, `metadata` 68, `marker`
+  51, `record` 49, `timeline` 5. Session-weighted totals: `sessions` 38.42,
+  `conversation` 24.81, `search-cli` 18.93, `analytics` 4.21, `marker` 4.16,
+  `events-by-session` 3.91, `metadata` 2.70, `timeline` 1.39, `record` 0.47.
+
+### Storage and write behavior
+
+All six layouts verified 20,000 sampled Events before writes and 20,704 Events
+after 44 commits per round (max batch `1.11 MiB` / `1,163,120 B`; all 44
+passive checkpoints deferred during pinned workload transactions and
+checkpointed prior frames between workloads). Every layout had `0.00 MiB` free
+pages before `events_fts` `optimize` and `4.13 MiB` afterward. `current` and
+`split-64KiB-direct` varied by one SQLite page (`4 KiB`) across rounds; all
+other layouts had identical page counts in all five rounds. Cold reads, WAL,
+peak, commit and tail-read figures are medians across the five rounds.
+
+| Layout | Alloc MiB | Occ MiB | Search MiB | Events MiB | Texts MiB | Blocks MiB | Other MiB | Cold read MiB | WAL / Peak MiB | Commit med / p95 ms | Tail read med / p95 ms | Max chk frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `current` | 117.06 | 112.93 | 5.95 | 106.82 | 0.00 | 0.00 | 0.16 | 67.01 | 12.56 / 134.32 | 4.37 / 7.17 | 0.095 / 0.431 | 3,011 |
+| `raw-1024KiB` | 29.36 (`3.99×`) | 25.23 (`4.48×`) | 5.95 | 1.86 | 0.00 | 17.26 | 0.16 | 18.66 (`-72.2%`) | 3.38 / 32.80 | 4.88 / 12.88 | 0.345 / 0.613 | 763 |
+| `joint-64KiB-direct` | 40.80 (`2.87×`) | 36.68 (`3.08×`) | 5.95 | 6.79 | 0.00 | 23.77 | 0.16 | 25.53 (`-61.9%`) | 4.17 / 45.07 | 4.63 / 7.53 | 0.221 / 0.600 | 941 |
+| `split-64KiB-no-dict` | 41.12 (`2.85×`) | 37.00 (`3.05×`) | 5.95 | 9.96 | 0.00 | 20.93 | 0.16 | 28.70 (`-57.2%`) | 3.49 / 44.70 | 4.71 / 8.50 | 0.300 / 0.698 | 792 |
+| `split-64KiB-direct` | 46.02 (`2.54×`) | 41.89 (`2.70×`) | 5.95 | 6.79 | 8.06 | 20.93 | 0.16 | 25.38 (`-62.1%`) | 4.42 / 50.54 | 5.01 / 8.19 | 0.222 / 0.598 | 999 |
+| `split-64KiB-direct-factored` | 42.82 (`2.73×`) | 38.70 (`2.92×`) | 5.95 | 6.79 | 8.06 | 17.73 | 0.16 | 25.13 (`-62.5%`) | 4.46 / 47.37 | 5.06 / 10.57 | 0.293 / 0.684 | 1,006 |
+
+Comparing `split-64KiB-no-dict` with `split-64KiB-direct` separates the cost of
+direct text IDs and out-of-line `event_texts`: direct `TEXT` IDs plus a
+compact `directory` without inline `packed` blobs used `6.79 MiB` (`Events`),
+but adding the separate `event_texts` primary-key B-tree added `8.06 MiB`
+(`Texts`), making `split-64KiB-direct` (`46.02 MiB`) `4.90 MiB` larger than
+`split-64KiB-no-dict` (`41.12 MiB`) and larger than `joint-64KiB-direct`
+(`40.80 MiB`).
+
+### Pooled latencies across all workloads (`concurrent/empty`, 100 samples each)
+
+Values are `median / p95` milliseconds pooled across the five rounds with
+the decoded block cache initially empty during concurrent synthetic writes:
+
+| Workload | `current` | `raw-1024KiB` | `joint-64KiB-direct` | `split-64KiB-no-dict` | `split-64KiB-direct` | `split-64KiB-direct-factored` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `sessions` | 0.015 / 0.047 | 0.015 / 0.028 | 0.015 / 0.047 | 0.015 / 0.026 | 0.015 / 0.029 | 0.015 / 0.027 |
+| `events-by-session` | 1.221 / 1.344 | 5.824 / 6.376 | 1.220 / 1.379 | 6.359 / 9.155 | 1.224 / 1.364 | 1.221 / 1.490 |
+| `marker` | 0.037 / 0.093 | 0.050 / 0.085 | 0.048 / 0.094 | 0.053 / 0.100 | 0.057 / 0.104 | 0.063 / 0.135 |
+| `timeline` | 0.058 / 0.076 | 0.065 / 0.083 | 0.059 / 0.124 | 0.070 / 0.124 | 0.063 / 0.083 | 0.067 / 0.092 |
+| `record` | 0.009 / 0.034 | 0.252 / 1.712 | 0.110 / 0.168 | 0.141 / 0.208 | 0.115 / 0.188 | 0.107 / 0.166 |
+| `conversation` | 0.060 / 0.135 | 0.805 / 2.095 | 0.321 / 0.697 | 0.169 / 0.265 | 0.170 / 0.294 | 0.184 / 0.340 |
+| `metadata` | 0.008 / 0.024 | 0.264 / 1.772 | 0.108 / 0.151 | 0.176 / 0.295 | 0.136 / 0.233 | 0.131 / 0.220 |
+| `analytics` | 2.298 / 6.119 | 7.356 / 25.703 | 8.914 / 28.122 | 7.776 / 27.605 | 7.553 / 26.357 | 10.403 / 28.376 |
+| `search-cli` | 4.004 / 6.463 | 16.736 / 28.765 | 5.958 / 8.802 | 4.326 / 6.935 | 4.318 / 6.911 | 4.291 / 6.834 |
+| `search` | 5.051 / 8.777 | 25.017 / 34.302 | 9.493 / 14.732 | 5.783 / 10.070 | 5.794 / 10.069 | 5.757 / 9.798 |
+| `search-ranked` | 2.555 / 4.268 | 6.736 / 14.689 | 3.351 / 5.177 | 2.688 / 4.438 | 2.674 / 4.426 | 2.685 / 4.418 |
+| `all/calls` | 1.207 / 6.119 | 4.832 / 25.703 | 1.218 / 11.977 | 2.493 / 10.676 | 1.223 / 10.448 | 1.220 / 13.503 |
+| `all/sessions` | 0.048 / 4.879 | 0.263 / 18.755 | 0.143 / 8.489 | 0.111 / 6.832 | 0.108 / 6.779 | 0.122 / 6.814 |
+| `claude-code/calls` | 1.211 / 5.960 | 4.870 / 25.495 | 1.227 / 12.456 | 2.894 / 11.190 | 1.230 / 10.541 | 1.227 / 13.766 |
+| `claude-code/sessions` | 0.048 / 4.879 | 0.261 / 18.755 | 0.141 / 8.584 | 0.101 / 6.839 | 0.104 / 6.790 | 0.119 / 6.823 |
+| `codex/calls` | 0.053 / 6.332 | 0.641 / 28.202 | 0.249 / 8.494 | 0.159 / 6.767 | 0.152 / 6.777 | 0.160 / 6.755 |
+| `codex/sessions` | 0.047 / 4.817 | 0.281 / 18.539 | 0.146 / 7.745 | 0.138 / 6.515 | 0.130 / 5.493 | 0.138 / 6.073 |
+
+### What this run established
+
+1. **Separating `sessions` fixed the weighted latency distortion:** Real
+   `sessions` table queries ran in `0.015 ms` median across every layout.
+   Once `events-by-session` (`147` calls, `3.91` weighted sessions) was
+   separated from `sessions` (`287` calls, `38.42` weighted sessions),
+   `all/sessions` median on `current` dropped from `1.211` to `0.048 ms`
+   (`0.108–0.143 ms` on the `-direct` layouts).
+2. **Direct IDs eliminated the `events` view-join tax:** Removing
+   `JOIN sessions` and `JOIN sources` from the `events` view restored
+   covering-index scans on `timeline(session_id, time_ms, id)`, dropping
+   `events-by-session` from `5.824–6.359 ms` down to `1.220–1.224 ms`
+   (matching `current` at `1.221 ms`) and bringing `all/calls` median to
+   `1.218–1.223 ms` (`current` `1.207 ms`).
+3. **One-row `bench_text` caching halved `conversation` text decodes:** All
+   three `split-64KiB-*` layouts decoded `200` text frames for `200`
+   returned `conversation` rows (`240,597` decoded bytes in Round 1) rather
+   than `2×` per row, cutting `split-64KiB-no-dict` `conversation` to
+   `0.169 / 0.265 ms` (and `0.147 / 0.382 ms` on `cold/empty`, faster than
+   `current`'s `0.244 / 2.255 ms` cold p95).
+4. **Cold and repeat-cache contrasts:** On `cold/empty`, `raw-1024KiB` and
+   `split-64KiB-no-dict` (which keep inline `directory` columns compact and
+   have no `event_texts` or `joint` lookup) gave the fastest `timeline` p95
+   (`0.064–0.069 ms` vs. `1.296 ms` on `current`). On `concurrent/repeat`,
+   the single-block cache reduced `joint-64KiB-direct` and `split-64KiB-direct*`
+   `record` median to `0.009 ms` and `metadata` to `0.007–0.010 ms` (matching
+   `current` at `0.005 ms`).
+5. **Recovery asymmetry is verified by test:** `TestSplitTextRecoveryDifference`
+   in [factor_test.go](../internal/storeanalysis/factor_test.go) verifies
+   that corrupting or deleting an `event_texts` row leaves `raw_json` exact
+   and `text` re-derivable on `split-64KiB-direct`, whereas
+   `split-64KiB-direct-factored` fails `raw_json` reads on both corruption
+   and deletion. Because `split-64KiB-direct-factored` (`42.82 MiB`) also
+   remained larger than `joint-64KiB-direct` (`40.80 MiB`) and
+   `split-64KiB-no-dict` (`41.12 MiB`), factoring does not earn its
+   recovery risk.
+
+### Next steps toward Plan 004 D1
+
+1. **Test inline `split-64KiB` with direct `TEXT` IDs (or slim `sessions`/`sources`
+   avoidance):** `joint-64KiB-direct` (`40.80 MiB`) beat `split-64KiB-direct`
+   (`46.02 MiB`) because out-of-line `event_texts` pays `8.06 MiB` of
+   row-index overhead. Test `split-64KiB` with direct `TEXT` IDs and inline
+   `packed` blobs (no `event_texts` table) to see whether it combines
+   `split`'s `search-cli` parity (`6.9 ms` p95) with `joint-64KiB-direct`'s
+   `~40 MiB` size and `1.22 ms` `events-by-session`.
+2. **Prototype [query authorization](../internal/memory/query.go) and
+   statement memory bounds:** Verify that `go-sqlite3`'s `RegisterAuthorizer`
+   callback (invoked for `SQLITE_READ` on internal tables and
+   `SQLITE_FUNCTION` on SQL functions) blocks arbitrary SQL from reading
+   `blocks`, `directory`, `event_texts`, or calling decoder functions while
+   allowing reads through the `events` / `events_settled` views, and bound
+   decoded bytes per statement.
+3. **Run on two more hubs and finish Plan 002 T099:** Wait for Plan 002's
+   [T099 acceptance gate](../plans/002-usage-instrumentation.md#acceptance-gate-for-plan-004-decisions)
+   (129 of 200 Codex SQL calls in the 30-day window) and measure the leading
+   candidates on two additional hubs (`≥2×` required on all three hubs).

@@ -64,7 +64,7 @@ analysis scripts. Keep scripts and results in `perf/` and the summary in
 ## Proposed implementation sequence, 2026-12-14
 
 The [offline reader benchmark](../docs/storage-benchmark.md) now compares
-18 layouts in memory or on disk across repeated randomized rounds,
+21 layouts in memory or on disk across repeated randomized rounds,
 concurrent synthetic multi-batch writes (over 1 MiB per batch), passive
 checkpoints, tail reads on fresh snapshots, and usage-weighted latency
 estimates. Live ingestion, authorization and recovery remain open.

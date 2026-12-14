@@ -67,7 +67,8 @@ func workloads() []workload {
 		return []any{terms[i%len(terms)]}
 	}
 	return []workload{
-		{"sessions", "SELECT session_id,max(time_ms) AS last_seen FROM events GROUP BY session_id ORDER BY last_seen DESC,session_id LIMIT 10", func(sampleEvent, int) []any { return nil }, true},
+		{"sessions", "SELECT id,agent,last_event_at_ms FROM sessions ORDER BY last_event_at_ms DESC,id LIMIT 10", func(sampleEvent, int) []any { return nil }, true},
+		{"events-by-session", "SELECT session_id,max(time_ms) AS last_seen FROM events GROUP BY session_id ORDER BY last_seen DESC,session_id LIMIT 10", func(sampleEvent, int) []any { return nil }, true},
 		{"marker", "SELECT e.id,e.kind FROM markers m JOIN events e ON e.id=m.event_id WHERE e.session_id=? ORDER BY e.id LIMIT 1", session, true},
 		{"timeline", "SELECT id,time_ms,kind,role,tool_name FROM events WHERE session_id=? ORDER BY time_ms DESC,id DESC LIMIT 20", session, true},
 		{"record", "SELECT raw_json FROM events WHERE id=?", id, false},
@@ -178,8 +179,7 @@ func measure(ctx context.Context, db preparer, r *blockReader, w workload, recor
 	for i := range trials {
 		e := records[len(records)*(2*i+1)/(2*trials)]
 		args := w.args(e, i)
-		r.block = 0
-		r.slots = nil
+		r.resetCache()
 		for j := range pair {
 			r.reads = reads{}
 			start := time.Now()
@@ -243,7 +243,7 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 	if err = db.QueryRowContext(ctx, "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size").Scan(&result.DatabaseBytes); err != nil {
 		return result, err
 	}
-	result.Pages, err = scratchPages(ctx, db, l.size > 0)
+	result.Pages, err = scratchPages(ctx, db, l.size > 0, l.direct && l.split)
 	if err != nil {
 		return result, err
 	}
@@ -255,7 +255,11 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 		}
 	}
 	if l.split {
-		if err = db.QueryRowContext(ctx, "SELECT coalesce(sum(length(packed)),0) FROM directory").Scan(&result.TextFrameBytes); err != nil {
+		query := "SELECT coalesce(sum(length(packed)),0) FROM directory"
+		if l.direct {
+			query = "SELECT coalesce(sum(length(frame)),0) FROM event_texts"
+		}
+		if err = db.QueryRowContext(ctx, query).Scan(&result.TextFrameBytes); err != nil {
 			return result, err
 		}
 	}
@@ -371,6 +375,11 @@ func RunBenchmark(ctx context.Context, hub *sql.DB, opt BenchmarkOptions) (Bench
 	for _, kib := range []int{64, 256} {
 		layouts = append(layouts, layout{name: fmt.Sprintf("split-%dKiB-factored", kib), size: kib << 10, split: true, factored: true})
 	}
+	layouts = append(layouts,
+		layout{name: "joint-64KiB-direct", size: 64 << 10, joint: true, direct: true},
+		layout{name: "split-64KiB-direct", size: 64 << 10, split: true, direct: true},
+		layout{name: "split-64KiB-direct-factored", size: 64 << 10, split: true, direct: true, factored: true},
+	)
 	if len(opt.Layouts) > 0 {
 		selected := slices.Clone(layouts[:1])
 		for _, name := range opt.Layouts {

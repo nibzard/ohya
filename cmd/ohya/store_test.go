@@ -80,7 +80,14 @@ func TestBenchmarkWeights(t *testing.T) {
 	if err != nil || strings.Contains(string(b), "private") || strings.Contains(string(b), "three") {
 		t.Fatal("usage details leaked")
 	}
-	for q, name := range map[string]string{"SELECT text FROM events": "conversation", "select * from sessions": "sessions", "select time_ms from events": "timeline", "select * from events_fts": "search-cli", "select * from annotations": "marker"} {
+	for q, name := range map[string]string{
+		"SELECT text FROM events": "conversation",
+		"select * from sessions":  "sessions",
+		"select session_id, max(time_ms) from events group by session_id": "events-by-session",
+		"select time_ms from events":                                      "timeline",
+		"select * from events_fts":                                        "search-cli",
+		"select * from annotations":                                       "marker",
+	} {
 		if queryWorkload(q) != name {
 			t.Fatal(name)
 		}

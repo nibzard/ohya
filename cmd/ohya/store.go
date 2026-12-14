@@ -27,7 +27,7 @@ var benchmarkSpec = commandSpec{
 	name:        "ohya store benchmark",
 	synopsis:    "measure storage and retrieval on a read-only sample",
 	usageLine:   "ohya store benchmark [flags]",
-	description: "Compare 18 scratch layouts on the same read-only Event sample. By default all data stays in memory. --disk DIR temporarily writes private transcript copies and tests concurrent synthetic writes.",
+	description: "Compare 21 scratch layouts on the same read-only Event sample. By default all data stays in memory. --disk DIR temporarily writes private transcript copies and tests concurrent synthetic writes.",
 	examples:    []string{"ohya store benchmark", "ohya store benchmark --ranges 2", `ohya store benchmark --disk "$HOME" --rounds 5 --usage 30d`},
 }
 

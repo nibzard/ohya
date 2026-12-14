@@ -313,8 +313,7 @@ func benchmarkDisk(ctx context.Context, path string, db *sql.DB, r *blockReader,
 		return nil, err
 	}
 	result.PeakObservedBytes = max(result.AfterWritesBytes, result.CheckpointBytes)
-	r.block = 0
-	r.slots = nil
+	r.resetCache()
 	result.VerifiedAfterWrites, err = verifyLayout(ctx, db, append(records, extra...))
 	if err != nil {
 		return nil, err

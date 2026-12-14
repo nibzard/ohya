@@ -7,9 +7,10 @@ import (
 
 type PageUsage struct {
 	Search, Blocks, Events, Free, Other int64
+	Texts                               int64 `json:",omitempty"`
 }
 
-func scratchPages(ctx context.Context, db *sql.DB, compressed bool) (PageUsage, error) {
+func scratchPages(ctx context.Context, db *sql.DB, compressed, texts bool) (PageUsage, error) {
 	var p PageUsage
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -39,6 +40,11 @@ func scratchPages(ctx context.Context, db *sql.DB, compressed bool) (PageUsage, 
 	if compressed {
 		events = "directory"
 		if err = measure("blocks", &p.Blocks); err != nil {
+			return p, err
+		}
+	}
+	if texts {
+		if err = measure("event_texts", &p.Texts); err != nil {
 			return p, err
 		}
 	}

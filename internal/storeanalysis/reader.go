@@ -98,7 +98,16 @@ type blockReader struct {
 	parsers      map[string]store.ParserDeriver
 	block        int64
 	slots        []payload
+	textID       int64
+	textVal      string
 	reads        reads
+}
+
+func (r *blockReader) resetCache() {
+	r.block = 0
+	r.slots = nil
+	r.textID = 0
+	r.textVal = ""
 }
 
 func newReader(joint bool, dict []byte) (*blockReader, error) {
@@ -165,8 +174,21 @@ func (r *blockReader) decodeText(frame []byte) (string, error) {
 	return string(data), nil
 }
 
+func (r *blockReader) decodeEventText(id int64, frame []byte) (string, error) {
+	if id != 0 && id == r.textID {
+		return r.textVal, nil
+	}
+	text, err := r.decodeText(frame)
+	if err != nil {
+		return "", err
+	}
+	r.textID = id
+	r.textVal = text
+	return text, nil
+}
+
 func (r *blockReader) register(c *sqlite3.SQLiteConn) error {
-	if err := c.RegisterFunc("bench_text", r.decodeText, false); err != nil {
+	if err := c.RegisterFunc("bench_text", r.decodeEventText, false); err != nil {
 		return err
 	}
 	return c.RegisterFunc("bench_field", func(block, slot, column, offset, duplicate, version int64, agent, native, source, path string, packed []byte) (any, error) {

@@ -34,7 +34,9 @@ func queryWorkload(query string) string {
 		return "metadata"
 	case strings.Contains(q, "events") && strings.Contains(q, "text"):
 		return "conversation"
-	case strings.Contains(q, "sessions") || strings.Contains(q, "group by session_id"):
+	case strings.Contains(q, "group by session_id") || (strings.Contains(q, "events") && strings.Contains(q, "group by")):
+		return "events-by-session"
+	case strings.Contains(q, "sessions"):
 		return "sessions"
 	case strings.Contains(q, "events") && strings.Contains(q, "time_ms"):
 		return "timeline"

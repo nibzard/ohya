@@ -17,17 +17,24 @@ How to use this file:
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
 - [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). A 5-round
-  randomized disk run (`--ranges 40 --rounds 5 --seed 14 --usage 30d`,
-  20,000 Events) confirmed FTS5 `optimize` creates the `4.16 MiB` freelist
-  (`0.00 MiB` free before it). `raw-1024KiB` reached `4.16×` allocated
-  (`4.65×` occupied) at `4×` slower search; `split-64KiB-factored` reached
-  `3.09×` allocated (`3.32×` occupied) with near-parity `search-cli` p95
-  (`7.452` vs `7.164 ms`) and `63.3%` lower cold reads, but slowed
-  `conversation`, `metadata`, `record`, `analytics`, and `sessions`
-  grouping (`1.561` to `9.542 ms` p95 from `events` view joins and
-  `queryWorkload` mapping `FROM sessions` to `events` grouping). Separate
-  `sessions` lookups, fix the view-join scan, test damaged text-frame
-  recovery, and recheck T099 (129/200 Codex calls) before a
+  randomized disk run of the 21-layout suite (`--ranges 40 --rounds 5
+  --seed 14 --usage 30d`, 20,000 Events) split `sessions` table lookups
+  (`0.015 ms` median) from `events-by-session` grouping, added a 1-row
+  `bench_text` cache (1.0 decode/row on `conversation`, down from 2.0),
+  and tested join-free `-direct` layouts (`joint-64KiB-direct`,
+  `split-64KiB-direct`, `split-64KiB-direct-factored` with out-of-line
+  `event_texts`). Direct IDs restored `COVERING INDEX timeline`, dropping
+  `events-by-session` to `1.220–1.224 ms` (`current` `1.221 ms`) and
+  `all/calls` median to `1.218–1.223 ms` (`current` `1.207 ms`).
+  `joint-64KiB-direct` took `40.80 MiB` allocated / `36.68 MiB` occupied
+  (`2.87×` / `3.08×`), smaller than `split-64KiB-direct` (`46.02 MiB`,
+  where `event_texts` added `8.06 MiB` B-tree overhead) and
+  `split-64KiB-direct-factored` (`42.82 MiB`), with no recovery coupling
+  to a separate text table (`TestSplitTextRecoveryDifference` proves
+  factored `raw_json` is lost if `event_texts` is damaged/deleted). Next:
+  test inline-`packed` `split-64KiB` with direct IDs, prototype
+  `internal/memory/query.go` authorizer & decode budgets, run on 2 more
+  hubs, and recheck T099 (129/200 Codex calls) before a
   [plan 004](plans/004-storage-efficiency.md) decision. Keep bulk JSON
   analysis separate (3 Sessions made 85% of explicit raw queries in 30d).
   See `/notes/2026-12-14-ohya-hub-storage.md`.

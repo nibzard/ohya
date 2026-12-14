@@ -84,12 +84,14 @@ type layout struct {
 	joint    bool
 	split    bool
 	factored bool
+	direct   bool
 	dict     []byte
 }
 
 const catalog = `PRAGMA temp_store=MEMORY;
 PRAGMA max_page_count=131072;
-CREATE TABLE sessions(key INTEGER PRIMARY KEY,id TEXT UNIQUE,agent TEXT,native TEXT);
+CREATE TABLE sessions(key INTEGER PRIMARY KEY,id TEXT UNIQUE,agent TEXT,native TEXT,last_event_at_ms INTEGER);
+CREATE INDEX sessions_recent ON sessions(last_event_at_ms DESC,id);
 CREATE TABLE markers(event_id INTEGER PRIMARY KEY);
 CREATE TABLE sources(key INTEGER PRIMARY KEY,id TEXT UNIQUE,path TEXT);
 CREATE VIRTUAL TABLE events_fts USING fts5(text,content='events',content_rowid='id',tokenize='porter unicode61');`
@@ -98,9 +100,12 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
 	table, kind, fields := "events", "TEXT", "text TEXT,raw_json TEXT,metadata TEXT"
 	if l.size > 0 {
 		table, kind, fields = "directory", "INTEGER", "block INTEGER,slot INTEGER,has_text INTEGER"
-	}
-	if l.split {
-		fields = "block INTEGER,slot INTEGER,packed BLOB"
+		if l.direct {
+			kind = "TEXT"
+		}
+		if l.split && !l.direct {
+			fields = "block INTEGER,slot INTEGER,packed BLOB"
+		}
 	}
 	schema := fmt.Sprintf(`CREATE TABLE %[1]s(id INTEGER PRIMARY KEY, session_id %[2]s,source_id %[2]s,source_offset INTEGER,
  time_ms INTEGER,kind TEXT,role TEXT,tool_name TEXT,ordinal INTEGER,duplicate_of INTEGER,parser_version INTEGER,
@@ -109,21 +114,43 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
  CREATE INDEX replay ON %[1]s(session_id,ordinal) WHERE ordinal IS NOT NULL AND duplicate_of IS NULL;
  CREATE INDEX duplicates ON %[1]s(duplicate_of) WHERE duplicate_of IS NOT NULL;`, table, kind, fields)
 	if l.size > 0 {
-		packed := "x''"
-		if l.factored {
-			packed = "coalesce(d.packed,x'')"
-		}
-		col := func(n int) string {
-			return fmt.Sprintf("CAST(bench_field(d.block,d.slot,%d,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,s.agent,s.native,f.id,f.path,%s) AS TEXT)", n, packed)
-		}
-		text := "CASE WHEN d.has_text THEN " + col(1) + " END"
-		if l.split {
-			text = "CASE WHEN d.packed IS NOT NULL THEN bench_text(d.packed) END"
-		}
-		schema += fmt.Sprintf(`CREATE TABLE blocks(id INTEGER PRIMARY KEY,frame BLOB,checksum BLOB);
- CREATE VIEW events AS SELECT d.id,s.id AS session_id,f.id AS source_id,d.source_offset,d.time_ms,d.kind,d.role,d.tool_name,
+		schema += "CREATE TABLE blocks(id INTEGER PRIMARY KEY,frame BLOB,checksum BLOB);"
+		if l.direct {
+			if l.split {
+				schema += "CREATE TABLE event_texts(id INTEGER PRIMARY KEY,frame BLOB);"
+			}
+			packed := "x''"
+			if l.factored {
+				packed = "coalesce((SELECT t.frame FROM event_texts t WHERE t.id=d.id),x'')"
+			}
+			rawExpr := fmt.Sprintf("CAST(bench_field(d.block,d.slot,0,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,'','',d.source_id,'',%s) AS TEXT)", packed)
+			metaExpr := "CAST(bench_field(d.block,d.slot,2,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,'','',d.source_id,'',x'') AS TEXT)"
+			if !l.joint {
+				metaExpr = fmt.Sprintf("CAST(bench_field(d.block,d.slot,2,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,(SELECT s.agent FROM sessions s WHERE s.id=d.session_id),(SELECT s.native FROM sessions s WHERE s.id=d.session_id),d.source_id,(SELECT f.path FROM sources f WHERE f.id=d.source_id),%s) AS TEXT)", packed)
+			}
+			textExpr := "CASE WHEN d.has_text THEN CAST(bench_field(d.block,d.slot,1,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,'','',d.source_id,'',x'') AS TEXT) END"
+			if l.split {
+				textExpr = "CASE WHEN d.has_text THEN (SELECT bench_text(d.id,t.frame) FROM event_texts t WHERE t.id=d.id) END"
+			}
+			schema += fmt.Sprintf(`CREATE VIEW events AS SELECT d.id,d.session_id,d.source_id,d.source_offset,d.time_ms,d.kind,d.role,d.tool_name,
+ d.ordinal,d.duplicate_of,d.parser_version,%s AS text,%s AS raw_json,%s AS metadata
+ FROM directory d;`, textExpr, rawExpr, metaExpr)
+		} else {
+			packed := "x''"
+			if l.factored {
+				packed = "coalesce(d.packed,x'')"
+			}
+			col := func(n int) string {
+				return fmt.Sprintf("CAST(bench_field(d.block,d.slot,%d,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,s.agent,s.native,f.id,f.path,%s) AS TEXT)", n, packed)
+			}
+			text := "CASE WHEN d.has_text THEN " + col(1) + " END"
+			if l.split {
+				text = "CASE WHEN d.packed IS NOT NULL THEN bench_text(d.id,d.packed) END"
+			}
+			schema += fmt.Sprintf(`CREATE VIEW events AS SELECT d.id,s.id AS session_id,f.id AS source_id,d.source_offset,d.time_ms,d.kind,d.role,d.tool_name,
  d.ordinal,d.duplicate_of,d.parser_version,%s AS text,%s AS raw_json,%s AS metadata
  FROM directory d JOIN sessions s ON s.key=d.session_id JOIN sources f ON f.key=d.source_id;`, text, col(0), col(2))
+		}
 	}
 	if _, err := db.ExecContext(ctx, schema+catalog); err != nil {
 		return err
@@ -177,13 +204,19 @@ func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent, 
 	return tx.Commit()
 }
 
-type batchCatalog struct{ sessions, sources map[string]int }
+type batchCatalog struct {
+	sessions, sources map[string]int
+	lastEvent         map[string]sql.NullInt64
+}
 
-func newBatchCatalog() batchCatalog { return batchCatalog{map[string]int{}, map[string]int{}} }
+func newBatchCatalog() batchCatalog {
+	return batchCatalog{map[string]int{}, map[string]int{}, map[string]sql.NullInt64{}}
+}
 
 func (catalog batchCatalog) insertBatch(ctx context.Context, tx *sql.Tx, l layout, records []sampleEvent, enc *zstd.Encoder, base int) error {
 	var err error
 	sessions, sources := catalog.sessions, catalog.sources
+	dirty := map[string]bool{}
 	block, slot := base+1, 0
 	var data []byte
 	flush := func() error {
@@ -205,9 +238,13 @@ func (catalog batchCatalog) insertBatch(ctx context.Context, tx *sql.Tx, l layou
 				return err
 			}
 			sessions[e.session] = base + len(sessions) + 1
-			if _, err = tx.ExecContext(ctx, "INSERT INTO sessions VALUES(?,?,?,?)", sessions[e.session], e.session, e.agent, e.native); err != nil {
+			catalog.lastEvent[e.session] = e.stamp
+			if _, err = tx.ExecContext(ctx, "INSERT INTO sessions VALUES(?,?,?,?,?)", sessions[e.session], e.session, e.agent, e.native, e.stamp); err != nil {
 				return err
 			}
+		} else if e.stamp.Valid && (!catalog.lastEvent[e.session].Valid || e.stamp.Int64 > catalog.lastEvent[e.session].Int64) {
+			catalog.lastEvent[e.session] = e.stamp
+			dirty[e.session] = true
 		}
 		if sources[e.source] == 0 {
 			sources[e.source] = base + len(sources) + 1
@@ -227,14 +264,21 @@ func (catalog batchCatalog) insertBatch(ctx context.Context, tx *sql.Tx, l layou
 					return err
 				}
 			}
+			var sessionRef, sourceRef any = sessions[e.session], sources[e.source]
+			if l.direct {
+				sessionRef, sourceRef = e.session, e.source
+			}
 			var text any = e.text.Valid
-			if l.split {
+			if l.split && !l.direct {
 				text = nil
 				if e.text.Valid {
 					text = enc.EncodeAll([]byte(e.text.String), nil)
 				}
 			}
-			_, err = tx.ExecContext(ctx, "INSERT INTO directory VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", e.id, sessions[e.session], sources[e.source], e.offset, e.stamp, e.kind, e.role, e.tool, e.ordinal, e.duplicate, e.version, block, slot, text)
+			_, err = tx.ExecContext(ctx, "INSERT INTO directory VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", e.id, sessionRef, sourceRef, e.offset, e.stamp, e.kind, e.role, e.tool, e.ordinal, e.duplicate, e.version, block, slot, text)
+			if err == nil && l.direct && l.split && e.text.Valid {
+				_, err = tx.ExecContext(ctx, "INSERT INTO event_texts VALUES(?,?)", e.id, enc.EncodeAll([]byte(e.text.String), nil))
+			}
 			data = append(data, encoded...)
 			slot++
 		}
@@ -245,6 +289,11 @@ func (catalog batchCatalog) insertBatch(ctx context.Context, tx *sql.Tx, l layou
 			if _, err = tx.ExecContext(ctx, "INSERT INTO events_fts(rowid,text) VALUES(?,?)", e.id, e.text.String); err != nil {
 				return err
 			}
+		}
+	}
+	for session := range dirty {
+		if _, err = tx.ExecContext(ctx, "UPDATE sessions SET last_event_at_ms=? WHERE key=?", catalog.lastEvent[session], sessions[session]); err != nil {
+			return err
 		}
 	}
 	if err = flush(); err != nil {

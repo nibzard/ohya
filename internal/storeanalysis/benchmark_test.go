@@ -62,7 +62,7 @@ func TestBenchmarkReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Layouts) != 18 || report.Events < 5 {
+	if len(report.Layouts) != 21 || report.Events < 5 {
 		t.Fatal("missing layout or records")
 	}
 	byName := map[string]LayoutResult{}
@@ -71,11 +71,16 @@ func TestBenchmarkReaders(t *testing.T) {
 	}
 	for _, l := range report.Layouts {
 		p := l.Pages
-		if p.Search <= 0 || p.Events <= 0 || p.Other <= 0 || p.Free < 0 || (p.Blocks > 0) != (l.Name != "current") || p.Search+p.Blocks+p.Events+p.Free+p.Other != l.DatabaseBytes {
+		directSplit := l.Name == "split-64KiB-direct" || l.Name == "split-64KiB-direct-factored"
+		if p.Search <= 0 || p.Events <= 0 || p.Other <= 0 || p.Free < 0 || (p.Blocks > 0) != (l.Name != "current") || (p.Texts > 0) != directSplit || p.Search+p.Blocks+p.Texts+p.Events+p.Free+p.Other != l.DatabaseBytes {
 			t.Fatalf("%s: inconsistent page counts %+v", l.Name, p)
 		}
 		if strings.HasSuffix(l.Name, "-factored") {
-			plain := byName[strings.TrimSuffix(l.Name, "-factored")+"-no-dict"]
+			base := strings.TrimSuffix(l.Name, "-factored")
+			plain, ok := byName[base+"-no-dict"]
+			if !ok {
+				plain = byName[base]
+			}
 			if plain.TextFrameBytes != l.TextFrameBytes || plain.Pages.Search != p.Search {
 				t.Fatalf("factoring changed text or search in %s", l.Name)
 			}
@@ -90,11 +95,14 @@ func TestBenchmarkReaders(t *testing.T) {
 			if strings.HasPrefix(l.Name, "split-") && q.Name == "search-cli" && (q.Parsed != 0 || q.Blocks > q.Rows) {
 				t.Fatal(q)
 			}
+			if strings.HasPrefix(l.Name, "split-") && q.Name == "conversation" && q.Cache == "empty" && q.TextFrames > q.Rows {
+				t.Fatal(q)
+			}
 			if q.Name == "search-ranked" && (q.Blocks > q.Rows || q.Parsed > q.Rows) {
 				t.Fatal(q)
 			}
-			if q.Name == "timeline" && q.Blocks != 0 {
-				t.Fatal("decoded timeline")
+			if (q.Name == "timeline" || q.Name == "sessions" || q.Name == "events-by-session") && q.Blocks != 0 {
+				t.Fatalf("decoded %s: %+v", q.Name, q)
 			}
 			if q.Name == "record" && l.Name != "current" {
 				if q.Cache == "empty" && q.Blocks-q.TextFrames != q.Runs || q.Cache == "repeat" && q.Blocks != 0 {
@@ -211,6 +219,7 @@ func TestSplitText(t *testing.T) {
 	if _, err := db.Exec("UPDATE directory SET packed=x'ff' WHERE id=?", records[0].id); err != nil {
 		t.Fatal(err)
 	}
+	r.resetCache()
 	var value string
 	if err := db.QueryRow("SELECT text FROM events WHERE id=?", records[0].id).Scan(&value); err == nil {
 		t.Fatal("accepted corrupt text")

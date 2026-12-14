@@ -28,7 +28,7 @@ func TestDiskReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Layouts) != 18 {
+	if len(report.Layouts) != 21 {
 		t.Fatal(len(report.Layouts))
 	}
 	for _, l := range report.Layouts {
@@ -100,7 +100,7 @@ func TestDiskPassWriterFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err = db.Exec("CREATE TABLE markers(event_id INTEGER);CREATE TABLE events(session_id TEXT,time_ms INTEGER)"); err != nil {
+	if _, err = db.Exec("CREATE TABLE markers(event_id INTEGER);CREATE TABLE sessions(id TEXT,agent TEXT,last_event_at_ms INTEGER);CREATE TABLE events(session_id TEXT,time_ms INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
 	want := errors.New("write failed")
