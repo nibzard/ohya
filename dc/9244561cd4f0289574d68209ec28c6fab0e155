@@ -1,0 +1,4 @@
+Audit entry L87 of the bug audit of 2026-12-11.
+The child of the crash test must exit exactly 3 with an empty output.
+Proof: a forced panic (exit 2) is rejected by the assertion and
+passed the old one.
