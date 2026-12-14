@@ -1,0 +1,7 @@
+Audit entry L12 of the bug audit of 2026-12-11.
+The annotate session of the replica backend of ohya mcp gets the
+device identity, the usage sink, and the observer, as --remote does.
+openRemoteAnnotateBackend takes the session options.
+ohya annotate --remote passes empty options and writes no device-side
+record. ADR 0025 and docs/sync-protocol.md still describe that record:
+open for the follow-up.
