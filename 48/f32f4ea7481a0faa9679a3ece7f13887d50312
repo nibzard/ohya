@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit cloud-migrate.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L36 (fix): fixed. Commit: 48f32f4. Test: TestMigrationRefusesAStagingDirectoryOfAnotherUse, TestMigrationAbortKeepsTheFilesOfASharedStagingDirectory (internal/migrate), TestCloudMigrateRefusesASharedStagingDirectory (cmd/ohya). removeStagedFiles reads the directory first and removes nothing when it holds another entry; check that /dev/shm/ohya-fix-wt/cloud-migrate/docs/adr/0005-json-output.md gets a row for migration_staging_shared and that the coordinator closes NOTES.md line 53.
+L47 (fix): fixed. Commit: 48f32f4. Test: TestRemoveStagedFilesReadsTheNamedDirectory, TestRemoveStagedFilesKeepsOtherFiles (internal/migrate). The patterns are matched with filepath.Match on the entry names, and a subdirectory in the staging directory is now a reason to refuse.
