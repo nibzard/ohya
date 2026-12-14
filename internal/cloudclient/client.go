@@ -93,7 +93,7 @@ type ExportSummary struct {
 
 const (
 	exportStagePrefix = ".ohya-export-"
-	previousDirPrefix = "previous-"
+	previousDirPrefix = ".ohya-previous-"
 	manifestMax       = 1 << 20
 )
 
@@ -326,42 +326,55 @@ func openExportStage(outDir string) (string, error) {
 }
 
 func publishExport(stage, outDir string, names []string) error {
+	return publishExportWithRename(stage, outDir, names, os.Rename)
+}
+
+func publishExportWithRename(stage, outDir string, names []string, rename func(string, string) error) error {
 	for _, name := range names {
-		if info, err := os.Lstat(filepath.Join(outDir, name)); err == nil && info.IsDir() {
+		info, err := os.Lstat(filepath.Join(outDir, name))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err == nil && info.IsDir() {
 			return fmt.Errorf("cloudclient: %s in the output directory is a directory", name)
 		}
 	}
-	previous, err := os.MkdirTemp(stage, previousDirPrefix)
+	previous, err := os.MkdirTemp(outDir, previousDirPrefix)
 	if err != nil {
 		return err
 	}
+	replaced := make(map[string]bool)
 	var touched []string
 	restore := func(cause error) error {
-		var errs []error
+		var failures []error
 		for _, name := range touched {
-			if err := os.Remove(filepath.Join(outDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				errs = append(errs, err)
-			}
-			if err := os.Rename(filepath.Join(previous, name), filepath.Join(outDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
-				errs = append(errs, err)
+			target := filepath.Join(outDir, name)
+			if replaced[name] {
+				if err := rename(filepath.Join(previous, name), target); err != nil {
+					failures = append(failures, err)
+				}
+			} else if err := os.Remove(target); err != nil && !errors.Is(err, os.ErrNotExist) {
+				failures = append(failures, err)
 			}
 		}
-		if len(errs) == 0 {
-			return cause
+		if len(failures) > 0 {
+			return errors.Join(cause, fmt.Errorf("cloudclient: rollback failed, recover previous files from %s: %w", previous, errors.Join(failures...)))
 		}
-		return errors.Join(append([]error{cause}, errs...)...)
+		return errors.Join(cause, os.Remove(previous))
 	}
 	for _, name := range names {
 		target := filepath.Join(outDir, name)
-		if err := os.Rename(target, filepath.Join(previous, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := rename(target, filepath.Join(previous, name)); err == nil {
+			replaced[name] = true
+		} else if !errors.Is(err, os.ErrNotExist) {
 			return restore(err)
 		}
 		touched = append(touched, name)
-		if err := os.Rename(filepath.Join(stage, name), target); err != nil {
+		if err := rename(filepath.Join(stage, name), target); err != nil {
 			return restore(err)
 		}
 	}
-	return nil
+	return os.RemoveAll(previous)
 }
 
 func extractArchive(ctx context.Context, r io.Reader, stage string) (map[string]string, error) {

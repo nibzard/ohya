@@ -652,3 +652,33 @@ func stagedFile(t *testing.T, outDir string) string {
 	}
 	return stages[0]
 }
+
+func TestPublishExportRetainsFilesAfterFailedRollback(t *testing.T) {
+	out := t.TempDir()
+	stage, err := openExportStage(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(out, "hub.db")
+	if err := os.WriteFile(target, []byte("original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var saved string
+	rename := func(from, to string) error {
+		if to == target && filepath.Dir(from) != stage {
+			saved = from
+			return os.ErrPermission
+		}
+		return os.Rename(from, to)
+	}
+	err = publishExportWithRename(stage, out, []string{"hub.db"}, rename)
+	if !errors.Is(err, os.ErrPermission) || saved == "" || !strings.Contains(err.Error(), filepath.Dir(saved)) {
+		t.Fatalf("missing recovery path: %v", err)
+	}
+	if _, err := openExportStage(out); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(saved); err != nil || string(got) != "original" {
+		t.Fatalf("saved file: %q, %v", got, err)
+	}
+}

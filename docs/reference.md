@@ -437,10 +437,13 @@ header.
 An export streams into a staging directory inside `--out` and needs free
 space for the uncompressed files. `export` moves the files into `--out` after
 it verifies the digest of the archive, the digest of each file in
-`manifest.json`, and the integrity of `hub.db`. An interrupt or a failed check
+`manifest.json`, and the integrity of `hub.db`. An interrupt before publication or a failed check
 leaves `--out` unchanged. A directory in `--out` that has the name of a file of
 the archive stops the export before `--out` changes. When a move into `--out`
-fails, `export` moves the files that it replaced back. The request that creates
+fails, `export` moves the files that it replaced back. If rollback fails, the error
+gives the recovery directory under `--out/.ohya-previous-*`. An interrupt
+during publication can also leave old files there. Check this directory
+before retrying. Later exports preserve it. The request that creates
 an export takes minutes for a large hub and has no timeout on the device.
 
 A migration streams the hub into a staging directory and holds no copy of the
