@@ -1,0 +1,6 @@
+Follow-up of the fix of H2 of the bug audit of 2026-12-11.
+
+staticcheck 2026.2.2 (built with Go 1.27.3) reports an unused function in internal/memory/plansource_test.go after the fix aae4d47. The tests of the package use sqliteStatementEnd. No test changes.
+
+Test: go test and go vet of ./internal/memory pass; staticcheck reports no U1000 in the package after the commit.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
