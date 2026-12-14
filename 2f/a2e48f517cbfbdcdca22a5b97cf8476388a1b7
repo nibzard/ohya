@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L76 (fix): fixed. Commit: 2fa2e48. Test: TestClientsWorkOutsideTheCheckout (cmd/memory-e2e). Both agent clients run in a scratch working root under the system temporary directory, which the gate removes at exit.
+L76: repaired on 8497bfc
