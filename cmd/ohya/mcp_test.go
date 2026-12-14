@@ -42,6 +42,8 @@ func TestMain(m *testing.M) {
 			err = runJoinCommand(os.Args[2:], os.Stdout, os.Stderr)
 		case "child-mcp":
 			err = runMcpCommand(os.Args[2:], os.Stdout, os.Stderr)
+		case "child-mcp-fail":
+			err = runChildMcpFail()
 		case "child-rotate-stderr":
 			err = runChildRotateStderr()
 		case "child-main":
