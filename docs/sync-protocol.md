@@ -516,9 +516,11 @@ unread bytes of that reply would desync the next exchange.
   transport failure. A transport failure is never the hub's execution
   deadline.
 - A connection negotiates when a call needs a capability. The first
-  annotate on a connection, the keepalive, and a diagnostics request send
-  one `caps` frame with `CapRemoteStatus` and `CapReadOnlyCode`, and read
-  the `welcome`. A later call on the connection sends no second frame. A
+  annotate on a connection and a diagnostics request send one `caps`
+  frame with `CapRemoteStatus` and `CapReadOnlyCode`, and read the
+  `welcome`. A later annotate or a later diagnostics request on the
+  connection sends no second frame. The keepalive is a `caps` frame: it
+  sends the frame and reads the `welcome` each time. A
   query sends no `caps` frame. A hub without capability frames answers
   `CodeMalformed` or `CodeVersion` and closes the connection. The session
   then reconnects without the `caps` frame, repeats the annotate, and
