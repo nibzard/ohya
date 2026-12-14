@@ -43,7 +43,10 @@ How to use this file:
   across all 5 agent fixtures; schema 19 remains default until external D1
   gates clear).
   Remaining D1 gates are external: T099 (129/200 Codex calls) and runs on
-  2 more hubs. Keep bulk JSON analysis separate (3 Sessions made 85% of
+  2 more hubs. On those runs, measure peak memory and SQLite temporary
+  space for the largest Session. The [rebuild](internal/store/archive_migrate.go)
+  buffers one block in Go, but SQLite can sort the payloads on disk.
+  Keep bulk JSON analysis separate (3 Sessions made 85% of
   explicit raw queries in 30d). See `/notes/2026-12-14-ohya-hub-storage.md`.
 
 - Recall during an ingest outage (2026-12-11). A host memory shortage
