@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit store.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L39 (fix): fixed. Test: TestTheHubGivesTheIdOfADeletedEventToNoNewEvent, TestMigrateUpgradeKeepsFTSConsistentWhenAPurgeFreesTheHighestIds, TestMigrateUpgradesReleasedSchemas. Migration 018 adds the one-row table event_ids and the trigger events_id_insert instead of AUTOINCREMENT, which needs a rebuild of events; the schema is 19 with L85, so check that the release notes name 19.
