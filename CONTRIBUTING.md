@@ -17,7 +17,10 @@ make build  # bin/ohya
 
 `make bench` runs the ingestion and retrieval benchmarks over
 deterministic synthetic corpora for each agent format (raise the volume
-with `OHYA_BENCH_MIB`);
+with `OHYA_BENCH_MIB`); `make ingest-stages` runs the ingestion stage
+harness of `TestIngestStageAttribution` at 32 MiB (`STAGE_MIB`) and fails
+below its two rate floors, while `make check` runs the same harness
+at 4 MiB with its integrity assertions and no rate floor;
 the measured limits and how to reproduce them are documented in
 [docs/performance.md](docs/performance.md). Two performance regression
 tests run as part of `make check`, and so does the recall evaluation

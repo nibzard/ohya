@@ -932,7 +932,7 @@ Three instruments, each answering what the previous one cannot:
   whole test process, so fixture generation (5–15% of samples) is separated
   by function attribution, not by the timer.
 - **Stage harness.** `TestIngestStageAttribution`
-  (`internal/events/ingest_stage_test.go`, gated by `OHYA_STAGE_MIB`) replays
+  (`internal/events/ingest_stage_test.go`, scaled by `OHYA_STAGE_MIB`) replays
   the exact benchmark loop with wall timers around each stage: `store.Open`
   (migrations included), `RegisterSource`, `SourceState` reads, `Parse`, and
   `store.Ingest` (writer wait, commit included). It also samples WAL size
@@ -944,7 +944,14 @@ Three instruments, each answering what the previous one cannot:
   work from the commit path). Every database still opens through
   `store.Open`, which verifies WAL and `synchronous=FULL`; a diagnostic
   then changes its pragma or drops its trigger on the throwaway copy only,
-  so production durability settings are untouched.
+  so production durability settings are untouched. The harness runs in
+  every test run, at 4 MiB by default. At every scale it asserts that
+  each run consumes the whole corpus, stores each parsed event, and keeps
+  its stage timers inside its wall time, and that each diagnostic reads
+  back its setting and does the work of the baseline. `make ingest-stages`
+  runs it at 32 MiB (`STAGE_MIB`), the scale of the 1x columns below,
+  where two rates also have floors: parse at 10 MiB/s and the `sync-off`
+  import at 2 MiB/s.
 - **Platform tracing.** `strace -f -y -T -e trace=fsync,fdatasync,...` around
   `ohya ingest --once` over the T069 import fixture at 1x (137.0 MiB,
   191 files, 40,020 events) and 10x (1,344.2 MiB, 1,852 files, 391,931
