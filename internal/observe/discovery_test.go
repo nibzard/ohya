@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -191,5 +193,47 @@ func TestLoadInstanceViewReportsAMissingInstance(t *testing.T) {
 		if got := ValidInstanceID(name); got != valid {
 			t.Errorf("ValidInstanceID(%q) = %v, want %v", name, got, valid)
 		}
+	}
+}
+
+func TestDiscoverInstancesSkipsADirectoryThatVanishes(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, strings.Repeat("a", 32))
+	stop := make(chan struct{})
+	var churn sync.WaitGroup
+	churn.Add(1)
+	go func() {
+		defer churn.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			if err := os.Mkdir(path, 0o700); err == nil {
+				_ = os.Remove(path)
+			}
+		}
+	}()
+	seen := 0
+	tooMany := false
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) && !tooMany {
+		views, truncated, err := DiscoverInstances(dir)
+		if err != nil {
+			close(stop)
+			churn.Wait()
+			t.Fatalf("a directory that vanishes during discovery must be skipped, not fail the discovery: %v", err)
+		}
+		tooMany = truncated || len(views) > 1
+		seen += len(views)
+	}
+	close(stop)
+	churn.Wait()
+	if tooMany {
+		t.Fatal("one instance cannot exceed the live instance bound")
+	}
+	if seen == 0 {
+		t.Skip("the directory never existed while a discovery read it; the race was not exercised")
 	}
 }

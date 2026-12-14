@@ -36,6 +36,9 @@ func DiscoverInstances(dir string) ([]InstanceView, bool, error) {
 			continue
 		}
 		view, err := LoadInstanceView(dir, name)
+		if errors.Is(err, ErrInstanceNotFound) {
+			continue
+		}
 		if err != nil {
 			return nil, false, err
 		}
