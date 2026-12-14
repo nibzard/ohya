@@ -788,8 +788,10 @@ func TestIngestCrashBetweenAcknowledgeAndFlush(t *testing.T) {
 		"OHYA_SLICE_CRASH_STATE="+e.stateDir,
 		"OHYA_SLICE_CRASH_ROOT="+e.root,
 	)
-	if err := cmd.Run(); !errors.As(err, new(*exec.ExitError)) {
-		t.Fatalf("helper did not crash as intended: %v", err)
+	out, err := cmd.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 3 || len(out) > 0 {
+		t.Fatalf("helper must stop between the acknowledgment and its flush with exit code 3 and no output; got %v, output:\n%s", err, out)
 	}
 
 	hub := openHub(t, e.dbPath)
