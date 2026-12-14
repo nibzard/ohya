@@ -454,10 +454,14 @@ after the handoff and after `--abort`.
 
 The staging directory must hold the staged files of the migration only. Pass
 `--staging-dir` a directory of its own. The state directory is not one: it
-holds `registry.db`, `device.json`, and `hub.db`. When the staging directory
-holds another file, `migrate` removes nothing there. A new migration stops
-before it contacts the server and reports `migration_staging_shared`. `--abort`
-ends the migration on the server and then reports the files that stay.
+holds `registry.db`, `device.json`, and `hub.db`. The staged files include the
+snapshots `seed.db`, `catchup.db`, `final.db`, and `registry.snap` and the
+SQLite files that a killed snapshot leaves next to them (`-journal`, `-wal`,
+and `-shm`). The next start and `--abort` remove them with their snapshot.
+When the staging directory holds another file, `migrate` removes nothing
+there. A new migration stops before it contacts the server and reports
+`migration_staging_shared`. `--abort` ends the migration on the server and
+then reports the files that stay.
 
 `--resume` continues the migration of this hub that is in progress, and it
 refuses when there is none. An interrupt keeps the staged files for the next

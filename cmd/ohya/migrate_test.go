@@ -201,3 +201,51 @@ func TestCloudMigrateRefusesASharedStagingDirectory(t *testing.T) {
 		t.Fatalf("the registry of the staging directory changed: %q, %v", raw, err)
 	}
 }
+
+func TestCloudMigrateRemovesTheFilesOfAKilledSnapshot(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	hub, err := store.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/migrations") && r.Method == http.MethodPost:
+			w.WriteHeader(http.StatusCreated)
+			_ = json.NewEncoder(w).Encode(map[string]string{"migration_id": "mig-9"})
+		case strings.Contains(r.URL.Path, "/chunks/") && r.Method == http.MethodPut:
+			_ = json.NewEncoder(w).Encode(map[string]any{"chunk_index": 0, "status": "ok"})
+		case strings.HasSuffix(r.URL.Path, "/deltas") && r.Method == http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]any{"seq": 1, "status": "ok"})
+		case strings.HasSuffix(r.URL.Path, "/handoff") && r.Method == http.MethodPost:
+			_ = json.NewEncoder(w).Encode(map[string]any{"hub_id": "hub-1", "generation": 7, "join_code": "ohya1.inv.x"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+	t.Setenv("OHYA_CLOUD_TOKEN", "tok-1")
+	staging := filepath.Join(dir, "staged")
+	if err := os.Mkdir(staging, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"seed.db", "seed.db-journal"} {
+		if err := os.WriteFile(filepath.Join(staging, name), []byte("left by a killed snapshot"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var out, warns bytes.Buffer
+	err = runCloudMigrate([]string{"--json", "--endpoint", srv.URL, "--hub", "hub-1", "--db", dbPath, "--staging-dir", staging}, &out, &warns)
+	if err != nil || !strings.Contains(out.String(), `"generation":7`) {
+		t.Fatalf("cloud migrate --json after a killed snapshot returned %v: %s", err, out.String())
+	}
+	if _, err := os.Stat(staging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the staging directory stays after the migration: %v", err)
+	}
+}

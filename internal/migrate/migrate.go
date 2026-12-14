@@ -46,6 +46,9 @@ const (
 
 	seedCompName     = "seed.db.zst"
 	seedIndexName    = "seed.idx"
+	seedSnapName     = "seed.db"
+	catchupSnapName  = "catchup.db"
+	finalSnapName    = "final.db"
 	registrySnapName = "registry.snap"
 )
 
@@ -58,9 +61,21 @@ var (
 	ErrStaleDelta        = errors.New("migrate: the server stores a delta of a later attempt")
 )
 
-var stagedPatterns = []string{
-	"seed.db", seedCompName, seedIndexName, "catchup.db", "final.db", registrySnapName,
-	"delta-*.bin", "idx-*.idx", "delta-*.list",
+var sqliteSidecarSuffixes = []string{"-journal", "-wal", "-shm"}
+
+var snapshotNames = []string{seedSnapName, catchupSnapName, finalSnapName, registrySnapName}
+
+var stagedPatterns = stagedNamePatterns()
+
+func stagedNamePatterns() []string {
+	patterns := []string{seedCompName, seedIndexName, "delta-*.bin", "idx-*.idx", "delta-*.list"}
+	for _, snap := range snapshotNames {
+		patterns = append(patterns, snap)
+		for _, suffix := range sqliteSidecarSuffixes {
+			patterns = append(patterns, snap+suffix)
+		}
+	}
+	return patterns
 }
 
 type Options struct {
@@ -239,7 +254,7 @@ func (s *session) start(ctx context.Context, pre PreflightReport) error {
 	if err := requireSpace(s.opts.StagingDir, stagingNeed(pre.DBBytes)); err != nil {
 		return err
 	}
-	snap := filepath.Join(s.opts.StagingDir, "seed.db")
+	snap := filepath.Join(s.opts.StagingDir, seedSnapName)
 	if err := store.BackupWithOptions(ctx, s.opts.DBPath, snap, store.BackupOptions{MaxBytesPerSec: s.opts.MaxBytesPerSec}); err != nil {
 		return fmt.Errorf("migrate: seed snapshot: %w", err)
 	}
@@ -297,7 +312,7 @@ func (s *session) resumeStaged(ctx context.Context) error {
 	if st.DeltaSeq > 0 {
 		return fmt.Errorf("%w: the page index of delta %d is missing", ErrStagingIncomplete, st.DeltaSeq)
 	}
-	snap := filepath.Join(s.opts.StagingDir, "seed.db")
+	snap := filepath.Join(s.opts.StagingDir, seedSnapName)
 	pageSize, _, err := indexSnapshot(ctx, snap, base, nil)
 	if err != nil || pageSize != st.PageSize {
 		return fmt.Errorf("%w: the page index of the seed is missing and the seed snapshot cannot supply it", ErrStagingIncomplete)
@@ -361,7 +376,7 @@ func (s *session) sendDeltas(ctx context.Context) error {
 		if err := s.opts.OnLiveWrite(ctx); err != nil {
 			return err
 		}
-		sent, err := s.sendSnapshotDelta(ctx, "catchup")
+		sent, err := s.sendSnapshotDelta(ctx, catchupSnapName)
 		if err != nil {
 			return err
 		}
@@ -374,12 +389,12 @@ func (s *session) sendDeltas(ctx context.Context) error {
 			return err
 		}
 	}
-	_, err := s.sendSnapshotDelta(ctx, "final")
+	_, err := s.sendSnapshotDelta(ctx, finalSnapName)
 	return err
 }
 
-func (s *session) sendSnapshotDelta(ctx context.Context, label string) (bool, error) {
-	d, err := s.snapshotDelta(ctx, label)
+func (s *session) sendSnapshotDelta(ctx context.Context, snapName string) (bool, error) {
+	d, err := s.snapshotDelta(ctx, snapName)
 	if err != nil {
 		return false, err
 	}
@@ -406,7 +421,7 @@ func (s *session) sendSnapshotDelta(ctx context.Context, label string) (bool, er
 	return true, saveState(s.stateFile, s.st)
 }
 
-func (s *session) snapshotDelta(ctx context.Context, label string) (stagedDelta, error) {
+func (s *session) snapshotDelta(ctx context.Context, snapName string) (stagedDelta, error) {
 	dbBytes, err := store.DatabaseBytes(s.opts.DBPath)
 	if err != nil {
 		return stagedDelta{}, err
@@ -414,10 +429,10 @@ func (s *session) snapshotDelta(ctx context.Context, label string) (stagedDelta,
 	if err := requireSpace(s.opts.StagingDir, uint64(dbBytes)+uint64(dbBytes)/128+stagingMargin); err != nil {
 		return stagedDelta{}, err
 	}
-	snap := filepath.Join(s.opts.StagingDir, label+".db")
+	snap := filepath.Join(s.opts.StagingDir, snapName)
 	os.Remove(snap)
 	if err := store.BackupWithOptions(ctx, s.opts.DBPath, snap, store.BackupOptions{MaxBytesPerSec: s.opts.MaxBytesPerSec}); err != nil {
-		return stagedDelta{}, fmt.Errorf("migrate: %s snapshot: %w", label, err)
+		return stagedDelta{}, fmt.Errorf("migrate: %s snapshot: %w", snapName, err)
 	}
 	d, err := writeDelta(ctx, s.opts.StagingDir, snap, indexPath(s.opts.StagingDir, s.st.DeltaSeq), s.st.DeltaSeq+1)
 	os.Remove(snap)

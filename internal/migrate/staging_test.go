@@ -450,7 +450,7 @@ func TestReadPageSizeOpensTheNamedFile(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(base, name), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		snap := filepath.Join(base, name, "seed.db")
+		snap := filepath.Join(base, name, seedSnapName)
 		snapshot(t, build, snap)
 		if got, err := readPageSize(snap); err != nil || got != 8192 {
 			t.Fatalf("readPageSize in %q = %d, %v; want 8192", name, got, err)
@@ -466,7 +466,7 @@ func TestReadPageSizeOpensTheNamedFile(t *testing.T) {
 		t.Fatalf("the parent of the staging directories holds %v; the page size check must create no file", got)
 	}
 	t.Chdir(filepath.Join(base, "plain"))
-	if ps, err := readPageSize("seed.db"); err != nil || ps != 8192 {
+	if ps, err := readPageSize(seedSnapName); err != nil || ps != 8192 {
 		t.Fatalf("readPageSize of a relative path = %d, %v; want 8192", ps, err)
 	}
 }
@@ -483,9 +483,29 @@ func writeStagedFiles(t *testing.T, dir string, names []string) {
 	}
 }
 
+func TestStagedNameAcceptsTheSQLiteFilesOfASnapshot(t *testing.T) {
+	for _, name := range []string{
+		"seed.db", "seed.db-journal", "seed.db-wal", "seed.db-shm",
+		"catchup.db", "catchup.db-journal", "catchup.db-wal", "catchup.db-shm",
+		"final.db", "final.db-journal", "final.db-wal", "final.db-shm",
+		"registry.snap", "registry.snap-journal", "registry.snap-wal", "registry.snap-shm",
+		seedCompName, seedIndexName, deltaName(1), indexName(1), listName(1), deltaName(1) + tmpSuffix,
+	} {
+		if !stagedName(name) {
+			t.Fatalf("%q is not a staged name; a killed snapshot can leave it in the staging directory", name)
+		}
+	}
+	for _, name := range []string{"registry.db-journal", "hub.db-wal", "device.json-shm", "seed.db.bak", "my-seed.db", "notes.txt"} {
+		if stagedName(name) {
+			t.Fatalf("%q is a staged name; it belongs to a file of another use", name)
+		}
+	}
+}
+
 func TestRemoveStagedFilesKeepsOtherFiles(t *testing.T) {
 	dir := t.TempDir()
-	names := []string{"seed.db", seedCompName, seedIndexName, "catchup.db", "final.db", registrySnapName,
+	names := []string{"seed.db", "seed.db-journal", "catchup.db-wal", "final.db-shm", registrySnapName, registrySnapName + "-journal",
+		seedCompName, seedIndexName,
 		deltaName(1), indexName(1), listName(1), deltaName(2) + tmpSuffix, seedCompName + tmpSuffix}
 	writeStagedFiles(t, dir, names)
 	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("keep"), 0o600); err != nil {

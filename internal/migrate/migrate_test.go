@@ -872,6 +872,80 @@ func TestMigrationAbortKeepsTheFilesOfASharedStagingDirectory(t *testing.T) {
 	}
 }
 
+func TestMigrationStartsAfterAKilledSnapshot(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		left []string
+	}{
+		{name: "rollback journal", left: []string{"seed.db", "seed.db-journal"}},
+		{name: "write-ahead log", left: []string{"seed.db", "seed.db-wal", "seed.db-shm"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			localDir := t.TempDir()
+			dbPath := newHub(t, localDir)
+			addEvents(t, dbPath, "the hub stays in place")
+			mock, srv := newMockServer(t)
+			staged := filepath.Join(localDir, "migration-staging")
+			writeStagedFiles(t, staged, tc.left)
+			opts := Options{
+				Endpoint: srv.URL, HubID: "hub-1", Token: "tok-1", DBPath: dbPath, StateDir: localDir,
+				ChunkBytes: 64 << 10, HTTP: srv.Client(),
+			}
+			res, err := Run(ctx, opts)
+			if err != nil || res.StagedDir != "" {
+				t.Fatalf("the start after a killed snapshot returned %+v, %v; want a completed migration", res, err)
+			}
+			if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the staging directory stays after the migration: %v", err)
+			}
+			if got := eventTexts(t, mock.finalDBPath); got != "the hub stays in place" {
+				t.Fatalf("the installed hub holds %q", got)
+			}
+		})
+	}
+}
+
+func TestMigrationAbortRemovesTheFilesOfAKilledSnapshot(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name string
+		left []string
+	}{
+		{name: "rollback journal", left: []string{"final.db", "final.db-journal"}},
+		{name: "write-ahead log", left: []string{"registry.snap", "registry.snap-wal", "registry.snap-shm"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			localDir := t.TempDir()
+			dbPath := newHub(t, localDir)
+			addBlobs(t, dbPath, 1)
+			mock, srv := newMockServer(t)
+			mock.failChunk = 1
+			opts := Options{
+				Endpoint: srv.URL, HubID: "hub-1", Token: "tok-1", DBPath: dbPath, StateDir: localDir,
+				ChunkBytes: 32 << 10, HTTP: srv.Client(),
+			}
+			if _, err := Run(ctx, opts); err == nil {
+				t.Fatal("expected the first run to fail at chunk 1")
+			}
+			staged := filepath.Join(localDir, "migration-staging")
+			writeStagedFiles(t, staged, tc.left)
+			if err := Abort(ctx, opts); err != nil {
+				t.Fatalf("Abort returned %v; the SQLite files of a killed snapshot are staged files", err)
+			}
+			if _, aborts, _ := mock.counters(); aborts != 1 {
+				t.Fatalf("aborts = %d; want 1", aborts)
+			}
+			if st := readState(t, localDir); st.Status != "aborted" {
+				t.Fatalf("the state after the abort is %+v", st)
+			}
+			if _, err := os.Stat(staged); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the staging directory stays after the abort: %v", err)
+			}
+		})
+	}
+}
+
 func TestMigrationRefusesAStagingDirectoryOfAnotherUse(t *testing.T) {
 	ctx := context.Background()
 	stagedNames := []string{seedCompName, seedIndexName, deltaName(1)}
@@ -960,7 +1034,7 @@ func TestMigrationResumesTheStateOfTheReleasedDevice(t *testing.T) {
 	}
 	staged := filepath.Join(localDir, "migration-staging")
 	seedIndex := filepath.Join(staged, seedIndexName)
-	seedSnap := filepath.Join(staged, "seed.db")
+	seedSnap := filepath.Join(staged, seedSnapName)
 
 	opts.Resume = true
 	if err := os.Remove(seedIndex); err != nil {
