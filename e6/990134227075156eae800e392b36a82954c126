@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cloud-migrate.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L49 (fix): fixed. Commit: e699013. Test: TestExportVerifiesTheDatabaseOfItsOwnPath (internal/cloudclient). The package has no helper for a SQLite URI, so the URI is built with url.URL at its one site.
