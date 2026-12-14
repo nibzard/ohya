@@ -93,6 +93,7 @@ Each failure names the cause and one next step. The required cases:
 | Cause | Message names |
 | --- | --- |
 | Expired or used invitation | `ohya devices invite` on the hub |
+| Device already paired, credential missing locally | The hub holds the identity; restore `credential.json`, or revoke and join from a new state directory |
 | Old code format | The `ohya1.` format and `ohya devices invite` |
 | No relay reachable | Outbound HTTPS (TCP 443) |
 | Hub not answering through the relay | Whether `ohya serve` runs on the hub |

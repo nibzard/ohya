@@ -304,10 +304,15 @@ func pair(ctx context.Context, node hubDialer, hubAddr, invitation, deviceID str
 	secret, err := hubsync.Pair(ctx, conn, invitation, deviceID)
 	if err != nil {
 		var perr *hubsync.Error
-		if errors.As(err, &perr) && perr.Code == hubsync.CodeAuth &&
-			!strings.Contains(perr.Message, registry.ErrDeviceReserved.Error()) &&
-			!strings.Contains(perr.Message, registry.ErrDeviceRevoked.Error()) {
-			return device.Credential{}, fmt.Errorf("join: pair with hub: %w; when the invitation expired or was used, ask the hub for a fresh code from ohya devices invite", err)
+		if errors.As(err, &perr) && perr.Code == hubsync.CodeAuth {
+			switch {
+			case strings.Contains(perr.Message, registry.ErrDeviceReserved.Error()),
+				strings.Contains(perr.Message, registry.ErrDeviceRevoked.Error()):
+			case strings.Contains(perr.Message, registry.ErrDevicePaired.Error()):
+				return device.Credential{}, fmt.Errorf("join: pair with hub: %w; this device identity is paired on the hub, but this state directory holds no credential: restore credential.json from the backup of this state directory, or revoke the device on the hub and join again from a new state directory", err)
+			default:
+				return device.Credential{}, fmt.Errorf("join: pair with hub: %w; when the invitation expired or was used, ask the hub for a fresh code from ohya devices invite", err)
+			}
 		}
 		if isVersionMismatch(err) {
 			return device.Credential{}, versionMismatchFailure(err)

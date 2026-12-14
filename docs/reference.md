@@ -1683,6 +1683,10 @@ Each device-side failure names its cause and one next step:
 
 - Expired or used invitation — ask the hub for a fresh code from
   `ohya devices invite`.
+- Device already paired without a local credential — the hub holds this
+  device identity, but the join state directory lost `credential.json`;
+  restore it from the backup of the state directory, or revoke the device
+  on the hub and join again from a new state directory.
 - Old `<invitation>:<preauth-key>` code format — refused with a message
   naming the `ohya1.` format and `ohya devices invite`.
 - No relay reachable — the device needs outbound HTTPS (TCP 443); also

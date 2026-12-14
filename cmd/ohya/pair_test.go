@@ -193,15 +193,17 @@ func TestJoinStopsPairingWhenTheHubStalls(t *testing.T) {
 
 func TestPairAuthHintOmitsReservedAndRevoked(t *testing.T) {
 	const inviteHint = "ask the hub for a fresh code from ohya devices invite"
+	const pairedHint = "this device identity is paired on the hub, but this state directory holds no credential"
 	cases := []struct {
 		name     string
 		reason   string
-		wantHint bool
+		wantHint string
 	}{
-		{"reserved device", registry.ErrDeviceReserved.Error() + " (device " + pairTestID + ")", false},
-		{"revoked device", registry.ErrDeviceRevoked.Error(), false},
-		{"expired invitation", registry.ErrInvitationExpired.Error(), true},
-		{"used invitation", registry.ErrInvitationUsed.Error(), true},
+		{"reserved device", registry.ErrDeviceReserved.Error() + " (device " + pairTestID + ")", ""},
+		{"revoked device", registry.ErrDeviceRevoked.Error(), ""},
+		{"expired invitation", registry.ErrInvitationExpired.Error(), inviteHint},
+		{"used invitation", registry.ErrInvitationUsed.Error(), inviteHint},
+		{"paired device", registry.ErrDevicePaired.Error(), pairedHint},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -220,8 +222,10 @@ func TestPairAuthHintOmitsReservedAndRevoked(t *testing.T) {
 			if err == nil {
 				t.Fatal("pair succeeded on a CodeAuth rejection")
 			}
-			if got := strings.Contains(err.Error(), inviteHint); got != tc.wantHint {
-				t.Fatalf("error = %q; has invitation hint = %t, want %t", err.Error(), got, tc.wantHint)
+			for _, hint := range []string{inviteHint, pairedHint} {
+				if got := strings.Contains(err.Error(), hint); got != (hint == tc.wantHint) {
+					t.Fatalf("error = %q; has hint %q = %t, want %t", err.Error(), hint, got, hint == tc.wantHint)
+				}
 			}
 			if err := <-done; err != nil {
 				t.Fatal(err)
