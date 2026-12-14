@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit sync-hub.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L44 (fix): fixed. Commit: 4429b7b. Test: TestObserverCountsNoReadFailureWhenTheHubCloses (stop, revocation); mutation: each read error is counted; failure: "read failures = 1 after a stop; want 0, because the device sent no broken frame". Metric change: hub_failures{failure_kind="read"} no longer counts the close that a stop or a revocation causes.
