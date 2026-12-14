@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit sync-hub.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L72 (fix): fixed. Commit: 9d51cb1. Test: TestRemoteUsageOutcomeClassification; mutation: CodeQuotaExceeded is removed from the case that answers rejected; failure: "storage quota: outcome = sql_error, want rejected"; TestRemoteSessionRecordsAStorageQuotaRefusal (same mutation); failure: "records = [{... Outcome:sql_error ...}], want one rejected outcome for the storage quota". Device-side usage records now show rejected and not sql_error for a storage quota refusal; docs/reference.md and docs/sync-protocol.md say so.
