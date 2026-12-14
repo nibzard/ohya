@@ -929,7 +929,7 @@ func (c *cancelOnCounter) Observe(name string, d time.Duration, labelValues ...s
 	c.inner.Observe(name, d, labelValues...)
 }
 
-func TestIngestContextCancelDuringPollStopsCleanly(t *testing.T) {
+func TestIngestContextCancelDuringPoll(t *testing.T) {
 	cases := []struct {
 		name   string
 		metric string
@@ -940,49 +940,74 @@ func TestIngestContextCancelDuringPollStopsCleanly(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			for _, once := range []bool{false, true} {
-				e := newSliceEnv(t)
-				copyFixture(t, e.session("main-session.jsonl"), "main-session.jsonl")
-				ctx, cancel := context.WithCancel(context.Background())
-				obs := &cancelOnCounter{inner: observertest.New(), cancel: cancel, metric: tc.metric}
-				var stderr bytes.Buffer
-				err := runIngest(ctx, ingestOptions{
-					dbPath: e.dbPath, stateDir: e.stateDir, roots: e.claudeRoots(),
-					interval: 10 * time.Millisecond, once: once,
-					stdout: io.Discard, stderr: &stderr, observer: obs,
-				})
-				cancel()
-				if err != nil {
-					t.Fatalf("once=%v: a canceled context is a clean stop, got error: %v", once, err)
-				}
-				if strings.Contains(stderr.String(), "context canceled") {
-					t.Errorf("once=%v: cancellation must not surface as a source diagnostic: %s", once, stderr.String())
-				}
-				if got := obs.inner.Counter("ingest_failures"); got != 0 {
-					t.Errorf("once=%v: cancellation must not count ingest failures, got %d", once, got)
-				}
-				if got := obs.inner.UnknownAddCalls(); got != 0 {
-					t.Errorf("once=%v: observer got %d unknown metric calls", once, got)
+				for _, jsonOut := range []bool{false, true} {
+					mode := fmt.Sprintf("once=%v json=%v", once, jsonOut)
+					e := newSliceEnv(t)
+					copyFixture(t, e.session("main-session.jsonl"), "main-session.jsonl")
+					ctx, cancel := context.WithCancel(context.Background())
+					obs := &cancelOnCounter{inner: observertest.New(), cancel: cancel, metric: tc.metric}
+					var stdout, stderr bytes.Buffer
+					err := runIngest(ctx, ingestOptions{
+						dbPath: e.dbPath, stateDir: e.stateDir, roots: e.claudeRoots(),
+						interval: 10 * time.Millisecond, once: once, jsonOut: jsonOut,
+						stdout: &stdout, stderr: &stderr, observer: obs,
+					})
+					cancel()
+					if once {
+						code, _ := jsonClassOf(err)
+						if !errors.Is(err, context.Canceled) || code != "interrupted" {
+							t.Fatalf("%s: a pass that a signal cut must fail as interrupted, got error: %v", mode, err)
+						}
+						if !strings.Contains(stderr.String(), "interrupted; run ohya ingest --once again") {
+							t.Errorf("%s: the cut pass must say how to continue; stderr: %s", mode, stderr.String())
+						}
+					} else if err != nil {
+						t.Fatalf("%s: a canceled context is a clean stop of the poll loop, got error: %v", mode, err)
+					}
+					if jsonOut && strings.Contains(stdout.String(), `"data":{`) {
+						t.Errorf("%s: a cut pass must print no success report; stdout: %s", mode, stdout.String())
+					}
+					if !jsonOut && !strings.Contains(stdout.String(), "ohya: imported") {
+						t.Errorf("%s: the text summary must still report the partial pass; stdout: %s", mode, stdout.String())
+					}
+					if strings.Contains(stderr.String(), "context canceled") {
+						t.Errorf("%s: cancellation must not surface as a source diagnostic: %s", mode, stderr.String())
+					}
+					if got := obs.inner.Counter("ingest_failures"); got != 0 {
+						t.Errorf("%s: cancellation must not count ingest failures, got %d", mode, got)
+					}
+					if got := obs.inner.UnknownAddCalls(); got != 0 {
+						t.Errorf("%s: observer got %d unknown metric calls", mode, got)
+					}
 				}
 			}
 		})
 	}
 }
 
-func TestIngestContextCancelDuringOpenStopsCleanly(t *testing.T) {
-	e := newSliceEnv(t)
-	copyFixture(t, e.session("main-session.jsonl"), "main-session.jsonl")
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	err := runIngest(ctx, ingestOptions{
-		dbPath: e.dbPath, stateDir: e.stateDir, roots: e.claudeRoots(),
-		interval: 10 * time.Millisecond,
-		stdout:   io.Discard, stderr: io.Discard,
-	})
-	if err != nil {
-		t.Fatalf("a context canceled before the database opens is a clean stop, got error: %v", err)
-	}
-	if _, err := os.Stat(e.dbPath); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("database %s exists after the clean stop: %v", e.dbPath, err)
+func TestIngestContextCancelDuringOpen(t *testing.T) {
+	for _, once := range []bool{false, true} {
+		e := newSliceEnv(t)
+		copyFixture(t, e.session("main-session.jsonl"), "main-session.jsonl")
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var stderr bytes.Buffer
+		err := runIngest(ctx, ingestOptions{
+			dbPath: e.dbPath, stateDir: e.stateDir, roots: e.claudeRoots(),
+			interval: 10 * time.Millisecond, once: once,
+			stdout: io.Discard, stderr: &stderr,
+		})
+		if once {
+			code, _ := jsonClassOf(err)
+			if !errors.Is(err, context.Canceled) || code != "interrupted" {
+				t.Fatalf("once=%v: a signal before the database opens must fail as interrupted, got error: %v", once, err)
+			}
+		} else if err != nil {
+			t.Fatalf("once=%v: a context canceled before the database opens is a clean stop, got error: %v", once, err)
+		}
+		if _, err := os.Stat(e.dbPath); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("once=%v: database %s exists after the stop: %v", once, e.dbPath, err)
+		}
 	}
 }
 

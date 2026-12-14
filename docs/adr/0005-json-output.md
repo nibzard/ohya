@@ -57,7 +57,10 @@ failed invite mints no code.
 Exit codes are unchanged (T059, T060): 0 success, 1 failure, 2 usage error,
 3 degraded `ingest --once`. A degraded pass (exit 3) is a completed pass:
 `data` carries the counts including `failed` and `stopped`, and `error`
-stays `null`. Usage errors (exit 2) keep the T059 text contract — one stderr
+stays `null`. A pass of `ingest --once` that SIGINT or SIGTERM cuts is a
+failure, not a completed pass (amendment of 2026-12-14): the process exits
+1, `error` carries `interrupted`, and `data` is `null`, because the counts
+of a partial pass are not a report. Usage errors (exit 2) keep the T059 text contract — one stderr
 line plus a `--help` pointer, nothing on stdout — because they report an
 unparseable command line before any command semantics exist; `--help`
 remains their remedy.
@@ -152,7 +155,7 @@ Every failure maps to exactly one code.
 | `internal_error` | Any failure no rule below classifies | — |
 | `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, `mcp`, and the recall commands without `--remote`); for `annotate`, `usage`, `fleet`, `purge`, `rederive`, `mcp`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of `ingest` and `sources reallow`: `ingest` creates the database and its directory, and `sources reallow` creates the database when its directory exists and reports this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands add `another ohya process may hold the database` (`rederive` waits for the lock instead); for `annotate`, `mcp`, and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage`, `fleet`, `purge`, and `rederive`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
 | `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: before a chunk, or SQLite reported a full disk inside a chunk or at the checkpoint after one; `setup`: a recovery point; `cloud migrate`: the staging directory cannot hold the hub; `replica sync`: less than 64 MiB stay free on the disk of the replica directory) | free space where the hint names it, then rerun |
-| `interrupted` | SIGINT or SIGTERM stopped a command that runs once: `cloud migrate`, `cloud export`, or `replica sync`. The process exits 1, because the command did not finish. `ingest`, `join`, `serve`, and `mcp` stop with exit 0 and print no JSON | the command to run again, and what stays |
+| `interrupted` | SIGINT or SIGTERM stopped a command that runs once: `cloud migrate`, `cloud export`, `replica sync`, or `ingest --once`. The process exits 1, because the command did not finish. The polling `ingest`, `join`, and `serve` stop with exit 0 and print no JSON, as `mcp` does in each of its modes | the command to run again, and what stays |
 | `migration_staging_incomplete` | `cloud migrate --resume` found staged files of a migration that are not complete | run `ohya cloud migrate --abort`, then start the migration again without `--resume` |
 | `migration_staging_shared` | The staging directory of `cloud migrate` holds a file that is not a staged file of the migration. A new migration stops before it contacts the server; `--abort` ends the migration on the server and then reports the files that stay | pass `--staging-dir` a directory that holds the staged files of the migration only; the state directory is not one |
 | `migration_not_found` | `cloud migrate --resume` found no migration of this hub in progress | run `ohya cloud migrate` without `--resume` to start a migration |

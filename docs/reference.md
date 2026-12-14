@@ -56,9 +56,12 @@ a missing publisher, a stale snapshot, a broken sample, or a window the
 history does not fully cover — while the JSON stays parseable with data
 present and no top-level command error. A SIGINT or SIGTERM stops
 `ohya ingest` cleanly whenever it arrives — during a poll, between
-polls, or while the database opens — and the process exits 0: committed
+polls, or while the database opens — and the poll loop exits 0: committed
 work stays acknowledged, the final observe snapshot still publishes, and
-the next start resumes from the last checkpoint. The same signal contract
+the next start resumes from the last checkpoint. `ohya ingest --once`
+treats a pass that the signal cuts as a failure, not as a success: it
+exits 1, prints `interrupted;` and the remedy on stderr, and the next run
+resumes from the last checkpoint. The same signal contract
 governs `ohya serve` and `ohya join`: a stop during startup — while serve
 creates its identity, listens on the relay, or opens the database, or
 while join pairs, has the hub verify a credential, or uploads — exits 0
@@ -95,7 +98,9 @@ and print exactly one JSON object on stdout, for example
 JSON never carries transcript content, and a join code appears in `data`
 only. A degraded `ingest --once --json` pass still exits 3 and reports
 through `data` (counts plus every stop's offset and remedy), not through
-`error`. Usage errors keep the one-line text contract above — they print no
+`error`; a pass that SIGINT or SIGTERM cuts exits 1 and reports through
+`error` with the code `interrupted` and `data` set to `null`. Usage errors
+keep the one-line text contract above — they print no
 envelope. The envelope fields, the per-command `data` fields, and the error
 codes are the contract of [ADR 0005](adr/0005-json-output.md);
 `schema_version` changes only on breaking changes.

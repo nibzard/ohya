@@ -54,6 +54,13 @@ type ingestOptions struct {
 
 var errDegraded = errors.New("ingest completed with a failed or stopped source")
 
+func (o ingestOptions) interrupted(ctx context.Context) error {
+	if !o.once || ctx.Err() == nil {
+		return nil
+	}
+	return interruptFailure(ctx.Err(), o.stderr, "run ohya ingest --once again; it resumes from the last acknowledged checkpoint")
+}
+
 func runIngest(ctx context.Context, o ingestOptions) (err error) {
 	if o.observer == nil {
 		o.observer = observe.Disabled
@@ -119,7 +126,7 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 	hub, err := store.Open(ctx, o.dbPath, openOpts...)
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil
+			return o.interrupted(ctx)
 		}
 		return classify(err, "database_open_failed", "check the --db path and its permissions; another ohya process may hold the database")
 	}
@@ -131,7 +138,7 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 	}
 	if err := hub.RecordLocalIngestDevice(ctx, deviceID); err != nil {
 		if ctx.Err() != nil {
-			return nil
+			return o.interrupted(ctx)
 		}
 		return err
 	}
@@ -171,13 +178,11 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 	for pass := 1; ; pass++ {
 		var stats passStats
 		passStart := time.Now()
+		cut := false
 		for i, r := range runners {
 			stats.failed += refreshSource(ctx, o.roots[i].agent, o.roots[i].refresh, r.observer)
 			s, err := r.poll(ctx, o.roots[i].dirs, o.allowEmpty)
-			if err != nil {
-				if ctx.Err() != nil {
-					return nil
-				}
+			if err != nil && ctx.Err() == nil {
 				return err
 			}
 			stats.sources += s.sources
@@ -189,9 +194,16 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 			if len(o.excludes) > 0 {
 				excludedByAgent[o.roots[i].agent] = s.excluded
 			}
+			if err != nil {
+				cut = true
+				break
+			}
 		}
 		o.observer.Add("ingest_passes", 1)
 		o.observer.Observe("ingest_pass_duration", time.Since(passStart))
+		if cut && o.jsonOut {
+			return o.interrupted(ctx)
+		}
 		switch {
 		case o.jsonOut:
 			stops := stats.stops
@@ -221,6 +233,9 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 				summary += fmt.Sprintf("; %d files excluded by --exclude (%s)", stats.excluded, excludedSummary(excludedByAgent))
 			}
 			fmt.Fprintln(o.stdout, summary)
+		}
+		if cut {
+			return o.interrupted(ctx)
 		}
 		if o.once {
 			if stats.failed > 0 || stats.stopped > 0 {
@@ -520,7 +535,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 	if ctx.Err() == nil && (r.workspacesDue || stats.inserted > 0) {
 		r.observeWorkspaces(ctx)
 	}
-	return stats, nil
+	return stats, ctx.Err()
 }
 
 func (r *ingestor) fillSourceWorkspaces(ctx context.Context, grew map[string]bool) bool {
