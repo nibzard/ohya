@@ -1140,29 +1140,69 @@ func FuzzDecodeDeltas(f *testing.F) {
 	f.Add(deltasLastResponse)
 	f.Add(deltasFirstResponse)
 	f.Add(`{"hub_id":"hub-1","generation":3,"deltas":[{"position":5,"delta_b64":"QQ=="}`)
-	f.Fuzz(func(t *testing.T, body string) {
-		if hasDuplicateKeys(body) {
-			return
-		}
-		var env deltaEnvelope
-		count := 0
-		err := decodeDeltas(strings.NewReader(body), &env, func(m deltaMeta, b64 string) error {
-			count++
-			return nil
-		})
-		refEnv, refCount, noPayload, refErr := decodeDeltasByElement(body)
-		switch {
-		case err == nil && refErr != nil:
-			t.Fatalf("the stream decoder accepts a body that the standard decoder refuses: %v", refErr)
-		case err != nil && refErr == nil && !noPayload:
-			t.Fatalf("the stream decoder refuses a body that the standard decoder accepts: %v", err)
-		case err == nil:
-			if count != refCount || env != refEnv {
-				t.Fatalf("the stream decoder saw %d deltas and (%+v); the standard decoder saw %d deltas and (%+v)",
-					count, env, refCount, refEnv)
-			}
-		}
+	f.Fuzz(compareDecodeDeltas)
+}
+
+func compareDecodeDeltas(t *testing.T, body string) {
+	if hasDuplicateKeys(body) {
+		return
+	}
+	var env deltaEnvelope
+	count := 0
+	err := decodeDeltas(strings.NewReader(body), &env, func(m deltaMeta, b64 string) error {
+		count++
+		return nil
 	})
+	refEnv, refCount, noPayload, refErr := decodeDeltasByElement(body)
+	switch {
+	case err == nil && refErr != nil:
+		t.Fatalf("the stream decoder accepts a body that the standard decoder refuses: %v", refErr)
+	case err != nil && refErr == nil && !noPayload:
+		t.Fatalf("the stream decoder refuses a body that the standard decoder accepts: %v", err)
+	case err == nil:
+		if count != refCount || env != refEnv {
+			t.Fatalf("the stream decoder saw %d deltas and (%+v); the standard decoder saw %d deltas and (%+v)",
+				count, env, refCount, refEnv)
+		}
+	}
+}
+
+const duplicateKeyResponse = `{"deltas":[{"delta_b64":"0000","000000000":"00","00000000000000":"00","committed_at_ms":"","committed_at_ms":0}]}`
+
+func TestCompareDecodeDeltasSkipsABodyWithDuplicateKeys(t *testing.T) {
+	if !hasDuplicateKeys(duplicateKeyResponse) {
+		t.Fatal("hasDuplicateKeys does not see the two keys committed_at_ms of one delta")
+	}
+	err := decodeDeltas(strings.NewReader(duplicateKeyResponse), &deltaEnvelope{}, func(deltaMeta, string) error { return nil })
+	if err == nil {
+		t.Fatal("the stream decoder accepted the empty committed_at_ms of the first key")
+	}
+	if _, _, noPayload, err := decodeDeltasByElement(duplicateKeyResponse); err != nil || noPayload {
+		t.Fatalf("the standard decoder did not take the last committed_at_ms: no payload = %v, err = %v", noPayload, err)
+	}
+	compareDecodeDeltas(t, duplicateKeyResponse)
+}
+
+func TestHasDuplicateKeys(t *testing.T) {
+	cases := []struct {
+		body string
+		want bool
+	}{
+		{deltasLastResponse, false},
+		{deltasFirstResponse, false},
+		{`{"hub_id":"hub-1","generation":3,"deltas":[{"position":5,"delta_b64":"QQ=="}`, false},
+		{`[{"position":5},{"position":6}]`, false},
+		{`{"hub_id":"hub-1","generation":3,"deltas":[{"position":5,"delta`, false},
+		{`{"hub_id":"hub-1","hub_id":"hub-2","generation":3}`, true},
+		{`{"deltas":[{"position":5,"position":6,"delta_b64":"QQ=="}]}`, true},
+		{`{"later":{"a":[1,{"b":null,"b":true}]},"deltas":[]}`, true},
+		{`{"hub_id":"hub-1","hub_id":"hub-2","generation":3,"deltas":[`, true},
+	}
+	for _, c := range cases {
+		if got := hasDuplicateKeys(c.body); got != c.want {
+			t.Fatalf("hasDuplicateKeys(%s) = %v, want %v", c.body, got, c.want)
+		}
+	}
 }
 
 func decodeDeltasByElement(body string) (deltaEnvelope, int, bool, error) {
