@@ -1,0 +1,7 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L75 (fix): part. Commit: 22c616b. Test: TestRecallSetHitsEveryKnownAnswer with assertAnswerRanks (internal/recalleval). The guard now asserts the rank of each answer, but no curated question has more than three candidates, so the owner must add a question with more than 10 candidates to `testdata/recall/` to exercise the limit of 10.
+L76 (fix): fixed. Commit: 2fa2e48. Test: TestClientsWorkOutsideTheCheckout (cmd/memory-e2e). Both agent clients run in a scratch working root under the system temporary directory, which the gate removes at exit.
+L77 (fix): fixed. Commit: 567e10e. Test: TestParseCodexTraceRecordsATopLevelError and TestParseCodexTraceKeepsABenignTopLevelErrorAsNote (cmd/memory-e2e). A top-level Codex `error` event is a problem, or a note when its message is benign.
+L76 (repair): repaired. Commit: 8497bfc. Test: no test (prose in CONTRIBUTING.md). The fail-fast error at cmd/memory-e2e/clients.go:218 still advises `-out`, which no longer moves the working directory, and its test pins that word at cmd/memory-e2e/main_test.go:301; I did not change it because the review does not list it.
