@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L32 (fix): fixed. Commit: 1b1dc3e. Test: internal/replica TestVerifySQLiteAndFTSOpensTheFileItIsGiven, TestVerifySQLiteAndFTSAcceptsARelativePath. The check builds its URI from an absolute path with url.URL, as OpenReader does, so #, ?, %, and a relative directory no longer open another file.
+L32 (repair): fixed earlier (1b1dc3e), verified by the review. Commit: 1b1dc3e. Test: -. No change in this repair.
