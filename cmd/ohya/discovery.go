@@ -26,17 +26,13 @@ func discoverAgentSessionFilesCached(cache *discoveryCache, agent string, dirs [
 }
 
 func discoverAgentSessionFilesAt(cache *discoveryCache, agent string, dirs []agentDir, excludes excludeGlobs, allowEmpty bool, now time.Time) ([]string, []string, error) {
-	var files []string
-	var excluded []string
+	if cache == nil {
+		cache = newDiscoveryCache()
+	}
+	var files, excluded []string
 	visited := 0
 	for _, d := range dirs {
-		var found, skipped []string
-		var err error
-		if cache != nil && len(excludes) == 0 {
-			found, err = cache.walkRoot(agent, d.dir, now, &visited)
-		} else {
-			found, skipped, err = walkSessionFiles(agent, d.dir, excludes)
-		}
+		found, err := cache.walkRoot(agent, d.dir, now, &visited)
 		if errors.Is(err, os.ErrNotExist) && (d.optional || allowEmpty) {
 			continue
 		}
@@ -44,9 +40,24 @@ func discoverAgentSessionFilesAt(cache *discoveryCache, agent string, dirs []age
 			return nil, nil, err
 		}
 		files = append(files, found...)
-		excluded = append(excluded, skipped...)
 	}
-	if cache != nil && len(cache.dirs) > visited*2+64 {
+	if len(excludes) > 0 {
+		dirCache := make(dirEvalCache)
+		kept := files[:0]
+		for _, p := range files {
+			match, err := excludes.matchRegular(p, dirCache)
+			if err != nil {
+				return nil, nil, err
+			}
+			if match {
+				excluded = append(excluded, p)
+				continue
+			}
+			kept = append(kept, p)
+		}
+		files = kept
+	}
+	if len(cache.dirs) > visited*2+64 {
 		clear(cache.dirs)
 	}
 	return files, excluded, nil
@@ -86,15 +97,15 @@ func isAgentSessionFile(agent, path string) bool {
 
 func (c *discoveryCache) walkRoot(agent, root string, now time.Time, visited *int) ([]string, error) {
 	var files []string
-	err := c.walkDir(agent, root, true, now, &files, visited)
+	err := c.walkDir(agent, root, true, now, &files, visited, nil)
 	if err != nil {
 		return nil, err
 	}
 	return files, nil
 }
 
-func (c *discoveryCache) walkDir(agent, dir string, isRoot bool, now time.Time, files *[]string, visited *int) error {
-	info, err := os.Lstat(dir)
+func (c *discoveryCache) walkDir(agent, dir string, isRoot bool, now time.Time, files *[]string, visited *int, ancestors []fs.FileInfo) error {
+	info, err := os.Stat(dir)
 	if err != nil {
 		if isRoot && errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("session directory %s does not exist: %w", dir, fs.ErrNotExist)
@@ -107,10 +118,16 @@ func (c *discoveryCache) walkDir(agent, dir string, isRoot bool, now time.Time, 
 		}
 		return nil
 	}
+	for _, ancestor := range ancestors {
+		if os.SameFile(ancestor, info) {
+			return nil
+		}
+	}
 	if !isRoot && isSkippedSessionDir(agent, info.Name()) {
 		return nil
 	}
 	*visited++
+	ancestors = append(ancestors, info)
 	stamp, ok := watch.StatDirStamp(info)
 	if ok && stamp.StableAt(now) {
 		if cached, hit := c.dirs[dir]; hit && cached.stamp == stamp {
@@ -121,7 +138,7 @@ func (c *discoveryCache) walkDir(agent, dir string, isRoot bool, now time.Time, 
 					*files = append(*files, child.path)
 					continue
 				}
-				if err := c.walkDir(agent, child.path, false, now, files, visited); err != nil {
+				if err := c.walkDir(agent, child.path, false, now, files, visited, ancestors); err != nil {
 					if errors.Is(err, os.ErrNotExist) {
 						stale = true
 						break
@@ -150,30 +167,40 @@ func (c *discoveryCache) walkDir(agent, dir string, isRoot bool, now time.Time, 
 	}
 	for _, d := range entries {
 		name := d.Name()
-		if d.IsDir() {
+		sub := filepath.Join(dir, name)
+		isDir, isRegular := d.IsDir(), d.Type().IsRegular()
+		if d.Type()&os.ModeSymlink != 0 {
+			resolved, err := os.Stat(sub)
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return fmt.Errorf("discover %s: %w", sub, err)
+			}
+			isDir, isRegular = resolved.IsDir(), resolved.Mode().IsRegular()
+		}
+		if isDir {
 			if isSkippedSessionDir(agent, name) {
 				continue
 			}
-			sub := filepath.Join(dir, name)
 			if cacheable {
 				children = append(children, cachedDirChild{path: sub, isDir: true})
 			}
-			if err := c.walkDir(agent, sub, false, now, files, visited); err != nil {
+			if err := c.walkDir(agent, sub, false, now, files, visited, ancestors); err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					continue
+				}
 				return err
 			}
 			continue
 		}
-		if !d.Type().IsRegular() {
-			continue
-		}
-		p := filepath.Join(dir, name)
-		if !isAgentSessionFile(agent, p) {
+		if !isRegular || !isAgentSessionFile(agent, sub) {
 			continue
 		}
 		if cacheable {
-			children = append(children, cachedDirChild{path: p, isDir: false})
+			children = append(children, cachedDirChild{path: sub, isDir: false})
 		}
-		*files = append(*files, p)
+		*files = append(*files, sub)
 	}
 	if cacheable {
 		c.dirs[dir] = cachedSessionDir{stamp: stamp, children: children}
@@ -181,40 +208,6 @@ func (c *discoveryCache) walkDir(agent, dir string, isRoot bool, now time.Time, 
 		delete(c.dirs, dir)
 	}
 	return nil
-}
-
-func walkSessionFiles(agent, root string, excludes excludeGlobs) ([]string, []string, error) {
-	var files []string
-	var excluded []string
-	dirCache := make(dirEvalCache)
-	err := filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return fmt.Errorf("discover %s: %w", p, err)
-		}
-		if d.IsDir() && p != root && isSkippedSessionDir(agent, d.Name()) {
-			return filepath.SkipDir
-		}
-		if !d.Type().IsRegular() || !isAgentSessionFile(agent, p) {
-			return nil
-		}
-		match, err := excludes.matchRegular(p, dirCache)
-		if err != nil {
-			return err
-		}
-		if match {
-			excluded = append(excluded, p)
-			return nil
-		}
-		files = append(files, p)
-		return nil
-	})
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, fmt.Errorf("session directory %s does not exist: %w", root, fs.ErrNotExist)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	return files, excluded, nil
 }
 
 func excludedPathSet(paths []string) map[string]bool {

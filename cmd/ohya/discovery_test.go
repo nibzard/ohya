@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +12,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/antigravity"
 	"github.com/nibzard/ohya/internal/claudecode"
+	"github.com/nibzard/ohya/internal/watch"
 )
 
 func TestDiscoverSessionFiles(t *testing.T) {
@@ -160,6 +163,138 @@ func TestDiscoveryCacheDetectsNewRenamedAndDeletedSessionFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkMatchesUncached("deleted-cold-file", time.Now())
+}
+
+func symlinkOrSkip(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("cannot create a symlink: %v", err)
+	}
+}
+
+func TestDiscoverSessionFilesFollowsSymlinks(t *testing.T) {
+	base := t.TempDir()
+	realProjects := filepath.Join(base, "real-projects")
+	writeFile(t, filepath.Join(realProjects, "session.jsonl"), "{}\n")
+	nested := filepath.Join(base, "elsewhere", "nested")
+	writeFile(t, filepath.Join(nested, "agent-1.jsonl"), "{}\n")
+	linkedFile := filepath.Join(base, "elsewhere", "linked.jsonl")
+	writeFile(t, linkedFile, "{}\n")
+	root := filepath.Join(base, "projects")
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	symlinkOrSkip(t, nested, filepath.Join(root, "alias"))
+	symlinkOrSkip(t, linkedFile, filepath.Join(root, "linked.jsonl"))
+	symlinkOrSkip(t, realProjects, filepath.Join(base, "root-alias"))
+	want := []string{filepath.Join(root, "alias", "agent-1.jsonl"), filepath.Join(root, "linked.jsonl")}
+
+	cases := []struct {
+		name     string
+		excludes excludeGlobs
+		cached   bool
+	}{
+		{"fresh walk", nil, false},
+		{"cached walk", nil, true},
+		{"with --exclude", excludeGlobs{filepath.Join(nested, "nothing-*.jsonl")}, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var files, excluded []string
+			var err error
+			if tc.cached {
+				files, excluded, err = discoverAgentSessionFilesCached(newDiscoveryCache(), claudecode.AgentName, []agentDir{{dir: root}}, tc.excludes, false)
+			} else {
+				files, excluded, err = discoverSessionFiles([]agentDir{{dir: root}}, tc.excludes, false)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(files, want) || len(excluded) != 0 {
+				t.Fatalf("files = %v excluded = %v, want %v through the symlinks", files, excluded, want)
+			}
+		})
+	}
+
+	files, _, err := discoverSessionFiles([]agentDir{{dir: filepath.Join(base, "root-alias")}}, nil, false)
+	if err != nil {
+		t.Fatalf("a symlinked root: %v", err)
+	}
+	if want := []string{filepath.Join(base, "root-alias", "session.jsonl")}; !slices.Equal(files, want) {
+		t.Fatalf("files through a symlinked root = %v, want %v", files, want)
+	}
+}
+
+func TestDiscoverSessionFilesSkipsABrokenSymlinkEntry(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "session.jsonl")
+	writeFile(t, session, "{}\n")
+	symlinkOrSkip(t, filepath.Join(root, "nowhere"), filepath.Join(root, "dangling.jsonl"))
+	symlinkOrSkip(t, filepath.Join(root, "nowhere-dir"), filepath.Join(root, "dangling-dir"))
+
+	for _, excludes := range []excludeGlobs{nil, {filepath.Join(root, "nothing-*.jsonl")}} {
+		files, _, err := discoverSessionFiles([]agentDir{{dir: root}}, excludes, false)
+		if err != nil {
+			t.Fatalf("excludes %v: %v", excludes, err)
+		}
+		if !slices.Equal(files, []string{session}) {
+			t.Fatalf("excludes %v: files = %v, want only the real session file", excludes, files)
+		}
+	}
+}
+
+func TestDiscoverSessionFilesStopsAtASymlinkLoop(t *testing.T) {
+	root := t.TempDir()
+	project := filepath.Join(root, "p")
+	session := filepath.Join(project, "session.jsonl")
+	writeFile(t, session, "{}\n")
+	symlinkOrSkip(t, root, filepath.Join(project, "loop"))
+	symlinkOrSkip(t, project, filepath.Join(project, "self"))
+
+	done := make(chan []string, 1)
+	go func() {
+		files, _, _ := discoverSessionFiles([]agentDir{{dir: root}}, nil, false)
+		done <- files
+	}()
+	select {
+	case files := <-done:
+		if !slices.Equal(files, []string{session}) {
+			t.Fatalf("files = %v, want only the real session file", files)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("discovery did not finish: the symlink loop is followed")
+	}
+}
+
+func TestDiscoverySkipsAVanishedDirectoryAndNamesAMissingRoot(t *testing.T) {
+	root := t.TempDir()
+	session := filepath.Join(root, "session.jsonl")
+	writeFile(t, session, "{}\n")
+	info, err := os.Stat(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stamp, _ := watch.StatDirStamp(info)
+	cache := newDiscoveryCache()
+	cache.dirs[root] = cachedSessionDir{stamp: stamp, children: []cachedDirChild{
+		{path: filepath.Join(root, "vanished"), isDir: true},
+		{path: session, isDir: false},
+	}}
+	files, _, err := discoverAgentSessionFilesAt(cache, claudecode.AgentName, []agentDir{{dir: root}}, nil, false, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatalf("a directory that vanished since the last pass must be skipped: %v", err)
+	}
+	if !slices.Equal(files, []string{session}) {
+		t.Fatalf("files = %v, want the session file only", files)
+	}
+
+	missing := filepath.Join(root, "missing-root")
+	for _, excludes := range []excludeGlobs{nil, {filepath.Join(root, "nothing-*.jsonl")}} {
+		_, _, err := discoverSessionFiles([]agentDir{{dir: missing}}, excludes, false)
+		if err == nil || !errors.Is(err, fs.ErrNotExist) || !strings.Contains(err.Error(), "session directory "+missing+" does not exist") {
+			t.Fatalf("excludes %v: a missing root must be named as such, got %v", excludes, err)
+		}
+	}
 }
 
 func TestAntigravityDiscoveryFiltersToTranscriptFullOnly(t *testing.T) {
