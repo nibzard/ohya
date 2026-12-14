@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit sync-hub.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L43 (fix): fixed. Commit: 876461f. Test: TestReadFrameRejectsBrokenCompressedBatches, case "stream with no content size past the declared length"; mutation: only the sentinel zstd.ErrDecoderSizeExceeded maps to ErrTooLarge; failure: "err = hubsync: decompress batch payload: output bigger than max block size (131072); want hubsync: frame exceeds its bounds". Wire change and open risk: such a stream now gets CodeTooLarge and not CodeMalformed, and the second error shape of the library is recognized by its text, so a new wording fails this test.
