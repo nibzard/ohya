@@ -152,7 +152,7 @@ Every failure maps to exactly one code.
 | `internal_error` | Any failure no rule below classifies | — |
 | `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands without `--remote`); for `annotate`, `usage`, `fleet`, `purge`, `rederive`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of `ingest` and `sources reallow`: `ingest` creates the database and its directory, and `sources reallow` creates the database when its directory exists and reports this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands add `another ohya process may hold the database` (`rederive` waits for the lock instead); for `annotate` and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage`, `fleet`, `purge`, and `rederive`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
 | `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: before a chunk, or SQLite reported a full disk inside a chunk or at the checkpoint after one; `setup`: a recovery point; `cloud migrate`: the staging directory cannot hold the hub; `replica sync`: less than 64 MiB stay free on the disk of the replica directory) | free space where the hint names it, then rerun |
-| `interrupted` | SIGINT or SIGTERM stopped a command that runs once: `cloud migrate`, `cloud export`, or `replica sync`. The process exits 1, because the command did not finish. `ingest`, `join`, and `serve` stop with exit 0 and print no JSON | the command to run again, and what stays |
+| `interrupted` | SIGINT or SIGTERM stopped a command that runs once: `cloud migrate`, `cloud export`, or `replica sync`. The process exits 1, because the command did not finish. `ingest`, `join`, `serve`, and `mcp` stop with exit 0 and print no JSON | the command to run again, and what stays |
 | `migration_staging_incomplete` | `cloud migrate --resume` found staged files of a migration that are not complete | run `ohya cloud migrate --abort`, then start the migration again without `--resume` |
 | `migration_staging_shared` | The staging directory of `cloud migrate` holds a file that is not a staged file of the migration. A new migration stops before it contacts the server; `--abort` ends the migration on the server and then reports the files that stay | pass `--staging-dir` a directory that holds the staged files of the migration only; the state directory is not one |
 | `migration_not_found` | `cloud migrate --resume` found no migration of this hub in progress | run `ohya cloud migrate` without `--resume` to start a migration |
@@ -390,3 +390,14 @@ exist before they open anything: the dry run and `--apply` of `purge`
 alike. The failure is `database_open_failed` with the hint of `usage`,
 exit 1, in text and with `--json`; the `message` names the missing
 path. Nothing is created. The row of the code above says so.
+
+## Amendment (2026-12-14): a signal stops `ohya mcp` cleanly
+
+`ohya mcp` exited 1 and printed `ohya: context canceled` when a client
+or a user stopped it with SIGINT or SIGTERM. `ingest`, `join`, and
+`serve` exit 0 in that case. The server returns the cancel of its
+context as an error. The command now treats the cancel of its signal
+context as a clean stop in its three modes (a local database, a joined
+hub, and a replica): the process exits 0 and prints nothing. The row of
+`interrupted` names `mcp` with the commands that stop with exit 0.
+`ohya mcp` prints no JSON, so the row changes its list only.

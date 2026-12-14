@@ -84,7 +84,7 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return runMcpReplica(ctx, replicaDir, joinDir, observeOn, *slimSchema, *maxBytes)
+		return cleanStop(ctx, runMcpReplica(ctx, replicaDir, joinDir, observeOn, *slimSchema, *maxBytes))
 	}
 	if *remote {
 		if stateDir == "" {
@@ -96,9 +96,16 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if *remote {
-		return runMcpRemote(ctx, stateDir, observeOn, *slimSchema, *maxBytes)
+		return cleanStop(ctx, runMcpRemote(ctx, stateDir, observeOn, *slimSchema, *maxBytes))
 	}
-	return runMcp(ctx, *db, stateDir, observeOn, *slimSchema, *maxBytes)
+	return cleanStop(ctx, runMcp(ctx, *db, stateDir, observeOn, *slimSchema, *maxBytes))
+}
+
+func cleanStop(ctx context.Context, err error) error {
+	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return nil
+	}
+	return err
 }
 
 func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema bool, maxBytes int) error {

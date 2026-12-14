@@ -63,7 +63,9 @@ governs `ohya serve` and `ohya join`: a stop during startup — while serve
 creates its identity, listens on the relay, or opens the database, or
 while join pairs, has the hub verify a credential, or uploads — exits 0
 with no half-configured state, and the next start redoes the interrupted
-step. Flags
+step. `ohya mcp` stops the same way in each of its modes: SIGINT or
+SIGTERM exits 0 and prints nothing, also when it arrives while the
+database opens. Flags
 are spelled with two dashes (`--db`); the parser also accepts one dash.
 Text output uses ANSI color and semantic symbols only on an interactive
 terminal; piped output, `TERM=dumb`, and any non-empty `NO_COLOR` emit
@@ -749,7 +751,9 @@ client can tell which build serves it. The server completes its handshake
 before it opens the database. While another process holds the write lock of
 the hub, for example a migration, each tool call waits up to its deadline
 and then returns an error that says the hub database is still opening. The
-same session serves the tools after the lock is released. The tool runs exactly one statement
+same session serves the tools after the lock is released. SIGINT or
+SIGTERM stops the server with exit 0 and no output, as it stops
+`ohya serve`. The tool runs exactly one statement
 per call — `SELECT` and read-only `PRAGMA` only — on a restricted
 read-only connection guarded by a SQLite authorizer. Writes, schema
 changes, `ATTACH`, extension loading, and state-changing pragmas are
