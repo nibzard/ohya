@@ -7,6 +7,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"golang.org/x/term"
@@ -462,6 +463,18 @@ func writeKeyValues(w io.Writer, s cliStyle, indent string, pairs [][2]string) {
 type styledBuffer struct {
 	*bytes.Buffer
 	style cliStyle
+}
+
+func neutralizeControl(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			r = ' '
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 func writeWrapped(w io.Writer, render func(io.Writer)) {

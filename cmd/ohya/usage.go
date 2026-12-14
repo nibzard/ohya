@@ -563,8 +563,8 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 		}
 		for _, row := range report.Transcript.ByAgentTool {
 			tbl.addRow(
-				s.cyan(row.Agent),
-				s.bold(row.Tool),
+				s.cyan(neutralizeControl(row.Agent)),
+				s.bold(neutralizeControl(row.Tool)),
 				fmt.Sprintf("%d", row.Calls),
 				fmt.Sprintf("%d", row.Sessions),
 				fmt.Sprintf("%d", row.Devices),
@@ -579,7 +579,7 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 			rightAlign: []bool{false, false, false, false, true},
 		}
 		for _, row := range report.Transcript.ByAgentDeviceWeek {
-			tbl.addRow(s.cyan(row.Agent), row.DeviceID, s.dim(row.Week), row.Tool, fmt.Sprintf("%d", row.Calls))
+			tbl.addRow(s.cyan(neutralizeControl(row.Agent)), neutralizeControl(row.DeviceID), s.dim(neutralizeControl(row.Week)), neutralizeControl(row.Tool), fmt.Sprintf("%d", row.Calls))
 		}
 		tbl.render(w, s)
 	}
@@ -587,7 +587,7 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 		fmt.Fprintf(w, "  %s", s.dim("outcomes:"))
 		byTool := map[string][]string{}
 		for _, row := range report.Transcript.Outcomes {
-			byTool[row.Tool] = append(byTool[row.Tool], fmt.Sprintf("%s %d", row.Key, row.Calls))
+			byTool[row.Tool] = append(byTool[row.Tool], fmt.Sprintf("%s %d", neutralizeControl(row.Key), row.Calls))
 		}
 		tools := make([]string, 0, len(byTool))
 		for tool := range byTool {
@@ -595,16 +595,16 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 		}
 		sort.Strings(tools)
 		for _, tool := range tools {
-			fmt.Fprintf(w, " %s: %s;", tool, strings.Join(byTool[tool], ", "))
+			fmt.Fprintf(w, " %s: %s;", neutralizeControl(tool), strings.Join(byTool[tool], ", "))
 		}
 		fmt.Fprintln(w)
 	}
 	for _, stat := range report.Transcript.LatencyMS {
 		fmt.Fprintf(w, "  latency ms (agent-observed) %s: n %d  p50 %.0f  p95 %.0f  max %.0f\n",
-			s.bold(stat.Tool), stat.N, stat.P50, stat.P95, stat.Max)
+			s.bold(neutralizeControl(stat.Tool)), stat.N, stat.P50, stat.P95, stat.Max)
 	}
 	for _, stat := range report.Transcript.ResultBytes {
-		fmt.Fprintf(w, "  result bytes %s: n %d  max %d\n", s.bold(stat.Tool), stat.N, stat.MaxBytes)
+		fmt.Fprintf(w, "  result bytes %s: n %d  max %d\n", s.bold(neutralizeControl(stat.Tool)), stat.N, stat.MaxBytes)
 	}
 	var sqlCalls int64
 	for _, row := range report.Transcript.ByAgentTool {
@@ -638,10 +638,10 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 				size = fmt.Sprintf("%d B", *detail.ResultBytes)
 			}
 			fmt.Fprintf(w, "    %s %s %s …%s %s %s %s\n",
-				s.dim(detail.Time), s.cyan(detail.Agent), detail.DeviceID, shortSession(detail.SessionID),
-				s.bold(detail.Tool), latency, size)
+				s.dim(detail.Time), s.cyan(neutralizeControl(detail.Agent)), neutralizeControl(detail.DeviceID), shortSession(neutralizeControl(detail.SessionID)),
+				s.bold(neutralizeControl(detail.Tool)), latency, size)
 			if detail.QueryText != "" {
-				fmt.Fprintf(w, "      %s\n", s.dim(strings.ReplaceAll(detail.QueryText, "\n", " ")))
+				fmt.Fprintf(w, "      %s\n", s.dim(neutralizeControl(strings.ReplaceAll(detail.QueryText, "\n", " "))))
 			}
 		}
 	}

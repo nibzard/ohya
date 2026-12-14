@@ -271,3 +271,36 @@ func TestSecretsScanReportsProgressOnStderr(t *testing.T) {
 		t.Fatalf("stderr = %q; want %q", stderr.String(), want)
 	}
 }
+
+func TestSecretsScanTextNeutralizesControlBytesOfSessionIDs(t *testing.T) {
+	db := seedSecretsDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const session = "claude-code:dev1:sess\x1b[2Jevil"
+	secret := "export GITHUB_TOKEN=ghp_" + strings.Repeat("f", 36)
+	for _, q := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO sessions(id,agent,device_id,native_id,first_prompt) VALUES(?,'claude-code','dev1',?,'deploy')`,
+			[]any{session, "sess\x1b[2Jevil"}},
+		{`INSERT INTO events(id,session_id,source_id,source_offset,kind,role,text,raw_json) VALUES(5,?,'src-1',180,'message','user',?,?)`,
+			[]any{session, secret, `{"type":"user","content":"` + secret + `"}`}},
+	} {
+		if _, err := hub.Writer().Exec(q.sql, q.args...); err != nil {
+			t.Fatalf("seed %q: %v", q.sql, err)
+		}
+	}
+	hub.Close()
+
+	code, out, errOut := runRecallCLI(t, "secrets", "scan", "--db", db)
+	if code != 0 || errOut != "" {
+		t.Fatalf("scan exit %d, stderr %q", code, errOut)
+	}
+	assertNoControlBytes(t, out)
+	if !strings.Contains(out, "session claude-code:dev1:sess [2Jevil") {
+		t.Fatalf("the session id must stay readable without its control bytes:\n%s", out)
+	}
+}

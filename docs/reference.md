@@ -987,8 +987,11 @@ memory switches the default to `--remote` on its own unless `--db` names a
 database explicitly. The query itself always runs through the `sql` tool's
 engine, so its read-only enforcement, its 500-row and 256 KiB output bounds,
 its 5 second deadline, and ADR 0015 egress secret redaction apply unchanged;
-excerpts are clipped to 200 characters and control bytes are neutralized before
-printing. Flags: `--db` for the database (ignored with `--remote`), `--state`
+excerpts are clipped to 200 characters, and every stored field of the text
+report (ids, agent, device, repository, directory, branch, model, tool names)
+passes through one neutralizer that replaces control characters, except the
+line break and the tab, with a space; `--json` keeps the stored bytes and
+escapes them. Flags: `--db` for the database (ignored with `--remote`), `--state`
 for the join state with `--remote` or the setup state root otherwise (and local
 device identity directory for `ohya annotate`), `--remote`, and `--json`. Exit
 codes follow the CLI contract: 0 for a printed report, 1 for a failed query,
@@ -1133,8 +1136,9 @@ report that hits a bound or the deadline is marked partial and lists what
 was skipped, and the command exits 1 only when it collected nothing. It
 prints no SQL text, query text, or transcript excerpts: the JSON envelope
 carries counts and aggregates only. Pass `--local-detail` to add one row
-per call with the local query text; result text is never printed. The
-window defaults to the last 30 days and ends now; `--since` and `--until`
+per call with the local query text; result text is never printed. The text
+report replaces control characters of stored fields, except the line break
+and the tab, with a space. The window defaults to the last 30 days and ends now; `--since` and `--until`
 move it (`--since` takes `30d` or a Go duration, `--until` an RFC 3339
 time). The command takes the same `--db` and `--state` flags as `ingest`
 and opens the database read-only.
@@ -1206,7 +1210,9 @@ and `notes` says so.
 Titles and blockers are stored text. Before the command prints them, it
 replaces secret-shaped values with the markers of the `sql` tool, and
 `redactions` counts the replacements. `injection_flags` counts phrases that
-look like an instruction. Treat both as data.
+look like an instruction. Treat both as data. The text report replaces
+control characters of the task id, the project, and the session id, except
+the line break and the tab, with a space.
 
 The window defaults to the last 30 days and ends now. `--since` and
 `--until` take the same values as the flags of `ohya usage`.
@@ -1284,7 +1290,9 @@ session claude-code:dev1:sess-1  matches=2  events=2  patterns=aws-access-key-id
 ```
 
 It never prints matched text, field values, or excerpts — output holds
-counts, pattern ids, event ids, and session ids only. `--json` returns the
+counts, pattern ids, event ids, and session ids only. In the text mode, a
+session id loses its control characters, except the line break and the tab;
+they become spaces. `--json` returns the
 same data in the [ADR 0005](adr/0005-json-output.md) envelope.
 
 The scan is read-only (it opens the database in read-only mode and never

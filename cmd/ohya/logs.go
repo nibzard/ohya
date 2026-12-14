@@ -421,16 +421,16 @@ func entryTextStyled(s cliStyle, entry observe.LogEntry) string {
 	parts := []string{
 		s.dim(stamp),
 		s.logLevel(string(entry.Level)),
-		s.cyan(entry.Component),
-		s.bold(entry.EventCode),
+		s.cyan(neutralizeControl(entry.Component)),
+		s.bold(neutralizeControl(entry.EventCode)),
 	}
 	if entry.Outcome != "" {
-		parts = append(parts, entry.Outcome)
+		parts = append(parts, neutralizeControl(entry.Outcome))
 	}
 	if len(entry.Counts) > 0 {
 		counts := make([]string, 0, len(entry.Counts))
 		for _, name := range slices.Sorted(maps.Keys(entry.Counts)) {
-			counts = append(counts, fmt.Sprintf("%s=%d", name, entry.Counts[name]))
+			counts = append(counts, fmt.Sprintf("%s=%d", neutralizeControl(name), entry.Counts[name]))
 		}
 		parts = append(parts, s.dim(strings.Join(counts, " ")))
 	}

@@ -1031,12 +1031,12 @@ func printSearchResult(w io.Writer, res memory.Result) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		meta := []string{s.bold("#" + recallValue(row[0])), s.cyan(recallValue(row[2]))}
-		if repo := recallValue(row[3]); repo != "" {
+		meta := []string{s.bold("#" + recallValue(row[0])), s.cyan(recallText(row[2]))}
+		if repo := recallText(row[3]); repo != "" {
 			meta = append(meta, repo)
 		}
 		meta = append(meta, s.dim(recallTime(row[4])))
-		writeRecordLines(w, s, meta, searchExcerpt(recallValue(row[5])), recallValue(row[1]))
+		writeRecordLines(w, s, meta, searchExcerpt(recallValue(row[5])), recallText(row[1]))
 	}
 	if res.Truncated {
 		fmt.Fprintf(w, "\n%s\n", s.yellow(fmt.Sprintf("; result truncated (%s)", res.TruncationReason)))
@@ -1059,9 +1059,9 @@ func printShowResult(w io.Writer, header, events memory.Result) {
 		return
 	}
 	sep := " " + s.bullet() + " "
-	fmt.Fprintf(w, "%s  %s\n", s.bold(recallValue(row[0])), s.cyan(recallValue(row[1]))+sep+s.dim(recallValue(row[2])))
+	fmt.Fprintf(w, "%s  %s\n", s.bold(recallText(row[0])), s.cyan(recallText(row[1]))+sep+s.dim(recallText(row[2])))
 	meta := [][2]string{
-		{"Native", recallValue(row[3])},
+		{"Native", recallText(row[3])},
 		{"Repo", recallDash(row[4])},
 		{"Cwd", recallDash(row[5])},
 		{"Branch", recallDash(row[6])},
@@ -1088,7 +1088,7 @@ func printShowResult(w io.Writer, header, events memory.Result) {
 		tbl.addRow(
 			s.dim(recallValue(event[0])),
 			s.dim(recallTime(event[1])),
-			s.cyan(eventLabel(recallValue(event[2]), recallValue(event[3]), recallValue(event[4]))),
+			s.cyan(neutralizeControl(eventLabel(recallValue(event[2]), recallValue(event[3]), recallValue(event[4])))),
 			excerptText(recallValue(event[5])),
 		)
 	}
@@ -1112,14 +1112,14 @@ func printSessionsResult(w io.Writer, res memory.Result) {
 		if i > 0 {
 			fmt.Fprintln(w)
 		}
-		meta := []string{s.cyan(recallValue(row[1]))}
-		if repo := recallValue(row[4]); repo != "" {
+		meta := []string{s.cyan(recallText(row[1]))}
+		if repo := recallText(row[4]); repo != "" {
 			meta = append(meta, s.bold(repo))
-		} else if cwd := recallValue(row[5]); cwd != "" {
+		} else if cwd := recallText(row[5]); cwd != "" {
 			meta = append(meta, cwd)
 		}
-		meta = append(meta, s.dim(recallTime(row[10])), s.dim(recallValue(row[11])+" events"), sessionState(s, row))
-		writeRecordLines(w, s, meta, excerptText(recallValue(row[8])), recallValue(row[0]))
+		meta = append(meta, s.dim(recallTime(row[10])), s.dim(recallText(row[11])+" events"), sessionState(s, row))
+		writeRecordLines(w, s, meta, excerptText(recallValue(row[8])), recallText(row[0]))
 	}
 	if res.Truncated {
 		fmt.Fprintf(w, "\n%s\n", s.yellow(fmt.Sprintf("; result truncated (%s)", res.TruncationReason)))
@@ -1162,6 +1162,10 @@ func recallValue(v any) string {
 	}
 }
 
+func recallText(v any) string {
+	return neutralizeControl(recallValue(v))
+}
+
 func recallInt64(v any) (int64, bool) {
 	switch t := v.(type) {
 	case int64:
@@ -1192,7 +1196,7 @@ func recallBool(v any) (bool, bool) {
 }
 
 func recallDash(v any) string {
-	s := recallValue(v)
+	s := recallText(v)
 	if s == "" {
 		return "-"
 	}
@@ -1207,16 +1211,10 @@ func recallTime(v any) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
 }
 
+var excerptSpaceReplacer = strings.NewReplacer("\n", " ", "\t", " ")
+
 func excerptText(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f {
-			b.WriteRune(' ')
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return strings.TrimSpace(b.String())
+	return strings.TrimSpace(excerptSpaceReplacer.Replace(neutralizeControl(s)))
 }
 
 var searchMarkReplacer = strings.NewReplacer("\x01", "", "\x02", "")

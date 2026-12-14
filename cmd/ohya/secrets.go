@@ -207,7 +207,7 @@ func printSecretsScan(w io.Writer, report *secretsReport) {
 	fmt.Fprintln(w)
 	for _, session := range report.sessions {
 		fmt.Fprintf(w, "%s %s  %s\n",
-			s.dim("session"), s.bold(session.id),
+			s.dim("session"), s.bold(neutralizeControl(session.id)),
 			s.dim(fmt.Sprintf("matches=%d  events=%d  patterns=%s",
 				sessionMatches(session), len(session.events), joinIDs(sessionIDs(session)))))
 		for _, event := range session.events {

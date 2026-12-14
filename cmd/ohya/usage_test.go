@@ -650,3 +650,48 @@ func usageServerLine(t *testing.T, ms int64, tool, outcome string, rows, resultB
 	}
 	return string(encoded)
 }
+
+func usageControlBytesSession() string {
+	const cwd = "/home/dev/usage"
+	const sid = "21111111-1111-4111-8111-333333333333"
+	query := "SELECT id FROM events WHERE text LIKE '%\x1b[2J%' OR cwd = '\x1b]52;cGln;\x07'"
+	return strings.Join([]string{
+		fmt.Sprintf(`{"type":"user",%s,"gitBranch":"main","message":{"role":"user","content":"query memory"},"timestamp":"2026-11-15T22:30:00.000Z"}`, claudeFixtureHead("u1", "", cwd, sid)),
+		fmt.Sprintf(`{"type":"assistant",%s,"apiBlockIndex":0,"message":{"id":"msg_c1","type":"message","role":"assistant","model":"fixture-model-v1","content":[{"type":"tool_use","id":"call_c1","name":"mcp__ohya__sql","input":{"query":%s}}],"usage":{"input_tokens":10,"output_tokens":2}},"timestamp":"2026-11-15T22:30:02.000Z"}`,
+			claudeFixtureHead("p1", "u1", cwd, sid), jsonString(query)),
+		fmt.Sprintf(`{"type":"assistant",%s,"apiBlockIndex":0,"message":{"id":"msg_c2","type":"message","role":"assistant","model":"fixture-model-v1","content":[{"type":"tool_use","id":"call_c2","name":%s,"input":{"query":"SELECT 2"}}],"usage":{"input_tokens":10,"output_tokens":2}},"timestamp":"2026-11-15T22:30:04.000Z"}`,
+			claudeFixtureHead("p2", "p1", cwd, sid), jsonString("mcp__ohya__sql\x1b[2J")),
+	}, "\n") + "\n"
+}
+
+func TestUsageLocalDetailNeutralizesControlBytes(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub", "hub.db")
+	stateDir := filepath.Join(dir, "state")
+	for _, path := range []string{filepath.Dir(dbPath), stateDir} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ingestUsageRoot(t, dbPath, stateDir, "claude-code", map[string]string{"control.jsonl": usageControlBytesSession()})
+
+	text, _, code := runUsage(t, dbPath, stateDir, "--local-detail")
+	if code != 0 {
+		t.Fatalf("exit %d, stdout:\n%s", code, text)
+	}
+	assertNoControlBytes(t, text)
+	for _, want := range []string{"LIKE '% [2J%'", "cwd = ' ]52;cGln; '", "sql [2J"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("--local-detail lacks %q; the stored bytes must stay readable:\n%s", want, text)
+		}
+	}
+	asJSON, _, code := runUsage(t, dbPath, stateDir, "--local-detail", "--json")
+	if code != 0 {
+		t.Fatalf("exit %d, stdout:\n%s", code, asJSON)
+	}
+	for _, want := range []string{`LIKE '%\u001b[2J%'`, `"tool":"sql\u001b[2J"`} {
+		if !strings.Contains(asJSON, want) {
+			t.Fatalf("--json keeps the stored bytes escaped by the encoder; lacks %q:\n%s", want, asJSON)
+		}
+	}
+}

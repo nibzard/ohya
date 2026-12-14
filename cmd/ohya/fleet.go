@@ -419,7 +419,7 @@ func renderFleetTable(w io.Writer, s cliStyle, tasks []fleetTask) {
 	}
 	for _, task := range tasks {
 		tbl.addRow(
-			s.bold(task.Task),
+			s.bold(neutralizeControl(task.Task)),
 			strconv.FormatInt(task.Runs, 10),
 			strconv.FormatInt(task.Blocked, 10),
 			strconv.FormatInt(task.NoCloseOut, 10),
@@ -445,8 +445,8 @@ func renderFleetAttention(w io.Writer, s cliStyle, tasks []fleetTask) {
 		fmt.Fprintf(w, "\n  %s\n", s.dim("blocked tasks:"))
 	}
 	for _, task := range blocked {
-		fmt.Fprintf(w, "\n    %s %s\n", s.bold(task.Task), s.bold(task.Title))
-		pairs := [][2]string{{"Project", task.Project}, {"Run", fleetClock(task.lastMS) + " UTC"}}
+		fmt.Fprintf(w, "\n    %s %s\n", s.bold(neutralizeControl(task.Task)), s.bold(task.Title))
+		pairs := [][2]string{{"Project", neutralizeControl(task.Project)}, {"Run", fleetClock(task.lastMS) + " UTC"}}
 		for i, blocker := range task.Blockers {
 			label := ""
 			if i == 0 {
@@ -457,15 +457,15 @@ func renderFleetAttention(w io.Writer, s cliStyle, tasks []fleetTask) {
 		if task.UnblockWhen != "" {
 			pairs = append(pairs, [2]string{"Unblock when", task.UnblockWhen})
 		}
-		pairs = append(pairs, [2]string{"Read", "ohya show --last 8 " + task.LastRunSession})
+		pairs = append(pairs, [2]string{"Read", "ohya show --last 8 " + neutralizeControl(task.LastRunSession)})
 		writeKeyValues(w, s, "    ", pairs)
 	}
 	if len(unfinished) > 0 {
 		fmt.Fprintf(w, "\n  %s\n", s.dim("runs that did not finish:"))
 		for _, task := range unfinished {
-			fmt.Fprintf(w, "    %s %s %s\n", padRight(s.bold(task.Task), 8),
+			fmt.Fprintf(w, "    %s %s %s\n", padRight(s.bold(neutralizeControl(task.Task)), 8),
 				padRight(fleetStateText(s, task.State), 13), s.dim(fleetClock(task.lastMS)+" UTC"))
-			fmt.Fprintf(w, "      %s\n", s.dim("ohya show --last 8 "+task.LastRunSession))
+			fmt.Fprintf(w, "      %s\n", s.dim("ohya show --last 8 "+neutralizeControl(task.LastRunSession)))
 		}
 	}
 }

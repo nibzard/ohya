@@ -699,3 +699,55 @@ func TestFleetKeepsWorkspacesApart(t *testing.T) {
 		t.Fatalf("separate workspaces = %+v", report.Tasks)
 	}
 }
+
+func TestFleetTextNeutralizesControlBytesOfStoredFields(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub", "hub.db")
+	stateDir := filepath.Join(dir, "state")
+	for _, path := range []string{filepath.Dir(dbPath), stateDir} {
+		if err := os.MkdirAll(path, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const blockedPrompt = "Complete task T8: Ship the export.\nYou work autonomously in a private Git worktree."
+	ingestUsageRoot(t, dbPath, stateDir, "claude-code", map[string]string{
+		"export-blocked.jsonl": fleetRunFixture(fleetNativeExport, "/home/dev/\x1b[2Jexport", blockedPrompt, "2026-12-07T10:05:00Z",
+			fleetCloseOutInput(t, "T8", "blocked", []string{"The Android device is not attached."}, "Attach the device."), ""),
+	})
+	hub, err := store.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at, err := time.Parse(time.RFC3339, "2026-12-08T11:30:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,first_prompt,started_at_ms,last_event_at_ms,event_count)
+		VALUES(?,?,?,?,?,?,?,0)`,
+		"claude-code:dev1:run\x1b[2J1", "claude-code", "dev1", "run\x1b[2J1",
+		"Complete task \x1b[2J\x1b[31mevil\x1b[0m: Paint the button.\nYou work autonomously.", at.UnixMilli(), at.UnixMilli()+60000)
+	hub.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, code := runFleet(t, "--db", dbPath)
+	if code != 0 {
+		t.Fatalf("exit %d, stdout:\n%s", code, out)
+	}
+	assertNoControlBytes(t, out)
+	for _, want := range []string{
+		"Project       /home/dev/ [2Jexport\n",
+		"Paint the button\n",
+		"[2J [31mevil [0m no close-out  2026-12-08 11:31 UTC\n",
+		"ohya show --last 8 claude-code:dev1:run [2J1",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("fleet text lacks %q; the stored bytes must stay readable:\n%s", want, out)
+		}
+	}
+	jout, _, code := runFleet(t, "--db", dbPath, "--json")
+	if code != 0 || !strings.Contains(jout, `\u001b[2J`) {
+		t.Fatalf("exit %d; the JSON report keeps the stored bytes, escaped by the encoder:\n%s", code, jout)
+	}
+}

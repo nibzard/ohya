@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
@@ -1540,5 +1541,85 @@ func TestRecallCommandsRefuseRemoteWithReplicaAsAUsageError(t *testing.T) {
 	code, _, errOut := runRecallCLI(t, "mcp", "--remote", "--replica")
 	if code != 2 || !strings.Contains(errOut, "--remote and --replica cannot be combined") {
 		t.Fatalf("mcp exit %d stderr %q; want the same usage error", code, errOut)
+	}
+}
+
+func seedSessionWithControlBytes(t *testing.T, db string) {
+	t.Helper()
+	const esc = "\x1b"
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if _, err := hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,repo,cwd,branch,model,first_prompt,started_at_ms,last_event_at_ms,event_count)
+		VALUES(?,?,?,?,?,?,?,?,?,1763000000000,1763000009000,1)`,
+		"claude-code:dev1:s"+esc+"[2Jnative", "claude-code", "dev1", "s"+esc+"[2Jnative",
+		"github.com/o/"+esc+"]0;pwn\x07r", "/home/dev/"+esc+"[31mapp", "main"+esc+"[3J", "model"+esc+"]52;x;\x07",
+		"Paint "+esc+"[31mthe button"+esc+"[0m red"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Writer().Exec(`INSERT INTO sources(id,device_id,agent,path) VALUES('src-evil','dev1','claude-code','/evil.jsonl')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Writer().Exec(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,tool_name,raw_json,text)
+		VALUES(11,?,'src-evil',0,1763000001000,'message','assistant',?,'{}',?)`,
+		"claude-code:dev1:s"+esc+"[2Jnative", "Edit"+esc+"[2J", "repaint"+esc+"[2J the screen"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertNoControlBytes(t *testing.T, output string) {
+	t.Helper()
+	for _, r := range output {
+		if r != '\n' && r != '\t' && unicode.IsControl(r) {
+			t.Fatalf("the text report prints a control byte %q from the stored record:\n%q", r, output)
+		}
+	}
+}
+
+func TestShowTextNeutralizesControlBytesOfEveryField(t *testing.T) {
+	db := seedRecallDatabase(t)
+	seedSessionWithControlBytes(t, db)
+	session := "claude-code:dev1:s\x1b[2Jnative"
+	code, out, errOut := runRecallCLI(t, "show", "--db", db, "--last", "5", session)
+	if code != 0 || errOut != "" {
+		t.Fatalf("show exit %d, stderr %q", code, errOut)
+	}
+	assertNoControlBytes(t, out)
+	for _, want := range []string{"s [2Jnative", "/home/dev/ [31mapp", "main [3J", "model ]52;x; ", "Paint  [31mthe button [0m red", "Edit [2J", "repaint [2J the screen"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("show output lacks %q; the escaped bytes must stay readable:\n%s", want, out)
+		}
+	}
+}
+
+func TestSessionsTextNeutralizesControlBytesOfEveryField(t *testing.T) {
+	db := seedRecallDatabase(t)
+	seedSessionWithControlBytes(t, db)
+	code, out, errOut := runRecallCLI(t, "sessions", "--db", db, "--agent", "claude-code", "--limit", "2")
+	if code != 0 || errOut != "" {
+		t.Fatalf("sessions exit %d, stderr %q", code, errOut)
+	}
+	assertNoControlBytes(t, out)
+	for _, want := range []string{"Paint  [31mthe button [0m red", "ohya show claude-code:dev1:s [2Jnative"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("sessions output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestSearchTextNeutralizesControlBytesOfEveryField(t *testing.T) {
+	db := seedRecallDatabase(t)
+	seedSessionWithControlBytes(t, db)
+	code, out, errOut := runRecallCLI(t, "search", "--db", db, "repaint")
+	if code != 0 || errOut != "" {
+		t.Fatalf("search exit %d, stderr %q", code, errOut)
+	}
+	assertNoControlBytes(t, out)
+	for _, want := range []string{"repaint [2J the screen", "ohya show claude-code:dev1:s [2Jnative"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("search output lacks %q:\n%s", want, out)
+		}
 	}
 }
