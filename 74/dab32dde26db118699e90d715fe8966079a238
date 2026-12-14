@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L30 (fix): fixed. Commit: 74dab32. Test: TestRedactMatchesRealShapedSecrets, TestRedactLeavesNearMissesAlone, TestRedactSkipsStringsWithoutAnchors, TestAnchorsMatchUnfilteredScan (internal/secrets). No deriver version changes, because redaction runs at query time; update the rows `github-token` and `private-key-block` of the pattern table in docs/adr/0015-egress-secret-redaction.md (lines 43 and 49).
