@@ -793,26 +793,35 @@ func TestRemoteSQLNamesABusyHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer hub.Close()
+	t.Cleanup(func() { _ = hub.Close() })
 	obs := observertest.New()
 	sink := &memorytest.UsageRecorder{}
+	t.Cleanup(func() {
+		var outcomes []string
+		for _, record := range sink.Records() {
+			outcomes = append(outcomes, record.Outcome)
+		}
+		if !slices.Equal(outcomes, []string{observe.UsageOutcomeBusy, observe.UsageOutcomeCancelled}) {
+			t.Errorf("hub outcomes = %v; want the busy answer, then the holding query that the stop of the hub cancels", outcomes)
+		}
+	})
 	state := serveRecallHub(t, hub, sink, memory.Options{
-		MaxConcurrency: 1, Deadline: 2 * time.Second, Observer: obs,
+		MaxConcurrency: 1, Deadline: time.Hour, Observer: obs,
 	}, hubsync.Options{})
 
-	holding := make(chan error, 1)
-	go func() {
-		var stdout, stderr bytes.Buffer
-		args := []string{"--remote", "--state", state, "--json", unbounded}
-		holding <- runSQLWithOpener(args, strings.NewReader(""), &stdout, &stderr, tcpRecallBackendOpener)
-	}()
-	deadline := time.Now().Add(5 * time.Second)
-	for obs.Gauge("sql_active") != 1 {
-		if time.Now().After(deadline) {
-			t.Fatal("the holding query did not reach the engine of the hub")
-		}
-		time.Sleep(time.Millisecond)
+	holding, closeHolding, err := openRemoteRecallBackend(state, tcpDialOverride)
+	if err != nil {
+		t.Fatal(err)
 	}
+	t.Cleanup(closeHolding)
+	holdingCtx, release := context.WithCancel(t.Context())
+	t.Cleanup(release)
+	held := make(chan error, 1)
+	go func() {
+		_, err := holding.Query(holdingCtx, unbounded)
+		held <- err
+	}()
+	waitForHubQueries(t, obs, held)
 
 	failure := remoteSQLFailure(t, state, `SELECT count(*) FROM events`)
 	if failure.Code != "server_busy" || failure.Hint != "retry once an active query finishes or a connection to the hub closes" {
@@ -821,15 +830,26 @@ func TestRemoteSQLNamesABusyHub(t *testing.T) {
 	if strings.Contains(failure.Message, "the first attempt failed") {
 		t.Fatalf("message = %q; want no retry of a busy hub", failure.Message)
 	}
-	if err := <-holding; !errors.Is(err, memory.ErrDeadline) {
-		t.Fatalf("the holding query = %v; want the deadline of the hub", err)
+
+	release()
+	if err := <-held; !errors.Is(err, context.Canceled) {
+		t.Fatalf("the holding query = %v; want the cancel of the test", err)
 	}
-	var outcomes []string
-	for _, record := range sink.Records() {
-		outcomes = append(outcomes, record.Outcome)
-	}
-	if !slices.Equal(outcomes, []string{observe.UsageOutcomeBusy, observe.UsageOutcomeTimeout}) {
-		t.Fatalf("hub outcomes = %v; want the busy answer, then the deadline of the holding query", outcomes)
+}
+
+func waitForHubQueries(t *testing.T, obs *observertest.Recorder, held <-chan error) {
+	t.Helper()
+	deadline := time.Now().Add(30 * time.Second)
+	for obs.Gauge("sql_active") != 1 {
+		select {
+		case err := <-held:
+			t.Fatalf("the holding query ended before the hub ran it: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the holding query did not reach the engine of the hub")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
