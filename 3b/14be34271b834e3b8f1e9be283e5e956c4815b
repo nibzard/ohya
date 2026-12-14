@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L65 (fix): part. Commit: 967956a. Test: TestSelfRSSBytesReportsTheCurrentResidentSet. macOS reads the current resident size with the proc_info system call: number 336, PROC_INFO_CALL_PIDINFO 0x2, PROC_PIDTASKINFO 0x4, field pti_resident_size. The call needs no cgo and no new module. I verified the syscall number, the call number, the argument order, and the structure of 96 bytes in apple-oss-distributions/xnu (branch main): bsd/kern/syscalls.master, bsd/sys/proc_info_private.h, bsd/sys/proc_info.h, bsd/kern/proc_info.c, osfmk/kern/bsd_kern.c, libsyscall/wrappers/libproc/libproc.c. The reading is unsupported unless the kernel writes exactly 96 bytes. go vet passes for darwin/arm64 and darwin/amd64, and the test binary links for darwin/arm64. Not run: this host has no macOS. The regression test is portable. It passes on Linux, and it fails there when the old formula stands in the Linux file. Status part because one run on a Mac is still necessary.
+L139: repaired on 94bb6fa
