@@ -70,9 +70,10 @@ checkpoints, tail reads on fresh snapshots, and usage-weighted latency
 estimates; read compatibility (`events`/`events_settled`, `events_fts` +
 `events_cjk_fts`, `memory.Engine` `DenyIdentifiers` authorization,
 statement/decode budgets, redaction, and single-snapshot WAL isolation)
-is verified in `internal/storeanalysis/compat_test.go`. Live ingestion,
-recovery and the external D1 gates (T099 and two more hubs) remain open.
-Keep the hub format
+is verified in `internal/storeanalysis/compat_test.go`, and the D2 packing
+state machine is modeled and TLC-verified in `tla/ArchivePacking.tla`. Live
+ingestion, implementation and the external D1 gates (T099 and two more hubs)
+remain open. Keep the hub format
 unchanged until the benchmark, recovery tests and usage evidence support
 a decision. Use one Go binary and one hub-owned SQLite database.
 
@@ -160,9 +161,11 @@ path. Packing can stop indefinitely without blocking ingestion. S1 and the
 D1 decision are prerequisites for rollout.
 
 1. Model packing, retries, concurrent reads, purge, rederivation, restart
-   and rollback in TLA+. Check the model with TLC. Every retained Event
-   has exactly one visible representation per snapshot. Packing never
-   advances a Cursor, resurrects a purge or alters an Acknowledgment.
+   and rollback in TLA+ (`tla/ArchivePacking.tla` written and TLC-verified
+   2026-12-14 against `ArchivePacking.cfg` and `ArchivePackingLiveness.cfg`).
+   Every retained Event has exactly one visible representation per snapshot.
+   Packing never advances a Cursor, resurrects a purge or alters an
+   Acknowledgment.
 2. Centralize payload reads in `internal/store`. Cover retry comparisons,
    duplicate detection, raw scans, export, rederivation, search, backup
    and restore. Verify old and new readers against all agent fixtures.

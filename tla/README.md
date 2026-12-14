@@ -642,3 +642,86 @@ Three one-line mutations tested against `HostedHub.cfg` on 2026-12-08:
 - Drop `hostState[oldHost] = "fenced"` from `FenceAndHandoff`: `AtMostOneAuthorizedWriter` violated.
 - Drop `ownerHub[d] = h` from `WriteCommit`: `NoCrossTenantAccess` violated.
 - Drop `decisionRevoked[h]` from `RestoreToReplacementHost`: `RestorePreservesDecisions` violated.
+
+# Archive packing model
+
+`ArchivePacking.tla` specifies the Plan 004 D2 background-packing, snapshot,
+purge, rederivation, restart, and rollback state machine from
+[Plan 004](../plans/004-storage-efficiency.md#d2-implement-the-chosen-design).
+
+## What the model covers
+
+- **Durable ingestion and idempotency:** `Ingest(e)` writes directly to `live`
+  at version `1`, advances `cursor[s]`, and adds `e` to `acked`, regardless of
+  `packingEnabled`. `RetryIngest(e)` models idempotent replay for committed Events.
+- **Background candidate packing:** `StartPack(s, M)` selects a non-empty subset
+  of retained `live` Events for one Source outside the write transaction;
+  `VerifyCandidate` models byte-for-byte decode verification; `CommitPack`
+  rechecks in one atomic transaction that `s` is not tombstoned, `M \subseteq live`,
+  and every Event's `curVer` still matches, then publishes the lowest free
+  block `b` and switches `packedLoc`; `DiscardCandidate` drops stale or
+  aborted work.
+- **Purge and rederivation:** `PurgeSource(s)` atomically tombstones `s`,
+  clears `curVer`, removes `s` from `live` and `packedLoc`, and invalidates
+  `readerCache`. `RederiveSourceToLive(s)` and `RederiveSourceToBlock(s)`
+  atomically advance `curVer` across retained Events of `s` and invalidate
+  `readerCache`, retiring superseded blocks only after active snapshots close.
+- **WAL snapshots, cache, and GC:** `OpenSnapshot(r)`, `LoadBlockCache(r, e)`,
+  and `CloseSnapshot(r)` pin packed block locations and versions per reader;
+  `GCBlock(b)` reclaims retired blocks only when no live `packedLoc` and no
+  active snapshot references `b`.
+- **Operations and crash recovery:** `DisablePacking` / `EnablePacking`,
+  `TakePreCutoverBackup`, `RollbackRestoreBackup` (guarded on unchanged
+  `committed`, `tombstoned = {}`, and version `1`), `RollbackExport` (exports
+  packed retained Events back to `live` while preserving newer commits,
+  purges, and versions), and `Restart` (clears volatile `candidate`,
+  `readerCache`, and `snapshots`).
+
+## Safety invariants and liveness properties
+
+- `SingleVisibleRepresentation`: every retained Event is in `live` XOR
+  `packedLoc[e] # NoBlock` with `<<e, curVer[e]>> \in blocks[packedLoc[e]]`,
+  and no non-retained Event is visible.
+- `BlocksSingleSource`: every allocated block holds Events from one Source
+  with no duplicate Event IDs.
+- `NoPurgedVisible`: no Event of a tombstoned Source appears in `live` or
+  `packedLoc`.
+- `AckedImpliesCommittedAndDurable` and `CursorMatchesAcked`: `acked \subseteq committed`,
+  all retained acknowledged Events remain visible, and `cursor[s]` tracks
+  acknowledged Events.
+- `SnapshotsAlwaysReadable` and `CacheMatchesBlocks`: pinned snapshot blocks
+  remain intact until snapshots close, and valid `readerCache` entries match
+  `blocks`.
+- Action properties `MonotonicSyncAndPurge` and `PackingPreservesSyncState`:
+  `committed`, `acked`, `tombstoned`, and `cursor` never regress, and
+  operations that leave `committed`, `tombstoned`, and `curVer` unchanged
+  never alter `acked` or `cursor`.
+- Liveness (`ArchivePackingLiveness.cfg`): under weak fairness on
+  `VerifyCandidate`, `DiscardCandidate`, and `Ingest`, any in-flight
+  candidate resolves (`CandidateResolves`) and ingestion remains unblocked
+  when packing is disabled (`IngestionUnblockedWhenPackingDisabled`).
+
+## Models
+
+| Configuration | Bounds | States and duration |
+|---|---|---|
+| `ArchivePacking.cfg` | `BlockIDs={1,2}`, `Readers={"r1"}`, `MaxVer=2`, `MaxPurges=1` | 14,320,603 states (1,178,576 distinct), 23 s (2026-12-14) |
+| `ArchivePackingLiveness.cfg` | Same bounds with weak fairness | 14,320,603 states (1,178,576 distinct, 4,714,304 tableau), 2 m 13 s (2026-12-14) |
+
+## Non-vacuousness
+
+Three mutations tested against `ArchivePacking.cfg` on 2026-12-14:
+
+- Omit `candidate.src \notin tombstoned`, `candidate.members \subseteq live`, and
+  `candidate.recs` rechecks from `CommitPack`: `SingleVisibleRepresentation` violated (state 6).
+- Omit the active-snapshot check from `BlockReferenced(b)` in `GCBlock`:
+  `SnapshotsAlwaysReadable` violated (state 9).
+- Omit `committed = backup.committed` from `RollbackRestoreBackup`:
+  `SingleVisibleRepresentation` violated (state 8).
+
+## Assumptions
+
+- Write transactions are atomic and single-writer under SQLite WAL.
+- Zstandard frame compression, SHA-256 checksums, byte-for-byte candidate
+  verification, and physical space checks are covered by Go tests in
+  `internal/store` and `internal/storeanalysis`.

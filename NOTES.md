@@ -30,6 +30,10 @@ How to use this file:
   `memory.Options.DenyIdentifiers` + `SQLITE_PRAGMA` isolation (working
   around `go-sqlite3`'s missing 4th `RegisterAuthorizer` arg),
   `ErrDecodeBudget`, redaction, and single-snapshot WAL isolation.
+  Plan 004 D2's TLA+ state machine (`tla/ArchivePacking.tla`, covering
+  packing, snapshots, GC, purge, rederivation, restart, disable/export,
+  and rollback) is also TLC-verified (`ArchivePacking.cfg`: 1,178,576
+  distinct states, `ArchivePackingLiveness.cfg`, plus 3 caught mutations).
   Remaining D1 gates are external: T099 (129/200 Codex calls) and runs on
   2 more hubs. Keep bulk JSON analysis separate (3 Sessions made 85% of
   explicit raw queries in 30d). See `/notes/2026-12-14-ohya-hub-storage.md`.

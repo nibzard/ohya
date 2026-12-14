@@ -45,6 +45,7 @@ check Auth Auth AuthWide
 check Registration Registration
 check Invitations Invitations
 check HostedHub HostedHub HostedHubWide
+check ArchivePacking ArchivePacking ArchivePackingLiveness
 
 echo ""
 echo "All models checked: no errors."
