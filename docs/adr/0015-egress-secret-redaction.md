@@ -40,13 +40,13 @@ Fixed shapes, no classifier, no model, no new dependency:
 | Pattern id | Shape |
 |---|---|
 | `aws-access-key-id` | `AKIA`/`ASIA` + 16 upper-case alphanumerics |
-| `github-token` | `ghp_` + 36 alphanumerics, `github_pat_` + 30 |
+| `github-token` | `ghp_`, `gho_`, `ghu_`, `ghs_`, and `ghr_` + 36 alphanumerics, `github_pat_` + 30 |
 | `anthropic-api-key` | `sk-ant-` + 16 key characters |
 | `openai-api-key` | `sk-` + 20 key characters |
 | `slack-token` | `xox[abposr]-` + 20 token characters |
 | `google-api-key` | `AIza` + exactly 35 key characters |
 | `invisible-unicode` | bidi controls U+202A–202E and U+2066–2069, U+2060, U+200B ([ADR 0019](0019-content-policy.md)) |
-| `private-key-block` | a full `-----BEGIN … PRIVATE KEY-----` … `-----END …-----` block |
+| `private-key-block` | a full `-----BEGIN … PRIVATE KEY-----` … `-----END …-----` block, also with the armored label `-----BEGIN PGP PRIVATE KEY BLOCK-----` |
 | `env-assignment` | `UPPER_SNAKE` secret-suffixed name (`API_KEY`, `ACCESS_KEY`, `SECRET_KEY`, `PRIVATE_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `PASSPHRASE`, `PASSWD`) `=` a value of at least 8 characters; the variable name is kept, only the value is replaced |
 
 The table is ordered and applied sequentially: token patterns run before
@@ -158,3 +158,13 @@ Consequences:
   older build is not comparable with a count from this change on.
 - A stored event is not changed. To remove a secret from the hub, purge the
   session (`docs/reference.md`, "Secret scan").
+
+## Amendment (2026-12-14): the output limit applies after the redaction
+
+The engine redacts each row before it measures the row against the
+output byte limit. A marker can be longer than the value it replaces,
+so a result that fit before the redaction could exceed the limit after
+it. A row that does not fit ends the result at the byte limit, and the
+`redactions` count covers the rows that the result holds. The limits
+of a statement stay as [ADR 0026](0026-statement-memory-budget.md)
+states them.
