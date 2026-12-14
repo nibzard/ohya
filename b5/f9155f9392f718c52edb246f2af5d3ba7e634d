@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M33 (fix): fixed. Commit: b5f9155. Test: TestLogEntryCarriesNoErrorText. The test writes four events through the log writer, reads events.jsonl, permits only the ten curated fields, and requires Validate to pass. With an error_text field added to the writer the test fails.
+M33: repaired on 6d28ec3
