@@ -1,0 +1,4 @@
+Audit entries M31 and L122 of the bug audit of 2026-12-11.
+TestIngestPiMalformedLineStops searches the diagnostic for the strings
+of its fixture (M31). Two batch tests count the header record and fail
+when a parser returns after the first batch (L122).
