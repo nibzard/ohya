@@ -1,0 +1,7 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L113 (fix): fixed. Commit: b8a2913. Test: internal/replica TestReplicaSeedDeltaOfflineReseed410Conflict409AndCrashRecovery. The sync after a crash must answer up_to_date at position 3 with no request for a seed; the mutation that skips the pending state file now fails it.
+L114 (fix): fixed. Commit: b8a2913, 20e658d. Test: internal/replica TestReplicaSeedDeltaOfflineReseed410Conflict409AndCrashRecovery. The fake server holds back an empty zstd frame and reads the live replica after the client wrote the staging file, with the body still open; the mutation that truncates the live database at the start of the download now fails it.
+L113 (repair): fixed earlier (b8a2913), verified by the review. Commit: b8a2913. Test: -. No change in this repair.
+L114 (repair): fixed earlier (b8a2913, 20e658d), verified by the review. Commit: b8a2913. Test: -. No change in this repair.
