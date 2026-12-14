@@ -111,7 +111,8 @@ The gate (`cmd/memory-e2e`) works as follows:
   root with `os.MkdirTemp` under the system temporary directory, each
   client runs each case in its own directory under that root, and
   `close` removes the root at exit. The client state and the traces
-  stay under `-out`.
+  stay under `-out`. The Codex check for a `.codex/config.toml` ancestor
+  starts from that root: a `TMPDIR` with such an ancestor stops the gate.
 - Codex keeps the operator's `HOME`, because a mise shim launcher
   busy-spins when `HOME` is redirected (verified 2026-11-14).
   `CODEX_HOME` still isolates every file that Codex reads or writes.

@@ -298,7 +298,7 @@ func TestChooseCodexWorkFailsWithoutCleanFallback(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a fail-fast error")
 	}
-	for _, want := range []string{filepath.Join(shadowed, ".codex", "config.toml"), dirtyConfig, "-out"} {
+	for _, want := range []string{filepath.Join(shadowed, ".codex", "config.toml"), dirtyConfig, "set TMPDIR"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %q", err, want)
 		}

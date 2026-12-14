@@ -215,7 +215,7 @@ func chooseCodexWork(inTree string, fallbacks []string) (string, bool, error) {
 		os.RemoveAll(dir)
 		rejected = append(rejected, fmt.Sprintf("%s shadowed by %s", base, strings.Join(shadow, ", ")))
 	}
-	return "", false, fmt.Errorf("the codex client cannot be isolated: its working directory must have no .codex/config.toml ancestor, but %s sits under %s and every fallback location is unusable or equally shadowed (%s); run the gate with -out under a tree with no ancestor .codex/config.toml, or clear those configs",
+	return "", false, fmt.Errorf("the codex client cannot be isolated: its working directory must have no .codex/config.toml ancestor, but %s sits under %s and every fallback location is unusable or equally shadowed (%s); set TMPDIR to a directory with no ancestor .codex/config.toml, or clear those configs",
 		inTree, strings.Join(shadowed, ", "), strings.Join(rejected, "; "))
 }
 
