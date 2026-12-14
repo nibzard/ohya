@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L66 (fix): fixed. Commit: e9768e1. Test: TestLogWriterEndsAPartialLastLineBeforeTheNextEntry, TestOpenAppendAtLineEndKeepsLinesWhole. One helper, openAppendAtLineEnd, writes a newline first when the file exists, is not empty, and does not end with one. The unfixed writer joined the lines.
+L67 (fix): fixed. Commit: e9768e1. Test: TestUsageWriterEndsAPartialLastLineBeforeTheNextRecord. The usage writer uses the same helper as L66 and keeps its file open. The unfixed writer joined the records.
