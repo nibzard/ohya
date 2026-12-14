@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,7 +11,7 @@ import (
 	"github.com/nibzard/ohya/internal/antigravity"
 )
 
-func startAntigravityJoinChild(t *testing.T, devState, brain, code string) (*exec.Cmd, *bytes.Buffer) {
+func startAntigravityJoinChild(t *testing.T, devState, brain, code string) (*exec.Cmd, *childLog) {
 	t.Helper()
 	args := []string{
 		"child-join",
@@ -21,7 +20,7 @@ func startAntigravityJoinChild(t *testing.T, devState, brain, code string) (*exe
 		"--interval", "500ms",
 		code,
 	}
-	log := &bytes.Buffer{}
+	log := &childLog{}
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Stderr = log
 	if err := cmd.Start(); err != nil {

@@ -19,7 +19,9 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -32,6 +34,7 @@ import (
 	"tailscale.com/types/logger"
 
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func transportTestDir(t *testing.T) string {
@@ -44,7 +47,84 @@ func transportTestDir(t *testing.T) string {
 	return dir
 }
 
-func stopChild(t *testing.T, cmd *exec.Cmd, stderr *bytes.Buffer, timeout time.Duration) {
+type childLog struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (l *childLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.Write(p)
+}
+
+func (l *childLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.buf.String()
+}
+
+type childExit struct {
+	cmd  *exec.Cmd
+	done chan struct{}
+	err  error
+}
+
+func watchChild(cmd *exec.Cmd) *childExit {
+	x := &childExit{cmd: cmd, done: make(chan struct{})}
+	go func() {
+		x.err = cmd.Wait()
+		close(x.done)
+	}()
+	return x
+}
+
+func (x *childExit) exited() bool {
+	select {
+	case <-x.done:
+		return true
+	default:
+		return false
+	}
+}
+
+func (x *childExit) stop(t *testing.T, log *childLog, timeout time.Duration) {
+	t.Helper()
+	if x.exited() {
+		return
+	}
+	_ = x.cmd.Process.Signal(syscall.SIGTERM)
+	select {
+	case <-x.done:
+		if x.err != nil {
+			t.Errorf("%s exited with %v; stderr:\n%s", strings.Join(x.cmd.Args, " "), x.err, log.String())
+		}
+	case <-time.After(timeout):
+		_ = x.cmd.Process.Kill()
+		<-x.done
+		t.Errorf("%s did not stop within %s; stderr:\n%s", strings.Join(x.cmd.Args, " "), timeout, log.String())
+	}
+}
+
+func (x *childExit) kill() {
+	if x.exited() {
+		return
+	}
+	_ = x.cmd.Process.Kill()
+	<-x.done
+}
+
+func (x *childExit) status() string {
+	if !x.exited() {
+		return "running"
+	}
+	if x.err == nil {
+		return "exit 0"
+	}
+	return x.err.Error()
+}
+
+func stopChild(t *testing.T, cmd *exec.Cmd, stderr *childLog, timeout time.Duration) {
 	t.Helper()
 	if cmd.Process == nil || cmd.ProcessState != nil {
 		return
@@ -119,13 +199,18 @@ func e2eCall(t *testing.T, ctx context.Context, session *mcp.ClientSession, tool
 	}
 }
 
-func waitServeReady(t *testing.T, lines <-chan string, serveLog *bytes.Buffer) string {
+var serveReadyTimeout = 120 * time.Second
+
+func waitServeReady(t *testing.T, lines <-chan string, serveLog *childLog) string {
 	t.Helper()
-	timer := time.NewTimer(120 * time.Second)
+	timer := time.NewTimer(serveReadyTimeout)
 	defer timer.Stop()
 	for {
 		select {
-		case line := <-lines:
+		case line, ok := <-lines:
+			if !ok {
+				t.Fatalf("serve exited before it was ready; stderr:\n%s", serveLog.String())
+			}
 			if strings.Contains(line, "serving devices on the tailcat transport") {
 				t.Logf("serve: %s", line)
 				return line
@@ -218,11 +303,11 @@ func runChildServe(args []string) error {
 	})
 }
 
-func startServeChild(t *testing.T, hubDB, hubState, regionFile string) (*exec.Cmd, *bytes.Buffer, <-chan string, string) {
+func startServeChild(t *testing.T, hubDB, hubState, regionFile string, args ...string) (*exec.Cmd, *childLog, <-chan string, string) {
 	t.Helper()
-	log := &bytes.Buffer{}
-	cmd := exec.Command(os.Args[0], "child-serve",
-		"--db", hubDB, "--state", hubState)
+	log := &childLog{}
+	cmd := exec.Command(os.Args[0], append([]string{"child-serve",
+		"--db", hubDB, "--state", hubState}, args...)...)
 	cmd.Env = append(os.Environ(), "OHYA_TEST_DERP_REGION_FILE="+regionFile)
 	cmd.Stderr = log
 	serveOut, err := cmd.StdoutPipe()
@@ -232,20 +317,21 @@ func startServeChild(t *testing.T, hubDB, hubState, regionFile string) (*exec.Cm
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	lines := make(chan string, 16)
-	go func() {
-		sc := bufio.NewScanner(serveOut)
-		for sc.Scan() {
-			lines <- sc.Text()
-		}
-	}()
-	ready := waitServeReady(t, lines, log)
 	t.Cleanup(func() {
 		if cmd.ProcessState == nil {
 			_ = cmd.Process.Kill()
 			cmd.Wait()
 		}
 	})
+	lines := make(chan string, 16)
+	go func() {
+		defer close(lines)
+		sc := bufio.NewScanner(serveOut)
+		for sc.Scan() {
+			lines <- sc.Text()
+		}
+	}()
+	ready := waitServeReady(t, lines, log)
 	return cmd, log, lines, ready
 }
 
@@ -262,7 +348,7 @@ func inviteCode(t *testing.T, hubState string) string {
 	return code
 }
 
-func startJoinChild(t *testing.T, devState, claudeRoot, code string) (*exec.Cmd, *bytes.Buffer) {
+func startJoinChild(t *testing.T, devState, claudeRoot, code string) (*exec.Cmd, *childLog) {
 	t.Helper()
 	args := []string{
 		"child-join",
@@ -273,7 +359,7 @@ func startJoinChild(t *testing.T, devState, claudeRoot, code string) (*exec.Cmd,
 	if code != "" {
 		args = append(args, code)
 	}
-	log := &bytes.Buffer{}
+	log := &childLog{}
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Stderr = log
 	if err := cmd.Start(); err != nil {
@@ -288,7 +374,7 @@ func startJoinChild(t *testing.T, devState, claudeRoot, code string) (*exec.Cmd,
 	return cmd, log
 }
 
-func waitForEvents(t *testing.T, hubDB string, want int, serveLog, joinLog *bytes.Buffer) {
+func waitForEvents(t *testing.T, hubDB string, want int, serveLog, joinLog *childLog) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
@@ -309,6 +395,103 @@ func waitForEvents(t *testing.T, hubDB string, want int, serveLog, joinLog *byte
 			t.Fatalf("joined events never reached the hub (have %d of %d); stderr:\n%s", events, want, messages)
 		case <-time.After(500 * time.Millisecond):
 		}
+	}
+}
+
+func TestServeChildHelper(t *testing.T) {
+	dir := t.TempDir()
+	hubDB := os.Getenv("OHYA_TEST_SERVE_HUB_DB")
+	if hubDB == "" {
+		hubDB = filepath.Join(dir, "hub", "hub.db")
+	}
+	regionFile := os.Getenv("OHYA_TEST_DERP_REGION_FILE")
+	switch os.Getenv("OHYA_TEST_SERVE_CHILD_CASE") {
+	case "locked":
+		serveReadyTimeout = 500 * time.Millisecond
+		startServeChild(t, hubDB, filepath.Join(dir, "state"), regionFile)
+	case "dies":
+		serveReadyTimeout = 2 * time.Second
+		startServeChild(t, hubDB, filepath.Join(dir, "state"), regionFile, "--observe", "bogus")
+	}
+}
+
+func runServeChildHelper(t *testing.T, hubDB, regionFile, testCase string) string {
+	t.Helper()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestServeChildHelper$")
+	cmd.Env = append(os.Environ(),
+		"OHYA_TEST_SERVE_CHILD_CASE="+testCase,
+		"OHYA_TEST_SERVE_HUB_DB="+hubDB,
+		"OHYA_TEST_DERP_REGION_FILE="+regionFile)
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the helper must fail when serve cannot become ready (%s); output:\n%s", testCase, out)
+	}
+	return string(out)
+}
+
+func pidsWithCommandLine(needle string) []int {
+	entries, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	self := os.Getpid()
+	var pids []int
+	for _, entry := range entries {
+		pid, err := strconv.Atoi(entry.Name())
+		if err != nil || pid == self {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join("/proc", entry.Name(), "cmdline"))
+		if err != nil {
+			continue
+		}
+		if strings.Contains(string(raw), needle) {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
+}
+
+func TestStartServeChildStopsAHubThatNeverBecomesReady(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("finds a leaked child through /proc")
+	}
+	if testing.Short() {
+		t.Skip("end-to-end stack test")
+	}
+	dir := t.TempDir()
+	hubDB := filepath.Join(dir, "hub-locked-for-the-ready-probe", "hub.db")
+	if err := os.MkdirAll(filepath.Dir(hubDB), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	hub, err := store.Open(context.Background(), hubDB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub.Close()
+	release := holdHubDatabase(t, hubDB)
+	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+
+	out := runServeChildHelper(t, hubDB, regionFile, "locked")
+	if !strings.Contains(out, "serve never became ready") {
+		t.Fatalf("the helper did not report the ready timeout; output:\n%s", out)
+	}
+	pids := pidsWithCommandLine(hubDB)
+	release()
+	for _, pid := range pids {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	if len(pids) > 0 {
+		t.Fatalf("the helper left the serve child %v running after it gave up", pids)
+	}
+}
+
+func TestWaitServeReadyReportsAServeChildThatExitsAtStart(t *testing.T) {
+	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+
+	out := runServeChildHelper(t, "", regionFile, "dies")
+	if !strings.Contains(out, "serve exited before it was ready") {
+		t.Fatalf("the helper did not report the early exit; output:\n%s", out)
 	}
 }
 
@@ -626,4 +809,50 @@ func listedDevices(t *testing.T, hubState string) []deviceJSON {
 		t.Fatal(err)
 	}
 	return listed.Data.Devices
+}
+
+func TestChildExitReportsTheEndOfWait(t *testing.T) {
+	if testing.Short() {
+		t.Skip("process test")
+	}
+	quick := exec.Command(os.Args[0], "child-serve", "--observe", "bogus")
+	if err := quick.Start(); err != nil {
+		t.Fatal(err)
+	}
+	quickExit := watchChild(quick)
+	deadline := time.Now().Add(30 * time.Second)
+	for !quickExit.exited() {
+		if time.Now().After(deadline) {
+			t.Fatal("the exit of a child that exits at once is never reported")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if status := quickExit.status(); status != "exit status 1" {
+		t.Fatalf("status of the child that failed its flags = %q", status)
+	}
+
+	dir := t.TempDir()
+	stateDir := filepath.Join(dir, "state")
+	long := exec.Command(os.Args[0], "child-run", "ingest",
+		"--db", filepath.Join(dir, "hub.db"), "--state", stateDir, "--allow-empty", "--interval", "50ms",
+		"--claude-root", filepath.Join(dir, "projects"), "--codex-root", "", "--pi-root", "",
+		"--antigravity-root", "", "--opencode-db", "")
+	long.Env = append(os.Environ(), "HOME="+dir)
+	log := &childLog{}
+	long.Stderr = log
+	if err := long.Start(); err != nil {
+		t.Fatal(err)
+	}
+	longExit := watchChild(long)
+	t.Cleanup(longExit.kill)
+	if !waitForFile(t, filepath.Join(stateDir, "device.json"), 30*time.Second) {
+		t.Fatalf("the ingest child never started; stderr:\n%s", log.String())
+	}
+	if longExit.exited() {
+		t.Fatalf("a running child reports as exited: %s", longExit.status())
+	}
+	longExit.stop(t, log, 30*time.Second)
+	if status := longExit.status(); status != "exit 0" {
+		t.Fatalf("status of the stopped child = %q; stderr:\n%s", status, log.String())
+	}
 }

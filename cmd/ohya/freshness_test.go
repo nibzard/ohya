@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"math/rand/v2"
@@ -118,7 +119,8 @@ type extraDevice struct {
 	claudeRoot string
 	code       string
 	cmd        *exec.Cmd
-	log        *bytes.Buffer
+	log        *childLog
+	exit       *childExit
 	deviceID   string
 }
 
@@ -130,14 +132,34 @@ type freshnessStack struct {
 	backlogPath  string
 	observe      string
 	serveCmd     *exec.Cmd
-	serveLog     *bytes.Buffer
+	serveLog     *childLog
+	serveExit    *childExit
 	joinCmd      *exec.Cmd
-	joinLog      *bytes.Buffer
+	joinLog      *childLog
+	joinExit     *childExit
 	extraDevices []*extraDevice
 	sampler      *resourceSampler
 	session      *mcp.ClientSession
 	mcpCtx       context.Context
 	mcpCancel    context.CancelFunc
+}
+
+func (st *freshnessStack) exitedChildren() string {
+	var exited []string
+	for _, child := range []struct {
+		name string
+		exit *childExit
+	}{{"serve", st.serveExit}, {"join", st.joinExit}} {
+		if child.exit != nil && child.exit.exited() {
+			exited = append(exited, child.name+" "+child.exit.status())
+		}
+	}
+	for i, dev := range st.extraDevices {
+		if dev.exit != nil && dev.exit.exited() {
+			exited = append(exited, fmt.Sprintf("device %d %s", i+2, dev.exit.status()))
+		}
+	}
+	return strings.Join(exited, "; ")
 }
 
 func freshnessIntEnv(t *testing.T, name string, def int) int {
@@ -421,8 +443,8 @@ func startFreshnessStack(t *testing.T, opts freshnessOptions) *freshnessStack {
 		sessionPath: filepath.Join(dir, "claude-projects", "session.jsonl"),
 		backlogPath: filepath.Join(dir, "claude-projects", "zbacklog.jsonl"),
 		observe:     opts.observe,
-		serveLog:    &bytes.Buffer{},
-		joinLog:     &bytes.Buffer{},
+		serveLog:    &childLog{},
+		joinLog:     &childLog{},
 	}
 	if err := os.MkdirAll(filepath.Dir(st.sessionPath), 0o755); err != nil {
 		t.Fatal(err)
@@ -441,7 +463,7 @@ func startFreshnessStack(t *testing.T, opts freshnessOptions) *freshnessStack {
 		st.extraDevices = append(st.extraDevices, &extraDevice{
 			stateDir:   filepath.Join(dir, fmt.Sprintf("dev%d-state", i+1)),
 			claudeRoot: filepath.Join(dir, fmt.Sprintf("dev%d-claude", i+1)),
-			log:        &bytes.Buffer{},
+			log:        &childLog{},
 		})
 	}
 	st.sampler = startResourceSampler(st.hubDB, 250*time.Millisecond)
@@ -461,14 +483,11 @@ func startFreshnessStack(t *testing.T, opts freshnessOptions) *freshnessStack {
 		t.Fatal(err)
 	}
 	st.sampler.track("serve", st.serveCmd)
-	t.Cleanup(func() {
-		if st.serveCmd.ProcessState == nil {
-			_ = st.serveCmd.Process.Kill()
-			st.serveCmd.Wait()
-		}
-	})
+	st.serveExit = watchChild(st.serveCmd)
+	t.Cleanup(st.serveExit.kill)
 	lines := make(chan string, 16)
 	go func() {
+		defer close(lines)
 		sc := bufio.NewScanner(serveOut)
 		for sc.Scan() {
 			lines <- sc.Text()
@@ -517,11 +536,8 @@ func startFreshnessStack(t *testing.T, opts freshnessOptions) *freshnessStack {
 		t.Fatal(err)
 	}
 	st.sampler.track("join", st.joinCmd)
-	t.Cleanup(func() {
-		if st.joinCmd.ProcessState == nil {
-			stopChild(t, st.joinCmd, st.joinLog, 30*time.Second)
-		}
-	})
+	st.joinExit = watchChild(st.joinCmd)
+	t.Cleanup(func() { st.joinExit.stop(t, st.joinLog, 30*time.Second) })
 
 	upCtx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
@@ -868,11 +884,12 @@ func (r *loadedQueryRunner) collect() []loadedQueryStats {
 	return out
 }
 
-func startBacklogWriter(t *testing.T, st *freshnessStack, run string, bps int, stop <-chan struct{}, written *int64) {
-	t.Helper()
+func startBacklogWriter(st *freshnessStack, run string, bps int, stop <-chan struct{}, written *int64) <-chan error {
+	errs := make(chan error, 1)
 	go func() {
 		f, err := os.OpenFile(st.backlogPath, os.O_APPEND|os.O_WRONLY, 0o644)
 		if err != nil {
+			errs <- err
 			return
 		}
 		defer f.Close()
@@ -900,6 +917,7 @@ func startBacklogWriter(t *testing.T, st *freshnessStack, run string, bps int, s
 				batch += int64(len(line))
 			}
 			if _, err := f.Write(buf); err != nil {
+				errs <- err
 				return
 			}
 			atomic.AddInt64(written, int64(len(buf)))
@@ -910,6 +928,7 @@ func startBacklogWriter(t *testing.T, st *freshnessStack, run string, bps int, s
 			}
 		}
 	}()
+	return errs
 }
 
 func measureFreshness(t *testing.T, st *freshnessStack, opts freshnessOptions) *freshnessReport {
@@ -953,12 +972,8 @@ func measureFreshness(t *testing.T, st *freshnessStack, opts freshnessOptions) *
 			t.Fatal(err)
 		}
 		st.sampler.track(fmt.Sprintf("join%d", i+2), dev.cmd)
-		d := dev
-		t.Cleanup(func() {
-			if d.cmd.ProcessState == nil {
-				stopChild(t, d.cmd, d.log, 30*time.Second)
-			}
-		})
+		dev.exit = watchChild(dev.cmd)
+		t.Cleanup(func() { dev.exit.stop(t, dev.log, 30*time.Second) })
 	}
 	if len(st.extraDevices) > 0 {
 		time.Sleep(opts.pairLead)
@@ -968,8 +983,9 @@ func measureFreshness(t *testing.T, st *freshnessStack, opts freshnessOptions) *
 	if opts.queriesEvery > 0 {
 		queryRunner = startLoadedQuerySession(t, st, loadStop, opts.queryTimeout, opts.queriesEvery)
 	}
+	var backlogErr <-chan error
 	if opts.backlogBPS > 0 {
-		startBacklogWriter(t, st, run, opts.backlogBPS, loadStop, &rep.backlogWritten)
+		backlogErr = startBacklogWriter(st, run, opts.backlogBPS, loadStop, &rep.backlogWritten)
 	}
 
 	var mu sync.Mutex
@@ -1020,13 +1036,15 @@ func measureFreshness(t *testing.T, st *freshnessStack, opts freshnessOptions) *
 	started := time.Now()
 	budget := time.Duration(opts.samples)*opts.appendEvery + opts.timeout + 4*time.Minute
 	for {
-		if st.joinCmd.ProcessState != nil || st.serveCmd.ProcessState != nil {
-			t.Fatalf("stack child exited during measurement; serve stderr:\n%s\njoin stderr:\n%s",
-				st.serveLog.String(), st.joinLog.String())
+		if exited := st.exitedChildren(); exited != "" {
+			t.Fatalf("stack child exited during measurement (%s); serve stderr:\n%s\njoin stderr:\n%s",
+				exited, st.serveLog.String(), st.joinLog.String())
 		}
 		select {
 		case err := <-appendErr:
 			t.Fatalf("append workload failed: %v", err)
+		case err := <-backlogErr:
+			t.Fatalf("backlog writer stopped: %v", err)
 		case last := <-appendsDone:
 			drainDeadline = last.Add(opts.timeout)
 		default:
@@ -1083,6 +1101,17 @@ func measureFreshness(t *testing.T, st *freshnessStack, opts freshnessOptions) *
 	rep.loadWindow = drainEnd.Sub(loadStart)
 	if queryRunner != nil {
 		rep.loadedQueries = queryRunner.collect()
+	}
+	if opts.backlogBPS > 0 {
+		select {
+		case err := <-backlogErr:
+			t.Fatalf("backlog writer stopped: %v", err)
+		default:
+		}
+		if atomic.LoadInt64(&rep.backlogWritten) == 0 {
+			t.Fatalf("backlog writer wrote no byte at %d B/s over %s; serve stderr:\n%s\njoin stderr:\n%s",
+				opts.backlogBPS, rep.loadWindow, st.serveLog.String(), st.joinLog.String())
+		}
 	}
 	var timedCount int
 	for i := range rep.samples {
@@ -1185,8 +1214,8 @@ func TestFreshnessSmoke(t *testing.T) {
 
 func assertRemoteUsageRecords(t *testing.T, st *freshnessStack, rep *freshnessReport) {
 	t.Helper()
-	waitUsageRecords(t, st.devState, 1)
-	records := readUsageRecords(t, st.devState)
+	want := max(1, rep.queries-rep.queryErrors)
+	records := waitUsageRecords(t, st.devState, want)
 	deviceID, err := device.LoadOrCreate(st.devState)
 	if err != nil {
 		t.Fatal(err)
@@ -1217,8 +1246,75 @@ func assertRemoteUsageRecords(t *testing.T, st *freshnessStack, rep *freshnessRe
 	if ok == 0 {
 		t.Fatalf("freshness smoke: %d device-side records hold no ok outcome", len(records))
 	}
-	if len(records) < rep.queries-rep.queryErrors {
-		t.Fatalf("freshness smoke: %d device-side records for %d successful poll queries",
-			len(records), rep.queries-rep.queryErrors)
+}
+
+func TestFreshnessUsageAssertionWaitsForEveryPollRecord(t *testing.T) {
+	devState := t.TempDir()
+	deviceID, err := device.LoadOrCreate(devState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	instance := strings.Repeat("a", 32)
+	path := filepath.Join(devState, "observe", instance, "usage.jsonl")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UnixMilli()
+	record := observe.UsageRecord{
+		SchemaVersion: observe.UsageFormatVersion, TimeMS: now, TimeBucket: observe.HourBucket(now),
+		InstanceID: instance, Tool: observe.UsageToolSQL, Client: observe.UsageClientOther,
+		Path: observe.UsagePathRemote, DeviceID: deviceID, Outcome: observe.UsageOutcomeOK,
+		PhaseMS: observe.UsagePhases{TotalMS: 1},
+	}
+	line, err := json.Marshal(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	line = append(line, '\n')
+	if err := os.WriteFile(path, append(append([]byte{}, line...), line...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(300 * time.Millisecond)
+		f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			return
+		}
+		_, _ = f.Write(line)
+		_ = f.Close()
+	}()
+
+	assertRemoteUsageRecords(t, &freshnessStack{devState: devState}, &freshnessReport{queries: 3})
+}
+
+func TestBacklogWriterReportsAFailedStart(t *testing.T) {
+	stop := make(chan struct{})
+	defer close(stop)
+	var written int64
+	missing := filepath.Join(t.TempDir(), "absent", "backlog.jsonl")
+	errs := startBacklogWriter(&freshnessStack{backlogPath: missing}, "run", 4096, stop, &written)
+	select {
+	case err := <-errs:
+		if !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("error = %v, want the missing backlog file", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a backlog writer that cannot open its file reports nothing")
+	}
+
+	path := filepath.Join(t.TempDir(), "backlog.jsonl")
+	writeFile(t, path, "")
+	errs = startBacklogWriter(&freshnessStack{backlogPath: path}, "run", 4096, stop, &written)
+	deadline := time.Now().Add(5 * time.Second)
+	for atomic.LoadInt64(&written) == 0 {
+		select {
+		case err := <-errs:
+			t.Fatalf("the backlog writer stopped before it wrote: %v", err)
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the backlog writer wrote no byte")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

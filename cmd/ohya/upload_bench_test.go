@@ -113,7 +113,7 @@ func runUploadBenchSide(t *testing.T, side *uploadBenchSide, dir string, index i
 		"--interval", "500ms",
 		code,
 	}
-	joinLog := &bytes.Buffer{}
+	joinLog := &childLog{}
 	joinCmd := exec.Command(os.Args[0], append([]string{"child-join"}, joinArgs...)...)
 	joinCmd.Stderr = joinLog
 	joinCmd.Env = append(os.Environ(), "CODEX_HOME="+filepath.Join(sideDir, "codex-home"))

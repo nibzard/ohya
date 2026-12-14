@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"database/sql"
 	"fmt"
@@ -57,42 +56,9 @@ func TestWorkloadImport(t *testing.T) {
 	devState := filepath.Join(dir, "dev-state")
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
 
-	startServeChild := func(sampler *resourceSampler) (*exec.Cmd, *bytes.Buffer) {
-		t.Helper()
-		log := &bytes.Buffer{}
-		cmd := exec.Command(os.Args[0], "child-serve",
-			"--db", hubDB, "--state", hubState)
-		cmd.Env = append(os.Environ(), "OHYA_TEST_DERP_REGION_FILE="+regionFile)
-		cmd.Stderr = log
-		serveOut, err := cmd.StdoutPipe()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := cmd.Start(); err != nil {
-			t.Fatal(err)
-		}
-		if sampler != nil {
-			sampler.track("serve", cmd)
-		}
-		lines := make(chan string, 16)
-		go func() {
-			sc := bufio.NewScanner(serveOut)
-			for sc.Scan() {
-				lines <- sc.Text()
-			}
-		}()
-		waitServeReady(t, lines, log)
-		return cmd, log
-	}
-
 	sampler := startResourceSampler(hubDB, 200*time.Millisecond)
-	serveCmd, serveLog := startServeChild(sampler)
-	t.Cleanup(func() {
-		if serveCmd.ProcessState == nil {
-			_ = serveCmd.Process.Kill()
-			serveCmd.Wait()
-		}
-	})
+	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	sampler.track("serve", serveCmd)
 
 	var invOut bytes.Buffer
 	if err := runDevicesInvite([]string{"--state", hubState}, &invOut, os.Stderr); err != nil {
@@ -103,9 +69,9 @@ func TestWorkloadImport(t *testing.T) {
 		t.Fatalf("join code = %q: %v", code, err)
 	}
 
-	startJoinChild := func(code string) (*exec.Cmd, *bytes.Buffer) {
+	startJoinChild := func(code string) (*exec.Cmd, *childLog) {
 		t.Helper()
-		log := &bytes.Buffer{}
+		log := &childLog{}
 		args := []string{
 			"--state", devState,
 			"--claude-root", filepath.Join(importRoot, "claude-code"),
@@ -241,13 +207,7 @@ func TestWorkloadImport(t *testing.T) {
 	stopChild(t, serveCmd, serveLog, 30*time.Second)
 	appendMarker("ohyarestart-hub")
 	hubRestartStart := time.Now()
-	serveCmd, serveLog = startServeChild(nil)
-	t.Cleanup(func() {
-		if serveCmd.ProcessState == nil {
-			_ = serveCmd.Process.Kill()
-			serveCmd.Wait()
-		}
-	})
+	serveCmd, serveLog, _, _ = startServeChild(t, hubDB, hubState, regionFile)
 	if waitMarker("ohyarestart-hub", 3*time.Minute) {
 		t.Logf("hub restart: recoveryToVisibility=%s (serve restart, join reconnect with backoff, marker upload; polled at 100ms)",
 			time.Since(hubRestartStart).Round(time.Millisecond))
