@@ -153,14 +153,44 @@ func TestSecretsScanMissingDatabase(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "hub.db")
 	var stdout, stderr bytes.Buffer
 	code := cliMain([]string{"secrets", "scan", "--db", missing}, &stdout, &stderr)
-	if code != 1 {
-		t.Fatalf("exit = %d; want 1", code)
+	if code != 1 || stdout.String() != "" {
+		t.Fatalf("exit = %d, stdout %q; want 1 and no text", code, stdout.String())
 	}
 	if !strings.Contains(stderr.String(), "does not exist") {
 		t.Fatalf("stderr = %q", stderr.String())
 	}
 	if _, err := os.Stat(missing); !os.IsNotExist(err) {
 		t.Fatalf("scan created %s; it must stay read-only", missing)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	code = cliMain([]string{"secrets", "scan", "--db", missing, "--json"}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stderr.String(), "does not exist") {
+		t.Fatalf("exit %d, stderr %q; want exit 1 with the message", code, stderr.String())
+	}
+	env := decodeEnvelope(t, stdout.String())
+	if env.Command != "ohya secrets scan" || string(env.Data) != "null" || env.Error == nil ||
+		env.Error.Code != "database_open_failed" ||
+		env.Error.Hint != "run the scan on the hub that holds the records, or pass --db" ||
+		!strings.Contains(env.Error.Message, missing) {
+		t.Fatalf("envelope = %+v; want database_open_failed with the remedy of the scan", env)
+	}
+
+	broken := filepath.Join(t.TempDir(), "hub.db")
+	if err := os.WriteFile(broken, []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout.Reset()
+	stderr.Reset()
+	code = cliMain([]string{"secrets", "scan", "--db", broken, "--json"}, &stdout, &stderr)
+	if code != 1 {
+		t.Fatalf("exit %d, stderr %q; want exit 1", code, stderr.String())
+	}
+	env = decodeEnvelope(t, stdout.String())
+	if string(env.Data) != "null" || env.Error == nil || env.Error.Code != "database_open_failed" ||
+		env.Error.Hint != "check the --db path and its permissions; another ohya process may hold the database" {
+		t.Fatalf("envelope = %+v; want database_open_failed with the hint of the open failure", env)
 	}
 }
 

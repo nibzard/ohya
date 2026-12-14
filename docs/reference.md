@@ -1303,7 +1303,9 @@ they become spaces. `--json` returns the
 same data in the [ADR 0005](adr/0005-json-output.md) envelope.
 
 The scan is read-only (it opens the database in read-only mode and never
-migrates it). It reads events in ID order up to the highest ID at the
+migrates it). A database that does not exist or cannot be opened ends the
+scan with exit 1 and the code `database_open_failed`; with `--json`, the
+failure envelope holds that code. It reads events in ID order up to the highest ID at the
 start of the scan. To include later events, run a new scan. A scan of a
 large hub takes minutes, so it prints a line on
 stderr at every further ten percent of the event ids, for example

@@ -50,6 +50,14 @@ var secretsScanSpec = commandSpec{
 	examples: []string{"ohya secrets scan", "ohya secrets scan --db /path/to/hub.db --json"},
 }
 
+func missingSecretsDatabase(path string) error {
+	return classify(
+		fmt.Errorf("hub database %s does not exist; run the scan on the hub that holds the records, or pass --db", path),
+		"database_open_failed",
+		"run the scan on the hub that holds the records, or pass --db",
+	)
+}
+
 func runSecretsScanCommand(args []string, stdout, stderr io.Writer) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -65,18 +73,14 @@ func runSecretsScanCommand(args []string, stdout, stderr io.Writer) error {
 	if c.fs.NArg() > 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
-	if _, err := os.Stat(*db); err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("hub database %s does not exist; run the scan on the hub that holds the records, or pass --db", *db)
-		}
-		return fmt.Errorf("stat %s: %w", *db, err)
-	}
-	hub, err := store.OpenReadOnly(*db)
+	hub, reader, err := openReadOnlyHub(*db, missingSecretsDatabase)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, secretsScanSpec.name,
-			fmt.Errorf("open %s read-only: %w; check the --db path and its permissions; another ohya process may hold the database", *db, err))
+		return jsonFailurePrint(*asJSON, stdout, secretsScanSpec.name, err)
 	}
-	defer hub.Close()
+	defer func() {
+		_ = reader.Close()
+		_ = hub.Close()
+	}()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	report, err := scanSecrets(ctx, hub, secretsScanProgress(stderr))
