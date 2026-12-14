@@ -1,4 +1,4 @@
-.PHONY: build check check-race check-packaging check-macos bench bench-save bench-diff memory-e2e ingest-stages recall-bench tla
+.PHONY: build check check-race check-packaging check-macos bench bench-save bench-diff memory-e2e ingest-stages freshness-load workload-import recall-bench tla
 
 build:
 	go build -tags sqlite_fts5 -o bin/ohya ./cmd/ohya
@@ -46,6 +46,20 @@ STAGE_MIB ?= 32
 ingest-stages:
 	OHYA_STAGE_MIB=$(STAGE_MIB) go test -tags sqlite_fts5 -run '^TestIngestStageAttribution$$' \
 		-v -count=1 ./internal/events
+
+FRESH_DEVICES ?= 2
+FRESH_DEVICE_MIB ?= 32
+FRESH_BACKLOG_BPS ?= 256000
+FRESH_QUERIES_EVERY ?= 1s
+
+freshness-load:
+	OHYA_FRESH_DEVICES=$(FRESH_DEVICES) OHYA_FRESH_DEVICE_MIB=$(FRESH_DEVICE_MIB) \
+		OHYA_FRESH_BACKLOG_BPS=$(FRESH_BACKLOG_BPS) OHYA_FRESH_QUERIES_EVERY=$(FRESH_QUERIES_EVERY) \
+		go test -tags sqlite_fts5 -run '^TestFreshnessSmoke$$' -v -count=1 ./cmd/ohya
+
+workload-import:
+	OHYA_WORKLOAD_IMPORT=1 go test -tags sqlite_fts5 -run '^TestWorkloadImport$$' \
+		-v -count=1 ./cmd/ohya
 
 # Full recall exercise against the local production hub: plant canaries
 # through the real agents, wait out the settle gate, run both arms, and

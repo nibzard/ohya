@@ -209,6 +209,15 @@ Run the smoke check (default configuration, about 100 samples, roughly 45 s):
 go test -tags sqlite_fts5 -run TestFreshnessSmoke -v ./cmd/ohya
 ```
 
+`make check` runs this default configuration. `make freshness-load` runs
+the same test with a light loaded configuration — a second device of
+32 MiB, a backlog writer at 256 KB/s, and one query round per second
+(`FRESH_DEVICES`, `FRESH_DEVICE_MIB`, `FRESH_BACKLOG_BPS`, and
+`FRESH_QUERIES_EVERY` override the four values) — and stays out of
+`make check`. The loaded paths of the harness (the extra devices, the
+backlog writer, and the loaded query session) run only with the knobs
+below, so run that target after a change to them.
+
 The test skips under `-short` and on macOS, like the serve end-to-end
 tests. Knobs, all optional environment variables:
 
@@ -389,8 +398,9 @@ when a commit storm held the write lock. No timeouts.
 Fresh hub, fresh device importing the T069 import fixture (191 files,
 40,020 events, 137.0 MiB of records at real sizes, all three agents) through
 `ohya join`, then a clean device restart and a clean hub restart.
-`OHYA_WORKLOAD_IMPORT=1 go test -tags sqlite_fts5 -run TestWorkloadImport -v
-./cmd/ohya`. Three runs; visibility of restart markers is observed on the
+`make workload-import` runs `OHYA_WORKLOAD_IMPORT=1 go test -tags sqlite_fts5
+-run TestWorkloadImport -v ./cmd/ohya`; the test generates the import
+fixture and `make check` skips it. Three runs; visibility of restart markers is observed on the
 events table through a read-only connection (the sql-tool path adds about
 2 ms, see the freshness workloads).
 

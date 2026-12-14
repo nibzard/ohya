@@ -32,6 +32,16 @@ and `make bench-diff BASE=<old> NEW=<new>` prints the benchstat table
 between two saved runs. Use the same development machine for both
 runs. See [Tracking across commits](docs/performance.md#tracking-across-commits).
 
+Two stack workloads of [docs/performance.md](docs/performance.md) have a
+target of their own and stay out of `make check`. `make freshness-load`
+runs `TestFreshnessSmoke` with a light loaded configuration: a second
+device, a backlog writer, and one query round per second
+(`FRESH_DEVICES`, `FRESH_DEVICE_MIB`, `FRESH_BACKLOG_BPS`, and
+`FRESH_QUERIES_EVERY` set the load). Run it after a change to the device,
+backlog, or query paths of the harness. `make workload-import` runs
+`TestWorkloadImport`, the initial-import and restart workload; it
+generates the import fixture and takes minutes.
+
 The core transport tests run on Linux and macOS, including pairing, remote
 queries, live appends, hub restarts, device rebinds, and revocation. They
 run their own local DERP relay and keep synthetic state under
