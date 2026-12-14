@@ -551,3 +551,25 @@ func TestPackArchiveConcurrentIngestAndReads(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPackArchiveDiscardsAlreadyPackedCandidate(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegister(t, hub, "src", "/tmp/pack.jsonl")
+	mustIngest(t, hub, Batch{SourceID: "src", Events: []Event{mkEvent(0, rawUser("one"))}})
+	if err := hub.EnableArchiveStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	opts := ArchivePackOptions{MaxBlocks: 1}
+	hub.beforePackCommit = func(packCandidate) {
+		hub.beforePackCommit = nil
+		result, err := hub.PackArchive(ctx, opts)
+		if err != nil || result.BlocksPublished != 1 {
+			t.Fatalf("first pack: %+v, %v", result, err)
+		}
+	}
+	result, err := hub.PackArchive(ctx, opts)
+	if err != nil || result.Discarded != 1 || result.BlocksPublished != 0 {
+		t.Fatalf("stale pack: %+v, %v", result, err)
+	}
+}

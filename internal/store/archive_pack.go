@@ -232,8 +232,8 @@ func (d *DB) commitPackCandidate(ctx context.Context, cand packCandidate) (bool,
 		}
 
 		checkStmt, err := tx.PrepareContext(ctx,
-			`SELECT session_id, source_id, source_offset, parser_version, block_id, text, raw_json, metadata
-			 FROM event_records WHERE id = ?`)
+			`SELECT session_id, source_id, source_offset, parser_version, text, raw_json, metadata
+			 FROM event_records WHERE id = ? AND block_id IS NULL`)
 		if err != nil {
 			return fmt.Errorf("store: commit archive block: prepare check: %w", err)
 		}
@@ -243,17 +243,16 @@ func (d *DB) commitPackCandidate(ctx context.Context, cand packCandidate) (bool,
 			var sessID, srcID, rawJSON, metadata string
 			var offset int64
 			var parserVer int
-			var blockID sql.NullInt64
+
 			var text sql.NullString
-			err := checkStmt.QueryRowContext(ctx, m.id).Scan(&sessID, &srcID, &offset, &parserVer, &blockID, &text, &rawJSON, &metadata)
+			err := checkStmt.QueryRowContext(ctx, m.id).Scan(&sessID, &srcID, &offset, &parserVer, &text, &rawJSON, &metadata)
 			if errors.Is(err, sql.ErrNoRows) {
 				return nil
 			}
 			if err != nil {
 				return fmt.Errorf("store: commit archive block: recheck event %d: %w", m.id, err)
 			}
-			if blockID.Valid ||
-				sessID != m.sessionID ||
+			if sessID != m.sessionID ||
 				srcID != m.sourceID ||
 				offset != m.sourceOffset ||
 				parserVer != m.parserVersion ||
