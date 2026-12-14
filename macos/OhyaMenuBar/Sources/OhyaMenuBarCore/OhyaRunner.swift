@@ -63,7 +63,6 @@ extension OhyaRunnerError: LocalizedError {
 
 public struct CLIResponse<T: Sendable>: Sendable {
     public let data: T
-    public let degraded: Bool
     public let exitCode: Int32
 }
 
@@ -162,7 +161,7 @@ public actor OhyaRunner {
             )
         }
 
-        return CLIResponse(data: data, degraded: raw.exitCode == 3, exitCode: raw.exitCode)
+        return CLIResponse(data: data, exitCode: raw.exitCode)
     }
 
     public func runRaw(
