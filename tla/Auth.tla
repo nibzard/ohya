@@ -173,14 +173,23 @@ SetSourceWorkspace(c, s, p) ==
                  sesDevice, sesLive, srcReg, srcPurges, srcReallows, srcOwner, srcEverOwned,
                  annRows, annRowSes>>
 
+Forget(f, keys) == [w \in DOMAIN f |-> IF w \in keys THEN None ELSE f[w]]
+
 PurgeSource(s) ==
   /\ srcPurges[s] < MaxPurges
   /\ srcReg[s] = "registered"
   /\ srcReg'    = [srcReg EXCEPT ![s] = "purged"]
   /\ srcPurges' = [srcPurges EXCEPT ![s] = srcPurges[s] + 1]
+  /\ IF srcOwner[s] = None
+       THEN UNCHANGED <<wsObs, wsWriter>>
+       ELSE \E forgotten \in SUBSET Workspaces :
+              /\ wsObs'    = [wsObs EXCEPT ![srcOwner[s]] =
+                   Forget(wsObs[srcOwner[s]], forgotten)]
+              /\ wsWriter' = [wsWriter EXCEPT ![srcOwner[s]] =
+                   Forget(wsWriter[srcOwner[s]], forgotten)]
   /\ UNCHANGED <<invState, invUsedBy, registry, pairedVia, revokedEver, sesDevice,
                  sesLive, srcReallows, srcOwner, srcEverOwned, srcWs, srcWsWriter,
-                 annRows, annRowSes, wsObs, wsWriter>>
+                 annRows, annRowSes>>
 
 ReallowSource(s) ==
   /\ srcReg[s] = "purged"
@@ -301,9 +310,17 @@ ObservationHasWriter ==
 
 ObservationWriteOnce ==
   [][\A d \in Devices, w \in Workspaces :
-       wsObs[d][w] # None =>
+       (wsObs[d][w] # None /\ wsObs'[d][w] # None) =>
          /\ wsObs'[d][w] = wsObs[d][w]
          /\ wsWriter'[d][w] = wsWriter[d][w]]_vars
+
+ObservationForgottenByPurgeOnly ==
+  [][\A d \in Devices, w \in Workspaces :
+       (wsObs[d][w] # None /\ wsObs'[d][w] = None) =>
+         \E s \in Sources :
+           /\ srcOwner[s] = d
+           /\ srcReg[s] = "registered"
+           /\ srcReg'[s] = "purged"]_vars
 
 SourceWorkspaceWriterFromSession ==
   \A s \in Sources :

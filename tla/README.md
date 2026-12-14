@@ -381,7 +381,7 @@ fixed source ownership — this model is that assumption, checked.
 | Source ownership | `srcOwner[s]`, with history `srcEverOwned[s]` |
 | Annotation slot (event, namespace, key) | constant `Annotations`; the writer completes the identity |
 | Annotation rows and their writers | `annRows[a]`, `annRowSes[a][d]` |
-| Workspace observation (ADR 0009) | `wsObs[d][w]`, written once, and its writer session `wsWriter[d][w]` |
+| Workspace observation (ADR 0009) | `wsObs[d][w]`, stored until a purge forgets it, and its writer session `wsWriter[d][w]` |
 | Source workspace (ADR 0018) | `srcWs[s]`, written once, and its writer session `srcWsWriter[s]` |
 
 | Constant | Meaning |
@@ -421,9 +421,9 @@ Actions and the scenarios they cover:
 | `OpenSession` | Only an active device establishes a session; the slot binds to it permanently |
 | `CloseSession` | A session ends; the device binding survives |
 | `Upload` | The first accepted upload binds the source to the session's device; the same device's retries are accepted; any other device — stranger, paired, or the revoked former owner — is rejected; refused while the source is tombstoned (ADR 0013) |
-| `PurgeSource` / `ReallowSource` | The owner's purge and re-admission of a source (ADR 0013): the registration flips registered ↔ purged, nothing else moves — ownership, the source workspace, the registry, and sessions are untouched |
+| `PurgeSource` / `ReallowSource` | The owner's purge and re-admission of a source (ADR 0013): the registration flips registered ↔ purged, and the purge may forget any observation of the owner device with its writer. Ownership, the source workspace, the registry, and sessions are untouched |
 | `Annotate` / `DeleteAnnotation` | Upsert or delete of the session device's own row on a slot; the request carries no writer, so another device's row is not addressable. Deleting an absent row succeeds and removes nothing |
-| `Observe` | A workspace observation for the session device's own workspace. The first one is stored; a repeat, with the same or another value, changes nothing |
+| `Observe` | A workspace observation for the session device's own workspace. The first one is stored; a repeat, with the same or another value, changes nothing while the observation is stored. After a purge forgot it, the next observation is stored again |
 | `SetSourceWorkspace` | A session reports the workspace of a registered source of its own device (ADR 0018). The first report is stored with the session as its writer; a repeat, with the same or another path, changes nothing; refused while the source is tombstoned |
 
 A rejected request is the absence of a transition: the authorization
@@ -466,8 +466,10 @@ Every configuration checks all of these.
   owns the source.
 
 The action properties `ObservationWriteOnce` and `SourceWorkspaceWriteOnce`
-check that a stored observation, or a stored source workspace, and its
-writer never change.
+check that a stored observation keeps its value and its writer until a
+purge forgets it, and that a stored source workspace and its writer never
+change. `ObservationForgottenByPurgeOnly` checks that an observation
+disappears only in a step that purges a source of its device.
 
 ## Design decisions fixed by the model
 
@@ -505,6 +507,12 @@ writer never change.
 - **Already returned data cannot be revoked.** An acknowledged limit, not
   a property. Revocation also does not erase history: revoked devices'
   annotation rows stay written.
+- **A purge may forget any observation of the owner device.** The hub
+  deletes the workspace row of a purged session when no session of that
+  workspace stays (`internal/store/purge.go`, ADR 0013). The model ties no
+  workspace to a source, so `PurgeSource` may forget any subset of the
+  observations of the owner device: a superset of the behavior of the hub.
+  An observation never changes while its row exists (ADR 0009).
 - **Expiry is a nondeterministic action, not a clock.** The protocol
   property is that consumption must race expiry and can lose; the TTL
   length is configuration, not protocol.
@@ -541,12 +549,15 @@ writer never change.
 
 | Configuration | Bounds | What it exercises | Size (checked 2026-12-14) |
 |---|---|---|---|
-| `Auth.cfg` | 2 devices, 2 invitations, 3 sessions, 2 sources, 1 workspace, 2 values, 1 purge per source | Full interleaving: pairing races, revocation under live sessions, cross-writer annotations on one slot, competing observations of one workspace, a source workspace racing purge and revocation, purge and reallow racing uploads | 18,286,389 states, 5 min 06 s |
-| `AuthWide.cfg` | 3 devices, 2 invitations, 3 sessions, 2 sources, 1 workspace, 2 values, 1 purge per source, symmetry over the devices | Pairing scarcity: one device stays a stranger whatever happens; one device owning both sources while another owns none | 112,831,069 states generated, 9,143,235 distinct, 3 min 17 s |
+| `Auth.cfg` | 2 devices, 2 invitations, 3 sessions, 2 sources, 1 workspace, 2 values, 1 purge per source | Full interleaving: pairing races, revocation under live sessions, cross-writer annotations on one slot, competing observations of one workspace, a purge that forgets an observation and a second observation after it, a source workspace racing purge and revocation, purge and reallow racing uploads | 235,018,969 states generated, 18,286,389 distinct, 6 min 42 s |
+| `AuthWide.cfg` | 3 devices, 2 invitations, 3 sessions, 2 sources, 1 workspace, 2 values, 1 purge per source, symmetry over the devices | Pairing scarcity: one device stays a stranger whatever happens; one device owning both sources while another owns none | 117,829,309 states generated, 9,143,235 distinct, 5 min 12 s |
 
 Both times are from a Linux host with 8 cores and the JVM heap capped
 at 1.5 GiB. The action `SetSourceWorkspace` raised both state counts by a
-factor of 3.9.
+factor of 3.9. The purge that forgets an observation adds 9,996,480
+generated states to `Auth.cfg` and no distinct state: a state with a
+forgotten observation is one that the model reached before the
+observation was stored.
 
 `AuthWide.cfg` checks the model under a symmetry over the devices
 (`Symmetry == Permutations(Devices)`). TLC accepts a symmetry only over
@@ -615,6 +626,30 @@ Three mutations of `SetSourceWorkspace`, run on 2026-11-24 against
   mutation above: a report for an owned purged source changes no
   authorization state. The refusal is pinned by Go tests
   (`internal/hubsync`, `internal/store`).
+
+Four mutations of the purge and the observation, run on 2026-12-14
+against `Auth.cfg` after `PurgeSource` learned to forget an observation:
+
+- The purge forgets the value of an observation and keeps its writer:
+  `ObservationHasWriter` violated.
+- The purge rewrites the value of a stored observation and keeps its
+  writer: `ObservationWriteOnce` violated.
+- The purge forgets the observations of any device, not only of the owner
+  of the source: `ObservationForgottenByPurgeOnly` violated.
+- `Observe` clears a stored observation: `ObservationForgottenByPurgeOnly`
+  violated.
+
+The property text that came before this change, `wsObs[d][w] # None =>
+wsObs' = wsObs /\ wsWriter' = wsWriter`, is false on the new model. TLC
+reports it at the first purge of a source whose owner device has an
+observation. So the forgetting step is in the state space. The
+former `PurgeSource`, which keeps every observation, violates no property
+under the new configuration (run 2026-12-14, 225,022,489 states
+generated, 18,286,389 distinct). No safety property can tell it from the
+new one, because the steps of the former purge are a subset of the steps
+of the new purge. The hub forgets the row (`internal/store/purge.go`),
+so the model keeps the forgetting and states write-once only while the
+row exists.
 
 Under the symmetry of `AuthWide.cfg`, the ten mutations above that
 `Auth.cfg` catches were caught again (run 2026-12-14). For nine of them
