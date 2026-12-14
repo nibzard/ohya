@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/registry"
+	"github.com/nibzard/ohya/internal/watch"
 )
 
 func skipUnlessTransportE2E(t *testing.T) {
@@ -61,6 +63,15 @@ func runPairOnly(t *testing.T, stateDir, code string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
 	return runJoin(ctx, joinOptions{pairOnly: true, stateDir: stateDir, code: code, stderr: os.Stderr})
+}
+
+func joinCheckpoints(t *testing.T, devState string) []watch.SourceSnapshot {
+	t.Helper()
+	snaps, err := watch.InspectSources(devState, "claude-code")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snaps
 }
 
 func TestJoinOldCodeFormatRejected(t *testing.T) {
@@ -170,6 +181,22 @@ func TestJoinRebindKeepsDevice(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkpointsBefore := joinCheckpoints(t, devState)
+	if len(checkpointsBefore) != 1 || checkpointsBefore[0].CursorBytes != int64(len(fixture)) {
+		t.Fatalf("the first join left checkpoints %+v; want one source acknowledged through the %d bytes of the fixture", checkpointsBefore, len(fixture))
+	}
+
+	const extra = `{"type":"user","uuid":"00000000-0000-4000-8000-0000000000c1","parentUuid":"00000000-0000-4000-8000-0000000000b9","isSidechain":false,"userType":"external","cwd":"/home/dev/fixture-project","sessionId":"00000000-0000-4000-8000-0000000000a1","version":"2.1.280","gitBranch":"main","entrypoint":"cli","promptId":"fix-prompt-0002","message":{"role":"user","content":"Appended after the first join"},"timestamp":"2026-11-13T09:00:09.000Z"}` + "\n"
+	sessionFile, err := os.OpenFile(filepath.Join(claudeRoot, "session.jsonl"), os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := sessionFile.WriteString(extra); err != nil {
+		t.Fatal(err)
+	}
+	if err := sessionFile.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	rebindCode := inviteCode(t, hubState)
 	if err := runPairOnly(t, devState, rebindCode); err != nil {
@@ -203,23 +230,24 @@ func TestJoinRebindKeepsDevice(t *testing.T) {
 			}
 		}
 	}
-	t.Log("rebind kept identity, credential, and address; the invitation stayed unused")
+	checkpointsAfter := joinCheckpoints(t, devState)
+	if len(checkpointsAfter) != 1 || checkpointsAfter[0] != checkpointsBefore[0] {
+		t.Fatalf("the rebind moved the checkpoints: before %+v, after %+v", checkpointsBefore, checkpointsAfter)
+	}
+	t.Log("rebind kept identity, credential, address, and checkpoints; the invitation stayed unused")
 
 	resumedJoin, resumedLog := startJoinChild(t, devState, claudeRoot, "")
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		events, sessions, _ := hubCounts(t, hubDB)
-		if events == wantEvents && sessions >= 1 {
-			break
-		}
-		if time.Now().After(deadline) {
-			stopChild(t, resumedJoin, resumedLog, 30*time.Second)
-			t.Fatalf("resume after rebind: hub holds %d events, %d sessions; want %d and no duplicates", events, sessions, wantEvents)
-		}
-		time.Sleep(200 * time.Millisecond)
-	}
-	time.Sleep(3 * time.Second)
+	waitForEvents(t, hubDB, wantEvents+1, serveLog, resumedLog)
 	stopChild(t, resumedJoin, resumedLog, 30*time.Second)
+	if events, sessions, _ := hubCounts(t, hubDB); events != wantEvents+1 || sessions != 1 {
+		t.Fatalf("after the resume the hub holds %d events in %d sessions; want %d events in the session of the first join", events, sessions, wantEvents+1)
+	}
+	if backlog := fmt.Sprintf("ohya: upload backlog: %d bytes", len(extra)); !strings.Contains(resumedLog.String(), backlog) {
+		t.Fatalf("the resumed join did not start from the kept checkpoints; want %q in its log:\n%s", backlog, resumedLog.String())
+	}
+	if resumed := joinCheckpoints(t, devState); len(resumed) != 1 || resumed[0].CursorBytes != int64(len(fixture)+len(extra)) {
+		t.Fatalf("the resumed join left checkpoints %+v; want one source acknowledged through the %d bytes of the file", resumed, len(fixture)+len(extra))
+	}
 	stopChild(t, serveCmd, serveLog, 30*time.Second)
 }
 
