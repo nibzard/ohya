@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L78 (fix): fixed. Commit: fd5be47. Test: TestCIJobOutlivesTheGoTestLimit (cmd/recall-bench). `.github/workflows/ci.yml` now sets `timeout-minutes: 40`, and the test needs the limit of go test plus 10 minutes.
