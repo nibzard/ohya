@@ -435,10 +435,13 @@ the three commands for that flag:
 | well formed, no instance directory of that id | 3 | one envelope with `error: null`, no instance, and the finding `instance_not_found` in `data.findings` |
 | well formed, no instance directory of that id, `logs --follow` | 1 | no envelope, like every failed follow; the stderr line names the id |
 
-Before this amendment a malformed id exited 1 with `internal_error`,
-because discovery treated it as the name of an instance that has no
-snapshot. An unknown id gave a phantom instance: `status` and `metrics`
-exited 3 with a finding about a missing snapshot or history, and `logs`
-exited 0 with `logs_complete`. The finding `instance_not_found` is not
-an error code: a report of an unknown instance is a completed, degraded
-report, and `error` stays `null`.
+Before this amendment the three commands passed the value of the flag to
+`observe.LoadInstanceView`. For `--instance short` that function answered
+`observe: instance id "short" is not a valid directory name`. The command
+returned that error unclassified, so the envelope printed it as
+`internal_error` and the process exited 1. A well-formed id that named no
+instance directory gave a phantom instance without a snapshot: `status`
+and `metrics` exited 3 with a finding about a missing snapshot or history,
+and `logs` exited 0 with `logs_complete`. The finding `instance_not_found`
+is not an error code: a report of an unknown instance is a completed,
+degraded report, and `error` stays `null`.
