@@ -9,6 +9,7 @@ import (
 	"github.com/nibzard/ohya/internal/buildinfo"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
+	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -18,7 +19,7 @@ var versionSpec = commandSpec{
 	synopsis:  "print the build, parser, and schema versions",
 	usageLine: "ohya version [flags]",
 	description: "Prints one line of space-separated key=value pairs: the build identity (version, revision, dirty, go) and the schema version this build migrates a database to. " +
-		"The keys parser.claude, parser.codex, parser.pi, and parser.antigravity give the output version of the Claude Code, Codex, Pi, and Antigravity parsers. " +
+		"The keys parser.claude, parser.codex, parser.pi, parser.antigravity, and parser.opencode give the output version of the Claude Code, Codex, Pi, Antigravity, and OpenCode parsers. " +
 		"The command opens no database and needs no state.\n" +
 		"Compare a hub's line with the local one before rederiving: a build refuses rows derived by a newer parser, and the parser keys tell the two binaries apart.",
 	examples: []string{"ohya version", "ohya --version"},
@@ -59,6 +60,7 @@ type versionJSONData struct {
 	ParserCodex       int    `json:"parser.codex"`
 	ParserPi          int    `json:"parser.pi"`
 	ParserAntigravity int    `json:"parser.antigravity"`
+	ParserOpenCode    int    `json:"parser.opencode"`
 }
 
 func versionJSON(stdout io.Writer) error {
@@ -77,6 +79,7 @@ func versionJSON(stdout io.Writer) error {
 		ParserCodex:       codex.OutputVersion,
 		ParserPi:          pi.OutputVersion,
 		ParserAntigravity: antigravity.OutputVersion,
+		ParserOpenCode:    opencode.OutputVersion,
 	})
 }
 
@@ -86,7 +89,7 @@ func versionLine() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("ohya version=%s revision=%s dirty=%s go=%s schema=%d parser.claude=%d parser.codex=%d parser.pi=%d parser.antigravity=%d\n",
+	return fmt.Sprintf("ohya version=%s revision=%s dirty=%s go=%s schema=%d parser.claude=%d parser.codex=%d parser.pi=%d parser.antigravity=%d parser.opencode=%d\n",
 		version, revision, dirty, goVer, schema,
-		claudecode.OutputVersion, codex.OutputVersion, pi.OutputVersion, antigravity.OutputVersion), nil
+		claudecode.OutputVersion, codex.OutputVersion, pi.OutputVersion, antigravity.OutputVersion, opencode.OutputVersion), nil
 }

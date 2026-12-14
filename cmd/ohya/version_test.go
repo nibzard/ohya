@@ -9,6 +9,7 @@ import (
 	"github.com/nibzard/ohya/internal/antigravity"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
+	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -72,6 +73,7 @@ func TestVersionAliasesPrintSameLine(t *testing.T) {
 		"parser.codex":       strconv.Itoa(codex.OutputVersion),
 		"parser.pi":          strconv.Itoa(pi.OutputVersion),
 		"parser.antigravity": strconv.Itoa(antigravity.OutputVersion),
+		"parser.opencode":    strconv.Itoa(opencode.OutputVersion),
 	} {
 		got, ok := pairs[key]
 		if !ok {

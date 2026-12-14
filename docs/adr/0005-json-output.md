@@ -120,8 +120,8 @@ Timestamps are RFC 3339 UTC strings.
   pass carries its stops through `data`.
 - `version`: `version`, `revision`, `dirty`, `go`, `schema`, `parser.claude`,
   `parser.codex`, `parser.pi` (the T061 keys), plus `parser.antigravity`
-  (amendment of 2026-12-07) — so one vocabulary spans the text line and the
-  JSON object.
+  (amendment of 2026-12-07) and `parser.opencode` (amendment of 2026-12-14) —
+  so one vocabulary spans the text line and the JSON object.
 - `service status|start|stop|restart`: `service` (`service` or `hub-service`),
   `action`, `installed`, `edited`, `loaded`, `running`, `changed`, plus
   optional `path` and `detail`.
@@ -477,3 +477,13 @@ with the code `conflicting_flags`, which this table never listed.
 `ohya sessions` does. Before, the full prompt went through the 256 KiB
 output bound of the engine, and a session with a prompt above that bound
 was reported as `session_not_found`.
+
+## Amendment (2026-12-14): a fifth parser key
+
+The list of the `version` keys above is updated again. `ohya version`
+prints `parser.opencode`, the output version of the OpenCode parser, the
+fifth deriver of `internal/events`. `ohya status` already lists that
+version under the agent name `opencode`. Before this amendment, the line
+of a build with a changed OpenCode parser did not differ from the line of
+a build with the former one, so the comparison before `ohya rederive`
+could not tell the two binaries apart. No other key changed.

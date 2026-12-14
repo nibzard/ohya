@@ -18,6 +18,7 @@ import (
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
 	"github.com/nibzard/ohya/internal/events"
+	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/store"
@@ -109,8 +110,8 @@ func TestVersionJSONGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := fmt.Sprintf(`{"schema_version":1,"command":"ohya version","data":{"version":"<version>","revision":"<revision>","dirty":"<dirty>","go":"<go>","schema":%d,"parser.claude":%d,"parser.codex":%d,"parser.pi":%d,"parser.antigravity":%d},"error":null}`+"\n",
-		schema, claudecode.OutputVersion, codex.OutputVersion, pi.OutputVersion, antigravity.OutputVersion)
+	want := fmt.Sprintf(`{"schema_version":1,"command":"ohya version","data":{"version":"<version>","revision":"<revision>","dirty":"<dirty>","go":"<go>","schema":%d,"parser.claude":%d,"parser.codex":%d,"parser.pi":%d,"parser.antigravity":%d,"parser.opencode":%d},"error":null}`+"\n",
+		schema, claudecode.OutputVersion, codex.OutputVersion, pi.OutputVersion, antigravity.OutputVersion, opencode.OutputVersion)
 	for _, args := range [][]string{{"version", "--json"}, {"--version", "--json"}} {
 		code, out, stderr := runCLI(args...)
 		if code != 0 || stderr != "" {

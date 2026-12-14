@@ -112,8 +112,9 @@ codes are the contract of [ADR 0005](adr/0005-json-output.md);
 key=value pairs. `version`, `revision`, and `dirty` come from the build
 metadata `go build` embeds, and `go` is the version of Go that built the
 binary. `schema` is the newest embedded migration. The keys `parser.claude`,
-`parser.codex`, `parser.pi`, and `parser.antigravity` give the output version
-of the Claude Code, Codex, Pi, and Antigravity parsers. A binary built
+`parser.codex`, `parser.pi`, `parser.antigravity`, and `parser.opencode` give
+the output version of the Claude Code, Codex, Pi, Antigravity, and OpenCode
+parsers. A binary built
 outside a version-controlled checkout reports `version=devel` and unknown
 revision and dirty state. The command opens no database and needs no state.
 Compare a hub's line with the local one before `ohya rederive`: a build
