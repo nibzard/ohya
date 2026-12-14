@@ -1,0 +1,8 @@
+Repair of the review of the fix for audit entries L2, L26, and L92.
+ADR 0005 named the wrong cause of exit 1 for a malformed instance id:
+LoadInstanceView refused the id, and the command returned that error
+unclassified. internal/observe/doc_test.go compares the amendment with
+the refusal.
+The sentence of the message about commit 530ff10 is outdated: the
+coordinator corrected the body of that commit before the merge (it is
+90a7ccb on main).
