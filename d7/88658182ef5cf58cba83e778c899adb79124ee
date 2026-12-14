@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L104 (fix): fixed. Commit: d788658. Test: TestPublisherPutsTheFirstWriteErrorCodeIntoTheNextSnapshot, TestStatusReportsFailedTelemetryWrites. Each snapshot after a failed write holds write_errors: the first cause code and a count for each failed target. The codes are a closed set of seven: symlink, permission, read_only, no_space, not_found, too_large, other. The raw error text stays out of telemetry and goes to stderr when the process exits. ohya status adds the warning telemetry_write_failed, so the exit code is 3. Before the fix the snapshot held no field and the report had no finding.
