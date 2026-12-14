@@ -124,13 +124,27 @@ func (d *DB) FTSIndexConsistent(ctx context.Context) error {
 	}); err != nil {
 		return err
 	}
-	for _, stmt := range []string{
+	hasArchive, err := detectArchiveSchema(ctx, dst)
+	if err != nil {
+		return err
+	}
+	prepStmts := []string{
 		`PRAGMA journal_mode = OFF`,
 		`PRAGMA synchronous = OFF`,
 		`DROP TRIGGER events_fts_delete`,
 		`DROP TRIGGER IF EXISTS events_cjk_delete`,
 		`DELETE FROM events WHERE text IS NULL OR length(text) = 0`,
-	} {
+	}
+	if hasArchive {
+		prepStmts = []string{
+			`PRAGMA journal_mode = OFF`,
+			`PRAGMA synchronous = OFF`,
+			`DROP TRIGGER event_records_fts_delete`,
+			`DROP TRIGGER IF EXISTS event_records_cjk_delete`,
+			`DELETE FROM event_records WHERE (block_id IS NULL AND (text IS NULL OR length(text) = 0)) OR (block_id IS NOT NULL AND (archive_field(block_id, block_slot, 0) IS NULL OR length(archive_field(block_id, block_slot, 0)) = 0))`,
+		}
+	}
+	for _, stmt := range prepStmts {
 		if _, err := dst.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("store: prepare integrity snapshot: %q: %w", stmt, err)
 		}

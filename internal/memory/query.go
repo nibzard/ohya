@@ -23,6 +23,7 @@ const (
 	DefaultMaxRows        = 500
 	DefaultMaxOutputBytes = 256 << 10
 	DefaultMaxQueryBytes  = 64 << 10
+	DefaultMaxDecodeBytes = 64 << 20
 	DefaultDeadline       = 5 * time.Second
 	DefaultMaxConcurrency = 4
 
@@ -49,6 +50,7 @@ type Options struct {
 	MaxRows                 int
 	MaxOutputBytes          int
 	MaxQueryBytes           int
+	MaxDecodeBytes          int64
 	Deadline                time.Duration
 	MaxConcurrency          int
 	MaxAnnotateRequestBytes int
@@ -68,6 +70,9 @@ func (o Options) WithDefaults() Options {
 	}
 	if o.MaxQueryBytes <= 0 {
 		o.MaxQueryBytes = DefaultMaxQueryBytes
+	}
+	if o.MaxDecodeBytes <= 0 {
+		o.MaxDecodeBytes = DefaultMaxDecodeBytes
 	}
 	if o.Deadline <= 0 {
 		o.Deadline = DefaultDeadline
@@ -124,7 +129,10 @@ func New(readers *sql.DB, hub *store.DB, o Options) *Engine {
 	for _, t := range o.DenyTables {
 		denied[strings.ToLower(t)] = true
 	}
-	deniedIdents := make(map[string]bool, len(o.DenyIdentifiers))
+	deniedIdents := make(map[string]bool, len(o.DenyIdentifiers)+len(store.ArchiveDeniedIdentifiers))
+	for _, ident := range store.ArchiveDeniedIdentifiers {
+		deniedIdents[strings.ToLower(ident)] = true
+	}
 	for _, ident := range o.DenyIdentifiers {
 		if ident != "" {
 			deniedIdents[strings.ToLower(ident)] = true
@@ -218,6 +226,7 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 		if err := e.confirmHeapLimit(ctx, sqliteConn, authorize); err != nil {
 			return err
 		}
+		store.ResetArchiveDecodeBudget(sqliteConn, e.options.MaxDecodeBytes)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, limit)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_EXPR_DEPTH, sqliteLimitExprDepth)
 		sqliteConn.SetLimit(sqlite3.SQLITE_LIMIT_COMPOUND_SELECT, sqliteLimitCompoundSelect)
@@ -240,6 +249,14 @@ func (e *Engine) query(ctx context.Context, query string, trace *queryTrace) (Re
 		trace.phases.FirstRowMS = elapsedMS(time.Since(execStart))
 		return Result{}, e.queryError(ctx, conn, limit, planned, err, query, trace)
 	}
+	defer func() {
+		_ = conn.Raw(func(c any) error {
+			if sqliteConn, ok := c.(*sqlite3.SQLiteConn); ok {
+				store.ResetArchiveDecodeBudget(sqliteConn, 0)
+			}
+			return nil
+		})
+	}()
 
 	fail := func(err error) error {
 		return e.queryError(ctx, conn, limit, planned, e.spills.stopped(run, err), query, trace)
@@ -512,6 +529,9 @@ func queryErrorWithSchema(err error, query string, deadline time.Duration, trace
 		return fmt.Errorf("%w (%s per call): %w; %s", ErrDeadline, deadline, err, trace.deadlineHint(query))
 	}
 	msg := err.Error()
+	if strings.Contains(msg, store.ErrArchiveDecodeBudget.Error()) {
+		return fmt.Errorf("query failed: %w", store.ErrArchiveDecodeBudget)
+	}
 	var serr sqlite3.Error
 	if strings.Contains(msg, "not authorized") ||
 		strings.Contains(msg, "is prohibited") ||

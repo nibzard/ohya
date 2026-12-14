@@ -272,7 +272,8 @@ func (d *DB) rederiveChunk(ctx context.Context, p ParserDeriver, queue []staleSo
 				return err
 			}
 		}
-		w, err := prepareReDeriveWriter(ctx, tx)
+		archive := d.ArchiveEnabled()
+		w, err := prepareReDeriveWriter(ctx, tx, archive)
 		if err != nil {
 			return err
 		}
@@ -327,8 +328,20 @@ func (d *DB) rederiveChunk(ctx context.Context, p ParserDeriver, queue []staleSo
 		if chunk.sessions, err = w.finishSessions(ctx, tx); err != nil {
 			return err
 		}
+		if archive {
+			for _, src := range walked {
+				if _, err := tx.ExecContext(ctx,
+					`DELETE FROM event_blocks WHERE source_id = ? AND NOT EXISTS (SELECT 1 FROM event_records r WHERE r.block_id = event_blocks.id)`,
+					src.id); err != nil {
+					return fmt.Errorf("store: re-derive source %s: reclaim archive blocks: %w", src.id, err)
+				}
+			}
+		}
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("store: re-derive: commit chunk: %w", err)
+		}
+		if archive {
+			invalidateArchiveCache()
 		}
 		chunk.committed = true
 		return nil
@@ -404,10 +417,6 @@ type staleSource struct {
 	bytes  int64
 }
 
-const rederiveSourceVersionsQuery = `SELECT source_id, min(parser_version), max(parser_version), count(*)
- FROM events INDEXED BY events_source_parser_version
- GROUP BY source_id`
-
 func (d *DB) planReDerive(ctx context.Context, byAgent map[string]ParserDeriver) (map[string][]staleSource, error) {
 	tx, err := d.readerPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -415,7 +424,10 @@ func (d *DB) planReDerive(ctx context.Context, byAgent map[string]ParserDeriver)
 	}
 	defer tx.Rollback()
 
-	rows, err := tx.QueryContext(ctx, rederiveSourceVersionsQuery)
+	query := fmt.Sprintf(
+		`SELECT source_id, min(parser_version), max(parser_version), count(*) FROM %s INDEXED BY events_source_parser_version GROUP BY source_id`,
+		d.eventTable())
+	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("store: re-derive: read parser versions: %w", err)
 	}
@@ -656,6 +668,16 @@ const rederiveMoveQuery = `UPDATE events SET
   metadata = ?, ordinal = ?, duplicate_of = ?, parser_version = ?
 WHERE id = ?`
 
+const archiveRederiveRewriteQuery = `UPDATE event_records SET
+  time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?, raw_json = ?,
+  metadata = ?, ordinal = ?, parser_version = ?, block_id = NULL, block_slot = NULL
+WHERE id = ?`
+
+const archiveRederiveMoveQuery = `UPDATE event_records SET
+  session_id = ?, time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?, raw_json = ?,
+  metadata = ?, ordinal = ?, duplicate_of = ?, parser_version = ?, block_id = NULL, block_slot = NULL
+WHERE id = ?`
+
 type touchedSession struct {
 	state   *rebuiltSession
 	written int
@@ -664,6 +686,7 @@ type touchedSession struct {
 type rederiveWriter struct {
 	*eventWriter
 
+	archive        bool
 	refill         *sql.Stmt
 	firstNativeOf  *sql.Stmt
 	setFirstNative *sql.Stmt
@@ -678,25 +701,32 @@ type rederiveWriter struct {
 	sessions map[string]*touchedSession
 }
 
-func prepareReDeriveWriter(ctx context.Context, tx *sql.Tx) (*rederiveWriter, error) {
+func prepareReDeriveWriter(ctx context.Context, tx *sql.Tx, archive bool) (*rederiveWriter, error) {
 	payloads, err := prepareRederivePayloadReader(ctx, tx)
 	if err != nil {
 		return nil, fmt.Errorf("store: re-derive: prepare statement: %w", err)
 	}
-	w, err := prepareEventWriter(ctx, tx, payloads, rederiveMoveQuery)
+	rewriteQuery := rederiveRewriteQuery
+	moveQuery := rederiveMoveQuery
+	if archive {
+		rewriteQuery = archiveRederiveRewriteQuery
+		moveQuery = archiveRederiveMoveQuery
+	}
+	w, err := prepareEventWriter(ctx, tx, payloads, moveQuery)
 	if err != nil {
 		payloads.Close()
 		return nil, fmt.Errorf("store: re-derive: prepare statement: %w", err)
 	}
 	rw := &rederiveWriter{
 		eventWriter: w,
+		archive:     archive,
 		sessions:    map[string]*touchedSession{},
 	}
 	stmts := []struct {
 		dst   **sql.Stmt
 		query string
 	}{
-		{&rw.refill, rederiveRewriteQuery},
+		{&rw.refill, rewriteQuery},
 		{&rw.firstNativeOf, `SELECT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id WHERE e.id = ?`},
 		{&rw.setFirstNative, `UPDATE sources SET first_native_id = ? WHERE id = ?`},
 		{&rw.ftsDelete, `INSERT INTO events_fts(events_fts, rowid, text) VALUES ('delete', ?, ?)`},
@@ -881,7 +911,12 @@ func (w *rederiveWriter) rewrite(ctx context.Context, src *rederiveSource, p Par
 	if ev.HasOrdinal {
 		ordinal = ev.Ordinal
 	}
-	values := []any{timeMS, ev.Kind, nullString(ev.Role), nullString(ev.ToolName), storedText, metadata, ordinal}
+	var values []any
+	if w.archive {
+		values = []any{timeMS, ev.Kind, nullString(ev.Role), nullString(ev.ToolName), storedText, e.raw, metadata, ordinal}
+	} else {
+		values = []any{timeMS, ev.Kind, nullString(ev.Role), nullString(ev.ToolName), storedText, metadata, ordinal}
+	}
 	write := w.refill
 	if sid != e.session || duplicateOf != e.duplicate {
 		write = w.write

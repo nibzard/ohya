@@ -16,7 +16,14 @@ const (
 )
 
 func init() {
-	sql.Register(driverName, &sqlite3.SQLiteDriver{ConnectHook: registerCJKBigrams})
+	sql.Register(driverName, &sqlite3.SQLiteDriver{
+		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+			if err := registerCJKBigrams(conn); err != nil {
+				return err
+			}
+			return registerArchiveDecoder(conn)
+		},
+	})
 }
 
 func registerCJKBigrams(conn *sqlite3.SQLiteConn) error {

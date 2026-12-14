@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	sqlite3 "github.com/mattn/go-sqlite3"
@@ -34,6 +35,9 @@ func init() {
 			if err := registerCJKBigrams(conn); err != nil {
 				return err
 			}
+			if err := registerArchiveDecoder(conn); err != nil {
+				return err
+			}
 			_, err := conn.Exec(fmt.Sprintf(`PRAGMA journal_size_limit = %d`, walJournalSizeLimit), nil)
 			if err != nil {
 				return fmt.Errorf("store: set journal_size_limit: %w", err)
@@ -51,6 +55,28 @@ type DB struct {
 	waitForLock bool
 	lockReport  func(error)
 	chunking    rederiveChunking
+	archive     atomic.Bool
+}
+
+func (d *DB) ArchiveEnabled() bool {
+	return d.archive.Load()
+}
+
+func (d *DB) eventTable() string {
+	if d.archive.Load() {
+		return "event_records"
+	}
+	return "events"
+}
+
+func detectArchiveSchema(ctx context.Context, q queryRunner) (bool, error) {
+	var exists bool
+	if err := q.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'event_records')`).
+		Scan(&exists); err != nil {
+		return false, fmt.Errorf("store: check archive schema: %w", err)
+	}
+	return exists, nil
 }
 
 type OpenOption func(*DB)
@@ -103,6 +129,11 @@ func prepareWriter(ctx context.Context, d *DB) error {
 		if err := migrate(ctx, d.writer, migrationsFS); err != nil {
 			return err
 		}
+		hasArchive, err := detectArchiveSchema(ctx, d.writer)
+		if err != nil {
+			return err
+		}
+		d.archive.Store(hasArchive)
 		readers, err := openReaderPool(d.path)
 		if err != nil {
 			return err
@@ -208,7 +239,14 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &DB{path: abs, readers: readers}, nil
+	hasArchive, err := detectArchiveSchema(context.Background(), readers)
+	if err != nil {
+		_ = readers.Close()
+		return nil, err
+	}
+	d := &DB{path: abs, readers: readers}
+	d.archive.Store(hasArchive)
+	return d, nil
 }
 
 func openReaderPool(path string) (*sql.DB, error) {

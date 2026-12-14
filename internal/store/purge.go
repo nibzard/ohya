@@ -321,8 +321,9 @@ func (d *DB) ApplyPurge(ctx context.Context, sel PurgeSelector) (plan PurgePlan,
 		return PurgePlan{}, PurgeResult{}, err
 	}
 	result = PurgeResult{Plan: plan, PurgedAtMS: time.Now().UnixMilli()}
+	archive := d.ArchiveEnabled()
 	for _, src := range plan.Sources {
-		if err := purgeOneSourceTx(ctx, tx, src, sel.Scope(), result.PurgedAtMS); err != nil {
+		if err := purgeOneSourceTx(ctx, tx, src, sel.Scope(), result.PurgedAtMS, archive); err != nil {
 			return plan, PurgeResult{}, err
 		}
 	}
@@ -332,6 +333,9 @@ func (d *DB) ApplyPurge(ctx context.Context, sel PurgeSelector) (plan PurgePlan,
 	if err := tx.Commit(); err != nil {
 		return plan, PurgeResult{}, fmt.Errorf("store: purge: commit: %w", err)
 	}
+	if archive {
+		invalidateArchiveCache()
+	}
 	return plan, result, nil
 }
 
@@ -340,7 +344,7 @@ type PurgeResult struct {
 	PurgedAtMS int64
 }
 
-func purgeOneSourceTx(ctx context.Context, tx *sql.Tx, src PurgeSource, scope string, nowMS int64) error {
+func purgeOneSourceTx(ctx context.Context, tx *sql.Tx, src PurgeSource, scope string, nowMS int64, archive bool) error {
 	var (
 		deviceID, agent, path string
 		firstNative           sql.NullString
@@ -392,16 +396,25 @@ func purgeOneSourceTx(ctx context.Context, tx *sql.Tx, src PurgeSource, scope st
 		   (SELECT id FROM events WHERE source_id = ?)`, src.ID); err != nil {
 		return fmt.Errorf("store: purge source %s: delete annotations: %w", src.ID, err)
 	}
+	table := "events"
+	if archive {
+		table = "event_records"
+	}
 	if _, err := tx.ExecContext(ctx,
-		`UPDATE events SET duplicate_of = NULL
+		`UPDATE `+table+` SET duplicate_of = NULL
 		 WHERE source_id != ?
-		   AND duplicate_of IN (SELECT id FROM events WHERE source_id = ?)`,
+		   AND duplicate_of IN (SELECT id FROM `+table+` WHERE source_id = ?)`,
 		src.ID, src.ID); err != nil {
 		return fmt.Errorf("store: purge source %s: detach cross-source duplicates: %w", src.ID, err)
 	}
 	if _, err := tx.ExecContext(ctx,
-		`DELETE FROM events WHERE source_id = ?`, src.ID); err != nil {
+		`DELETE FROM `+table+` WHERE source_id = ?`, src.ID); err != nil {
 		return fmt.Errorf("store: purge source %s: delete events: %w", src.ID, err)
+	}
+	if archive {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM event_blocks WHERE source_id = ?`, src.ID); err != nil {
+			return fmt.Errorf("store: purge source %s: delete archive blocks: %w", src.ID, err)
+		}
 	}
 	for _, sid := range sessions {
 		if _, err := dropSessionIfEmpty(ctx, tx, sid); err != nil {
@@ -584,12 +597,13 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 
 	var liveCursor int64
 	err = tx.QueryRowContext(ctx, `SELECT cursor_bytes FROM sources WHERE id = ?`, info.SourceID).Scan(&liveCursor)
+	archive := d.ArchiveEnabled()
 	switch {
 	case err == nil:
 		if liveCursor > info.Cursor {
 			info.Cursor = liveCursor
 		}
-		if err := purgeSourcesSharingSessionsTx(ctx, tx, info); err != nil {
+		if err := purgeSourcesSharingSessionsTx(ctx, tx, info, archive); err != nil {
 			return err
 		}
 		if err := purgeOneSourceTx(ctx, tx, PurgeSource{
@@ -599,7 +613,7 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 			Path:     info.Path,
 			Cursor:   info.Cursor,
 			NativeID: info.NativeID,
-		}, info.Scope, info.PurgedAtMS); err != nil {
+		}, info.Scope, info.PurgedAtMS, archive); err != nil {
 			return err
 		}
 	case errors.Is(err, sql.ErrNoRows):
@@ -631,10 +645,16 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 	default:
 		return fmt.Errorf("store: reconcile purged source %s: %w", info.SourceID, err)
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if archive {
+		invalidateArchiveCache()
+	}
+	return nil
 }
 
-func purgeSourcesSharingSessionsTx(ctx context.Context, tx *sql.Tx, info PurgedSourceInfo) error {
+func purgeSourcesSharingSessionsTx(ctx context.Context, tx *sql.Tx, info PurgedSourceInfo, archive bool) error {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT DISTINCT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id
 		 WHERE e.source_id = ? AND s.native_id NOT GLOB ? || '*'`, info.SourceID, syntheticNativePrefix)
@@ -664,7 +684,7 @@ func purgeSourcesSharingSessionsTx(ctx context.Context, tx *sql.Tx, info PurgedS
 			if src.ID == info.SourceID {
 				continue
 			}
-			if err := purgeOneSourceTx(ctx, tx, src, info.Scope, info.PurgedAtMS); err != nil {
+			if err := purgeOneSourceTx(ctx, tx, src, info.Scope, info.PurgedAtMS, archive); err != nil {
 				return err
 			}
 		}
