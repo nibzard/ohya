@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit audit-demo.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L97 (fix): fixed. Commit: a76f47c. Test: audit.ablation.test_curves (4 tests). `curves.py` now exits with code 1 and writes nothing when a run has no stream or a series disagrees with its score.
