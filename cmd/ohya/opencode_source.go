@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 
@@ -11,7 +14,7 @@ import (
 	"github.com/nibzard/ohya/internal/opencode"
 )
 
-func bindOpenCode(roots []agentRoot, stateDir string, excludes excludeGlobs, stderr io.Writer) ([]agentRoot, error) {
+func bindOpenCode(roots []agentRoot, stateDir string, excludes excludeGlobs, stderr io.Writer, allowEmpty bool) ([]agentRoot, error) {
 	bound := make([]agentRoot, 0, len(roots))
 	for _, root := range roots {
 		if root.agent != opencode.AgentName {
@@ -25,6 +28,15 @@ func bindOpenCode(roots []agentRoot, stateDir string, excludes excludeGlobs, std
 		if excluded {
 			fmt.Fprintf(stderr, "ohya: opencode: %s matches --exclude; skipping OpenCode\n", root.database)
 			continue
+		}
+		if _, err := os.Stat(root.database); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				return nil, fmt.Errorf("stat %s: %w", root.database, err)
+			}
+			if !root.dirs[0].optional && !allowEmpty {
+				return nil, classify(fmt.Errorf("opencode database %s does not exist", root.database),
+					"missing_agent_root", "pass --opencode-db the path of an existing OpenCode database, or create the database")
+			}
 		}
 		mirror := filepath.Join(stateDir, "opencode")
 		exporter := &opencode.Exporter{DBPath: root.database, MirrorDir: mirror}

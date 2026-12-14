@@ -68,7 +68,7 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 	if len(o.roots) == 0 {
 		return errors.New("no agent session directory to watch")
 	}
-	roots, err := bindOpenCode(o.roots, o.stateDir, o.excludes, o.stderr)
+	roots, err := bindOpenCode(o.roots, o.stateDir, o.excludes, o.stderr, o.allowEmpty)
 	if err != nil {
 		return err
 	}

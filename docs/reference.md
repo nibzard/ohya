@@ -229,7 +229,10 @@ sessions appear on stderr. They count as failures in `ingest --once`, and
 A missing or unreadable Antigravity index leaves those sessions without a
 working directory. A default directory that
 does not exist holds no sessions, so an agent you do not use costs nothing.
-A directory you pass must exist. An empty value (`--claude-root ''`,
+A directory you pass must exist. That holds for `--opencode-db` too: a
+database path you pass that does not exist fails with the same
+`missing_agent_root` error as a missing root, also when other roots are
+present, unless you pass `--allow-empty`. An empty value (`--claude-root ''`,
 `--codex-root ''`, `--pi-root ''`, `--antigravity-root ''`, `--opencode-db ''`) is the per-machine
 opt-out: this machine watches and uploads none of that agent's sessions, while
 every other paired machine keeps its own. The choice is per machine and per

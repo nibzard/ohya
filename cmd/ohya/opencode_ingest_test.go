@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -253,5 +254,54 @@ func TestOpenCodeSkippedSessionDegradesIngestAndStatus(t *testing.T) {
 	}}, 0)
 	if len(findings) != 1 || findings[0].Code != "source_refresh_failed" {
 		t.Fatalf("status findings = %+v", findings)
+	}
+}
+
+func TestIngestRejectsAnExplicitMissingOpenCodeDatabase(t *testing.T) {
+	missingMessage := func(missing string) string { return "opencode database " + missing + " does not exist" }
+	cases := []struct {
+		name       string
+		explicit   bool
+		withClaude bool
+		allowEmpty bool
+		wantErr    func(string) string
+	}{
+		{name: "explicit missing database", explicit: true, wantErr: missingMessage},
+		{name: "explicit missing database beside a present root", explicit: true, withClaude: true, wantErr: missingMessage},
+		{name: "explicit missing database with --allow-empty", explicit: true, allowEmpty: true},
+		{name: "default database path that does not exist", wantErr: func(string) string { return "no agent session directory exists" }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newSliceEnv(t)
+			missing := filepath.Join(e.root, "absent", "opencode.db")
+			roots := []agentRoot{{agent: opencode.AgentName, flag: "opencode-db",
+				dirs: []agentDir{{dir: missing, optional: !tc.explicit}}, database: missing}}
+			if tc.withClaude {
+				copyFixture(t, e.session("main-session.jsonl"), "main-session.jsonl")
+				roots = append(roots, e.claudeRoots()...)
+			}
+			var stdout, stderr bytes.Buffer
+			err := runIngest(context.Background(), ingestOptions{
+				dbPath: e.dbPath, stateDir: e.stateDir, roots: roots,
+				interval: time.Second, once: true, allowEmpty: tc.allowEmpty, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+				stdout: &stdout, stderr: &stderr,
+			})
+			if tc.wantErr == nil {
+				if err != nil {
+					t.Fatalf("ingest: %v (stderr %q)", err, stderr.String())
+				}
+				return
+			}
+			want := tc.wantErr(missing)
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %v, want it to name %q", err, want)
+			}
+			if tc.explicit {
+				if code, _ := jsonClassOf(err); code != "missing_agent_root" {
+					t.Fatalf("error %v has class %s, want missing_agent_root", err, code)
+				}
+			}
+		})
 	}
 }

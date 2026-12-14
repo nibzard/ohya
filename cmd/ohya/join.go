@@ -178,7 +178,7 @@ func runJoin(ctx context.Context, o joinOptions) error {
 	if o.pairOnly {
 		return nil
 	}
-	roots, err := bindOpenCode(o.roots, o.stateDir, o.excludes, o.stderr)
+	roots, err := bindOpenCode(o.roots, o.stateDir, o.excludes, o.stderr, o.allowEmpty)
 	if err != nil {
 		return err
 	}
