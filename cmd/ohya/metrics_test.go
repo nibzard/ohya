@@ -252,15 +252,43 @@ func TestMetricsInstancesStaySeparate(t *testing.T) {
 }
 
 func TestMetricsWindowAndRoleValidation(t *testing.T) {
-	var stdout bytes.Buffer
-	if err := runMetricsCommand([]string{"--window", "7m", "--state", t.TempDir()}, &stdout, &stdout); err == nil {
-		t.Error("an unknown window must be a usage error")
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	now := time.Now()
+	writeHistory(t, dir, strings.Repeat("1", 32), []observe.Snapshot{
+		historySample(now.Add(-2*time.Minute), 60_000, nil),
+		historySample(now.Add(-1*time.Minute), 120_000, nil),
+	})
+	writeStatusFixture(t, dir, strings.Repeat("1", 32), os.Getpid(), time.Second, nil)
+	state := []string{"--state", dir, "--db", filepath.Join(dir, "hub.db")}
+	cases := []struct {
+		name    string
+		args    []string
+		message string
+	}{
+		{"window", []string{"--window", "7m"}, "--window must be one of 1m, 5m, 1h, 24h"},
+		{"role", []string{"--role", "cron"}, "--role must be one of serve, join, ingest, mcp"},
+		{"instance", []string{"--instance", "short"}, "--instance must be the id of one instance"},
 	}
-	if err := runMetricsCommand([]string{"--role", "cron", "--state", t.TempDir()}, &stdout, &stdout); err == nil {
-		t.Error("an unknown role must be a usage error")
+	for _, tc := range cases {
+		var stdout, stderr bytes.Buffer
+		args := append([]string{"metrics"}, tc.args...)
+		if code := cliMain(append(args, state...), &stdout, &stderr); code != 2 {
+			t.Errorf("%s: exit code %d, want the usage error 2; stderr %q", tc.name, code, stderr.String())
+		}
+		if stdout.Len() > 0 {
+			t.Errorf("%s: stdout = %q, want none for a usage error", tc.name, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), tc.message) || !strings.Contains(stderr.String(), "'ohya metrics --help'") {
+			t.Errorf("%s: stderr = %q", tc.name, stderr.String())
+		}
 	}
-	if err := runMetricsCommand([]string{"--window", "1m", "--instance", "short", "--state", t.TempDir()}, &stdout, &stdout); err == nil {
-		t.Error("an invalid instance id must be a usage error")
+	var stdout, stderr bytes.Buffer
+	if code := cliMain(append([]string{"metrics", "--json"}, state...), &stdout, &stderr); code != 0 && code != 3 {
+		t.Fatalf("control: the same state without a bad flag must report, got exit code %d: %s", code, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), `"command":"ohya metrics"`) {
+		t.Fatalf("control: the report must name its command: %s", stdout.String())
 	}
 }
 
@@ -331,13 +359,13 @@ func TestMetricsOmitsDeadRetainedInstancesWithNoSamplesUnlessAll(t *testing.T) {
 	writeHistory(t, dir, strings.Repeat("9", 32), samples)
 	writeStatusFixture(t, dir, strings.Repeat("9", 32), os.Getpid(), time.Second, nil)
 	writeStatusFixture(t, dir, strings.Repeat("e", 32), os.Getpid(), 2*time.Hour, func(s *observe.Snapshot) {
-		s.Instance.Roles = []string{"mcp"}
+		s.Instance.Roles = []string{"serve"}
 		s.Stopped = true
 	})
 
 	envelope, raw, err := runMetricsForTest(t, "--state", dir, "--db", dbPath, "--window", "5m", "--json")
 	if err != nil {
-		t.Fatalf("healthy metrics with old stopped mcp must exit zero: %v (%s)", err, raw)
+		t.Fatalf("healthy metrics with an old stopped daemon must exit zero: %v (%s)", err, raw)
 	}
 	if len(envelope.Data.Instances) != 1 {
 		t.Fatalf("instances = %d, want 1", len(envelope.Data.Instances))

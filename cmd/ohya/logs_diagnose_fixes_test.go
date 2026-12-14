@@ -67,6 +67,13 @@ func TestRecentWarningEntriesKeepsNewestAcrossInstances(t *testing.T) {
 		{FormatVersion: 1, TimeMS: 5000, InstanceID: id2, Component: "ingest", Level: observe.LevelError, EventCode: string(observe.EventCommitFailed)},
 		{FormatVersion: 1, TimeMS: 6000, InstanceID: id2, Component: "ingest", Level: observe.LevelError, EventCode: string(observe.EventCommitFailed)},
 	})
+	stamp := time.Now().Add(-time.Hour)
+	for i, id := range []string{id1, id2} {
+		when := stamp.Add(time.Duration(i) * time.Second)
+		if err := os.Chtimes(filepath.Join(stateDir, "observe", id, "snapshot.json"), when, when); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	got := recentWarningEntries(stateDir, 2)
 	if len(got) != 2 {
