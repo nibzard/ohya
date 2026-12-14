@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M11 (fix): fixed. Commit: 3a2f8b6. Test: internal/device TestLoadOrCreateConcurrentStartersKeepOneIdentity (40 trials, 8 starters); internal/durablefile TestCreateExclusiveLetsOneStarterWin. internal/durablefile/durablefile.go (new additive durablefile.CreateExclusive) and internal/durablefile/exclusive_test.go are outside my packages, ARCHITECTURE.md (Local state files, lines 78-84) must name CreateExclusive next to Write, and a file system without hard links makes the start fail with an error.
+M11: repaired on 5c99ba5
