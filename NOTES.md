@@ -17,7 +17,8 @@ How to use this file:
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
 - Hub storage (2026-12-14). [The experiment](docs/storage-analysis.md)
-  favors ordinary compressed blocks. Compare raw and joint layouts for
+  favors ordinary compressed blocks. [Plan 004](plans/004-storage-efficiency.md)
+  proposes an offline benchmark. Compare raw and joint layouts for
   snippet latency, parser cost and peak space during interrupted migration.
   Benchmark bulk JSON analysis separately from ordinary recall. Three
   Sessions accounted for 85% of explicit raw queries in 30 days.

@@ -61,48 +61,154 @@ analysis scripts. Keep scripts and results in `perf/` and the summary in
 3. Decode cost of `klauspost/compress` zstd per 64 KB and 1 MB block on
    this VM, with and without a dictionary.
 
-## Deferred until plan 002 data exists
+## Proposed implementation sequence, 2026-12-14
 
-Start these only after the plan 002 acceptance gate: at least 200 `sql()`
-calls from both agents over at least 2 weeks.
+The first deliverable is an offline reader benchmark. Keep the hub format
+unchanged until the benchmark, recovery tests and usage evidence support
+a decision. Use one Go binary and one hub-owned SQLite database.
+
+The [storage experiment](../docs/storage-analysis.md) projects 6.44 to
+7.79 GiB for compressed originals, a compact Event directory and search
+on this 31.89 GiB hub. That excludes other tables and operational space.
+Templates, deltas and search deduplication together saved another 1.47%
+to 1.99%. Start with independent Zstandard blocks. Keep a plain layout
+as the control for all later experiments.
+
+### Prepare the workload before D1
+
+1. Reuse `ohya store analyze --deep` for estimates. Keep the current
+   schema as the benchmark control. Record the revision, data distribution,
+   SQLite settings, memory limit and device class for each comparison.
+2. Build reviewed, parameterized queries from observed patterns. Include
+   Session discovery, Event timelines, snippets, exact lookups, annotations,
+   JSON filters and bulk analytics. Use synthetic data in tests. Never
+   replay untrusted logged SQL or record prompts, paths or query literals.
+3. Run identical cases against each layout with cold and warm caches,
+   alone and during ingestion. Compare ordered results where order is
+   defined, search ranking, redaction, deadlines, memory, CPU time, bytes
+   read, decompressed blocks and disk use including indexes and temporary
+   space. Report the median and 95th percentile by workload and agent.
+4. Report both call-weighted and Session-weighted results. In the 30 days
+   ending December 14, 484 of 1,614 calls named `raw_json`. Three Sessions
+   accounted for 409. Explicit mentions are a proxy for physical reads.
+   Keep the heavy queries in a separate benchmark as well as the full mix.
+
+The [plan 002 baseline](002-usage-instrumentation.md#acceptance-gate-for-plan-004-decisions)
+requires 200 SQL calls per agent over at least two weeks. The December 14
+report had 1,485 Claude Code calls and 129 Codex calls. Recheck T099 and
+record its full baseline before accepting a design. Do not generate calls
+to fill the gap.
 
 ### D1. Choose the storage design for original records
 
-1. Add a read-only `ohya store estimate` command that measures what each
-   design would save on a user's hub.
-2. From plan 002 data, compute the share of calls that read `raw_json`.
-3. Write an ADR choosing between:
-   - **O1 + O4:** sealed, compressed, immutable session segments for cold
-     `raw_json`, with a narrow hot `events` table and an `ohya_raw(id)`
-     SQL function that keeps `events_settled.raw_json` compatible.
-   - **O3:** per-row zstd with immutable, versioned, trained dictionaries
-     stored in the hub.
-4. Kill criteria (from `brainstorm.md`): under 2x saving on three real
-   hubs; or agents read `raw_json` in more than 20% of calls and p95
-   latency rises by more than 20%.
+**T110.** Build a disposable SQLite database from fixtures and an explicitly
+selected local corpus. Keep the input read-only. Compare these candidates
+under identical queries and limits.
+
+| Layout | Stored payload | Question |
+|---|---|---|
+| Current | Existing Event rows | What does each operation cost today? |
+| Raw blocks | Original bytes and a compact directory | Can a versioned parser reproduce derived fields at acceptable cost? |
+| Joint blocks | Originals, text and metadata together | Does faster retrieval justify the extra bytes? |
+| Per-record compression | Independent records with a versioned dictionary | Does random access justify the larger footprint? |
+
+Test 256 KiB and 1 MiB blocks first. Close each block on record boundaries
+within one Source and Session. Preserve order and use separate bounded
+frames for oversized records. Keep active tails directly readable. Measure
+wasted space from short Sessions. Include the cost of retaining codecs,
+parser versions and dictionaries needed to read the oldest retained data.
+
+The directory maps stable Event IDs to a block and slot or a live row.
+It retains Session, Source, source offset, ordinal, duplicate identity,
+timestamp, kind, role, tool and parser version. Store a format version,
+lengths and a checksum with each block. Preserve nulls and original bytes.
+Do not require other blocks, Git or a paired Device to decode a record.
+
+**Prove read compatibility first.** Prototype the existing `events` and
+`events_settled` interfaces in the benchmark database. Resolve fields only
+on demand. A directory-only query must decode zero blocks. Test both
+full-text indexes, external content reads, snippets and search ranking.
+Check [query authorization](../internal/memory/query.go) and statement
+budgets. Internal block tables and decoding functions must stay inaccessible
+to arbitrary SQL. Bound decoded bytes and cache memory per statement.
+A query must see one SQLite snapshot. Avoid a second connection that can
+observe a different generation. Reject a design that breaks these rules.
+
+Write an architecture decision record with results from three real hubs.
+Retain the original stop rules. Require at least 2× smaller databases on
+all three. If more than 20% of calls read raw records, reject a rise over
+20% in 95th percentile latency. Treat the observed 30% mention rate as a
+reason to run this test. Require identical logical results and no new
+timeouts in controlled repeat runs. Target 4× on this hub. Report actual
+full database sizes separately from the sample projections.
 
 ### D2. Implement the chosen design
 
-1. Model sealing in TLA+: idempotent, crash-safe, visible only in the
-   transaction that clears hot `raw_json`.
-2. Byte-exact round-trip tests on every agent's fixtures; block checksums;
-   verify after seal.
-3. Ship behind a flag; make S1 a hard prerequisite.
+**T111.** Keep ingestion and Acknowledgments on the existing durable commit
+path. Packing can stop indefinitely without blocking ingestion. S1 and the
+D1 decision are prerequisites for rollout.
 
-### D3. Later options
+1. Model packing, retries, concurrent reads, purge, rederivation, restart
+   and rollback in TLA+. Check the model with TLC. Every retained Event
+   has exactly one visible representation per snapshot. Packing never
+   advances a Cursor, resurrects a purge or alters an Acknowledgment.
+2. Centralize payload reads in `internal/store`. Cover retry comparisons,
+   duplicate detection, raw scans, export, rederivation, search, backup
+   and restore. Verify old and new readers against all agent fixtures.
+3. Build a candidate outside the write transaction. Decode it and compare
+   each record byte for byte. In one short writer transaction, recheck
+   identities, content and parser versions. Publish the block, switch
+   locations and retire old payloads together. Discard stale work.
+4. Keep purge and rederivation atomic at their existing boundaries.
+   Rebuild any affected block from surviving records. Invalidate cached
+   generations. Test corruption, disk exhaustion, process termination at
+   each transition and recovery from a verified backup.
+5. Rehearse a compact rebuild on separate storage. Measure peak space for
+   the source, destination, recovery point, temporary files and write-ahead
+   log. Free pages inside a SQLite file do not guarantee a smaller file.
+   Refuse migration if space or recovery checks fail.
+6. Pilot on one opted-in hub. Quiesce writes for final reconciliation and
+   cutover. Compare counts, hashes, Cursors, annotations, purge state,
+   queries and integrity checks before resuming. Keep the verified original
+   until rollback has been rehearsed. Protect the backup under the same
+   retention and purge rules.
+7. Disabling packing must leave all existing blocks readable. Before
+   resuming writes, rollback can restore the original. After new commits,
+   export the current state to the previous format and verify it before
+   switching back. Never replace newer acknowledged data with a stale copy.
 
-Evaluate only after D2:
+### D3. Optimize from measured workload
 
-- **O2:** content-addressed large strings (33% duplicate bytes measured).
-- **O5:** compressed sync batches with a shared dictionary. Partially
-  delivered 2026-11-19 (T145) by operator decision ahead of D2: batch
-  upload frames are zstd-compressed with per-connection negotiation and
-  plain-frame fallback
-  ([ADR 0014](../docs/adr/0014-zstd-compressed-batch-upload.md)). The
-  shared dictionary remains open, to be evaluated by T146 only on a
-  material measured gain.
-- **O6:** index fewer low-value bytes in FTS; needs the plan 003 R5
-  recall evaluation first.
+**T112.** Introduce one adjustable parameter at a time after D2. Start
+with block size and compression level using the same decoder. Delay
+automatic index creation and shared objects until simpler measures fail.
+
+1. Collect local aggregate counters for query families, block reads,
+   decoded bytes, cache hits, latency and resource pressure. Do not store
+   raw SQL, arguments or arbitrary JSON paths. Keep instrumentation optional.
+2. Run a report-only comparison on a bounded sample. Choose candidates
+   on one time window and evaluate on a later window. Include rewrite cost
+   and the cost of undoing a change. Prefer the current layout on a tie.
+3. Propose a change only if two evaluation windows show at least 10% less
+   physical storage or 20% lower 95th percentile latency in the target
+   workload. Reject over 5% regression in any other tested workload or
+   ingestion, any correctness change or any resource limit violation.
+   These are proposed tuning thresholds, separate from the D1 stop rules.
+4. After an operator reviews the reports, test opt-in repacking on a small
+   batch. Limit CPU time, bytes rewritten and transaction duration. Yield
+   to ingestion and stop under disk or memory pressure. Verify the result,
+   record the reason and impose a cooldown before another rewrite. Disable
+   tuning on regression. Keep the fixed layout available indefinitely.
+
+Test caching before new projections. Check fields already exposed by the
+parsers, including Codex payload type and Claude Code sidechain indicators.
+Do not conflate an absent flag with false. Benchmark analytics separately
+before adding permanent columns for a few high-volume Sessions.
+
+The [encoded-value trial](../docs/storage-analysis.md#follow-up-on-long-encoded-values)
+saved 3.51% to 5.68% with a two-pass algorithm. Defer shared ownership.
+Keep full search coverage. Transport compression remains separate under
+[ADR 0014](../docs/adr/0014-zstd-compressed-batch-upload.md).
 
 ## Rejected
 

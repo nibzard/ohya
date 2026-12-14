@@ -5,7 +5,7 @@
 | [001: Runtime observability](001-runtime-observability.md) | P1 | None; six ordered milestones inside the spec | IMPLEMENTED — milestones 1–6 done (including `ohya status --remote` and `Auth.tla` `ReadDiagnostics`) |
 | [002: Usage and friction instrumentation](002-usage-instrumentation.md) | P1 | 001 milestones 1–3 | IN DELIVERY — usage record, `ohya usage`, ADR 0010, remote client record done (T092, T094, T095, T108); baseline (T099) open |
 | [003: Recall tool improvements](003-recall-tool-improvements.md) | P2 | 002 baseline (R1 is independent) | IN DELIVERY — R1, R2, R5 done (T103, T104, T107); R3 (T105) and R4 (T106) open |
-| [004: Storage efficiency](004-storage-efficiency.md) | P2 cheap items; rest deferred | S1–S3 none; D1–D3 need the 002 acceptance gate | IN DELIVERY — S1–S3 done (T100–T102); D1–D3 (T110–T112) open, deferred |
+| [004: Storage efficiency](004-storage-efficiency.md) | P2 cheap items; rest deferred | S1–S3 none; D1–D3 need the 002 acceptance gate | S1–S3 done. Offline reader benchmark proposed. T099 still gates D1–D3. |
 | [005: macOS menu bar app](005-macos-menubar.md) | P2 | M5.2 needs Apple Developer ID signing on macOS | IN DELIVERY — v0.8.6 includes the verified universal disk image. Clean-account first launch, signing, notarization, and cask publication remain open. |
 | [006: Pull-path recall upgrades](006-pull-path-recall-upgrades.md) | P2 | None | IMPLEMENTED — the recall benchmark (F1f) and optional menu bar handoff (R1d) remain open. |
 | [007: SQL tool error reduction](007-sql-tool-error-reduction.md) | P1 | None | ACCEPTANCE MISSED — SQL errors fell from 83 to 81 and deadlines from 48 to 34. Accuracy stayed at 41 of 42. |
