@@ -2,6 +2,11 @@
 
 ## 2026-12-14 · Hub storage
 
+- Count both calls and Sessions before selecting fields to keep
+  uncompressed. In 30 days, 13 of 100 calling Sessions named `raw_json`.
+  Three Sessions accounted for 409 of 484 such queries. See
+  `/notes/2026-12-14-ohya-hub-storage.md`.
+
 - Measure compression against the whole database. On 100,000 Events,
   Zstandard reduced raw records by 2.18× individually and 4.31× in
   groups of 500. Adding text and metadata increased the compressed
