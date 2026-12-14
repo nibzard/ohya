@@ -72,4 +72,5 @@ recall-bench: build
 		-questions questions/recall-bench-curated.json -ohya bin/ohya
 
 tla:
+	python3 -B scripts/test_run_tlc.py
 	./tla/run-tlc.sh

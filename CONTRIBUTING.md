@@ -71,7 +71,8 @@ the runner applies them in order and records checksums in `schema_migrations`.
 Never rewrite or delete an applied migration — add a new file instead, and keep
 connection pragmas in `internal/store` code rather than migration SQL (see DB.md
 for the upgrade policy). TLA+ models cover sync and authorization.
-Run `make tla` to check them with TLC (Java 11 or later).
+Run `make tla` to check them with TLC (Java 11 or later); it runs the
+test of the TLC runner first (`scripts/test_run_tlc.py`, `python3`).
 The pinned TLC jar is vendored under `tla/vendor/` and checksum-verified on
 every run; the runner downloads nothing
 ([ADR 0007](docs/adr/0007-vendored-tlc-jar.md)).

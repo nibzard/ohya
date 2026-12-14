@@ -25,12 +25,24 @@ make tla
 ```
 
 You can also run `./tla/run-tlc.sh` directly; it changes to its own
-directory first. The runner needs Java 11 or later and nothing else: the
+directory first. `make tla` first runs `scripts/test_run_tlc.py`, which
+needs `python3` and checks the runner with a stand-in for TLC. The runner
+needs Java 11 or later and nothing else: the
 TLA+ tools jar (1.8.0) is vendored at `tla/vendor/`, every run verifies its
 SHA-256 against the pin in the script, and no download happens — a fresh
 checkout cannot break when upstream rebuilds a release tag
 ([ADR 0007](../docs/adr/0007-vendored-tlc-jar.md)). TLC output ends with
 `Model checking completed. No error has been found.` per model.
+
+Each model runs with `-metadir states/<configuration>` and `-cleanup`.
+TLC keeps the index files of a run under `tla/states/<configuration>/`
+and removes them when the check ends without an error; the runner then
+removes the empty directory. A run that stops on an error, an interrupt,
+or a kill leaves the index files there. The next run of the same
+configuration removes every directory under `tla/states/<configuration>/`
+and nothing else. Run one `run-tlc.sh` at a time in one checkout: a
+second run removes the directory that the first run of the same
+configuration is using.
 
 To upgrade TLC, download the new release jar out of band, place it at
 `tla/vendor/tla2tools-<version>.jar`, update `TLA_VERSION` and `TLA_SHA256`

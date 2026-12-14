@@ -36,7 +36,9 @@ check() {
         echo ""
         echo "=== $cfg ==="
         java -XX:+UseParallelGC -XX:MaxRAMPercentage=75 \
-            -cp "$JAR" tlc2.TLC -workers auto -deadlock -config "${cfg}.cfg" "$module.tla"
+            -cp "$JAR" tlc2.TLC -workers auto -deadlock -cleanup \
+            -metadir "states/$cfg" -config "${cfg}.cfg" "$module.tla"
+        rmdir "states/$cfg" 2>/dev/null || :
     done
 }
 
