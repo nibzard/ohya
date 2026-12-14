@@ -29,12 +29,12 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	c := newCommandFlags(cloudMigrateSpec)
-	endpoint := c.fs.String("endpoint", "", "Ohya Cloud base `url`")
+	endpoint := c.fs.String("endpoint", "", cloudEndpointUsage)
 	hubID := c.fs.String("hub", "", "target managed hub `id`")
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "local hub database `path`")
 	state := c.fs.String("state", "", "local hub state `directory` (defaults to database directory)")
 	tokenEnv := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment `variable` holding the bearer token")
-	chunkBytes := c.fs.Int("chunk-bytes", migrate.DefaultChunkBytes, "seed chunk size in `bytes` (at most 64 MiB)")
+	chunkBytes := c.fs.Int("chunk-bytes", migrate.DefaultChunkBytes, fmt.Sprintf("seed chunk size in `bytes` (1 to %d)", int64(migrate.MaxChunkBytes)))
 	stagingDir := c.fs.String("staging-dir", "", "directory for the staged `files` of the migration (defaults to migration-staging in the state directory)")
 	resume := c.fs.Bool("resume", false, "resume the interrupted migration of this hub")
 	abortFlag := c.fs.Bool("abort", false, "abort an in-progress migration before cutover")
@@ -42,16 +42,22 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
+	if c.fs.NArg() != 0 {
+		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	}
 	if *hubID == "" {
 		return c.usageErrorf("--hub is required")
+	}
+	if *chunkBytes <= 0 || *chunkBytes > migrate.MaxChunkBytes {
+		return c.usageErrorf("--chunk-bytes must be between 1 and %d", int64(migrate.MaxChunkBytes))
 	}
 	tok := strings.TrimSpace(os.Getenv(*tokenEnv))
 	if tok == "" {
 		return c.usageErrorf("token env var %s is empty", *tokenEnv)
 	}
-	ep, err := cloudEndpointFlag(*endpoint)
+	ep, err := cloudEndpointFlag(c, *endpoint)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, cloudMigrateSpec.name, err)
+		return err
 	}
 	stateDir := *state
 	if stateDir == "" {

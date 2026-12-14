@@ -826,3 +826,29 @@ func requireNoReplicaFiles(t *testing.T, dir string) {
 		}
 	}
 }
+
+func TestReplicaRejectsAStrayArgument(t *testing.T) {
+	state := t.TempDir()
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"enroll", []string{"replica", "enroll", "--endpoint", "https://cloud.example.com", "--hub-id", "hub-1", "--token", "ohya_rep_x", "--state", state, "stray"}},
+		{"sync", []string{"replica", "sync", "--state", state, "stray"}},
+		{"status", []string{"replica", "status", "--state", state, "stray"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := cliMain(tc.args, &stdout, &stderr)
+			if code != 2 || stdout.Len() > 0 {
+				t.Fatalf("%v exited with %d and stdout %q; want 2 and no output", tc.args, code, stdout.String())
+			}
+			if !strings.Contains(stderr.String(), `unexpected argument "stray"`) {
+				t.Fatalf("%v printed %q; want the unexpected-argument message", tc.args, stderr.String())
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Join(state, "replica_config.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refused enroll wrote the replica configuration: %v", err)
+	}
+}

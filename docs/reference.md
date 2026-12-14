@@ -459,18 +459,22 @@ reactive `hint` fields and SQLite error tips handle `0`-row `repo` lookups,
 row/byte truncation, and `>4 MiB` blobs on demand.
 
 `ohya cloud` manages hosted hubs via subcommands `estimate` (local size and
-plan summary), `enroll` (create Polar checkout and poll token), `poll`
-(retrieve one-time `ohya1` join code), `status`, `export` (download verified
-`.tar.zst` archive), and `migrate` (chunked seed upload, live page-delta
-catch-up, final delta, and handoff, with `--resume` and `--abort`). Each
-subcommand takes its endpoint from `--endpoint`, or from the environment
-variable `OHYA_CLOUD_URL` when the flag is empty.
+plan summary; its text line marks the price as tax inclusive only for a plan
+that sets `tax_inclusive`), `enroll` (create Polar checkout and poll token),
+`poll` (retrieve one-time `ohya1` join code), `status`, `export` (download
+verified `.tar.zst` archive), and `migrate` (chunked seed upload, live
+page-delta catch-up, final delta, and handoff, with `--resume` and
+`--abort`). Each subcommand takes its endpoint from `--endpoint`, or from
+the environment variable `OHYA_CLOUD_URL` when the flag is empty, and exits
+2 for a stray positional argument, like `join` and `service`.
 
 Every subcommand of `ohya cloud` (`estimate`, `enroll`, `poll`, `status`,
 `export`, and `migrate`) refuses an endpoint that does not use `https`. `http`
 is accepted for a loopback IP address only, so the bearer token never travels
 over `http` to another host. A host name is not an IP address:
-`http://localhost` is refused, and `http://127.0.0.1:8080` is accepted.
+`http://localhost` is refused, and `http://127.0.0.1:8080` is accepted. The
+help of `--endpoint` states the rule. Without `--endpoint` and
+`OHYA_CLOUD_URL`, the subcommand exits 2.
 `migrate` refuses the endpoint before it creates the staging directory or
 contacts the server. The client sends the bearer token to the origin of the
 endpoint only. A `download_url` on another host gets no `Authorization`
@@ -494,7 +498,8 @@ index. Each delta goes to a file from the list of its changed pages. The
 uploads read these files. A hub of 64 MiB keeps the heap of `migrate` at most
 34 MiB above the start. The final delta travels as the last delta before the
 handoff. The handoff carries only the registry, `device.json`, and
-`tailcat-hub/identity.json`. A chunk is 8 MiB by default and at most 64 MiB.
+`tailcat-hub/identity.json`. A chunk is 8 MiB by default; `--chunk-bytes`
+takes 1 byte to 64 MiB, and a value outside that range is a usage error.
 A delta is at most 4 GiB.
 
 The staging directory needs about twice the size of the database, one

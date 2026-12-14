@@ -72,6 +72,9 @@ func runReplicaEnroll(args []string, stdout io.Writer) error {
 	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
+	if c.fs.NArg() != 0 {
+		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	}
 	if *endpoint == "" || *hubID == "" || *token == "" {
 		return c.usageErrorf("--endpoint, --hub-id, and --token are required")
 	}
@@ -107,6 +110,9 @@ func runReplicaSync(args []string, stdout, stderr io.Writer) error {
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
 	if err := c.parse(args, stdout); err != nil {
 		return err
+	}
+	if c.fs.NArg() != 0 {
+		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -153,6 +159,9 @@ func runReplicaStatus(args []string, stdout io.Writer) error {
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
 	if err := c.parse(args, stdout); err != nil {
 		return err
+	}
+	if c.fs.NArg() != 0 {
+		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	dir := defaultReplicaDir(home, *state)
 	st, err := replica.LoadState(dir)

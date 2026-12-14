@@ -36,7 +36,7 @@ const DefaultChunkBytes = 8 << 20
 
 const (
 	deltaGeneration    = 1
-	chunkBytesMax      = 64 << 20
+	MaxChunkBytes      = 64 << 20
 	deltaBytesMax      = 4 << 30
 	deltaHeaderLen     = len(deltaMagic) + 8 + 8 + 8 + 4 + 8 + 8
 	indexHeaderLen     = len(indexMagic) + 4 + 8
@@ -162,8 +162,8 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	if err := cloudclient.ValidateEndpoint(opts.Endpoint); err != nil {
 		return Result{}, err
 	}
-	if opts.ChunkBytes > chunkBytesMax {
-		return Result{}, fmt.Errorf("migrate: a chunk is at most %d bytes, got %d", chunkBytesMax, opts.ChunkBytes)
+	if opts.ChunkBytes > MaxChunkBytes {
+		return Result{}, fmt.Errorf("migrate: a chunk is at most %d bytes, got %d", MaxChunkBytes, opts.ChunkBytes)
 	}
 	if opts.ChunkBytes <= 0 {
 		opts.ChunkBytes = DefaultChunkBytes

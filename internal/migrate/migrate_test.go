@@ -1068,7 +1068,7 @@ func TestMigrationRefusesWhatItCannotSend(t *testing.T) {
 	mock, srv := newMockServer(t)
 	if _, err := Run(ctx, Options{
 		Endpoint: srv.URL, HubID: "hub-1", Token: "tok-1", DBPath: dbPath, StateDir: localDir,
-		ChunkBytes: chunkBytesMax + 1, HTTP: srv.Client(),
+		ChunkBytes: MaxChunkBytes + 1, HTTP: srv.Client(),
 	}); err == nil || !strings.Contains(err.Error(), "a chunk is at most") {
 		t.Fatalf("a chunk above the limit returned %v", err)
 	}

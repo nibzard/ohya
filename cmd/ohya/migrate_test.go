@@ -271,3 +271,43 @@ func TestCloudMigrateRemovesTheFilesOfAKilledSnapshot(t *testing.T) {
 		t.Fatalf("the staging directory stays after the migration: %v", err)
 	}
 }
+
+func TestCloudMigrateReturnsUsageErrors(t *testing.T) {
+	t.Setenv("OHYA_CLOUD_TOKEN", "tok-1")
+	t.Setenv("OHYA_CLOUD_URL", "")
+	dir := t.TempDir()
+	staging := filepath.Join(dir, "staged")
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{"no endpoint", []string{"--hub", "hub-1", "--db", filepath.Join(dir, "hub.db"), "--staging-dir", staging}, "--endpoint"},
+		{"no endpoint in JSON", []string{"--json", "--hub", "hub-1"}, "--endpoint"},
+		{"no endpoint with --abort", []string{"--abort", "--hub", "hub-1"}, "--endpoint"},
+		{"zero chunk", []string{"--chunk-bytes", "0", "--hub", "hub-1"}, "--chunk-bytes must be between 1 and 67108864"},
+		{"negative chunk", []string{"--chunk-bytes", "-1", "--hub", "hub-1"}, "--chunk-bytes must be between 1 and 67108864"},
+		{"chunk above the maximum", []string{"--chunk-bytes", "67108865", "--hub", "hub-1"}, "--chunk-bytes must be between 1 and 67108864"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := cliMain(append([]string{"cloud", "migrate"}, tc.args...), &stdout, &stderr)
+			if code != 2 || stdout.Len() > 0 {
+				t.Fatalf("cloud migrate %v exited with %d and stdout %q; want 2 and no envelope", tc.args, code, stdout.String())
+			}
+			if !strings.Contains(stderr.String(), tc.wantErr) || !strings.Contains(stderr.String(), "ohya cloud migrate --help") {
+				t.Fatalf("cloud migrate %v printed %q; want a usage error that names %q", tc.args, stderr.String(), tc.wantErr)
+			}
+		})
+	}
+
+	var stdout, stderr bytes.Buffer
+	code := cliMain([]string{"cloud", "migrate", "--json", "--chunk-bytes", "67108864", "--hub", "hub-1",
+		"--db", filepath.Join(dir, "hub.db"), "--staging-dir", staging, "--endpoint", "http://cloud.example.com"}, &stdout, &stderr)
+	if code != 1 || !strings.Contains(stdout.String(), "loopback IP address") {
+		t.Fatalf("cloud migrate with the largest chunk exited with %d and printed %q; want the refusal of the endpoint scheme", code, stdout.String())
+	}
+	if _, err := os.Stat(staging); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the refused migration created the staging directory: %v", err)
+	}
+}
