@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L82 (fix): fixed. Commit: 5a48f0f. Test: TestCaptureKeepsEachRecordOfOneMillisecond and TestCaptureLogKeepsDistinctRecordsOfOneMillisecond (perf/livehub). `perf/livehub/main.go` is outside my package list: the capture state lists the records that it holds at the last millisecond of each instance and the log keeps each distinct record, because the usage files rotate and a byte offset is not stable.
+L82: repaired on 442cfb7
