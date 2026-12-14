@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit cloud-migrate.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L36 (fix): fixed. Commit: 48f32f4. Test: TestMigrationRefusesAStagingDirectoryOfAnotherUse, TestMigrationAbortKeepsTheFilesOfASharedStagingDirectory (internal/migrate), TestCloudMigrateRefusesASharedStagingDirectory (cmd/ohya). removeStagedFiles reads the directory first and removes nothing when it holds another entry; check that /dev/shm/ohya-fix-wt/cloud-migrate/docs/adr/0005-json-output.md gets a row for migration_staging_shared and that the coordinator closes NOTES.md line 53.
+- (repair): repaired. Commit: 435cf69. Test: TestStagedNameAcceptsTheSQLiteFilesOfASnapshot, TestRemoveStagedFilesKeepsOtherFiles, TestMigrationStartsAfterAKilledSnapshot, TestMigrationAbortRemovesTheFilesOfAKilledSnapshot (internal/migrate); TestCloudMigrateRemovesTheFilesOfAKilledSnapshot (cmd/ohya). A sidecar of a file of another use (registry.db-journal) still refuses the directory, and the error of a failed delta snapshot now names the file (catchup.db, before: catchup).
