@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L59 (fix): fixed. Commit: e5f26fe. Test: TestWaitWithinEndsWhileAReadIsBlocked (named pipe), TestResolveStopsWaitingWhenTheFileSystemStalls (testing/synctest) (internal/workspace). A stalled read stays blocked in its goroutine and a second read of that path fails at once; add both rules to "How a device resolves a path" in docs/adr/0009-workspace-repository-observations.md.
