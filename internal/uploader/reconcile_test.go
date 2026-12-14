@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nibzard/ohya/internal/hubsync"
+	"github.com/nibzard/ohya/internal/observe"
 )
 
 func skipForRoot(t *testing.T) {
@@ -25,14 +26,27 @@ func makeUnreadable(t *testing.T, path string) {
 	t.Cleanup(func() { _ = os.Chmod(path, 0o600) })
 }
 
-func restartAfterLostAcknowledgment(t *testing.T, f *fixture, path string) {
+func restartAfterLostAcknowledgment(t *testing.T, f *fixture, path string, opts Options) {
 	t.Helper()
 	f.dialer.fault.Store(int32(loseAck))
 	f.wantDisconnected()
 	f.up.Close()
-	f.up = f.newUploader(Options{})
+	f.up = f.newUploader(opts)
 	if got := f.checkpoint(path); got != 0 {
 		t.Fatalf("checkpoint of the next process = %d; want 0 with the hub ahead of it", got)
+	}
+}
+
+func wantCheckpointFailures(t *testing.T, events *eventCollector, want int) {
+	t.Helper()
+	got := 0
+	for _, code := range events.codes() {
+		if code == observe.EventCheckpointFailed {
+			got++
+		}
+	}
+	if got != want {
+		t.Fatalf("checkpoint_failed events = %d, want %d", got, want)
 	}
 }
 
@@ -52,7 +66,7 @@ func TestReconcileRetriesWhileTheRetainedFileIsUnreadable(t *testing.T) {
 	a := filepath.Join(f.dir, "a.jsonl")
 	one, two := line(sessA, "one"), line(sessA, "two")
 	writeFile(t, a, one)
-	restartAfterLostAcknowledgment(t, f, a)
+	restartAfterLostAcknowledgment(t, f, a, Options{})
 
 	makeUnreadable(t, a)
 	for range 3 {
@@ -83,14 +97,15 @@ func TestReconcileRetriesWhileTheRetainedFileIsUnreadable(t *testing.T) {
 
 func TestReconcileReportsAFailureAgainAfterItClears(t *testing.T) {
 	skipForRoot(t)
-	f := newFixture(t, Options{})
+	events := &eventCollector{}
+	f := newFixture(t, Options{Events: events})
 	db := openHubDB(t, filepath.Join(t.TempDir(), "hub.db"))
 	h := serve(t, db, f.reg, hubsync.Options{})
 	f.dialer.point(h.addr)
 	a := filepath.Join(f.dir, "a.jsonl")
 	one := line(sessA, "one")
 	writeFile(t, a, one)
-	restartAfterLostAcknowledgment(t, f, a)
+	restartAfterLostAcknowledgment(t, f, a, Options{Events: events})
 	outcomes, err := f.up.watcher.Poll([]string{a})
 	if err != nil || len(outcomes) != 1 {
 		t.Fatalf("Poll = %+v, %v; want one outcome", outcomes, err)
@@ -102,14 +117,27 @@ func TestReconcileReportsAFailureAgainAfterItClears(t *testing.T) {
 	if cursor, ok := f.up.reconcile(o, hub); ok || cursor != 0 {
 		t.Fatalf("reconcile over an unreadable file = %d, %v; want no cursor and no upload", cursor, ok)
 	}
+	if cursor, ok := f.up.reconcile(o, hub); ok || cursor != 0 {
+		t.Fatalf("reconcile over the unreadable file again = %d, %v; want no cursor and no upload", cursor, ok)
+	}
+	wantOneReport(t, f, "cannot be acknowledged")
+	wantCheckpointFailures(t, events, 1)
+	if got := f.obs.Counter("upload_failures", "checkpoint"); got != 2 {
+		t.Fatalf("checkpoint failures after two passes with the same cause = %d, want 2, one for each pass", got)
+	}
+
 	if cursor, ok := f.up.reconcile(o, o.Cursor); !ok || cursor != o.Cursor {
 		t.Fatalf("reconcile of an equal cursor = %d, %v; want the cursor", cursor, ok)
 	}
 	if cursor, ok := f.up.reconcile(o, hub); ok || cursor != 0 {
-		t.Fatalf("reconcile over the unreadable file again = %d, %v; want no cursor and no upload", cursor, ok)
+		t.Fatalf("reconcile over the unreadable file after a pass cleared the cause = %d, %v; want no cursor and no upload", cursor, ok)
 	}
 	if got := strings.Count(f.log.String(), "cannot be acknowledged"); got != 2 {
 		t.Fatalf("the log reports the failure %d times; want 2, one for each failure after a pass cleared it:\n%s", got, f.log)
+	}
+	wantCheckpointFailures(t, events, 2)
+	if got := f.obs.Counter("upload_failures", "checkpoint"); got != 3 {
+		t.Fatalf("checkpoint failures after three failed passes = %d, want 3", got)
 	}
 }
 
