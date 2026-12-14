@@ -1,0 +1,6 @@
+Audit entry L121 of the bug audit of 2026-12-11.
+The body of FuzzDecodeDeltas is compareDecodeDeltas. A unit test
+shows that the two decoders disagree on a body with a duplicate key
+and that the target skips that body. The seed leaves the corpus.
+Open risk: the stream decoder and the reference decoder still
+disagree on a body with a duplicate key.
