@@ -1,0 +1,9 @@
+Audit entry M6 of the bug audit of 2026-12-11.
+The replica readers opened the replica with the plain sqlite3 driver,
+so cjk_bigrams failed. Commit dc85b72 on main made the product change
+for the archive decoder: OpenReader uses store.ReaderDriverName.
+This commit adds the regression tests at both levels and the sentence
+of the reference.
+Proof: TestOpenReaderServesTheFunctionsOfTheStore and
+TestReplicaReadersServeTheFunctionsOfTheStore fail with the plain
+driver.
