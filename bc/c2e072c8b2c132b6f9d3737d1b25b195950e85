@@ -1,0 +1,6 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M12 (fix): fixed. Commit: bcc2e07. Test: internal/hubsync TestReadOnlyHubAnswersCodeReadOnlyAndKeepsTheConnection, TestRemoteSessionReportsAReadOnlyHubOnceOnOneConnection; internal/uploader TestReadOnlyHubPausesSourcesUntilTheHubAcceptsWrites, TestReadOnlyPauseEndsOnTheOpenConnection, TestRunPassesAReadOnlyWindowWithoutStopping; cmd/ohya TestAnnotateApplyErrorClassification. New wire constant CodeReadOnly = 16 on five hub refusals: a device below the change ends its upload loop on that code and tries again at its next start (upgrade order in the ADR 0025 amendment), and docs/adr/0005-json-output.md must give the annotate_rejected row (line 186) the new hint of a read-only hub.
+M12: repaired on 350d398
+M12: repaired on 0ea644b
