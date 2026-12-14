@@ -1,0 +1,6 @@
+Follow-up F7 of the fix log of the bug audit of 2026-12-11.
+
+After the fix of L72 (9d51cb1) the case for the refusals of the hub and the case for the read-only code had the same result in remoteUsageOutcome. The repair of the review of the unit device-sync kept them apart, because L72 belongs to another unit. The merge of both units made one case possible.
+
+Test: the existing tests of internal/uploader (readonly_test.go) and internal/hubsync. The behavior does not change, so no test can fail without this commit.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
