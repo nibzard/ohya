@@ -1,0 +1,5 @@
+Audit entry L20 of the bug audit of 2026-12-11.
+ohya join rejects an explicit --opencode-db whose file does not exist,
+as ingest does. The default path stays optional.
+bindOpenCode has a fifth parameter, allowEmpty.
+Proof: TestIngestRejectsAnExplicitMissingOpenCodeDatabase.
