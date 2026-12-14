@@ -1,0 +1,11 @@
+Audit entries L5 and L7 of the bug audit of 2026-12-11.
+doctor refuses --max-record-bytes above 1 GiB with exit 2, because
+the stop check reads the bound plus one byte into memory. The value
+1 GiB is a choice of the fix agent.
+The stop check reports the new severity unknown when doctor cannot
+read the hub database. The exit code and the verdict do not change.
+Proof: TestDoctorRefusesARecordBoundAboveOneGibibyte,
+TestDoctorStopCheckIsUnknownWithoutTheHubDatabase, and
+TestDoctorSummaryCountsUnknownChecks.
+Commit 4516fa0 corrects the two documents: only the stop check
+reports unknown.
