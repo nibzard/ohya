@@ -23,6 +23,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/nibzard/ohya/internal/cloudclient"
 	"github.com/nibzard/ohya/internal/durablefile"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -158,6 +159,9 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 	if opts.Endpoint == "" || opts.HubID == "" || opts.Token == "" || opts.DBPath == "" || opts.StateDir == "" {
 		return Result{}, errors.New("migrate: endpoint, hub_id, token, db_path, and state_dir are required")
 	}
+	if err := cloudclient.ValidateEndpoint(opts.Endpoint); err != nil {
+		return Result{}, err
+	}
 	if opts.ChunkBytes > chunkBytesMax {
 		return Result{}, fmt.Errorf("migrate: a chunk is at most %d bytes, got %d", chunkBytesMax, opts.ChunkBytes)
 	}
@@ -207,6 +211,9 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 }
 
 func Abort(ctx context.Context, opts Options) error {
+	if err := cloudclient.ValidateEndpoint(opts.Endpoint); err != nil {
+		return err
+	}
 	stateFile := filepath.Join(opts.StateDir, "migration_state.json")
 	raw, err := os.ReadFile(stateFile)
 	if err != nil {

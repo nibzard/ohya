@@ -104,23 +104,30 @@ type Client struct {
 
 func New(endpoint string) (*Client, error) {
 	endpoint = strings.TrimRight(strings.TrimSpace(endpoint), "/")
-	if endpoint == "" {
-		return nil, errors.New("cloudclient: endpoint URL is required")
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		return nil, fmt.Errorf("cloudclient: endpoint URL: %w", err)
-	}
-	if !safeEndpointScheme(u) {
-		return nil, fmt.Errorf("cloudclient: endpoint scheme %q is not allowed; use https, or http on a loopback address", u.Scheme)
-	}
-	if u.Host == "" {
-		return nil, errors.New("cloudclient: endpoint URL has no host")
+	if err := ValidateEndpoint(endpoint); err != nil {
+		return nil, err
 	}
 	return &Client{
 		Endpoint: endpoint,
 		HTTP:     &http.Client{Timeout: 60 * time.Second},
 	}, nil
+}
+
+func ValidateEndpoint(endpoint string) error {
+	if endpoint == "" {
+		return errors.New("cloudclient: endpoint URL is required")
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return fmt.Errorf("cloudclient: endpoint URL: %w", err)
+	}
+	if !safeEndpointScheme(u) {
+		return fmt.Errorf("cloudclient: endpoint scheme %q is not allowed; use https, or http on a loopback IP address", u.Scheme)
+	}
+	if u.Host == "" {
+		return errors.New("cloudclient: endpoint URL has no host")
+	}
+	return nil
 }
 
 func safeEndpointScheme(u *url.URL) bool {

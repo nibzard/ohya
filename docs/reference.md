@@ -424,9 +424,15 @@ plan summary), `enroll` (create Polar checkout and poll token), `poll`
 `.tar.zst` archive), and `migrate` (chunked seed upload, live page-delta
 catch-up, final delta, and handoff, with `--resume` and `--abort`).
 
-The endpoint must use `https`. `http` is accepted for a loopback address only.
-The client sends the bearer token to the origin of the endpoint only. A
-`download_url` on another host gets no `Authorization` header.
+Every subcommand of `ohya cloud` (`estimate`, `enroll`, `poll`, `status`,
+`export`, and `migrate`) refuses an endpoint that does not use `https`. `http`
+is accepted for a loopback IP address only, so the bearer token never travels
+over `http` to another host. A host name is not an IP address:
+`http://localhost` is refused, and `http://127.0.0.1:8080` is accepted.
+`migrate` refuses the endpoint before it creates the staging directory or
+contacts the server. The client sends the bearer token to the origin of the
+endpoint only. A `download_url` on another host gets no `Authorization`
+header.
 
 An export streams into a staging directory inside `--out` and needs free
 space for the uncompressed files. `export` moves the files into `--out` after

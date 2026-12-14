@@ -202,6 +202,28 @@ func TestCloudMigrateRefusesASharedStagingDirectory(t *testing.T) {
 	}
 }
 
+func TestCloudMigrateRefusesAnEndpointWithoutHTTPS(t *testing.T) {
+	t.Setenv("OHYA_CLOUD_TOKEN", "tok-1")
+	dir := t.TempDir()
+	staging := filepath.Join(dir, "staged")
+	for _, endpoint := range []string{"http://cloud.example.com", "http://localhost:8080", "ftp://cloud.example.com"} {
+		flags := []string{"--endpoint", endpoint, "--hub", "hub-1", "--db", filepath.Join(dir, "hub.db"), "--staging-dir", staging}
+		var out, warns bytes.Buffer
+		err := runCloudMigrate(append([]string{"--json"}, flags...), &out, &warns)
+		if err == nil || !strings.Contains(out.String(), "loopback IP address") {
+			t.Fatalf("cloud migrate --json with the endpoint %q returned %v: %s; want the refusal of the scheme", endpoint, err, out.String())
+		}
+		if _, err := os.Stat(staging); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the command created the staging directory before it refused the endpoint %q", endpoint)
+		}
+		out.Reset()
+		err = runCloudMigrate(append([]string{"--json", "--abort"}, flags...), &out, &warns)
+		if err == nil || !strings.Contains(out.String(), "loopback IP address") {
+			t.Fatalf("cloud migrate --abort --json with the endpoint %q returned %v: %s; want the refusal of the scheme", endpoint, err, out.String())
+		}
+	}
+}
+
 func TestCloudMigrateRemovesTheFilesOfAKilledSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")

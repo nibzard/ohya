@@ -1096,6 +1096,51 @@ func TestMigrationRefusesWhatItCannotSend(t *testing.T) {
 	}
 }
 
+type countingTransport struct{ requests atomic.Int32 }
+
+func (c *countingTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	c.requests.Add(1)
+	return nil, errors.New("the test server is not reachable")
+}
+
+func TestMigrationRefusesAnEndpointWithoutHTTPS(t *testing.T) {
+	ctx := context.Background()
+	localDir := t.TempDir()
+	opts := Options{HubID: "hub-1", Token: "tok-1", DBPath: newHub(t, localDir), StateDir: localDir}
+	for _, endpoint := range []string{"http://cloud.example.com", "http://localhost:8080", "ftp://cloud.example.com"} {
+		transport := &countingTransport{}
+		opts.Endpoint, opts.HTTP = endpoint, &http.Client{Transport: transport}
+		if _, err := Run(ctx, opts); err == nil || !strings.Contains(err.Error(), "https") {
+			t.Fatalf("Run with the endpoint %q returned %v; want the refusal of the scheme", endpoint, err)
+		}
+		if err := Abort(ctx, opts); err == nil || !strings.Contains(err.Error(), "https") {
+			t.Fatalf("Abort with the endpoint %q returned %v; want the refusal of the scheme", endpoint, err)
+		}
+		if got := transport.requests.Load(); got != 0 {
+			t.Fatalf("the device sent %d requests with the bearer token to %q", got, endpoint)
+		}
+		if _, err := os.Stat(filepath.Join(localDir, "migration-staging")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the device created the staging directory before it refused the endpoint %q", endpoint)
+		}
+		if _, err := os.Stat(filepath.Join(localDir, "migration_state.json")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("the device wrote a state file before it refused the endpoint %q", endpoint)
+		}
+	}
+	for _, endpoint := range []string{"https://cloud.example.com", "http://127.0.0.1:1", "http://[::1]:1"} {
+		transport := &countingTransport{}
+		opts.Endpoint, opts.HTTP = endpoint, &http.Client{Transport: transport}
+		if _, err := Run(ctx, opts); err == nil || !strings.Contains(err.Error(), "not reachable") {
+			t.Fatalf("Run with the endpoint %q returned %v; want the error of the request", endpoint, err)
+		}
+		if err := Abort(ctx, opts); err == nil || strings.Contains(err.Error(), "https") {
+			t.Fatalf("Abort with the endpoint %q returned %v; want the error of the missing state file", endpoint, err)
+		}
+		if transport.requests.Load() == 0 {
+			t.Fatalf("the device sent no request to %q", endpoint)
+		}
+	}
+}
+
 func TestMigrationStreamsAHubWithLargeBlobs(t *testing.T) {
 	ctx := context.Background()
 	var peaks [2]uint64
