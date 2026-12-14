@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L69 (fix): fixed. Commit: 70ec274. Test: TestRederiveRewritesTheRepoThatCodexDerived (cmd/ohya). Codex parser output is 6 now: add the row `codex
