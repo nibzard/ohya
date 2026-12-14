@@ -1,0 +1,6 @@
+Audit entry L6 of the bug audit of 2026-12-11.
+truncation_reason of ohya logs names each cut with its count; the two
+counts add up to every dropped entry.
+Wire change: the texts of truncation_reason.
+Proof: TestLogsTruncationReasonNamesBothCuts and
+TestLogsTruncationReasonNamesOneCut.
