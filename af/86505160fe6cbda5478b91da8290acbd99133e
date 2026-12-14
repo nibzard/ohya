@@ -1,0 +1,4 @@
+Audit entries L107, L109, and L123 of the bug audit of 2026-12-11.
+Three tests passed while the code that they guard was broken. The
+dead fixture of L107 is a stopped serve daemon; L109 sets the
+snapshot times; L123 asserts exit 2, the message, and empty stdout.
