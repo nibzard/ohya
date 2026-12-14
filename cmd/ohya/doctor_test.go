@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -40,9 +41,38 @@ func newDoctorEnv(t *testing.T) *doctorEnv {
 	return &doctorEnv{dbPath: e.dbPath, stateDir: e.stateDir, root: e.root}
 }
 
+func doctorCLI(t *testing.T, args ...string) (int, string, string) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	err := runDoctorCommandWith(args, &stdout, &stderr, doctorRuntime{home: t.TempDir()})
+	return cliExit(err, &stderr), stdout.String(), stderr.String()
+}
+
 func doctorRun(t *testing.T, e *doctorEnv, extra ...string) (int, string, string) {
 	t.Helper()
-	return runCLI(append([]string{"doctor", "--db", e.dbPath, "--state", e.stateDir}, extra...)...)
+	return doctorCLI(t, append([]string{"--db", e.dbPath, "--state", e.stateDir}, extra...)...)
+}
+
+func TestDoctorRunUsesAScratchHome(t *testing.T) {
+	e := newDoctorEnv(t)
+	home := t.TempDir()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeHubUnitFile(t, home, "ohya-serve.service", self, "serve", "--db", filepath.Join(home, "hub.db"), "--control-listen", "10.0.0.1:9417")
+	t.Setenv("HOME", home)
+	stubHubUnitMainPID(t, 0)
+
+	code, out, _ := doctorRun(t, e)
+	if code != 0 {
+		t.Fatalf("doctorRun read the home directory of the process: exit %d (stdout %q)", code, out)
+	}
+	for _, f := range parseDoctorFindings(t, out) {
+		if f.Check == "hub_unit" {
+			t.Fatalf("doctorRun reported a unit of the home directory of the process: %+v", f)
+		}
+	}
 }
 
 func soleFinding(t *testing.T, findings []finding, check string) finding {
@@ -534,9 +564,9 @@ func TestDoctorPairedDeviceIdentity(t *testing.T) {
 		wantDetail   []string
 	}{
 		{name: "matching", credentialID: func(local string) string { return local },
-			wantSeverity: sevOK, wantDetail: []string{"credential.json names device"}},
+			wantCode: 0, wantSeverity: sevOK, wantDetail: []string{"credential.json names device"}},
 		{name: "no device.json", credentialID: func(string) string { return paired }, removeLocal: true,
-			wantSeverity: sevOK, wantDetail: []string{"credential.json names device " + paired}},
+			wantCode: 0, wantSeverity: sevOK, wantDetail: []string{"credential.json names device " + paired}},
 		{name: "other device", credentialID: func(string) string { return paired },
 			wantCode: 1, wantSeverity: sevError, wantDetail: []string{"is paired as device " + paired, "stores this device's sessions under " + paired}},
 	}
@@ -556,6 +586,9 @@ func TestDoctorPairedDeviceIdentity(t *testing.T) {
 				}
 			}
 			code, out, _ := doctorRun(t, e)
+			if code != tc.wantCode {
+				t.Fatalf("exit code %d; want %d (stdout %q)", code, tc.wantCode, out)
+			}
 			f := soleFinding(t, parseDoctorFindings(t, out), "device_identity")
 			if f.Severity != tc.wantSeverity {
 				t.Fatalf("finding = %+v; want severity %s", f, tc.wantSeverity)
@@ -565,13 +598,8 @@ func TestDoctorPairedDeviceIdentity(t *testing.T) {
 					t.Fatalf("detail %q misses %q", f.Detail, want)
 				}
 			}
-			if tc.wantCode != 0 {
-				if code != tc.wantCode {
-					t.Fatalf("exit code %d; want %d (stdout %q)", code, tc.wantCode, out)
-				}
-				if !strings.Contains(f.Remedy, "credential.json names the device") {
-					t.Fatalf("remedy misses the rule: %s", f.Remedy)
-				}
+			if tc.wantCode != 0 && !strings.Contains(f.Remedy, "credential.json names the device") {
+				t.Fatalf("remedy misses the rule: %s", f.Remedy)
 			}
 			if tc.removeLocal {
 				if _, err := os.Stat(filepath.Join(e.stateDir, device.FileName)); !errors.Is(err, os.ErrNotExist) {
@@ -688,7 +716,7 @@ func TestCheckFTSIndexNamesTheOutcome(t *testing.T) {
 
 func TestDoctorMissingDatabaseWarns(t *testing.T) {
 	dir := t.TempDir()
-	code, out, _ := runCLI("doctor", "--db", filepath.Join(dir, "absent.db"), "--state", dir)
+	code, out, _ := doctorCLI(t, "--db", filepath.Join(dir, "absent.db"), "--state", dir)
 	if code != 0 {
 		t.Fatalf("exit code %d; want 0 (stdout %q)", code, out)
 	}
@@ -752,14 +780,14 @@ func TestDoctorJSONEnvelope(t *testing.T) {
 	})
 
 	t.Run("usage errors stay text", func(t *testing.T) {
-		code, out, stderr := runCLI("doctor", "extra")
+		code, out, stderr := doctorCLI(t, "extra")
 		if code != 2 || out != "" {
 			t.Fatalf("code %d, stdout %q; want 2 and empty stdout", code, out)
 		}
 		if !strings.Contains(stderr, "unexpected argument") || !strings.Contains(stderr, "ohya doctor --help") {
 			t.Fatalf("stderr %q; want the usage-error line", stderr)
 		}
-		if code, _, _ := runCLI("doctor", "--max-record-bytes", "0"); code != 2 {
+		if code, _, _ := doctorCLI(t, "--max-record-bytes", "0"); code != 2 {
 			t.Fatalf("code %d; want 2 for a non-positive bound", code)
 		}
 	})

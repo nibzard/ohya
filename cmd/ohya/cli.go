@@ -21,7 +21,10 @@ type usageError struct {
 func (e usageError) Error() string { return e.msg }
 
 func cliMain(args []string, stdout, stderr io.Writer) int {
-	err := run(args, stdout, stderr)
+	return cliExit(run(args, stdout, stderr), stderr)
+}
+
+func cliExit(err error, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
