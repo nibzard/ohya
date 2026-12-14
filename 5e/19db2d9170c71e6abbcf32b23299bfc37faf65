@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L58 (fix): fixed. Commit: 5e19db2. Test: TestResolveRejectsAPathThatTheHubRefuses, TestSyncKeepsAPathWithANulByteOutOfTheBatch (internal/workspace). The device and the hub now share `workspace.PathProblem`, so the commit also changes internal/store/workspace.go and internal/store/source_workspace.go (package of another unit); docs/adr/0009 line 57 needs the rule.
