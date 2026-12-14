@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L33 (fix): fixed. Commit: 5d02460. Test: internal/replica TestSyncRecordsTheEndpointItUsed. docs/reference.md now says that endpoint_url of ohya replica status is the endpoint of the last sync.
+L33 (repair): fixed earlier (5d02460), verified by the review. Commit: 5d02460. Test: -. No change in this repair.
