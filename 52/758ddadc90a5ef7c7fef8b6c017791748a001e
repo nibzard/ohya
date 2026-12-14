@@ -1,0 +1,8 @@
+Audit entries L140 and L150 of the bug audit of 2026-12-11.
+The doctor tests resolved the home directory of the host and read its
+systemd user units. They now pass a scratch home through
+doctorRuntime, and cliMain hands the exit code and stderr to cliExit.
+Proof: TestDoctorRunUsesAScratchHome and TestDoctorPairedDeviceIdentity
+fail with the old test helpers.
+The first message of this commit had a banned word and no blank line
+before the trailer. The coordinator reworded it before the merge.
