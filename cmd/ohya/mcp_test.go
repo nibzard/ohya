@@ -419,14 +419,14 @@ func TestMcpSlimSchemaRemoteFlagParses(t *testing.T) {
 
 func TestMcpRemoteSessionSendsNoKeepalive(t *testing.T) {
 	cred := device.Credential{DeviceID: "device-1", Secret: "secret-1"}
-	telem := startTelemetry(t.TempDir(), false, nil, observe.RoleMCP)
+	telem := startTelemetry(t.TempDir(), true, nil, observe.RoleMCP)
 	t.Cleanup(telem.close)
 
 	opts := remoteMCPSessionOptions(cred, telem)
 	if opts.KeepaliveInterval != 0 {
 		t.Fatalf("remote MCP keepalive interval = %s; want 0 so that the hub closes an idle connection", opts.KeepaliveInterval)
 	}
-	if opts.DeviceID != cred.DeviceID || opts.Usage == nil || opts.Observer == nil {
+	if opts.DeviceID != cred.DeviceID || opts.Usage == nil || opts.Observer == nil || opts.Observer == observe.Disabled {
 		t.Fatalf("remote MCP session options = %+v; want the device identity, the usage sink, and the observer", opts)
 	}
 }

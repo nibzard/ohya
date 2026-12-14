@@ -29,6 +29,9 @@ func startTelemetry(stateDir string, observeOn bool, sampleFiles map[string]stri
 	}
 	component := strings.Join(roleNames(roles), "+")
 	t := &telemetry{component: component}
+	if !observeOn {
+		return t
+	}
 	if usageEligible(roles...) {
 		if usage, err := observe.NewUsageWriter(observe.UsageWriterConfig{
 			Dir:      filepath.Join(stateDir, "observe"),
@@ -39,9 +42,6 @@ func startTelemetry(stateDir string, observeOn bool, sampleFiles map[string]stri
 		} else {
 			t.usage = usage
 		}
-	}
-	if !observeOn {
-		return t
 	}
 	recorder, err := observe.NewRecorder(instance, clock)
 	if err != nil {

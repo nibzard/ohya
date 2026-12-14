@@ -333,7 +333,9 @@ the device registry when a device connects and at least every 30 seconds
 while it stays connected; `ohya devices list` reports both. A value the
 transport library does not report appears as `unknown`. Flags: `--db` for
 the hub database, `--state` for the state directory (default: the database
-directory).
+directory), and `--observe off` to run without the local observability
+tree: no instance directory and no usage file appears under the state
+directory.
 
 ```sh
 ohya serve --db /srv/ohya/hub.db --state /srv/ohya
@@ -1057,7 +1059,9 @@ files `0600`, and nothing is written on the query path itself. The command
 line commands `ohya sql`, `ohya annotate`, `ohya search`, `ohya show`, and `ohya sessions`
 share the engine without a usage sink, so local runs write no record (`--remote`
 calls are still recorded on the hub). For
-that reason `ohya usage` counts MCP calls and remote hub calls only.
+that reason `ohya usage` counts MCP calls and remote hub calls only. With
+`--observe off`, `ohya serve` and `ohya mcp` write no record and create no
+instance directory under `observe/`.
 
 ### The usage report
 
@@ -1312,7 +1316,9 @@ the process prints the first one to stderr when it exits. On startup a
 publisher removes only provably terminated instances of its own kind,
 keeping at most eight per role and seven days of files, and never removes
 a live instance. Pass `--observe off` to any long-running command to run
-without publication for baseline measurements.
+without publication for baseline measurements: the process creates no
+instance directory and writes no file under `observe/`, usage records
+included.
 
 To compare a candidate against that baseline with the same fixture and
 limits, pair the runs and publish every sample, as
