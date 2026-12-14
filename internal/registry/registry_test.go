@@ -620,37 +620,47 @@ func TestSchemaVersionRefusesUnknownDatabase(t *testing.T) {
 }
 
 func TestOpenRefusesAForeignDatabaseWithoutASchemaVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), FileName)
-	foreign, err := sql.Open("sqlite3", dsn(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := foreign.Exec(`CREATE TABLE notes (id INTEGER PRIMARY KEY)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := foreign.Close(); err != nil {
-		t.Fatal(err)
-	}
+	for _, tc := range []struct {
+		name   string
+		create string
+	}{
+		{"table", `CREATE TABLE notes (id INTEGER PRIMARY KEY)`},
+		{"view", `CREATE VIEW notes AS SELECT 1 AS id`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), FileName)
+			foreign, err := sql.Open("sqlite3", dsn(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := foreign.Exec(tc.create); err != nil {
+				t.Fatal(err)
+			}
+			if err := foreign.Close(); err != nil {
+				t.Fatal(err)
+			}
 
-	if reg, err := Open(path); err == nil {
-		reg.Close()
-		t.Fatal("a database that is not a registry was accepted")
-	}
+			if reg, err := Open(path); err == nil {
+				reg.Close()
+				t.Fatal("a database that is not a registry was accepted")
+			}
 
-	plain, err := sql.Open("sqlite3", dsn(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer plain.Close()
-	var version, objects int
-	if err := plain.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
-		t.Fatal(err)
-	}
-	if err := plain.QueryRow(`SELECT count(*) FROM sqlite_master`).Scan(&objects); err != nil {
-		t.Fatal(err)
-	}
-	if version != 0 || objects != 1 {
-		t.Fatalf("the refused database changed: schema version %d and %d schema objects; want 0 and 1", version, objects)
+			plain, err := sql.Open("sqlite3", dsn(path))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer plain.Close()
+			var version, objects int
+			if err := plain.QueryRow(`PRAGMA user_version`).Scan(&version); err != nil {
+				t.Fatal(err)
+			}
+			if err := plain.QueryRow(`SELECT count(*) FROM sqlite_master`).Scan(&objects); err != nil {
+				t.Fatal(err)
+			}
+			if version != 0 || objects != 1 {
+				t.Fatalf("the refused database changed: schema version %d and %d schema objects; want 0 and 1", version, objects)
+			}
+		})
 	}
 }
 

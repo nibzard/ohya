@@ -579,7 +579,8 @@ and revocation, and the transport only carries traffic.
 Registry details (`internal/registry`):
 
 - The schema version (3) lives in `PRAGMA user_version`. The registry can
-  migrate versions 1 and 2. It refuses a newer version or registry tables with no
+  migrate versions 1 and 2. It refuses a newer version, and each database
+  that holds a schema object (table, index, view, or trigger) with no
   version. Concurrent openers recheck the version inside the write
   transaction before they initialize or migrate the schema.
 - The state directory is owner-only (0700) and protects the write-ahead log
