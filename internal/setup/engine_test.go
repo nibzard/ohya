@@ -91,6 +91,25 @@ func TestSetupPreservesUnownedLoadedService(t *testing.T) {
 	}
 }
 
+func TestSetupCreatesAMissingDatabaseBeforeTheVerification(t *testing.T) {
+	o := engineOptions(t)
+	o.NoAgents = true
+	o.Database = filepath.Join(o.Clients.State, "hub.db")
+	o.Verify = func(context.Context, Command) error {
+		if _, err := os.Stat(o.Database); err != nil {
+			return fmt.Errorf("the memory database does not exist when setup verifies the memory tools: %w", err)
+		}
+		return nil
+	}
+	report, err := Run(context.Background(), o)
+	if err != nil || !report.Complete() {
+		t.Fatalf("setup = %+v %v", report, err)
+	}
+	if current, err := store.SchemaCurrent(context.Background(), o.Database); err != nil || !current {
+		t.Fatalf("the created database is not at the current schema (current=%v, err=%v)", current, err)
+	}
+}
+
 func TestSetupRecoveryPrecedesMemoryOpen(t *testing.T) {
 	o := engineOptions(t)
 	o.NoAgents = true
@@ -480,6 +499,11 @@ func createSchema9Database(t *testing.T, database string) {
 	files, err := filepath.Glob("../store/migrations/00[1-9]_*.sql")
 	if err != nil || len(files) != 9 {
 		t.Fatalf("find schema 9 migrations: %v, %v", files, err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(database + suffix); err != nil && !os.IsNotExist(err) {
+			t.Fatal(err)
+		}
 	}
 	db, err := sql.Open("sqlite3", database)
 	if err != nil {

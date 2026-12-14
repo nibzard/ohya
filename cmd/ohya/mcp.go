@@ -43,7 +43,7 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	c := newCommandFlags(mcpSpec)
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path` (ignored with --remote)")
+		"existing hub database `path` (ignored with --remote)")
 	state := c.fs.String("state", "",
 		"state `directory` for the device identity; defaults to the database directory, with --remote to the join state directory")
 	remote := c.fs.Bool("remote", false,
@@ -112,8 +112,8 @@ func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema 
 	if maxBytes <= 0 {
 		maxBytes = mcpserver.DefaultMaxOutputBytes
 	}
-	if err := os.MkdirAll(filepath.Dir(dbPath), 0o700); err != nil {
-		return fmt.Errorf("create database directory: %w", err)
+	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
+		return missingHubDatabase(dbPath)
 	}
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return fmt.Errorf("create state directory: %w", err)

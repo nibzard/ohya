@@ -747,14 +747,18 @@ when that reader is gone; the committed chunks stay in both cases.
 (same `--db` and `--state` flags). The initialize result identifies the
 server as `ohya` with the same build version `ohya version` prints (the
 release tag, or the source pseudo-version in a development build), so a
-client can tell which build serves it. The server completes its handshake
-before it opens the database. While another process holds the write lock of
-the hub, for example a migration, each tool call waits up to its deadline
-and then returns an error that says the hub database is still opening. The
-same session serves the tools after the lock is released. SIGINT or
-SIGTERM stops the server with exit 0 and no output, as it stops
-`ohya serve`. The tool runs exactly one statement
-per call — `SELECT` and read-only `PRAGMA` only — on a restricted
+client can tell which build serves it. `--db` must name a hub database
+that exists; `ohya setup` creates it. A path that does not exist makes the
+command exit 1 before the handshake with the hint of `ohya sql` — run
+`ohya setup`, or pass `--remote` — and it creates no directory and no
+database. The server completes its handshake before it opens the
+database. While another process holds the write lock of the hub, for
+example a migration, each tool call waits up to its deadline and then
+returns an error that says the hub database is still opening. The same
+session serves the tools after the lock is released. SIGINT or SIGTERM
+stops the server with exit 0 and no output, as it stops `ohya serve`.
+The tool runs exactly one statement per call — `SELECT` and read-only
+`PRAGMA` only — on a restricted
 read-only connection guarded by a SQLite authorizer. Writes, schema
 changes, `ATTACH`, extension loading, and state-changing pragmas are
 denied; queries run under a 5 second deadline, return at most 500 rows
@@ -1609,7 +1613,10 @@ memory service and reports `schema: updated`. If the service fails to start,
 setup tries to remove a newly installed unit or restore the previous owned
 unit. The database keeps any committed migrations, and setup reports the
 location of the recovery copy in the backup result. With `--no-service`, the first
-command that opens the database with a writer applies them.
+command that opens the database with a writer applies them. When the
+database does not exist yet, setup creates it with the current schema before
+it verifies the memory tools, also with `--no-service`; `ohya mcp` refuses a
+missing database.
 The copy includes committed WAL data. Setup stops if it cannot make the copy.
 Setup keeps the two newest recovery copies; uninstall preserves them. A database copy is not
 a complete backup of device state and checkpoints. Stop all writers and

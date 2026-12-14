@@ -250,7 +250,10 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		return report, nil
 	}
 	command := Command{Command: o.Clients.Binary, Args: o.Clients.Args}
-	verified := o.Verify(ctx, command)
+	verified := createDatabase(ctx, o.Database)
+	if verified == nil {
+		verified = o.Verify(ctx, command)
+	}
 	check := Result{Component: "memory", Status: "ready"}
 	if verified != nil {
 		check.Status = "failed"
@@ -434,6 +437,22 @@ func MeasureCopySpace(database, targetDir string) (CopySpace, error) {
 		return CopySpace{}, err
 	}
 	return CopySpace{Size: size, Required: size + size/10 + recoverySpaceMarginBytes, Free: free}, nil
+}
+
+func createDatabase(ctx context.Context, database string) error {
+	if database == "" {
+		return nil
+	}
+	if _, err := os.Lstat(database); err == nil {
+		return nil
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	hub, err := store.Open(ctx, database)
+	if err != nil {
+		return fmt.Errorf("create the memory database: %w", err)
+	}
+	return hub.Close()
 }
 
 func checkMigration(ctx context.Context, database string) Result {

@@ -270,6 +270,7 @@ func TestServiceLogRotatesWhileTheServiceRuns(t *testing.T) {
 
 func TestMainStartsTheStderrRotation(t *testing.T) {
 	dir := t.TempDir()
+	dbPath, _ := seedMcpDatabase(t)
 	path := filepath.Join(dir, "com.nibzard.ohya.stderr.log")
 	log, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600)
 	if err != nil {
@@ -279,7 +280,7 @@ func TestMainStartsTheStderrRotation(t *testing.T) {
 	if _, err := log.Write(bytes.Repeat([]byte("o"), int(setup.StderrLogMaxBytes+1))); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "child-main", "mcp", "--db", filepath.Join(dir, "hub.db"), "--state", filepath.Join(dir, "state"), "--observe", "off")
+	cmd := exec.Command(os.Args[0], "child-main", "mcp", "--db", dbPath, "--state", filepath.Join(dir, "state"), "--observe", "off")
 	cmd.Env = append(os.Environ(), setup.StderrLogEnv+"="+path)
 	cmd.Stderr = log
 	stdin, err := cmd.StdinPipe()
