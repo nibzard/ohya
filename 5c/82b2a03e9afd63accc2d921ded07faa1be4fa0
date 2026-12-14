@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L93 (fix): fixed. Commit: 5c82b2a. Test: TestRecallBenchTargetRunsOnlyAfterPlantSucceeds (cmd/recall-bench). The change in the `Makefile` is the join of `plant` and `run` with `&&`, and the test reads the recipe as text.
