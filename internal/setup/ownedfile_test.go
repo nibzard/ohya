@@ -19,6 +19,9 @@ func TestSetupRewritesKeepTheModeOfAUserFile(t *testing.T) {
 			if err := os.WriteFile(path, []byte(text), mode); err != nil {
 				t.Fatal(err)
 			}
+			if err := os.Chmod(path, mode); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	for _, tc := range []struct {
