@@ -1,0 +1,12 @@
+Audit entries L22, L23, L25, L27, and L28 of the bug audit of
+2026-12-11.
+Five false facts of ohya status: a state directory named join is the
+data state of its parent; an unusable credential.json gives the
+finding device_identity_unusable and no device ID (exit 3); a --role
+filter without a match gives no_matching_instance; upload_backlog
+findings follow the agent names; storage sizes come from stat of the
+reported database (storage.source is stat).
+Wire changes: new finding no_matching_instance; the points above.
+Follow-ups for doctor and diagnose: they still resolve a state
+directory named join the old way, and checkDeviceIdentity keeps the
+fallback to device.json.
