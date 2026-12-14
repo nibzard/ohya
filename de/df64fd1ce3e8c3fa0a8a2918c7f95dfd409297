@@ -1,0 +1,5 @@
+Audit entry L15 of the bug audit of 2026-12-11.
+ohya mcp exits 0 and prints nothing when SIGINT or SIGTERM stops it,
+as ingest, join, and serve do.
+Proof: TestMCPSignalIsACleanStop sends each signal to a server that
+answered its initialize request.
