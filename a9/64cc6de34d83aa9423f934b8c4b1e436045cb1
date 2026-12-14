@@ -1,0 +1,6 @@
+Audit entry M32 of the bug audit of 2026-12-11.
+The secret of the diagnose test sits in a valid error entry of
+events.jsonl, where ohya logs and the artifact export it. The old
+seed placed it where no output carried it.
+Proof: TestDiagnoseNeverExportsSeededSecrets fails when LogEntry gets
+an error field.
