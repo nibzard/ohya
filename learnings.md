@@ -1,5 +1,15 @@
 # Project learnings
 
+## 2026-12-14 · Recovery
+
+- [Purge replay](internal/store/purge.go) needs the stored Session ID.
+  Two Devices can report the same native ID for different Sessions.
+- [Archive migration](internal/store/archive_migrate.go) reads the newest
+  Events first. This keeps the live tail out of the packing buffer.
+  The destination filesystem must support hard links for publication.
+- [Cloud export](internal/cloudclient/client.go) keeps previous files
+  outside the staging directory. A later export removes stale stages.
+
 ## 2026-12-14 · Hub storage
 
 - [Page accounting](docs/storage-benchmark.md) found 4.13 MiB of

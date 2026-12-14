@@ -795,111 +795,73 @@ func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts Archiv
 	}
 	defer insLiveStmt.Close()
 
-	flushGroup := func(rows []rebuildEventRow) error {
-		if len(rows) == 0 {
+	var chunk []rebuildEventRow
+	var chunkBytes int
+	flush := func() error {
+		if len(chunk) == 0 {
 			return nil
 		}
-		packCount := len(rows)
-		if packOpts.KeepTailEvents > 0 {
-			if packCount <= packOpts.KeepTailEvents {
-				packCount = 0
-			} else {
-				packCount -= packOpts.KeepTailEvents
-			}
+		slots := make([]ArchiveSlot, len(chunk))
+		for i, r := range chunk {
+			slots[i] = ArchiveSlot{RawJSON: r.rawJSON, Text: r.text, Metadata: r.metadata}
 		}
-		i := 0
-		for i < packCount {
-			var chunk []rebuildEventRow
-			var slots []ArchiveSlot
-			approx := 0
-			for i < packCount && len(chunk) < packOpts.MaxRecordsPerBlock {
-				r := rows[i]
-				rowBytes := len(r.rawJSON) + len(r.metadata)
-				if r.text.Valid {
-					rowBytes += len(r.text.String)
-				}
-				if len(chunk) > 0 && approx+rowBytes > packOpts.TargetBlockBytes {
-					break
-				}
-				chunk = append(chunk, r)
-				slots = append(slots, ArchiveSlot{RawJSON: r.rawJSON, Text: r.text, Metadata: r.metadata})
-				approx += rowBytes
-				i++
-			}
-			blk, err := EncodeArchiveBlock(slots)
-			if err != nil {
-				return err
-			}
-			res, err := insBlockStmt.ExecContext(ctx,
-				blk.FormatVersion, chunk[0].sourceID, blk.RecordCount, blk.UncompressedBytes, blk.SHA256, blk.Payload)
-			if err != nil {
-				return fmt.Errorf("store: insert archive block: %w", err)
-			}
-			blockID, err := res.LastInsertId()
-			if err != nil {
-				return fmt.Errorf("store: archive block id: %w", err)
-			}
-			report.BlocksCreated++
-			for slotIdx, r := range chunk {
-				if _, err := insPackedStmt.ExecContext(ctx,
-					r.id, r.sessionID, r.sourceID, r.sourceOffset, r.timeMS, r.kind, r.role, r.toolName,
-					r.ordinal, r.duplicateOf, r.parserVersion, blockID, slotIdx); err != nil {
-					return fmt.Errorf("store: insert packed event %d: %w", r.id, err)
-				}
-				report.EventsPacked++
-			}
+		blk, err := EncodeArchiveBlock(slots)
+		if err != nil {
+			return err
 		}
-		for ; i < len(rows); i++ {
-			r := rows[i]
-			if _, err := insLiveStmt.ExecContext(ctx,
+		res, err := insBlockStmt.ExecContext(ctx,
+			blk.FormatVersion, chunk[0].sourceID, blk.RecordCount, blk.UncompressedBytes, blk.SHA256, blk.Payload)
+		if err != nil {
+			return fmt.Errorf("store: insert archive block: %w", err)
+		}
+		blockID, err := res.LastInsertId()
+		if err != nil {
+			return fmt.Errorf("store: archive block id: %w", err)
+		}
+		report.BlocksCreated++
+		for slotIdx, r := range chunk {
+			if _, err := insPackedStmt.ExecContext(ctx,
 				r.id, r.sessionID, r.sourceID, r.sourceOffset, r.timeMS, r.kind, r.role, r.toolName,
-				r.text, r.rawJSON, r.metadata, r.ordinal, r.duplicateOf, r.parserVersion); err != nil {
-				return fmt.Errorf("store: insert live tail event %d: %w", r.id, err)
+				r.ordinal, r.duplicateOf, r.parserVersion, blockID, slotIdx); err != nil {
+				return fmt.Errorf("store: insert packed event %d: %w", r.id, err)
 			}
+			report.EventsPacked++
 		}
+
+		clear(chunk)
+		chunk = chunk[:0]
+		chunkBytes = 0
 		return nil
 	}
 
-	evRows, err := srcTx.QueryContext(ctx,
-		`SELECT id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
-		        text, raw_json, metadata, ordinal, duplicate_of, parser_version
-		 FROM events
-		 ORDER BY source_id, session_id, id`)
-	if err != nil {
-		return fmt.Errorf("store: stream source events: %w", err)
-	}
-	var group []rebuildEventRow
-	curSrc, curSess := "", ""
-	for evRows.Next() {
-		var r rebuildEventRow
-		if err := evRows.Scan(
-			&r.id, &r.sessionID, &r.sourceID, &r.sourceOffset, &r.timeMS, &r.kind, &r.role, &r.toolName,
-			&r.text, &r.rawJSON, &r.metadata, &r.ordinal, &r.duplicateOf, &r.parserVersion,
-		); err != nil {
-			evRows.Close()
-			return fmt.Errorf("store: scan source event: %w", err)
-		}
-		report.EventsCopied++
-		if len(group) > 0 && (r.sourceID != curSrc || r.sessionID != curSess) {
-			if err := flushGroup(group); err != nil {
-				evRows.Close()
+	var source, session string
+	var tail int
+	err = streamMigrationEvents(ctx, srcTx, "source_id, session_id, id DESC", report, func(r rebuildEventRow) error {
+		if r.sourceID != source || r.sessionID != session {
+			if err := flush(); err != nil {
 				return err
 			}
-			group = group[:0]
+			source, session = r.sourceID, r.sessionID
+			tail = packOpts.KeepTailEvents
 		}
-		curSrc, curSess = r.sourceID, r.sessionID
-		group = append(group, r)
-	}
-	if err := evRows.Err(); err != nil {
-		evRows.Close()
-		return fmt.Errorf("store: stream source events: %w", err)
-	}
-	evRows.Close()
-	if err := flushGroup(group); err != nil {
+		if tail > 0 {
+			tail--
+			return r.insertLive(ctx, insLiveStmt)
+		}
+		size := len(r.rawJSON) + len(r.text.String) + len(r.metadata)
+		if len(chunk) == packOpts.MaxRecordsPerBlock || chunkBytes+size > packOpts.TargetBlockBytes {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+		chunk = append(chunk, r)
+		chunkBytes += size
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-
-	return nil
+	return flush()
 }
 
 func copyPlainEvents(ctx context.Context, srcTx, dstTx *sql.Tx, report *ArchiveSpaceReport) error {
@@ -913,35 +875,39 @@ func copyPlainEvents(ctx context.Context, srcTx, dstTx *sql.Tx, report *ArchiveS
 	}
 	defer insStmt.Close()
 
-	evRows, err := srcTx.QueryContext(ctx,
-		`SELECT id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
-		        text, raw_json, metadata, ordinal, duplicate_of, parser_version
-		 FROM events ORDER BY id`)
-	if err != nil {
-		return fmt.Errorf("store: stream events for export: %w", err)
+	return streamMigrationEvents(ctx, srcTx, "id", report, func(r rebuildEventRow) error {
+		return r.insertLive(ctx, insStmt)
+	})
+}
+
+func (r rebuildEventRow) insertLive(ctx context.Context, stmt *sql.Stmt) error {
+	if _, err := stmt.ExecContext(ctx,
+		r.id, r.sessionID, r.sourceID, r.sourceOffset, r.timeMS, r.kind, r.role, r.toolName,
+		r.text, r.rawJSON, r.metadata, r.ordinal, r.duplicateOf, r.parserVersion); err != nil {
+		return fmt.Errorf("store: insert unpacked event %d: %w", r.id, err)
 	}
-	for evRows.Next() {
+	return nil
+}
+
+func streamMigrationEvents(ctx context.Context, srcTx *sql.Tx, order string, report *ArchiveSpaceReport, write func(rebuildEventRow) error) error {
+	rows, err := srcTx.QueryContext(ctx,
+		`SELECT id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
+                 text, raw_json, metadata, ordinal, duplicate_of, parser_version
+          FROM events ORDER BY `+order)
+	if err != nil {
+		return fmt.Errorf("store: stream migration events: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
 		var r rebuildEventRow
-		if err := evRows.Scan(
-			&r.id, &r.sessionID, &r.sourceID, &r.sourceOffset, &r.timeMS, &r.kind, &r.role, &r.toolName,
-			&r.text, &r.rawJSON, &r.metadata, &r.ordinal, &r.duplicateOf, &r.parserVersion,
-		); err != nil {
-			evRows.Close()
-			return fmt.Errorf("store: scan event for export: %w", err)
+		if err := rows.Scan(&r.id, &r.sessionID, &r.sourceID, &r.sourceOffset, &r.timeMS, &r.kind, &r.role, &r.toolName,
+			&r.text, &r.rawJSON, &r.metadata, &r.ordinal, &r.duplicateOf, &r.parserVersion); err != nil {
+			return fmt.Errorf("store: scan migration event: %w", err)
 		}
-		if _, err := insStmt.ExecContext(ctx,
-			r.id, r.sessionID, r.sourceID, r.sourceOffset, r.timeMS, r.kind, r.role, r.toolName,
-			r.text, r.rawJSON, r.metadata, r.ordinal, r.duplicateOf, r.parserVersion); err != nil {
-			evRows.Close()
-			return fmt.Errorf("store: insert unpacked event %d: %w", r.id, err)
+		if err := write(r); err != nil {
+			return err
 		}
 		report.EventsCopied++
 	}
-	if err := evRows.Err(); err != nil {
-		evRows.Close()
-		return fmt.Errorf("store: stream events for export: %w", err)
-	}
-	evRows.Close()
-
-	return nil
+	return rows.Err()
 }

@@ -90,6 +90,10 @@ by `internal/memory` and exposed to operators via `ohya store`.
      into a fresh staged SQLite database, rebuilds and optimizes FTS5/CJK indexes,
      records peak WAL/file sizes (`ArchiveSpaceReport`), and verifies full
      equivalence before publication.
+   - Rebuild reads each Source and Session in descending Event ID order.
+     It writes the newest live Events immediately, then buffers one block
+     at a time. A single Event can exceed the target block size. SQLite
+     can use temporary disk space to sort the input.
    - Rebuild and plain export share a private staging file in the destination
      directory. Each run creates a unique file with mode `0600`. Publication
      uses a hard link so it fails if the destination already exists. Use a

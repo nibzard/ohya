@@ -329,3 +329,45 @@ func TestMigrationPreservesLateDestination(t *testing.T) {
 		t.Fatalf("destination %q, %v", got, err)
 	}
 }
+
+func TestArchiveRebuildStreamsBlocksAndKeepsNewestEvents(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	for _, src := range []string{"a", "b"} {
+		mustRegister(t, hub, src, "/tmp/"+src+".jsonl")
+		texts := make([]string, 103)
+		for i := range texts {
+			texts[i] = fmt.Sprintf("%s event %d", src, i)
+		}
+		mustIngest(t, hub, batchOf(src, deviceHex, "shared", texts...))
+	}
+	for _, tc := range []struct {
+		name                string
+		tail, bytes, blocks int
+	}{
+		{"count", 2, 65536, 22}, {"bytes", 100, 128, 6}, {"all live", 104, 65536, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := filepath.Join(t.TempDir(), "archive")
+			report, err := CompactRebuildArchive(ctx, hub.path, dst, ArchiveRebuildOptions{MaxRecordsPerBlock: 10, KeepTailEvents: tc.tail, TargetBlockBytes: tc.bytes})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.BlocksCreated != tc.blocks || report.EventsPacked != 2*max(103-tc.tail, 0) {
+				t.Fatalf("unexpected block counts: %+v", report)
+			}
+			db, err := OpenReadOnly(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var mismatches int
+			err = db.readerPool().QueryRowContext(ctx, `SELECT count(*) FROM (
+ SELECT block_id,row_number() OVER (PARTITION BY source_id,session_id ORDER BY id DESC) AS position FROM event_records
+ ) WHERE (block_id IS NULL) <> (position <= ?)`, tc.tail).Scan(&mismatches)
+			if err != nil || mismatches != 0 {
+				t.Fatalf("misplaced tail events: %d, %v", mismatches, err)
+			}
+		})
+	}
+}
