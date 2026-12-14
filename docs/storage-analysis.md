@@ -131,3 +131,32 @@ intervals. A tenfold reduction requires 3.19 GiB for the entire database.
 Start with ordinary compressed blocks and a compact Event directory.
 Measure end-to-end search, recovery, purge and rederivation with both
 plain and joint layouts before choosing how to store derived fields.
+
+## Follow-up on long encoded values
+
+A separate two-pass experiment used the same Event IDs and block boundaries.
+This experiment is outside the command. It counted maximal runs of at least
+1,024 bytes from the standard and URL-safe Base64 alphabets, excluding
+padding. This detects candidate strings without assuming what they encode.
+
+The second pass replaced only repeated runs with a marker and a variable-length
+integer. It kept the original bytes of each repeated value in a separately
+compressed SQLite row with a unique SHA-256 index. It verified each affected
+record byte for byte after looking up and decompressing the values.
+The directory and full search index stayed unchanged.
+
+| Measurement | 100,000 Events | 200,000 Events |
+|---|---:|---:|
+| Distinct shared values | 193 | 223 |
+| Occurrences | 475 | 521 |
+| Records reconstructed | 250 | 292 |
+| Block pages after substitution, MB | 98.00 | 143.95 |
+| Shared values and lookup index, MB | 16.92 | 29.09 |
+| Total including directory and search, MB | 157.32 | 254.20 |
+| Savings over plain layout | 3.51% | 5.68% |
+
+This saved more than templates, deltas and search deduplication together.
+Do not add the percentages. The experiments can reuse the same bytes.
+The two-pass method knows which values recur. An incremental writer lacks
+that information. Test a bounded packing pass on more hubs before taking
+on shared ownership, purge and recovery costs.

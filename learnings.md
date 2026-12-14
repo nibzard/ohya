@@ -21,6 +21,11 @@
   1.47 MB after compression. Templates, deltas and search deduplication
   together saved 1.47% over the [plain layout](docs/storage-analysis.md).
 
+- A separate two-pass test shared only repeated runs of at least 1 KiB
+  in Base64 alphabets. The lookup index and shared values included,
+  it saved 3.51% and 5.68% across the two samples. Fewer than 300 Events
+  drove each result. See the [follow-up](docs/storage-analysis.md#follow-up-on-long-encoded-values).
+
 ## 2026-12-13 · Statement memory budget of the `sql` tool (H2)
 
 - One limit on one value does not bound a statement. SQLite multiplies
