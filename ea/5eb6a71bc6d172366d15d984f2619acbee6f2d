@@ -1,0 +1,4 @@
+Guard for audit entries L2 and L3 of the bug audit of 2026-12-11.
+DiscoverInstances skips a directory that vanishes between ReadDir and
+Lstat. The test is a race test, because no deterministic test can hit
+that window.
