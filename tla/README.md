@@ -686,33 +686,172 @@ starvation bug.
 acknowledgment, and post-backup decision reconciliation invariants of
 [ADR 0025](../docs/adr/0025-hosted-hub-contracts.md).
 
+## What the model covers
+
+| Domain concept | Model element |
+|---|---|
+| Generation of a hub (ADR 0025, section 2) | `generation[h]` |
+| Host assignment | `assignedHost[h]` |
+| Host under the control plane | `hostState[n]`: `alive`, `partitioned`, `fenced`, or `lost` |
+| Hub that answers its devices | `serving[h]` |
+| Writer process of `h` on host `n` | `writerRunning[h][n]` and the generation it started at, `writerGen[h][n]`; `0` means that no writer for `h` started on `n` |
+| Durable commit and its generation | `durableCursor[h]`, `durableGen[h]` |
+| Highest acknowledged cursor | `ackCursor[h]` |
+| Device tenant | `ownerHub[d]` |
+| Active revocation and purge | `revoked[h]`, `purged[h]` |
+| Latest off-site backup | `backupCursor`, `backupRevoked`, `backupPurged` |
+| Decision log of the control plane (ADR 0025, section 6) | `decisionRevoked[h]`, `decisionPurged[h]` |
+| Devices that committed on a hub | `committedBy[h]` |
+| Loss window after a restore (ADR 0025, section 4) | `restoredFromLag[h]` |
+
+| Constant | Meaning |
+|---|---|
+| `Hubs` | Tenants; each hub has one durable state |
+| `Hosts` | Hosts that can run a hub |
+| `Devices` | Devices that pair with a hub |
+| `MaxGen` | The most generations one hub may reach |
+| `MaxLen` | Model bound: the most records one hub commits |
+
+A hub serves while its assigned host is `alive` or `partitioned`
+(`ServingStates`). The hub process cannot see a partition, so it keeps
+committing and acknowledging until the control plane fences or loses the
+host. `fenced` means that infrastructure fencing isolates the host from
+the storage of the hub and from its devices. `lost` means that the host
+and its storage are gone. `CrashWriter`, `LoseHost`, and `FenceHost`
+stop a hub, and a hub leaves its host only after that host is fenced.
+
+Actions and the scenarios they cover:
+
+| Action | Scenario |
+|---|---|
+| `ProvisionHub(h, n)` | The control plane places a new hub on an alive host at generation 1 |
+| `PairDevice(d, h)` | A device enrolls in a provisioned hub |
+| `WriteCommit(h, n, d)` | One durable commit of one record by a device of the hub, by the writer of the current generation on the assigned host, alive or partitioned; refused while the device is revoked, the hub is purged, or the devices replay a lost range |
+| `DeliverAck(h)` | The hub acknowledges its committed cursor |
+| `ReplayLostRange(h)` | After a restore with lag, the devices replay one acknowledged record that the restore lost; the window closes when the replay reaches the acknowledged cursor |
+| `CrashWriter(h, n)` / `RestartWriterSameHost(h, n)` | The writer process stops, then restarts on the same host at the current generation |
+| `NetworkPartition(n)` | The control plane loses the host; the hub on it keeps serving |
+| `LoseHost(n)` | The host and its storage are lost; its writers stop |
+| `FenceHost(n)` | Infrastructure fencing isolates the host; a hub on it stops serving |
+| `FenceAndHandoff(h, newHost)` | The control plane moves a hub whose old host is fenced: it raises the generation and starts the writer on the new host; the durable state stays |
+| `OldWriterReconnectAttempt(h, oldHost)` | A stale writer notices its old generation and stops |
+| `TakeBackup(h)` | An off-site backup of the durable state and of the active decisions, from an alive host |
+| `RevokeDevice(h, d)` / `PurgeData(h)` | Owner decisions: the decision log and the hub record them together |
+| `RestoreToReplacementHost(h, newHost)` | After the loss and the fence of the old host: the control plane raises the generation, restores the backup, replays the decisions of the log, and opens the loss window when the backup is behind the acknowledged cursor |
+
 ## Safety invariants
 
 - `AtMostOneAuthorizedWriter`: at most one host runs a writer at the current
-  `generation`, and while serving on `assignedHost[h]`, every other running
-  writer for `h` is fenced.
+  `generation`; while serving on `assignedHost[h]`, that host is alive or
+  partitioned and runs the writer at the current generation; and every
+  other host that ever ran a writer for `h` is fenced.
 - `NoCrossTenantAccess`: every committed write on `h` originates from a device
   whose `ownerHub` is `h`.
-- `NoAckBeyondDurableCommit`: without an unrecovered host-loss rollback
-  (`~restoredFromLag[h]`), `ackCursor[h] <= durableCursor[h]`.
+- `NoAckBeyondDurableCommit`: outside a loss window (`~restoredFromLag[h]`),
+  `ackCursor[h] <= durableCursor[h]`. Only a restore that rolls the hub back
+  below its acknowledged cursor opens the window, and only the replay that
+  reaches the acknowledged cursor closes it.
 - `RestorePreservesDecisions`: whenever `serving[h]` is true, every revocation
   in `decisionRevoked[h]` and purge in `decisionPurged[h]` is active on `h`.
-- Action property `GenerationNeverRegresses`: `generation'[h] >= generation[h]`.
+- Action property `HandoffAdvancesGeneration`: whenever the assigned host of
+  `h` changes, the generation grows, and the writer of the new host runs at
+  the new generation. Each handoff gives the new host a generation above the
+  old one (ADR 0025, section 2).
+
+What the model shows about a partition: the old writer commits and
+acknowledges until its host is fenced. Those acknowledgments are the loss
+window of ADR 0025, section 4. They are void when a later restore starts
+from a backup that lies behind them. From the fence on, the hub on that
+host serves nothing, and the hub serves on another host only after the
+generation grew.
+
+## Assumptions
+
+- **Fencing isolates.** A fenced host cannot reach the storage of the hub
+  or its devices, so no action of the model lets a fenced host commit or
+  acknowledge. The control plane verifies the fence before a handoff
+  (ADR 0025, section 3): `FenceAndHandoff` and `RestoreToReplacementHost`
+  require the state `fenced`.
+- **A partition does not heal, and the fence is not timed.**
+  `NetworkPartition` is the only action that makes a host `partitioned`,
+  and the host stays so until it is fenced or lost. Between the partition
+  and the fence, the old writer commits and acknowledges, with no bound.
+- **One durable state per hub.** `durableCursor[h]` follows the hub: a
+  handoff keeps it, and only a restore lowers it, to the backup.
+  The first assumption excludes the commit of a fenced writer.
+- **The generation is durable before the new writer starts** (ADR 0025,
+  section 2). Each handoff is one atomic step. Crashes of the control
+  plane and two handoffs that read one generation are outside the model.
+- **Backups and the decision log survive the host.** `TakeBackup` runs on
+  an alive host only, so the latest backup of a lost host can lie behind
+  the acknowledgments of a partition. The backup and the decisions outlive
+  `LoseHost`.
+- **The devices keep the acknowledged range** and replay it after a
+  restore with lag (ADR 0025, section 4). Annotations and the records of
+  expired files have no replay path; that loss is outside the model.
+- **One cursor for all devices.** While the window is open, every commit
+  is a replay, so `WriteCommit` is disabled. The model cannot show new
+  records of one device that commit while another device has not
+  replayed, nor a range that only a revoked device holds.
 
 ## Models
 
 | Configuration | Bounds | States and duration |
 |---|---|---|
-| `HostedHub.cfg` | 1 hub, 3 hosts, 2 devices, `MaxGen=3`, `MaxLen=2`, symmetry | 584,597 states (102,761 distinct), 7 s (2026-12-08) |
-| `HostedHubWide.cfg` | 2 hubs, 2 hosts, 2 devices, `MaxGen=2`, `MaxLen=1`, symmetry | 7,090,479 states (903,529 distinct), 44 s (2026-12-08) |
+| `HostedHub.cfg` | 1 hub, 3 hosts, 2 devices, `MaxGen=3`, `MaxLen=2`, symmetry | 448,496 states generated, 76,861 distinct, 4 s (2026-12-14) |
+| `HostedHubWide.cfg` | 2 hubs, 2 hosts, 2 devices, `MaxGen=2`, `MaxLen=1`, symmetry | 5,508,383 states generated, 683,857 distinct, 26 s (2026-12-14) |
+
+Both run on a Linux host with 8 cores and the JVM heap capped at 1.5 GiB.
+Both end in a fixed point where no action is enabled, so they run with
+`-deadlock`, which turns the check for deadlock off.
 
 ## Non-vacuousness
 
-Three one-line mutations tested against `HostedHub.cfg` on 2026-12-08:
+Three one-line mutations tested against `HostedHub.cfg` on 2026-12-08
+and repeated on 2026-12-14:
 
-- Drop `hostState[oldHost] = "fenced"` from `FenceAndHandoff`: `AtMostOneAuthorizedWriter` violated.
-- Drop `ownerHub[d] = h` from `WriteCommit`: `NoCrossTenantAccess` violated.
-- Drop `decisionRevoked[h]` from `RestoreToReplacementHost`: `RestorePreservesDecisions` violated.
+- Drop `hostState[oldHost] = "fenced"` from `FenceAndHandoff`:
+  `AtMostOneAuthorizedWriter` violated.
+- Drop `ownerHub[d] = h` from `WriteCommit`: `NoCrossTenantAccess`
+  violated.
+- Drop `decisionRevoked[h]` from `RestoreToReplacementHost`:
+  `RestorePreservesDecisions` violated.
+
+Seven runs against `HostedHub.cfg` on 2026-12-14 cover the partition,
+the loss window, and the handoff:
+
+- `FenceHost` keeps `serving`: `AtMostOneAuthorizedWriter` violated. This
+  is the fence: a hub serves nothing on a fenced host.
+- `RestoreToReplacementHost` drops `hostState[oldHost] = "fenced"`:
+  `AtMostOneAuthorizedWriter` violated.
+- `RestoreToReplacementHost` never sets `restoredFromLag`:
+  `NoAckBeyondDurableCommit` violated at the restore.
+- `ReplayLostRange` closes the window after each record:
+  `NoAckBeyondDurableCommit` violated one record before the acknowledged
+  cursor.
+- `DeliverAck` acknowledges one record beyond the committed cursor:
+  `NoAckBeyondDurableCommit` violated.
+- `FenceAndHandoff` keeps the generation, and `FenceAndHandoff` starts
+  the writer of the new host at the old generation: with a configuration
+  that lists `HandoffAdvancesGeneration` alone, TLC reports that property
+  for each mutant. With the full configuration TLC names
+  `AtMostOneAuthorizedWriter` first, because the new writer does not run
+  at the current generation either. With only the former property
+  `GenerationNeverRegresses`, both mutants pass: every action that writes
+  `generation` adds one to it or keeps it, so the former property cannot
+  fail.
+
+Four scratch properties, checked on 2026-12-14 against copies of the
+module, show that the new behaviors are in the state space. Each one is
+false in the model on purpose:
+
+- A serving hub is never on a partitioned host: violated at
+  `NetworkPartition`.
+- No commit reaches the hub while its host is partitioned: violated at
+  `WriteCommit` after `NetworkPartition`.
+- No acknowledgment leaves the hub while its host is partitioned:
+  violated at `DeliverAck` after `NetworkPartition`.
+- A loss window never closes: violated at `ReplayLostRange`.
 
 # Archive packing model
 

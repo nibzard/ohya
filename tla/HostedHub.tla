@@ -38,6 +38,7 @@ vars == <<generation, assignedHost, hostState, writerRunning, writerGen,
 None == "none"
 
 HostStates == {"alive", "partitioned", "fenced", "lost"}
+ServingStates == {"alive", "partitioned"}
 
 TypeOK ==
   /\ generation \in [Hubs -> 0..MaxGen]
@@ -106,12 +107,13 @@ PairDevice(d, h) ==
 WriteCommit(h, n, d) ==
   /\ serving[h]
   /\ assignedHost[h] = n
-  /\ hostState[n] = "alive"
+  /\ hostState[n] \in ServingStates
   /\ writerRunning[h][n]
   /\ writerGen[h][n] = generation[h]
   /\ ownerHub[d] = h
   /\ ~(d \in revoked[h])
   /\ ~purged[h]
+  /\ ~restoredFromLag[h]
   /\ durableCursor[h] < MaxLen
   /\ durableCursor' = [durableCursor EXCEPT ![h] = durableCursor[h] + 1]
   /\ durableGen' = [durableGen EXCEPT ![h] = generation[h]]
@@ -124,7 +126,7 @@ WriteCommit(h, n, d) ==
 DeliverAck(h) ==
   /\ serving[h]
   /\ assignedHost[h] # None
-  /\ hostState[assignedHost[h]] = "alive"
+  /\ hostState[assignedHost[h]] \in ServingStates
   /\ writerRunning[h][assignedHost[h]]
   /\ writerGen[h][assignedHost[h]] = generation[h]
   /\ durableGen[h] = generation[h]
@@ -134,6 +136,24 @@ DeliverAck(h) ==
                  durableCursor, durableGen, ownerHub, revoked, purged,
                  backupCursor, backupRevoked, backupPurged, decisionRevoked,
                  decisionPurged, serving, committedBy, restoredFromLag>>
+
+ReplayLostRange(h) ==
+  /\ restoredFromLag[h]
+  /\ serving[h]
+  /\ assignedHost[h] # None
+  /\ hostState[assignedHost[h]] \in ServingStates
+  /\ writerRunning[h][assignedHost[h]]
+  /\ writerGen[h][assignedHost[h]] = generation[h]
+  /\ ~purged[h]
+  /\ durableCursor[h] < ackCursor[h]
+  /\ durableCursor' = [durableCursor EXCEPT ![h] = durableCursor[h] + 1]
+  /\ durableGen' = [durableGen EXCEPT ![h] = generation[h]]
+  /\ restoredFromLag' = [restoredFromLag EXCEPT ![h] =
+       durableCursor[h] + 1 < ackCursor[h]]
+  /\ UNCHANGED <<generation, assignedHost, hostState, writerRunning, writerGen,
+                 ackCursor, ownerHub, revoked, purged, backupCursor,
+                 backupRevoked, backupPurged, decisionRevoked,
+                 decisionPurged, serving, committedBy>>
 
 CrashWriter(h, n) ==
   /\ writerRunning[h][n]
@@ -147,7 +167,7 @@ CrashWriter(h, n) ==
 RestartWriterSameHost(h, n) ==
   /\ ~serving[h]
   /\ assignedHost[h] = n
-  /\ hostState[n] = "alive"
+  /\ hostState[n] \in ServingStates
   /\ ~writerRunning[h][n]
   /\ generation[h] > 0
   /\ writerRunning' = [writerRunning EXCEPT ![h][n] = TRUE]
@@ -162,8 +182,7 @@ NetworkPartition(n) ==
   /\ hostState[n] = "alive"
   /\ \E h \in Hubs : assignedHost[h] = n
   /\ hostState' = [hostState EXCEPT ![n] = "partitioned"]
-  /\ serving' = [h \in Hubs |-> IF assignedHost[h] = n THEN FALSE ELSE serving[h]]
-  /\ UNCHANGED <<generation, assignedHost, writerRunning, writerGen,
+  /\ UNCHANGED <<generation, assignedHost, writerRunning, writerGen, serving,
                  durableCursor, durableGen, ackCursor, ownerHub, revoked,
                  purged, backupCursor, backupRevoked, backupPurged,
                  decisionRevoked, decisionPurged, committedBy, restoredFromLag>>
@@ -270,7 +289,7 @@ RestoreToReplacementHost(h, newHost) ==
         /\ durableCursor' = [durableCursor EXCEPT ![h] = backupCursor[h]]
         /\ durableGen' = [durableGen EXCEPT ![h] = generation[h] + 1]
         /\ restoredFromLag' = [restoredFromLag EXCEPT ![h] =
-             IF backupCursor[h] < durableCursor[h] THEN TRUE ELSE restoredFromLag[h]]
+             IF backupCursor[h] < ackCursor[h] THEN TRUE ELSE restoredFromLag[h]]
         /\ revoked' = [revoked EXCEPT ![h] = backupRevoked[h] \cup decisionRevoked[h]]
         /\ purged' = [purged EXCEPT ![h] = backupPurged[h] \/ decisionPurged[h]]
         /\ serving' = [serving EXCEPT ![h] = TRUE]
@@ -282,7 +301,9 @@ Next ==
   \/ \E h \in Hubs, n \in Hosts : ProvisionHub(h, n)
   \/ \E d \in Devices, h \in Hubs : PairDevice(d, h)
   \/ \E h \in Hubs, n \in Hosts, d \in Devices : WriteCommit(h, n, d)
-  \/ \E h \in Hubs : DeliverAck(h)
+  \/ \E h \in Hubs :
+       \/ DeliverAck(h)
+       \/ ReplayLostRange(h)
   \/ \E h \in Hubs, n \in Hosts : CrashWriter(h, n)
   \/ \E h \in Hubs, n \in Hosts : RestartWriterSameHost(h, n)
   \/ \E n \in Hosts : NetworkPartition(n)
@@ -302,9 +323,9 @@ AtMostOneAuthorizedWriter ==
     /\ Cardinality({n \in Hosts : writerRunning[h][n] /\ writerGen[h][n] = generation[h]}) <= 1
     /\ \A n \in Hosts :
          (serving[h] /\ assignedHost[h] = n /\ writerRunning[h][n]) =>
-           (writerGen[h][n] = generation[h] /\ hostState[n] = "alive")
+           (writerGen[h][n] = generation[h] /\ hostState[n] \in ServingStates)
     /\ \A n \in Hosts :
-         (serving[h] /\ n # assignedHost[h] /\ writerRunning[h][n]) =>
+         (serving[h] /\ n # assignedHost[h] /\ writerGen[h][n] > 0) =>
            hostState[n] = "fenced"
 
 NoCrossTenantAccess ==
@@ -319,8 +340,12 @@ RestorePreservesDecisions ==
       /\ decisionRevoked[h] \subseteq revoked[h]
       /\ (decisionPurged[h] => purged[h])
 
-GenerationNeverRegresses ==
-  [][\A h \in Hubs : generation'[h] >= generation[h]]_vars
+HandoffAdvancesGeneration ==
+  [][\A h \in Hubs :
+       assignedHost'[h] # assignedHost[h] =>
+         /\ generation'[h] > generation[h]
+         /\ writerRunning'[h][assignedHost'[h]]
+         /\ writerGen'[h][assignedHost'[h]] = generation'[h]]_vars
 
 Symmetry == Permutations(Hubs) \cup Permutations(Hosts) \cup Permutations(Devices)
 
