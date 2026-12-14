@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit store.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L38 (fix): fixed. Test: TestIngestRejectsARecordThatATableCheckRefuses, TestIngestKeepsAFailedWriteThatNoTableCheckExplains, TestUploaderStopsASourceAfterTheHubRejectsItsBatch. Only a SQLITE_CONSTRAINT_CHECK error now becomes ErrBatchRejected with the offset of the record, and the device stops that source, so the records after it stay uningested until the owner acts; check that the owner guide says so.
