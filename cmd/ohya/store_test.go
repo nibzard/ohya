@@ -11,6 +11,9 @@ func TestStoreAnalyzeCLI(t *testing.T) {
 	if code, out, _ := runCLI("store", "analyze", "--help"); code != 0 || !strings.Contains(out, "--ranges") {
 		t.Fatal(code, out)
 	}
+	if code, out, _ := runCLI("store", "--help"); code != 0 || !strings.Contains(out, "--ranges 10 --repo .") {
+		t.Fatal(code, out)
+	}
 	if code, _, _ := runCLI("store", "analyze"); code != 2 {
 		t.Fatal(code)
 	}

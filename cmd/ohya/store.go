@@ -12,12 +12,17 @@ import (
 	"github.com/nibzard/ohya/internal/storeanalysis"
 )
 
-var analyzeSpec = commandSpec{name: "ohya store analyze", synopsis: "compare storage strategies on a read-only sample", usageLine: "ohya store analyze --deep [flags]", description: "Print aggregate JSON byte counts. The default tests up to 100,000 Events. Scratch indexes use memory. No transcript paths or commands are executed."}
+var analyzeSpec = commandSpec{
+	name:        "ohya store analyze",
+	synopsis:    "compare storage strategies on a read-only sample",
+	usageLine:   "ohya store analyze --deep [flags]",
+	description: "Print aggregate JSON byte counts. The default tests up to 100,000 Events. Scratch indexes use memory. No transcript paths or commands are executed.",
+	examples:    []string{"ohya store analyze --deep", "ohya store analyze --deep --ranges 10 --repo ."},
+}
 
 func runStoreCommand(args []string, out io.Writer) error {
 	if len(args) == 0 || isHelpArg(args[0]) {
-		writeUsage(out, analyzeSpec, nil)
-		return nil
+		args = []string{"analyze", "--help"}
 	}
 	if args[0] != "analyze" {
 		return usageError{"ohya store", "expected analyze"}
