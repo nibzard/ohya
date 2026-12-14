@@ -1,0 +1,6 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M21 (fix): fixed. Commit: bbfef7b. Test: TestParseMetaRecordHasItsOwnContentForm (internal/claudecode), TestClaudeCodeMetaRecordSetsNoPrompt (internal/events), TestRederiveMovesAClaudeCodeMetaRecordOutOfTheFirstPrompt (cmd/ohya). Claude Code parser output is 4 now: add the row `claudecode
+L69 (fix): fixed. Commit: 70ec274. Test: TestRederiveRewritesTheRepoThatCodexDerived (cmd/ohya). Codex parser output is 6 now: add the row `codex
+- (repair): repaired. Commit: 4744d9a. Test: internal/events TestOutputVersionHistoryNamesEachDeriver (internal/events/doc_test.go). Real: `git diff aae4d47...HEAD -- DB.md` was empty and the history ended at claudecode 3 and codex 5; DB.md now has the rows claudecode 4 (content form meta, no prompt) and codex 6 (scp-style user information ends at the last @ before the host separator); with DB.md undone the test fails on exactly those two rows (/tmp/ohya-fix/repair/parsers/logs/p1-proof-undo.log), and cmp shows the restored file identical; the rows are a new commit, so the coordinator folds them into d175ee2 and 2603ff7 at the merge when it wants the rule of DB.md (same commit) to hold.
