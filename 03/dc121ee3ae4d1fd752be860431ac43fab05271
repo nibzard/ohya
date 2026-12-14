@@ -1,0 +1,5 @@
+Audit entry L19 of the bug audit of 2026-12-11.
+ingest reports a source that fails with the same error text once, not
+once per pass. The key is the source id and the error text.
+Behavior change for a reader of the log: docs/reference.md and
+docs/implicit-state-machines.md describe it.
