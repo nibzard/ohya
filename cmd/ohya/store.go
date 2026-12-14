@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -27,7 +28,7 @@ var benchmarkSpec = commandSpec{
 	synopsis:    "measure storage and retrieval on a read-only sample",
 	usageLine:   "ohya store benchmark [flags]",
 	description: "Compare 18 scratch layouts on the same read-only Event sample. By default all data stays in memory. --disk DIR temporarily writes private transcript copies and tests concurrent synthetic writes.",
-	examples:    []string{"ohya store benchmark", "ohya store benchmark --ranges 2", "ohya store benchmark --disk /tmp"},
+	examples:    []string{"ohya store benchmark", "ohya store benchmark --ranges 2", `ohya store benchmark --disk "$HOME" --rounds 5 --usage 30d`},
 }
 
 func runStoreCommand(args []string, out io.Writer) error {
@@ -51,7 +52,14 @@ func runStoreCommand(args []string, out io.Writer) error {
 	var deep bool
 	var repo, disk string
 	var ranges int
+	var opt storeanalysis.BenchmarkOptions
+	var names, usage, until string
 	if benchmark {
+		c.fs.IntVar(&opt.Rounds, "rounds", 1, "repeat each layout on the same sample (1 to 10)")
+		c.fs.Uint64Var(&opt.Seed, "seed", 1, "seed for layout order")
+		c.fs.StringVar(&names, "layouts", "", "comma-separated layouts (always includes current)")
+		c.fs.StringVar(&usage, "usage", "", "weight by observed SQL calls over a window such as 30d")
+		c.fs.StringVar(&until, "until", "", "end of usage window in RFC3339")
 		c.fs.StringVar(&disk, "disk", "", "scratch parent for disk tests (needs 2 GiB free)")
 		c.fs.IntVar(&ranges, "ranges", 8, "number of ranges of up to 500 Event IDs (1 to 40)")
 	} else {
@@ -64,6 +72,9 @@ func runStoreCommand(args []string, out io.Writer) error {
 	}
 	if benchmark && (c.fs.NArg() != 0 || ranges < 1 || ranges > 40) {
 		return usageError{spec.name, "expected 1 to 40 ranges"}
+	}
+	if benchmark && (opt.Rounds < 1 || opt.Rounds > 10 || until != "" && usage == "") {
+		return usageError{spec.name, "expected 1 to 10 rounds and --usage with --until"}
 	}
 	if !benchmark && (!deep || c.fs.NArg() != 0 || ranges < 1 || ranges > 400) {
 		return usageError{analyzeSpec.name, "expected --deep and 1 to 400 ranges"}
@@ -81,12 +92,14 @@ func runStoreCommand(args []string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	var report any
-	if benchmark && disk != "" {
+	if benchmark {
 		interrupted, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		report, err = storeanalysis.BenchmarkDisk(interrupted, reader, ranges, disk)
-	} else if benchmark {
-		report, err = storeanalysis.Benchmark(ctx, reader, ranges)
+		opt.Ranges, opt.Disk = ranges, disk
+		if names != "" {
+			opt.Layouts = strings.Split(names, ",")
+		}
+		report, err = runBenchmarkReport(interrupted, reader, opt, usage, until)
 	} else {
 		report, err = storeanalysis.Analyze(ctx, reader, repo, ranges)
 	}

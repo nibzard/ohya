@@ -18,6 +18,9 @@ import (
 )
 
 type DiskResult struct {
+	PassiveCheckpoints, DeferredCheckpoints, MaxCheckpointedFrames             int
+	MaxBatchRawBytes                                                           int
+	TailReadUS                                                                 []int64
 	Cold, Warm, Concurrent                                                     DiskPass
 	Commits, Appended, VerifiedAfterWrites                                     int
 	MedianCommitUS, P95CommitUS                                                int64
@@ -40,18 +43,25 @@ func BenchmarkDisk(ctx context.Context, hub *sql.DB, ranges int, dir string) (Be
 	if dir == "" {
 		return BenchmarkReport{}, errors.New("disk benchmark needs a scratch directory")
 	}
+	return RunBenchmark(ctx, hub, BenchmarkOptions{Ranges: ranges, Rounds: 1, Disk: dir})
+}
+
+func scratchDirectory(dir string) (string, error) {
+	if dir == "" {
+		return "", nil
+	}
 	root, err := filepath.Abs(dir)
 	if err != nil {
-		return BenchmarkReport{}, err
+		return "", err
 	}
 	free, err := store.FreeBytes(root)
 	if err != nil {
-		return BenchmarkReport{}, err
+		return "", err
 	}
 	if free < 2<<30 {
-		return BenchmarkReport{}, errors.New("disk benchmark needs 2 GiB free in the scratch directory")
+		return "", errors.New("disk benchmark needs 2 GiB free in the scratch directory")
 	}
-	return benchmark(ctx, hub, ranges, root)
+	return root, nil
 }
 
 func benchmarkLayout(ctx context.Context, dir string, l layout, records []sampleEvent, expected map[string][]answer) (result LayoutResult, err error) {
@@ -97,34 +107,56 @@ func checkpoint(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
-func diskPass(ctx context.Context, db *sql.DB, r *blockReader, records []sampleEvent, expected map[string][]answer, control bool, write func(int) error) (DiskPass, error) {
+func diskPass(ctx context.Context, db *sql.DB, r *blockReader, records []sampleEvent, expected map[string][]answer, control bool, write, after func(int) error) (DiskPass, error) {
 	var pass DiskPass
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return pass, err
-	}
-	defer tx.Rollback()
-	var pinned int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM markers").Scan(&pinned); err != nil {
-		return pass, err
-	}
 	var before *IOBytes
 	if processIO != nil {
 		before = processIO()
 	}
 	start := time.Now()
 	for i, w := range workloads() {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			return pass, err
+		}
+		var pinned int
+		if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM markers").Scan(&pinned); err != nil {
+			tx.Rollback()
+			return pass, err
+		}
 		var done chan error
+		name := w.name
 		if write != nil {
+			w.name = "active/" + name
 			done = make(chan error, 1)
 			go func() { done <- write(i) }()
 		}
-		queries, err := measure(ctx, tx, r, w, records, expected, control)
+		queries, err := measure(ctx, tx, r, w, records, expected, control && len(expected[w.name]) == 0)
 		if done != nil {
 			err = errors.Join(err, <-done)
 		}
+		var count int
+		if err == nil {
+			err = tx.QueryRowContext(ctx, "SELECT count(*) FROM markers").Scan(&count)
+		}
 		if err != nil {
-			return pass, fmt.Errorf("%s: %w", w.name, err)
+			tx.Rollback()
+			return pass, fmt.Errorf("%s: %w", name, err)
+		}
+		if count != pinned {
+			tx.Rollback()
+			return pass, errors.New("scratch snapshot changed during reads")
+		}
+		if err = tx.Commit(); err != nil {
+			return pass, err
+		}
+		for j := range queries {
+			queries[j].Name = name
+		}
+		if write != nil {
+			if err = after(i); err != nil {
+				return pass, err
+			}
 		}
 		pass.Queries = append(pass.Queries, queries...)
 	}
@@ -134,14 +166,7 @@ func diskPass(ctx context.Context, db *sql.DB, r *blockReader, records []sampleE
 			pass.IO = &IOBytes{after.Read - before.Read, after.Written - before.Written}
 		}
 	}
-	var count int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM markers").Scan(&count); err != nil {
-		return pass, err
-	}
-	if count != pinned {
-		return pass, errors.New("scratch snapshot changed during reads")
-	}
-	return pass, tx.Commit()
+	return pass, nil
 }
 
 const batchEvents = 16
@@ -153,14 +178,19 @@ func syntheticEvents(after int64) ([]sampleEvent, error) {
 		return nil, errors.New("no space for synthetic Event IDs")
 	}
 	var extra []sampleEvent
-	for batch := range batches {
-		session := fmt.Sprintf("ohya-synthetic:benchmark-%d", batch)
+	for group := range len(workloads()) {
+		session := fmt.Sprintf("ohya-synthetic:benchmark-%d", group)
 		var data strings.Builder
-		for i := range batchEvents {
-			fmt.Fprintf(&data, "{\"sessionID\":%q,\"type\":\"user\",\"seq\":%d,\"data\":{\"text\":\"ohyascratchbatch %d %d %s\"}}\n", session, i, batch, i, strings.Repeat("sample output ", 64))
+		for i := range batchEvents * batchesPerQuery {
+			batch := i / batchEvents
+			padding := []int{0, 6 << 10, 20 << 10, 70 << 10}[batch]
+			if group%3 != 0 {
+				padding /= 16
+			}
+			fmt.Fprintf(&data, "{\"sessionID\":%q,\"type\":\"user\",\"seq\":%d,\"padding\":%q,\"data\":{\"text\":\"ohyascratchbatch %d %d %s\"}}\n", session, i, strings.Repeat("x", padding), group, i, strings.Repeat("sample output ", 64))
 		}
 		parsed, err := events.Parse("opencode", []byte(data.String()), 0, events.Options{SourceScope: session})
-		if err != nil || len(parsed.Events) != batchEvents {
+		if err != nil || len(parsed.Events) != batchEvents*batchesPerQuery {
 			return nil, errors.New("cannot parse scratch Events")
 		}
 		for _, e := range parsed.Events {
@@ -182,10 +212,10 @@ func benchmarkDisk(ctx context.Context, path string, db *sql.DB, r *blockReader,
 		result.CacheAdvice = true
 	}
 	var err error
-	if result.Cold, err = diskPass(ctx, db, r, records, expected, l.size == 0, nil); err != nil {
+	if result.Cold, err = diskPass(ctx, db, r, records, expected, l.size == 0, nil, nil); err != nil {
 		return nil, err
 	}
-	if result.Warm, err = diskPass(ctx, db, r, records, expected, false, nil); err != nil {
+	if result.Warm, err = diskPass(ctx, db, r, records, expected, false, nil, nil); err != nil {
 		return nil, err
 	}
 	writer, err := sql.Open("sqlite3", scratchDSN(path))
@@ -209,16 +239,23 @@ func benchmarkDisk(ctx context.Context, path string, db *sql.DB, r *blockReader,
 	if err != nil {
 		return nil, err
 	}
+	catalog := newBatchCatalog()
 	var times []int64
 	write := func(i int) error {
 		for j := range batchesPerQuery {
 			offset := (i*batchesPerQuery + j) * batchEvents
+			batch := extra[offset : offset+batchEvents]
+			size := 0
+			for _, e := range batch {
+				size += len(e.raw)
+			}
+			result.MaxBatchRawBytes = max(result.MaxBatchRawBytes, size)
 			start := time.Now()
 			tx, err := writer.BeginTx(ctx, nil)
 			if err != nil {
 				return err
 			}
-			if err = insertBatch(ctx, tx, l, extra[offset:offset+batchEvents], enc, len(records)+offset); err != nil {
+			if err = catalog.insertBatch(ctx, tx, l, batch, enc, len(records)+offset); err != nil {
 				tx.Rollback()
 				return err
 			}
@@ -226,10 +263,32 @@ func benchmarkDisk(ctx context.Context, path string, db *sql.DB, r *blockReader,
 				return err
 			}
 			times = append(times, time.Since(start).Microseconds())
+			var busy, frames, complete int
+			if err = writer.QueryRowContext(ctx, "PRAGMA wal_checkpoint(PASSIVE)").Scan(&busy, &frames, &complete); err != nil {
+				return err
+			}
+			result.PassiveCheckpoints++
+			if busy != 0 || complete < frames {
+				result.DeferredCheckpoints++
+			}
+			result.MaxCheckpointedFrames = max(result.MaxCheckpointedFrames, complete)
 		}
 		return nil
 	}
-	if result.Concurrent, err = diskPass(ctx, db, r, records, expected, false, write); err != nil {
+	after := func(i int) error {
+		want := extra[(i+1)*batchesPerQuery*batchEvents-1]
+		var raw string
+		start := time.Now()
+		if err := db.QueryRowContext(ctx, "SELECT raw_json FROM events WHERE id=?", want.id).Scan(&raw); err != nil {
+			return err
+		}
+		result.TailReadUS = append(result.TailReadUS, time.Since(start).Microseconds())
+		if raw != want.raw {
+			return errors.New("fresh reader missed committed Event")
+		}
+		return nil
+	}
+	if result.Concurrent, err = diskPass(ctx, db, r, records, expected, l.size == 0, write, after); err != nil {
 		return nil, err
 	}
 	result.Commits = len(times)

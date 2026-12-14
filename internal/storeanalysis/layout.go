@@ -149,7 +149,7 @@ func (l layout) encoder() (*zstd.Encoder, error) {
 	return zstd.NewWriter(nil, opts...)
 }
 
-func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) error {
+func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent, result *LayoutResult) error {
 	if err := createTables(ctx, db, l); err != nil {
 		return err
 	}
@@ -165,7 +165,10 @@ func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) 
 	if enc != nil {
 		defer enc.Close()
 	}
-	if err = insertBatch(ctx, tx, l, records, enc, 0); err != nil {
+	if err = newBatchCatalog().insertBatch(ctx, tx, l, records, enc, 0); err != nil {
+		return err
+	}
+	if err = tx.QueryRowContext(ctx, "SELECT freelist_count*page_size FROM pragma_freelist_count,pragma_page_size").Scan(&result.FreeBeforeOptimizeBytes); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO events_fts(events_fts) VALUES('optimize')"); err != nil {
@@ -174,9 +177,13 @@ func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) 
 	return tx.Commit()
 }
 
-func insertBatch(ctx context.Context, tx *sql.Tx, l layout, records []sampleEvent, enc *zstd.Encoder, base int) error {
+type batchCatalog struct{ sessions, sources map[string]int }
+
+func newBatchCatalog() batchCatalog { return batchCatalog{map[string]int{}, map[string]int{}} }
+
+func (catalog batchCatalog) insertBatch(ctx context.Context, tx *sql.Tx, l layout, records []sampleEvent, enc *zstd.Encoder, base int) error {
 	var err error
-	sessions, sources := map[string]int{}, map[string]int{}
+	sessions, sources := catalog.sessions, catalog.sources
 	block, slot := base+1, 0
 	var data []byte
 	flush := func() error {

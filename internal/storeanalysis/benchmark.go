@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"time"
 
@@ -15,28 +16,36 @@ import (
 )
 
 type BenchmarkReport struct {
-	Events         int
-	Sessions       int
-	Sources        int
-	SampleRawBytes int64
-	Layouts        []LayoutResult
+	Environment                                           Environment
+	Rounds, Ranges                                        int
+	Seed                                                  uint64
+	Agents                                                map[string]int
+	WithText, Factored, AnalyticsVisits, AnalyticsMatches int
+	Events                                                int
+	Sessions                                              int
+	Sources                                               int
+	SampleRawBytes                                        int64
+	Layouts                                               []LayoutResult
 }
 
 type LayoutResult struct {
-	Pages           PageUsage
-	Name            string
-	DatabaseBytes   int64
-	BlockFrameBytes int64 `json:",omitempty"`
-	TextFrameBytes  int64 `json:",omitempty"`
-	DictionaryBytes int   `json:",omitempty"`
-	BuildMS         int64
-	Verified        int
-	Rejected        string        `json:",omitempty"`
-	Queries         []QueryResult `json:",omitempty"`
-	Disk            *DiskResult   `json:",omitempty"`
+	Round                                  int
+	OccupiedBytes, FreeBeforeOptimizeBytes int64
+	Pages                                  PageUsage
+	Name                                   string
+	DatabaseBytes                          int64
+	BlockFrameBytes                        int64 `json:",omitempty"`
+	TextFrameBytes                         int64 `json:",omitempty"`
+	DictionaryBytes                        int   `json:",omitempty"`
+	BuildMS                                int64
+	Verified                               int
+	Rejected                               string        `json:",omitempty"`
+	Queries                                []QueryResult `json:",omitempty"`
+	Disk                                   *DiskResult   `json:",omitempty"`
 }
 
 type QueryResult struct {
+	SamplesUS       []int64
 	Name            string
 	Cache           string
 	Runs, Rows      int
@@ -163,7 +172,7 @@ func measure(ctx context.Context, db preparer, r *blockReader, w workload, recor
 	}
 	defer stmt.Close()
 	var results []QueryResult
-	const trials = 20
+
 	var times [2][]int64
 	pair := [2]QueryResult{{Name: w.name, Cache: "empty"}, {Name: w.name, Cache: "repeat"}}
 	for i := range trials {
@@ -202,6 +211,7 @@ func measure(ctx context.Context, db preparer, r *blockReader, w workload, recor
 	}
 	for j, q := range pair {
 		slices.Sort(times[j])
+		q.SamplesUS = times[j]
 		q.MedianUS = (times[j][trials/2-1] + times[j][trials/2]) / 2
 		q.P95US = times[j][(trials*95+99)/100-1]
 		results = append(results, q)
@@ -226,7 +236,7 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 			return result, err
 		}
 	}
-	if err = populate(ctx, db, l, records); err != nil {
+	if err = populate(ctx, db, l, records, &result); err != nil {
 		return result, err
 	}
 	result.BuildMS = time.Since(start).Milliseconds()
@@ -237,6 +247,7 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 	if err != nil {
 		return result, err
 	}
+	result.OccupiedBytes = result.DatabaseBytes - result.Pages.Free
 	result.DictionaryBytes = len(l.dict)
 	if l.size > 0 {
 		if err = db.QueryRowContext(ctx, "SELECT coalesce(sum(length(frame)),0) FROM blocks").Scan(&result.BlockFrameBytes); err != nil {
@@ -279,7 +290,7 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 		return result, err
 	}
 	for _, w := range workloads() {
-		measurements, err := measure(ctx, db, r, w, records, expected, l.size == 0)
+		measurements, err := measure(ctx, db, r, w, records, expected, l.size == 0 && len(expected[w.name]) == 0)
 		if err != nil {
 			return result, fmt.Errorf("%s: %w", w.name, err)
 		}
@@ -289,22 +300,59 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 }
 
 func Benchmark(ctx context.Context, hub *sql.DB, ranges int) (BenchmarkReport, error) {
-	return benchmark(ctx, hub, ranges, "")
+	return RunBenchmark(ctx, hub, BenchmarkOptions{Ranges: ranges, Rounds: 1})
 }
 
-func benchmark(ctx context.Context, hub *sql.DB, ranges int, dir string) (BenchmarkReport, error) {
+const trials = 20
+
+type BenchmarkOptions struct {
+	Ranges, Rounds int
+	Seed           uint64
+	Disk           string
+	Layouts        []string
+}
+
+func RunBenchmark(ctx context.Context, hub *sql.DB, opt BenchmarkOptions) (BenchmarkReport, error) {
+	if opt.Rounds < 1 || opt.Rounds > 10 {
+		return BenchmarkReport{}, errors.New("benchmark requires 1 to 10 rounds")
+	}
+	dir, err := scratchDirectory(opt.Disk)
+	if err != nil {
+		return BenchmarkReport{}, err
+	}
+	ranges := opt.Ranges
 	records, err := readSample(ctx, hub, ranges)
 	if err != nil {
 		return BenchmarkReport{}, err
 	}
-	report := BenchmarkReport{Events: len(records)}
+	report := BenchmarkReport{Events: len(records), Ranges: ranges, Rounds: opt.Rounds, Seed: opt.Seed, Environment: environment(dir != ""), Agents: map[string]int{}}
+	matched := make([]bool, len(records))
 	sessions, sources := map[string]bool{}, map[string]bool{}
 	var dict []byte
-	for _, e := range records {
+	for i, e := range records {
+		report.Agents[e.agent]++
+		if e.text.Valid {
+			report.WithText++
+			if factor(e.raw, e.text.String)[0] != 0 {
+				matched[i] = true
+				report.Factored++
+			}
+		}
 		sessions[e.session] = true
 		sources[e.source] = true
 		report.SampleRawBytes += int64(len(e.raw))
 		dict = append(dict, e.raw[:min(len(e.raw), (64<<10)-len(dict))]...)
+	}
+	for i := range trials {
+		start := records[len(records)*(2*i+1)/(2*trials)].id
+		for j, e := range records {
+			if e.id >= start && e.id < start+500 {
+				report.AnalyticsVisits++
+				if matched[j] {
+					report.AnalyticsMatches++
+				}
+			}
+		}
 	}
 	report.Sessions = len(sessions)
 	report.Sources = len(sources)
@@ -323,13 +371,40 @@ func benchmark(ctx context.Context, hub *sql.DB, ranges int, dir string) (Benchm
 	for _, kib := range []int{64, 256} {
 		layouts = append(layouts, layout{name: fmt.Sprintf("split-%dKiB-factored", kib), size: kib << 10, split: true, factored: true})
 	}
-	expected := map[string][]answer{}
-	for _, l := range layouts {
-		result, err := benchmarkLayout(ctx, dir, l, records, expected)
-		if err != nil {
-			return BenchmarkReport{}, fmt.Errorf("%s: %w", l.name, err)
+	if len(opt.Layouts) > 0 {
+		selected := slices.Clone(layouts[:1])
+		for _, name := range opt.Layouts {
+			if name == "current" {
+				continue
+			}
+			idx := slices.IndexFunc(layouts, func(l layout) bool { return l.name == name })
+			if idx < 0 {
+				return BenchmarkReport{}, fmt.Errorf("unknown benchmark layout %q", name)
+			}
+			if slices.ContainsFunc(selected, func(l layout) bool { return l.name == name }) {
+				return BenchmarkReport{}, fmt.Errorf("duplicate layout %q", name)
+			}
+			selected = append(selected, layouts[idx])
 		}
-		report.Layouts = append(report.Layouts, result)
+		layouts = selected
+	}
+	expected := map[string][]answer{}
+	rng := rand.New(rand.NewPCG(opt.Seed, 0))
+	for round := 1; round <= opt.Rounds; round++ {
+		start := 0
+		if round == 1 {
+			start = 1
+		}
+		order := slices.Clone(layouts)
+		rng.Shuffle(len(order)-start, func(i, j int) { order[start+i], order[start+j] = order[start+j], order[start+i] })
+		for _, l := range order {
+			result, err := benchmarkLayout(ctx, dir, l, records, expected)
+			if err != nil {
+				return BenchmarkReport{}, fmt.Errorf("%s: %w", l.name, err)
+			}
+			result.Round = round
+			report.Layouts = append(report.Layouts, result)
+		}
 	}
 	return report, nil
 }

@@ -1,5 +1,15 @@
 # Benchmark compressed Event readers
 
+> **Current status (December 14, 2026):** Keep the hub schema unchanged. Across
+> five randomized disk rounds on a 20,000-Event hub sample, `raw-1024KiB`
+> reached `4.16×` smaller allocated space (`4.65×` occupied) but slowed
+> `search-cli` p95 from `7.164` to `28.172 ms`. `split-64KiB-factored` reached
+> `3.09×` allocated (`3.32×` occupied) with near-control `search-cli` p95
+> (`7.452` vs. `7.164 ms`) and `63.3%` lower cold reads, but slowed `sessions`
+> grouping (`1.561` to `9.542 ms` p95 via `events` view joins), `conversation`,
+> `metadata`, `record`, and `analytics`. See the [five-round randomized disk
+> run](#five-round-randomized-disk-run-on-december-14-2026) below.
+
 Run from the checkout on a hub.
 
 ```sh
@@ -11,6 +21,20 @@ The command opens the hub read-only. Use `--db PATH` for another hub.
 It takes one sample and builds 18 disposable SQLite databases in memory by default,
 one at a time. It prints aggregate JSON. It never runs SQL from transcripts
 or exposes the experimental readers through the live SQL tool.
+
+Optional flags control repeated trials, subsets, disk tests and usage weighting:
+
+- `--rounds N` (1 to 10, default 1) repeats the sample across randomized layout
+  orders. `--seed N` (default 1) sets the shuffle seed; round 1 keeps `current`
+  first to record control digests, and later rounds shuffle all layouts.
+- `--layouts LIST` runs a comma-separated subset of layouts (always including
+  `current`).
+- `--disk DIR` writes scratch databases under a private temporary directory
+  inside `DIR` (requires 2 GiB free) and runs cold, warm and concurrent-writer
+  passes.
+- `--usage WINDOW` (such as `30d`) and optional `--until RFC3339` (requires
+  `--usage`) compute call-weighted and Session-weighted latency mixes from
+  observed `sql` tool calls in that window.
 
 Start small on a busy machine. The default is eight ranges. The maximum
 is 40. Each range covers up to 500 Event IDs using the
@@ -28,9 +52,11 @@ compression and query results.
   Event in each Session and an external-content FTS5 search index.
 - `raw` stores original records. The reader runs the installed parser
   for text and metadata on demand. A stale parser version or mismatched
-  derived field rejects this layout and omits its timings.
+  derived field rejects any non-joint compressed layout (`raw`, `split` or
+  `split-*-factored`) and omits its timings.
 - `joint` stores raw records, nullable text and metadata together.
-  Both block layouts use 64, 256 and 1,024 KiB targets. A block stops at
+  All block layouts (`raw`, `joint`, `split` and `split-*-factored`) use
+  their configured size target (16, 64, 256 or 1,024 KiB). A block stops at
   a Source or Session change, a gap in IDs or 500 records. A large record
   can occupy its own frame.
 - `record-dictionary` compresses each joint record separately with the
@@ -49,21 +75,29 @@ compression and query results.
   with HTML escaping disabled. If found, it replaces the first match
   with an insertion offset and a SHA-256 digest of the original record.
   All other records keep their original bytes. The reader reinserts
-  the quoted string and verifies the digest before returning the record.
-  This makes the text frame essential for recovery of matching records.
+  the quoted string by decoding the text frame (incrementing `Blocks`
+  and `TextFrames`), verifies the digest before returning the record,
+  and caches the restored `raw_json` in the single-block cache. Direct
+  `text` reads via `bench_text` remain uncached. This makes the text
+  frame essential for recovery of matching records.
 
 `BlockFrameBytes` and `TextFrameBytes` count compressed payload bytes
 before synthetic writes. `DictionaryBytes` counts the shared prefix once.
 Zero values are omitted. These counters exclude indexes, checksums and
-SQLite page overhead. Use `DatabaseBytes` to compare total space.
+SQLite page overhead. Use `DatabaseBytes` (allocated) and `OccupiedBytes`
+(`DatabaseBytes - Pages.Free`) to compare total space.
 
 `Pages` reports bytes before synthetic writes. A transaction measures
 how many pages each table and its indexes release in the disposable
 database. It rolls back before verification. `Search` includes the full
 search index. `Blocks` includes archive frames and checksums. `Events`
 includes the Event table or directory, its indexes and any separate
-text frames. `Free` counts reusable pages. `Other` includes the schema,
-catalog, markers and any dictionary. Together they equal `DatabaseBytes`.
+text frames. `Free` counts reusable pages. `FreeBeforeOptimizeBytes`
+measures the freelist immediately before `INSERT INTO events_fts(events_fts)
+VALUES('optimize')`, isolating the ~4.13–4.16 MiB of freelist pages left
+by FTS5 segment merges during index optimization. `Other` includes the
+schema, catalog, markers and any dictionary. Together all five `Pages`
+buckets equal `DatabaseBytes`.
 
 All compressed layouts store integer references. Only the split layouts
 use a nullable text frame in place of a flag for non-null text.
@@ -82,9 +116,16 @@ against the control and requires zero block loads for directory queries.
 Each workload runs 20 pairs of prepared statements. `empty` starts with
 the decoded block cache cleared. `repeat` immediately repeats the query.
 SQLite has a separate page cache. Timings include scanning and hashing results.
-`MedianUS` and `P95US` are microseconds. `Rows`, `Blocks`, `DecodedBytes`
+`MedianUS` and `P95US` are microseconds; `SamplesUS` retains the sorted
+20 trial latencies for each run. `Rows`, `Blocks`, `TextFrames`, `DecodedBytes`
 and `Parsed` are totals across the 20 runs. `DatabaseBytes` counts all
 allocated scratch pages. `BuildMS` excludes sampling and verification.
+Top-level report fields also record `Environment` (Git revision, dirty flag,
+Go version, OS/arch, SQLite version, Zstandard `SpeedBetterCompression`,
+storage pragmas, CPU/GOMAXPROCS and Go memory limit), `Agents`, `WithText`,
+`Factored`, `AnalyticsVisits`, `AnalyticsMatches`, and (when `--usage` is
+passed) `UsageWindow`, per-agent `Usage` mixes, and `Pooled` latencies
+across rounds and weighted mixes.
 
 These are exploratory measurements. The control reproduces the Event
 storage and lookup patterns of the hub. It omits unrelated tables, the
@@ -101,9 +142,10 @@ resident memory on this Linux hub.
 
 The table reports allocated mebibytes (MiB) and median milliseconds with
 the decoded block cache initially empty. Raw and joint sizes are in
-kibibytes (KiB). The search column includes ranking and snippets.
+kibibytes (KiB). The `Search` column reports the `search` workload
+(`ORDER BY rank, rowid LIMIT 8` with snippets).
 
-| Layout | MiB | Record | Conversation | Analytics | Search |
+| Layout | MiB | Record | Conversation | Analytics | Search (`search`) |
 |---|---:|---:|---:|---:|---:|
 | Current | 123.68 | 0.009 | 0.045 | 1.735 | 3.978 |
 | Raw 64 | 32.30 | 0.144 | 0.634 | 7.661 | 10.796 |
@@ -114,7 +156,7 @@ kibibytes (KiB). The search column includes ranking and snippets.
 | Joint 1,024 | 29.54 | 0.599 | 0.569 | 7.816 | 27.062 |
 | Record dictionary | 43.62 | 0.060 | 0.376 | 13.898 | 5.528 |
 
-The smallest layout cost 22% of the control's space. Its 95th percentile
+The smallest layout cost 22% (`4.48×`) of the control's space. Its 95th percentile
 search time increased from 9.25 to 39.57 ms. A second sample of 10,000
 Events gave a smaller size advantage of 3.83× for that layout. These
 results do not satisfy the latency criterion in [plan 004](../plans/004-storage-efficiency.md).
@@ -178,8 +220,13 @@ leave a copy behind.
 ./bin/ohya store benchmark --ranges 40 --disk "$HOME"
 ```
 
-SQLite uses a write-ahead log, full synchronization, an 8 MiB page cache
-and no memory mapping. Each pass pins a read snapshot.
+SQLite uses a write-ahead log, full synchronization, an 8 MiB page cache,
+`wal_autocheckpoint=0` and no memory mapping. Originally each pass pinned a single
+read snapshot across all workloads; the current implementation pins one
+snapshot per workload, appends four batches per synthetic Session (including
+batches over 1 MiB) with a `PRAGMA wal_checkpoint(PASSIVE)` attempt after each
+commit (`PassiveCheckpoints`, `DeferredCheckpoints`, `MaxCheckpointedFrames`),
+and verifies the newest committed Event on a fresh snapshot (`TailReadUS`).
 
 1. `Cold` releases SQLite cache pages once before the pass. On Linux,
    `CacheAdvice` records a successful request to evict the scratch file
@@ -192,7 +239,7 @@ and no memory mapping. Each pass pins a read snapshot.
    Batch time includes compression, indexing and commit. Parsing occurs
    before timing.
 
-After the checkpoint, the benchmark verifies every Event and counts new
+After the final checkpoint, the benchmark verifies every Event and counts new
 search hits. `PeakObservedBytes` includes the database, log and shared
 memory after build, after writes and after checkpoint. It can miss
 temporary peaks between measurements.
@@ -205,7 +252,7 @@ The 95th percentile (p95) uses only 20 samples per query.
 All nine layouts reproduced 20,000 Events from 107 Sessions and
 122 Sources. Each verified 20,640 Events after 40 commits.
 
-| Layout | Database MiB | Cold read MiB | Search median / p95 ms | Batch median / p95 ms | Analytics median ms |
+| Layout | Database MiB | Cold read MiB | Search (`search-cli`) median / p95 ms | Batch median / p95 ms | Analytics median ms |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | current | 120.89 | 61.5 | 3.17 / 7.86 | 15.33 / 18.81 | 2.29 |
 | raw-64KiB | 31.39 | 15.6 | 6.42 / 11.37 | 5.32 / 43.59 | 7.57 |
@@ -235,11 +282,13 @@ The same disk command sampled 20,000 Events from 108 Sessions and
 synthetic writes. The project tests started after this run. The same
 host serves other work. Each layout ran once in a fixed order.
 
-These are concurrent timings with an empty decoded block cache.
-The control stores ordinary rows. Zeroes in the frame columns mean
-the layout has no frames of that type. Joint blocks include text.
+These are concurrent timings with an empty decoded block cache; search uses
+`search-cli`. The control stores ordinary rows. Zeroes in the frame columns
+mean the layout has no frames of that type. Joint blocks include text, and the
+frame columns report compressed payload bytes (`BlockFrameBytes` and
+`TextFrameBytes`, excluding checksums and SQLite page overhead).
 
-| Layout | Total MiB | Blocks MiB | Text MiB | Search p95 ms | Record p95 ms | Analytics median ms | Batch p95 ms |
+| Layout | Total MiB | Block frames MiB | Text frames MiB | Search (`search-cli`) p95 ms | Record p95 ms | Analytics median ms | Batch p95 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | current | 122.72 | 0.00 | 0.00 | 8.95 | 0.039 | 1.96 | 6.49 |
 | raw-64KiB | 33.45 | 20.25 | 0.00 | 12.30 | 0.199 | 6.72 | 6.23 |
@@ -269,12 +318,15 @@ of random reads. Compared with 1,024 KiB without a dictionary, it cost
 0.039 ms. Analytics still took over three times as long as the control.
 Measure actual query frequencies and repeat on other hubs before choosing.
 
-A tenfold reduction in this sample requires 12.27 MiB in total.
-The smallest compressed originals alone took 16.23 MiB. In the smallest
-database, everything outside the raw frames took 12.61 MiB. Further
-changes to block size alone are unlikely to reach that target. Measure
-index and directory pages separately and test on larger samples before
-extrapolating to the whole hub.
+A tenfold reduction (an exploratory stretch target from the initial hub
+review, stricter than Plan 004's 2× minimum and 4× hub target) in this
+sample requires 12.27 MiB in total. The smallest compressed originals
+alone took 16.23 MiB (`split-1024KiB`). In the smallest database
+(`raw-1024KiB`), everything outside the raw frames (`29.22 - 16.61`)
+took 12.61 MiB, which included ~4.13 MiB of FTS5-optimize freelist pages.
+Further changes to block size alone are unlikely to reach that target.
+Measure index and directory pages separately and test on larger samples
+before extrapolating to the whole hub.
 
 ## Reusing exact text on December 14, 2026
 
@@ -282,10 +334,11 @@ This disk run sampled 20,000 Events from 106 Sessions and 117 Sources.
 All 18 layouts reconstructed the sample and verified 20,640 Events
 after 40 synthetic commits. Search results matched the control.
 The table shows allocated MiB before the writes and concurrent query
-times with an empty decoded block cache. Each query ran 20 times.
+times with an empty decoded block cache (seven selected layouts of the
+18; search uses `search-cli`). Each query ran 20 times.
 The layouts ran once in a fixed order.
 
-| Layout | Total | Search | Events | Blocks | Free | Other | Search p95 ms | Record p95 ms | Analytics median ms |
+| Layout | Total | Search | Events | Blocks | Free | Other | Search (`search-cli`) p95 ms | Record p95 ms | Analytics median ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | current | 122.22 | 6.31 | 111.70 | 0.00 | 4.13 | 0.08 | 11.66 | 0.034 | 2.17 |
 | joint-64KiB | 36.32 | 6.31 | 1.80 | 24.00 | 4.13 | 0.08 | 14.00 | 0.211 | 9.04 |
@@ -302,20 +355,128 @@ The 64 KiB variant reduced cold reads from 65.11 MiB for the control
 to 23.29 MiB. Its batch p95 was 6.57 ms versus 6.60 ms for the control.
 
 The 64 KiB variant is a candidate for interactive search. Its search
-p95 was within 1% of the control in this run. Original-record p95 was
-6.5 times higher. The 20 analytics queries decoded 2,150 extra text
-frames to restore originals. Moving to 256 KiB saved another 2.20 MiB
-and more than doubled original-record p95. Both variants miss the
-[performance gate](../plans/004-storage-efficiency.md).
+p95 was within 1% of the control in this single 20-sample run.
+Original-record p95 was 6.5 times higher. The 20 analytics queries
+decoded 2,150 extra text frames to restore originals. Moving to 256 KiB
+saved another 2.20 MiB and more than doubled original-record p95. Both
+variants miss the [Plan 004](../plans/004-storage-efficiency.md) gates
+on original-record/analytics latency (over the 20% p95 threshold when
+more than 20% of calls read raw records) and the 4× hub size target.
 
 Reusable pages accounted for 4.13 MiB in every layout. Excluding them
 from both sides, the control used 118.09 MiB and the smallest layout
 used 24.98 MiB. The latter spent 16.79 MiB on original records, 6.31 MiB
 on search and 1.80 MiB on the directory. Even removing search entirely
-would miss a tenfold reduction. Keep search intact.
+would miss the exploratory tenfold reduction. Keep search intact.
 
 A future experiment should measure repeated reads of the same Session
 with a bounded cache of reconstructed records. Compare cold reads,
 repeat reads and peak memory separately. Before any migration, test
 recovery when a text frame is missing or damaged. A factored archive
 cannot regenerate that frame from the remaining original bytes.
+
+## Five-round randomized disk run on December 14, 2026
+
+```sh
+./bin/ohya store benchmark --ranges 40 --disk "$DIR" --usage 30d --until 2026-12-14T09:18:11Z --rounds 5 --seed 14 --layouts split-64KiB-factored,split-64KiB-no-dict,raw-1024KiB
+```
+
+- **Environment:** revision `580fd62` (dirty), Go `go1.27.3`, `linux/amd64`,
+  SQLite `3.54.1`, 8 CPUs (`GOMAXPROCS=8`), Zstandard `SpeedBetterCompression`,
+  `WAL, synchronous=FULL, cache_size=-8192, mmap_size=0, wal_autocheckpoint=0, passive checkpoints`.
+- **Sample & factoring hit rate:** 20,000 Events (`claude-code`: 8,206;
+  `codex`: 11,794) from 129 Sessions and 148 Sources totaling 77,069,287 raw
+  bytes. Non-null text appeared on 9,736 Events, and `factor()` matched
+  4,670 (`48.0%` of text-bearing Events; `23.4%` of all Events). Across the 20
+  analytics range queries, 10,000 row visits triggered 2,439 extra text-frame
+  decodes (`24.4%`).
+- **Usage mix (30 days ending `2026-12-14T09:18:11Z`):** 1,614 SQL calls
+  total, 1,470 matched (`91.1%`) across 98 Sessions (`claude-code`: 1,485
+  calls / 1,345 matched / 85 Sessions; `codex`: 129 calls / 125 matched /
+  13 Sessions). Call counts: `analytics` 435, `sessions` 358, `search-cli`
+  258, `conversation` 242, `metadata` 68, `marker` 51, `record` 49,
+  `timeline` 9. Session-weighted totals: `sessions` 40.41, `conversation`
+  24.94, `search-cli` 19.27, `analytics` 4.42, `marker` 4.25, `metadata`
+  2.77, `timeline` 1.46, `record` 0.48.
+
+### Storage and write behavior
+
+Page breakdowns and database sizes were identical across all five rounds.
+Cold reads, WAL/peak sizes, commit latencies and tail-read latencies report
+medians across the five rounds (200 commits total per layout, max batch
+`1.11 MiB` / `1,163,120 B`). All 40 passive checkpoints per round reported
+deferred frames during the pinned workload read transactions and
+checkpointed prior frames between workloads. Every round verified all
+20,000 sampled Events and 20,640 post-write Events.
+
+| Layout | Alloc MiB | Occ MiB | Free (pre-opt) MiB | Search MiB | Events MiB | Blocks MiB | Other MiB | Cold read MiB | WAL / Peak MiB | Commit med / p95 ms | Tail read med / p95 ms | Max chk frames |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `current` | 129.59 | 125.43 | 4.16 (0.00) | 6.92 | 118.42 | 0.00 | 0.09 | 69.44 | 11.73 / 144.31 | 4.69 / 7.45 | 0.096 / 0.407 | 2,486 |
+| `raw-1024KiB` | 31.16 (`4.16×`) | 27.00 (`4.65×`) | 4.16 (0.61) | 6.92 | 1.81 | 18.18 | 0.09 | 16.71 | 3.06 / 34.28 | 4.70 / 8.04 | 0.370 / 0.728 | 698 |
+| `split-64KiB-no-dict` | 45.73 (`2.83×`) | 41.57 (`3.02×`) | 4.16 (0.00) | 6.92 | 11.03 | 23.54 | 0.09 | 28.97 | 3.17 / 49.00 | 4.62 / 8.01 | 0.268 / 0.837 | 721 |
+| `split-64KiB-factored` | 41.89 (`3.09×`) | 37.73 (`3.32×`) | 4.16 (0.27) | 6.92 | 11.03 | 19.69 | 0.09 | 25.49 | 3.20 / 45.18 | 4.76 / 10.32 | 0.254 / 0.892 | 727 |
+
+Confirming the freelist mechanism: `current` and `split-64KiB-no-dict` had
+`0.00 MiB` free pages immediately before `events_fts` `optimize`, and every
+layout reached `4.16 MiB` afterward. `split-64KiB-factored` saved `3.84 MiB`
+(`8.4%` allocated, `9.2%` occupied) over `split-64KiB-no-dict` and cut
+cold read volume by `63.3%` vs. `current`.
+
+### Pooled latencies across all workloads (`concurrent/empty`, 100 samples each)
+
+Values are `median / p95` milliseconds pooled across the five rounds with
+the decoded block cache initially empty during concurrent synthetic writes:
+
+| Workload | `current` | `raw-1024KiB` | `split-64KiB-no-dict` | `split-64KiB-factored` |
+| --- | ---: | ---: | ---: | ---: |
+| `sessions` | 1.222 / 1.561 | 5.674 / 6.004 | 6.372 / 8.328 | 6.523 / 9.542 |
+| `marker` | 0.046 / 0.083 | 0.063 / 0.093 | 0.063 / 0.110 | 0.064 / 0.103 |
+| `timeline` | 0.067 / 0.106 | 0.099 / 0.180 | 0.074 / 0.125 | 0.075 / 0.130 |
+| `record` | 0.009 / 0.076 | 0.310 / 1.585 | 0.142 / 0.263 | 0.149 / 0.245 |
+| `conversation` | 0.094 / 0.197 | 1.079 / 2.072 | 0.248 / 0.465 | 0.251 / 0.628 |
+| `metadata` | 0.010 / 0.037 | 0.384 / 1.560 | 0.172 / 0.323 | 0.180 / 0.354 |
+| `analytics` | 2.778 / 5.325 | 8.192 / 15.151 | 8.927 / 17.337 | 11.258 / 21.890 |
+| `search-cli` | 4.234 / 7.164 | 18.166 / 28.172 | 4.512 / 7.373 | 4.563 / 7.452 |
+| `search` | 5.655 / 9.654 | 24.371 / 35.646 | 6.314 / 11.380 | 6.317 / 10.920 |
+| `search-ranked` | 2.567 / 4.111 | 8.127 / 14.305 | 2.734 / 4.428 | 2.687 / 4.336 |
+| `all/calls` | 1.291 / 5.944 | 5.690 / 20.307 | 5.994 / 14.100 | 6.176 / 15.515 |
+| `all/sessions` | 1.211 / 5.930 | 5.630 / 21.020 | 5.974 / 8.328 | 5.953 / 9.542 |
+| `claude-code/calls` | 1.305 / 5.930 | 5.699 / 19.562 | 6.010 / 14.702 | 6.218 / 16.460 |
+| `claude-code/sessions` | 1.211 / 5.930 | 5.638 / 21.020 | 5.983 / 8.505 | 5.999 / 9.573 |
+| `codex/calls` | 1.224 / 6.523 | 5.678 / 26.522 | 5.075 / 7.513 | 5.853 / 8.078 |
+| `codex/sessions` | 1.197 / 5.930 | 5.587 / 22.027 | 4.482 / 7.216 | 4.480 / 8.046 |
+
+- **Cold and repeat-cache contrasts:** On `cold/empty`, the smaller footprints
+  improved `timeline` p95 (`1.485` ms on `current` vs. `0.075–0.138` ms),
+  `conversation` p95 (`1.812` ms vs. `0.386–0.489` ms on `split-64KiB-*`),
+  and `search-cli` p95 (`12.291` ms vs. `9.877–10.432` ms on `split-64KiB-*`).
+  On `concurrent/repeat`, the single-block cache brought `split-64KiB-factored`
+  `record` median from `0.149` down to `0.037 ms` and `metadata` from `0.180`
+  down to `0.039 ms`, while `conversation` (`0.225 ms`) and `analytics`
+  (`11.104 ms`) remained near their empty-cache medians because `bench_text`
+  is uncached and analytics spans 500 IDs across multiple blocks and text frames.
+- **`events` view-join tax on `sessions`:** `sessions`
+  (`SELECT session_id, max(time_ms) FROM events GROUP BY session_id ...`)
+  jumped from `1.222 / 1.561 ms` on `current` (`SCAN events USING COVERING INDEX timeline`)
+  to `5.674 / 6.004 ms` on `raw-1024KiB` and `6.372–6.523 / 8.328–9.542 ms`
+  on `split-64KiB-*`. Because `events` is a view joining `directory` with
+  `sessions` and `sources`, SQLite executes `SCAN d` across the full
+  `directory` table (`11.03 MiB` with inline `packed` text frames in `split`
+  vs. `1.81 MiB` in `raw`), performs 20,000 primary-key lookups into `sources`
+  and `sessions`, and builds temporary B-trees for `GROUP BY` and `ORDER BY`.
+  In addition, `queryWorkload()` maps real `FROM sessions` queries (358 calls,
+  40.41 weighted sessions) to this `events`-grouping workload, inflating the
+  `sessions`-weighted latency penalty compared with real `sessions`-table
+  lookups.
+
+### Next steps
+
+1. Separate `sessions`-table lookups from `events` grouping in the benchmark
+   workloads and usage classifier, and investigate eliminating the `sources`
+   join / covering-scan penalty on directory queries.
+2. Test recovery when a text frame is missing or damaged before considering
+   any factored layout (`split-*-factored` cannot regenerate a lost text
+   frame from the remaining original bytes).
+3. Recheck Plan 002's [T099 acceptance gate](../plans/002-usage-instrumentation.md#acceptance-gate-for-plan-004-decisions)
+   (129 of 200 required Codex SQL calls in this 30-day window) before making
+   a Plan 004 D1 decision.

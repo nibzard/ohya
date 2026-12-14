@@ -16,13 +16,21 @@ How to use this file:
   the backlog; use this file for unresolved working knowledge.
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
-- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). All 18
-  layouts passed disk checks. Reusing exact text saved 7.4% over
-  separate text at 64 KiB. It makes text frames essential for recovery.
-  Test damaged frames and repeated Session reads before the
-  [plan 004](plans/004-storage-efficiency.md) decision.
-  Keep bulk JSON analysis separate. Three Sessions made 85% of explicit
-  raw queries in 30 days. See `/notes/2026-12-14-ohya-hub-storage.md`.
+- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). A 5-round
+  randomized disk run (`--ranges 40 --rounds 5 --seed 14 --usage 30d`,
+  20,000 Events) confirmed FTS5 `optimize` creates the `4.16 MiB` freelist
+  (`0.00 MiB` free before it). `raw-1024KiB` reached `4.16×` allocated
+  (`4.65×` occupied) at `4×` slower search; `split-64KiB-factored` reached
+  `3.09×` allocated (`3.32×` occupied) with near-parity `search-cli` p95
+  (`7.452` vs `7.164 ms`) and `63.3%` lower cold reads, but slowed
+  `conversation`, `metadata`, `record`, `analytics`, and `sessions`
+  grouping (`1.561` to `9.542 ms` p95 from `events` view joins and
+  `queryWorkload` mapping `FROM sessions` to `events` grouping). Separate
+  `sessions` lookups, fix the view-join scan, test damaged text-frame
+  recovery, and recheck T099 (129/200 Codex calls) before a
+  [plan 004](plans/004-storage-efficiency.md) decision. Keep bulk JSON
+  analysis separate (3 Sessions made 85% of explicit raw queries in 30d).
+  See `/notes/2026-12-14-ohya-hub-storage.md`.
 
 - Recall during an ingest outage (2026-12-11). A host memory shortage
   killed the ingest service and systemd reached its restart limit. Recall

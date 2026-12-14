@@ -39,6 +39,9 @@ func TestDiskReaders(t *testing.T) {
 		if d.Appended != batchEvents*batchesPerQuery*len(workloads()) || d.Commits*batchEvents != d.Appended || d.VerifiedAfterWrites != d.Appended+report.Events {
 			t.Fatal(l.Name, "write accounting")
 		}
+		if d.PassiveCheckpoints != d.Commits || d.DeferredCheckpoints == 0 || d.MaxCheckpointedFrames == 0 || len(d.TailReadUS) != len(workloads()) || d.MaxBatchRawBytes <= 1<<20 {
+			t.Fatal("missing active writer coverage", l.Name)
+		}
 		if d.WALBytes <= 0 || d.AfterWritesBytes < l.DatabaseBytes+d.WALBytes || d.PeakObservedBytes < d.AfterWritesBytes || d.PeakObservedBytes < d.BuildBytes || d.CheckpointBytes <= 0 {
 			t.Fatal(l.Name, "space accounting")
 		}
@@ -101,7 +104,7 @@ func TestDiskPassWriterFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := errors.New("write failed")
-	_, err = diskPass(t.Context(), db, &blockReader{}, []sampleEvent{{id: 1}}, map[string][]answer{}, true, func(int) error { return want })
+	_, err = diskPass(t.Context(), db, &blockReader{}, []sampleEvent{{id: 1}}, map[string][]answer{}, true, func(int) error { return want }, nil)
 	if !errors.Is(err, want) {
 		t.Fatal(err)
 	}

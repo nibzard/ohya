@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -67,6 +68,8 @@ func TestBenchmarkReaders(t *testing.T) {
 	byName := map[string]LayoutResult{}
 	for _, l := range report.Layouts {
 		byName[l.Name] = l
+	}
+	for _, l := range report.Layouts {
 		p := l.Pages
 		if p.Search <= 0 || p.Events <= 0 || p.Other <= 0 || p.Free < 0 || (p.Blocks > 0) != (l.Name != "current") || p.Search+p.Blocks+p.Events+p.Free+p.Other != l.DatabaseBytes {
 			t.Fatalf("%s: inconsistent page counts %+v", l.Name, p)
@@ -143,7 +146,7 @@ func TestBenchmarkRejectsStaleParserAndCorruptBlock(t *testing.T) {
 	db := sql.OpenDB(scratchConnector{driver: &sqlite3.SQLiteDriver{ConnectHook: r.register}})
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	if err := populate(ctx, db, l, records); err != nil {
+	if err := populate(ctx, db, l, records, &LayoutResult{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = db.Exec("UPDATE blocks SET checksum=zeroblob(32)"); err != nil {
@@ -198,7 +201,7 @@ func TestSplitText(t *testing.T) {
 	db := sql.OpenDB(scratchConnector{driver: &sqlite3.SQLiteDriver{ConnectHook: r.register}})
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	if err := populate(ctx, db, l, records); err != nil {
+	if err := populate(ctx, db, l, records, &LayoutResult{}); err != nil {
 		t.Fatal(err)
 	}
 	var empty, missing int
@@ -211,5 +214,47 @@ func TestSplitText(t *testing.T) {
 	var value string
 	if err := db.QueryRow("SELECT text FROM events WHERE id=?", records[0].id).Scan(&value); err == nil {
 		t.Fatal("accepted corrupt text")
+	}
+}
+
+func TestRepeatedBenchmark(t *testing.T) {
+	db := benchmarkHub(t)
+	opt := BenchmarkOptions{Rounds: 3, Seed: 14, Ranges: 1, Layouts: []string{"split-64KiB-factored", "raw-64KiB"}}
+	var order []string
+	for run := range 2 {
+		report, err := RunBenchmark(t.Context(), db, opt)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(report.Layouts) != 9 || report.Environment.SQLite == "" || report.AnalyticsVisits == 0 || report.Factored > report.WithText || report.Factored == 0 {
+			t.Fatal("missing report data")
+		}
+		for i, l := range report.Layouts {
+			if l.Round != i/3+1 || l.OccupiedBytes != l.DatabaseBytes-l.Pages.Free || l.Verified != report.Events {
+				t.Fatal(l.Name, l.Round)
+			}
+			if run == 0 {
+				order = append(order, l.Name)
+			} else if order[i] != l.Name {
+				t.Fatal("inconsistent seed")
+			}
+			for _, q := range l.Queries {
+				if len(q.SamplesUS) != trials || q.SamplesUS[18] != q.P95US {
+					t.Fatal(q)
+				}
+				if strings.HasSuffix(l.Name, "-factored") && q.Name == "analytics" && q.Cache == "empty" && q.TextFrames != report.AnalyticsMatches {
+					t.Fatal(q.TextFrames, report.AnalyticsMatches)
+				}
+			}
+		}
+	}
+	if order[0] != "current" || slices.Equal(order[:3], order[3:6]) && slices.Equal(order[:3], order[6:]) {
+		t.Fatal(order)
+	}
+	for _, names := range [][]string{{"bad"}, {"raw-64KiB", "raw-64KiB"}} {
+		opt.Layouts = names
+		if _, err := RunBenchmark(t.Context(), db, opt); err == nil {
+			t.Fatal(names)
+		}
 	}
 }
