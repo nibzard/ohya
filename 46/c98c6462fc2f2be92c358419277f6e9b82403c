@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M23 (fix): fixed. Commit: 46c98c6. Test: TestResolveRoots and TestRunModesAcceptExplicitRoots (cmd/recall-bench). `-roots` takes three directories in the comma form or as repeated flags, and the defaults apply only when the flag is absent.
