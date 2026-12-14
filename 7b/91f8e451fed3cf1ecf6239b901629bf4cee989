@@ -1,0 +1,8 @@
+Audit entries L56 and L57 of the bug audit of 2026-12-11.
+ADR 0005 has the rows replica_open_failed and reconcile_purge_failed.
+The test TestEveryErrorCodeHasARowInTheADR parses the sources of
+cmd/ohya and fails when a classified code has no row: each new error
+code needs its row in the same commit.
+The reference describes COLUMNS, the four configuration directories of
+the agents, and OHYA_CLOUD_URL (L57).
+Commit f2e06e5 corrects the row of replica_open_failed.
