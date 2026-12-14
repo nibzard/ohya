@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M13 (fix): fixed. Commit: 13fce73. Test: internal/replica TestApplyPageDeltaRefusesASizeThatDoesNotFit, TestPageBytesRefusesAProductThatDoesNotFit. A header with a page count times a page size above math.MaxInt64 is now a malformed delta (errMalformedDimensions), and the page loop checks each offset with the same product.
+M13 (repair): repaired. Commit: 04c303a. Test: internal/replica TestSpaceGuardRequireNamesANeedThatFits. Reproduced before the repair (text `need -9007199254740991 KB, have 1.7 GB`) and with `want := need + spaceReserve`; the need with the reserve is capped at MaxInt64 and the comparison and the text use that one value, so the refusal and the format of the text stay the same.
