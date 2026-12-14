@@ -1,0 +1,8 @@
+Audit entry M1 of the bug audit of 2026-12-11.
+With --observe off, ohya serve and ohya mcp create no instance
+directory and no usage file.
+Proof: TestTelemetryOffCreatesNothing,
+TestMcpObserveOffWritesNoInstanceDirectory, and
+TestServeObserveOffCreatesNoInstanceDirectory.
+TestMcpRemoteSessionSendsNoKeepalive runs with observe on, because it
+needs a usage sink.
