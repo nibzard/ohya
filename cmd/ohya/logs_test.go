@@ -255,6 +255,68 @@ func TestLogsPayloadCapDropsOldestEntries(t *testing.T) {
 	}
 }
 
+func TestLogsTruncationReasonNamesBothCuts(t *testing.T) {
+	stateDir := t.TempDir()
+	id := strings.Repeat("6", 32)
+	now := time.Now()
+	var entries []observe.LogEntry
+	for i := 0; i < 1200; i++ {
+		entry := logEntryAt(id, "ingest", observe.LevelInfo, observe.EventSummary, now.Add(-time.Duration(1200-i)*time.Second))
+		entry.Counts = map[string]int64{}
+		for k := 0; k < 80; k++ {
+			entry.Counts[fmt.Sprintf("counter_name_number_%02d_with_padding", k)] = int64(i)
+		}
+		entries = append(entries, entry)
+	}
+	seedLogInstance(t, stateDir, id, "ingest", now.UnixMilli(), entries)
+	envelope, out, err := runLogsForTest(t, "--state", stateDir, "--since", "1h", "--limit", "1000", "--json")
+	if err != nil {
+		t.Fatalf("a truncated report must not fail: %v (%s)", err, out)
+	}
+	var kept, limitDropped, bound, payloadDropped int
+	const both = "the limit of %d entries kept the newest matches and dropped the oldest %d; the finite payload bound of %d bytes dropped the oldest %d matching entries"
+	if n, _ := fmt.Sscanf(envelope.Data.TruncationReason, both, &kept, &limitDropped, &bound, &payloadDropped); n != 4 {
+		t.Fatalf("the limit and the payload bound both cut the report; the reason must name both, got %q", envelope.Data.TruncationReason)
+	}
+	if kept != 1000 || bound != logsMaxPayloadBytes {
+		t.Errorf("kept = %d, bound = %d, want 1000 and %d", kept, bound, logsMaxPayloadBytes)
+	}
+	if want := len(entries) - len(envelope.Data.Entries); limitDropped+payloadDropped != want {
+		t.Errorf("the reason accounts for %d dropped entries; the report holds %d of %d, so it dropped %d", limitDropped+payloadDropped, len(envelope.Data.Entries), len(entries), want)
+	}
+	var text bytes.Buffer
+	if err := runLogs(context.Background(), logsOptions{
+		stateDir: stateDir,
+		since:    time.Hour,
+		limit:    1000,
+		nowMS:    func() int64 { return time.Now().UnixMilli() },
+	}, &text, &text); err != nil {
+		t.Fatalf("text report: %v", err)
+	}
+	if !strings.Contains(text.String(), envelope.Data.TruncationReason) {
+		t.Errorf("the text report must print the reason of both cuts:\n%s", text.String())
+	}
+}
+
+func TestLogsTruncationReasonNamesOneCut(t *testing.T) {
+	stateDir := t.TempDir()
+	id := strings.Repeat("7", 32)
+	now := time.Now()
+	var entries []observe.LogEntry
+	for i := 0; i < 5; i++ {
+		entries = append(entries, logEntryAt(id, "ingest", observe.LevelInfo, observe.EventSummary, now.Add(-time.Duration(5-i)*time.Second)))
+	}
+	seedLogInstance(t, stateDir, id, "ingest", now.UnixMilli(), entries)
+	envelope, out, err := runLogsForTest(t, "--state", stateDir, "--since", "1h", "--limit", "2", "--json")
+	if err != nil {
+		t.Fatalf("a limited report must not fail: %v (%s)", err, out)
+	}
+	var kept, dropped int
+	if n, _ := fmt.Sscanf(envelope.Data.TruncationReason, "the limit of %d entries kept the newest matches and dropped the oldest %d", &kept, &dropped); n != 2 || kept != 2 || dropped != 3 {
+		t.Errorf("reason = %q, want the limit with its two counts", envelope.Data.TruncationReason)
+	}
+}
+
 type syncBuf struct {
 	mu  sync.Mutex
 	buf bytes.Buffer

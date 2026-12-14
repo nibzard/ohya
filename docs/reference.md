@@ -1471,22 +1471,26 @@ back to one sanitized stderr notice per minute and keeps counting.
 
 The command filters with `--since` (default 10m), `--level` (that
 severity and above), `--component`, and `--limit` (default 100, maximum
-1000, newest entries win). A finite report stops at 1 MiB of entries and
-says which bound applied; oversize or unreadable lines are skipped and
-counted, never printed. Logs are local only: the command never contacts
-the hub. `--instance` takes the id of one instance, 32 lowercase hex
-characters (`ohya status --json` lists one per instance). A malformed id
-is a usage error (exit 2). A well-formed id that names no instance
-directory gives the finding `instance_not_found`: exit 3 for a finite
-report, exit 1 with `--follow`, because there is nothing to stream.
-`--follow` requires exactly one selected instance (`--instance`
-or `--role` disambiguates), replays the lookback window once, then
-streams new entries, follows rotation without re-emitting the rotated
-file, and exits 0 when cancelled. The stream continues at the end of
-what the replay read, so an entry written while the replay runs is not
-lost; a line that is still being written is held until it is complete. With `--follow --json` each entry is
-one independently versioned envelope per line. Exit 3 marks a partial
-report: no instances, skipped lines, or an unreadable instance.
+1000, newest entries win). A finite report stops at 1 MiB of entries
+and says which bound applied, with the count of the entries it
+dropped; when the limit and the payload bound both cut the report,
+`truncation_reason` names both cuts. Oversize or unreadable lines are
+skipped and counted, never printed. Logs are local only: the command
+never contacts the hub. `--instance` takes the id of one instance, 32
+lowercase hex characters (`ohya status --json` lists one per
+instance). A malformed id is a usage error (exit 2). A well-formed id
+that names no instance directory gives the finding
+`instance_not_found`: exit 3 for a finite report, exit 1 with
+`--follow`, because there is nothing to stream. `--follow` requires
+exactly one selected instance (`--instance` or `--role` disambiguates),
+replays the lookback window once, then streams new entries, follows
+rotation without re-emitting the rotated file, and exits 0 when
+cancelled. The stream continues at the end of what the replay read, so
+an entry written while the replay runs is not lost; a line that is
+still being written is held until it is complete. With `--follow
+--json` each entry is one independently versioned envelope per line.
+Exit 3 marks a partial report: no instances, skipped lines, or an
+unreadable instance.
 
 ### `ohya diagnose`
 

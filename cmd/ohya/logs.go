@@ -268,10 +268,10 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 		}
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].TimeMS < all[j].TimeMS })
+	var cuts []string
 	if len(all) > o.limit {
+		cuts = append(cuts, fmt.Sprintf("the limit of %d entries kept the newest matches and dropped the oldest %d", o.limit, len(all)-o.limit))
 		all = all[len(all)-o.limit:]
-		data.Truncated = true
-		data.TruncationReason = fmt.Sprintf("the limit of %d entries kept the newest matches", o.limit)
 	}
 	payload := 0
 	start := len(all)
@@ -281,12 +281,15 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 			break
 		}
 		if payload+len(encoded) > logsMaxPayloadBytes && len(all)-start > 0 {
-			data.Truncated = true
-			data.TruncationReason = fmt.Sprintf("the finite payload bound of %d bytes dropped the oldest %d matching entries", logsMaxPayloadBytes, start)
+			cuts = append(cuts, fmt.Sprintf("the finite payload bound of %d bytes dropped the oldest %d matching entries", logsMaxPayloadBytes, start))
 			break
 		}
 		payload += len(encoded)
 		start--
+	}
+	if len(cuts) > 0 {
+		data.Truncated = true
+		data.TruncationReason = strings.Join(cuts, "; ")
 	}
 	data.Entries = make([]observe.LogEntry, 0, len(all)-start)
 	data.Entries = append(data.Entries, all[start:]...)
