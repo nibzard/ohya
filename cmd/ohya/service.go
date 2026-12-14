@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -180,7 +181,7 @@ func writeServiceStatusText(w io.Writer, res setup.ServiceStatus) {
 	if res.Edited {
 		notes = append(notes, "edited")
 	}
-	if res.Detail != "" {
+	if res.Detail != "" && !slices.Contains(notes, res.Detail) {
 		notes = append(notes, res.Detail)
 	}
 	line := fmt.Sprintf("%s  %s", s.bold(name), state)

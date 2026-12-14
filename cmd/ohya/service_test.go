@@ -55,11 +55,11 @@ func installServiceHookStub(t *testing.T, initialLoaded, initialRunning bool) (*
 	return &loaded, &running
 }
 
-func seedCLIOwnedService(t *testing.T, hub bool) string {
+func seedCLIOwnedService(t *testing.T, hub bool) (state, unit string) {
 	t.Helper()
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
-	state := filepath.Join(root, "state")
+	state = filepath.Join(root, "state")
 	planFn := setup.ServicePlan
 	receiptName := "service.json"
 	if hub {
@@ -73,11 +73,11 @@ func seedCLIOwnedService(t *testing.T, hub bool) string {
 	if _, err := setup.ApplyFile(service.Path, filepath.Join(state, "setup", receiptName), service.Content); err != nil {
 		t.Fatal(err)
 	}
-	return state
+	return state, service.Path
 }
 
 func TestServiceCLIJSONAndTextFlow(t *testing.T) {
-	state := seedCLIOwnedService(t, false)
+	state, _ := seedCLIOwnedService(t, false)
 	installServiceHookStub(t, true, true)
 
 	code, out, stderr := runCLI("service", "status", "--state", state, "--json")
@@ -130,7 +130,7 @@ func TestServiceCLIJSONAndTextFlow(t *testing.T) {
 }
 
 func TestServiceCLIReportsAStoppedServiceAsStopped(t *testing.T) {
-	state := seedCLIOwnedService(t, false)
+	state, _ := seedCLIOwnedService(t, false)
 	installServiceHookStub(t, false, false)
 
 	code, out, stderr := runCLI("service", "status", "--state", state)
@@ -142,8 +142,36 @@ func TestServiceCLIReportsAStoppedServiceAsStopped(t *testing.T) {
 	}
 
 	code, out, stderr = runCLI("service", "stop", "--state", state)
-	if code != 0 || stderr != "" || !strings.HasPrefix(out, "memory service  stopped  (already stopped") {
-		t.Fatalf("stop exit=%d text=%q stderr=%q; want a no-op", code, out, stderr)
+	if code != 0 || stderr != "" || out != "memory service  stopped  (already stopped)\n" {
+		t.Fatalf("stop exit=%d text=%q stderr=%q; want a no-op with one note", code, out, stderr)
+	}
+}
+
+func TestServiceCLIReportsARunningServiceAsRunning(t *testing.T) {
+	state, _ := seedCLIOwnedService(t, false)
+	installServiceHookStub(t, true, true)
+
+	code, out, stderr := runCLI("service", "start", "--state", state)
+	if code != 0 || stderr != "" || out != "memory service  running  (already running)\n" {
+		t.Fatalf("start exit=%d text=%q stderr=%q; want a no-op with one note", code, out, stderr)
+	}
+}
+
+func TestServiceCLIPrintsEachNoteOfAnEditedUnitOnce(t *testing.T) {
+	state, unit := seedCLIOwnedService(t, false)
+	installServiceHookStub(t, false, false)
+	if err := os.WriteFile(unit, []byte("# edited by the user\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, out, stderr := runCLI("service", "status", "--state", state)
+	if code != 0 || stderr != "" || out != "memory service  stopped  (edited, unit file was edited after setup; preserved)\n" {
+		t.Fatalf("status exit=%d text=%q stderr=%q; want the edited note and its detail", code, out, stderr)
+	}
+
+	code, out, stderr = runCLI("service", "stop", "--state", state)
+	if code != 0 || stderr != "" || out != "memory service  stopped  (already stopped, edited)\n" {
+		t.Fatalf("stop exit=%d text=%q stderr=%q; want the note of the edited unit file after the no-op note", code, out, stderr)
 	}
 }
 
