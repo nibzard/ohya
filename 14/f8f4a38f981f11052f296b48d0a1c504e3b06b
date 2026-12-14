@@ -1,0 +1,4 @@
+Repair of the review of the fix for audit entries L106 and M3.
+The JSON case of TestSearchSnippetCentersDeepMatch searched the whole
+stdout, which echoes the query. It now decodes the envelope and reads
+the term in matches[0].excerpt. Test-only change.
