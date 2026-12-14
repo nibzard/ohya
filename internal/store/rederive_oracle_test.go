@@ -105,7 +105,12 @@ type oracleRecord struct {
 }
 
 func oracleWalkAgent(ctx context.Context, tx *sql.Tx, p ParserDeriver, states map[string]*rebuiltSession) error {
-	w, err := prepareEventWriter(ctx, tx, arrivalOriginalQuery,
+	payloads, err := prepareArrivalPayloadReader(ctx, tx)
+	if err != nil {
+		return fmt.Errorf("oracle agent %s: %w", p.Agent, err)
+	}
+	defer payloads.Close()
+	w, err := prepareEventWriter(ctx, tx, payloads,
 		`UPDATE events SET
 		   session_id = ?, time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?,
 		   metadata = ?, ordinal = ?, duplicate_of = ?, parser_version = ?

@@ -70,10 +70,13 @@ checkpoints, tail reads on fresh snapshots, and usage-weighted latency
 estimates; read compatibility (`events`/`events_settled`, `events_fts` +
 `events_cjk_fts`, `memory.Engine` `DenyIdentifiers` authorization,
 statement/decode budgets, redaction, and single-snapshot WAL isolation)
-is verified in `internal/storeanalysis/compat_test.go`, and the D2 packing
-state machine is modeled and TLC-verified in `tla/ArchivePacking.tla`. Live
-ingestion, implementation and the external D1 gates (T099 and two more hubs)
-remain open. Keep the hub format
+is verified in `internal/storeanalysis/compat_test.go`, the D2 packing
+state machine is modeled and TLC-verified in `tla/ArchivePacking.tla`, and
+Event payload reads are centralized in `internal/store/payload.go` and
+verified against all 5 agent fixtures (`internal/store/payload_test.go`,
+`internal/events/payload_fixtures_test.go`). Packed storage rollout
+and the external D1 gates (T099 and two more hubs) remain open. Keep the
+hub format
 unchanged until the benchmark, recovery tests and usage evidence support
 a decision. Use one Go binary and one hub-owned SQLite database.
 
@@ -166,9 +169,11 @@ D1 decision are prerequisites for rollout.
    Every retained Event has exactly one visible representation per snapshot.
    Packing never advances a Cursor, resurrects a purge or alters an
    Acknowledgment.
-2. Centralize payload reads in `internal/store`. Cover retry comparisons,
-   duplicate detection, raw scans, export, rederivation, search, backup
-   and restore. Verify old and new readers against all agent fixtures.
+2. Centralize payload reads in `internal/store` (`internal/store/payload.go`
+   implemented and verified 2026-12-14 in `internal/store/payload_test.go`
+   and `internal/events/payload_fixtures_test.go`). Covers retry comparisons,
+   duplicate detection, raw scans, point reads and full scans for export,
+   rederivation, search, backup and restore across all 5 agent fixtures.
 3. Build a candidate outside the write transaction. Decode it and compare
    each record byte for byte. In one short writer transaction, recheck
    identities, content and parser versions. Publish the block, switch

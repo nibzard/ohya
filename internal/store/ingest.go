@@ -512,38 +512,26 @@ func validateOverlap(ctx context.Context, tx *sql.Tx, b Batch, cursor int64) err
 	if replayed == 0 {
 		return nil
 	}
-	rows, err := tx.QueryContext(ctx,
-		`SELECT source_offset, raw_json FROM events
-		 WHERE source_id = ? AND source_offset >= ? AND source_offset < ?
-		 ORDER BY source_offset`,
-		b.SourceID, b.Events[0].Offset, cursor)
-	if err != nil {
-		return fmt.Errorf("store: ingest source %s: read stored records: %w", b.SourceID, err)
-	}
-	defer rows.Close()
 	stored := 0
-	for rows.Next() {
-		if stored == replayed {
-			break
-		}
-		var offset int64
-		var raw string
-		if err := rows.Scan(&offset, &raw); err != nil {
-			return fmt.Errorf("store: ingest source %s: read stored record: %w", b.SourceID, err)
-		}
-		e := &b.Events[stored]
-		if e.Offset != offset {
-			return fmt.Errorf("store: ingest source %s: stored record sits at offset %d, but the retry covers offset %d below the committed cursor %d: %w",
-				b.SourceID, offset, e.Offset, cursor, ErrBatchRejected)
-		}
-		if e.RawJSON != raw {
-			return fmt.Errorf("store: ingest source %s: conflicting retry at offset %d: the stored record and the retry differ (%d and %d JSON bytes): %w",
-				b.SourceID, offset, len(raw), len(e.RawJSON), ErrBatchRejected)
-		}
-		stored++
-	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("store: ingest source %s: read stored records: %w", b.SourceID, err)
+	err := newPayloadReader(tx).scanSourceRawRange(ctx, b.SourceID, b.Events[0].Offset, cursor,
+		func(offset int64, raw string) (bool, error) {
+			if stored == replayed {
+				return false, nil
+			}
+			e := &b.Events[stored]
+			if e.Offset != offset {
+				return false, fmt.Errorf("store: ingest source %s: stored record sits at offset %d, but the retry covers offset %d below the committed cursor %d: %w",
+					b.SourceID, offset, e.Offset, cursor, ErrBatchRejected)
+			}
+			if e.RawJSON != raw {
+				return false, fmt.Errorf("store: ingest source %s: conflicting retry at offset %d: the stored record and the retry differ (%d and %d JSON bytes): %w",
+					b.SourceID, offset, len(raw), len(e.RawJSON), ErrBatchRejected)
+			}
+			stored++
+			return true, nil
+		})
+	if err != nil {
+		return err
 	}
 	if stored < replayed {
 		return fmt.Errorf("store: ingest source %s: no stored record at offset %d below the committed cursor %d: %w",
@@ -592,7 +580,12 @@ func (d *sessionDelta) add(e *Event) {
 }
 
 func insertEvents(ctx context.Context, tx *sql.Tx, b Batch, cursor int64, deviceID, agent string) (int, int, map[string]*sessionDelta, error) {
-	w, err := prepareEventWriter(ctx, tx, arrivalOriginalQuery,
+	payloads, err := prepareArrivalPayloadReader(ctx, tx)
+	if err != nil {
+		return 0, 0, nil, fmt.Errorf("store: ingest source %s: %w", b.SourceID, err)
+	}
+	defer payloads.Close()
+	w, err := prepareEventWriter(ctx, tx, payloads,
 		`INSERT INTO events (id, session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of, parser_version)
 		 VALUES ((SELECT next_id FROM event_ids), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT (source_id, source_offset) DO NOTHING`)

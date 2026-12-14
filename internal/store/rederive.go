@@ -646,9 +646,6 @@ func sourceIDs(sources []rederiveSource) []string {
 	return ids
 }
 
-const rederiveReadQuery = `SELECT id, source_offset, session_id, text, duplicate_of, parser_version, raw_json FROM events
- WHERE source_id = ? AND source_offset > ? ORDER BY source_offset LIMIT ?`
-
 const rederiveRewriteQuery = `UPDATE events SET
   time_ms = ?, kind = ?, role = ?, tool_name = ?, text = ?,
   metadata = ?, ordinal = ?, parser_version = ?
@@ -659,11 +656,6 @@ const rederiveMoveQuery = `UPDATE events SET
   metadata = ?, ordinal = ?, duplicate_of = ?, parser_version = ?
 WHERE id = ?`
 
-const rederiveOriginalQuery = `SELECT id FROM events
- WHERE session_id = ? AND ordinal = ? AND raw_json = ? AND duplicate_of IS NULL
-   AND (source_id, source_offset) <= (?, ?) AND id <> ?
- LIMIT 1`
-
 type touchedSession struct {
 	state   *rebuiltSession
 	written int
@@ -672,7 +664,6 @@ type touchedSession struct {
 type rederiveWriter struct {
 	*eventWriter
 
-	read           *sql.Stmt
 	refill         *sql.Stmt
 	firstNativeOf  *sql.Stmt
 	setFirstNative *sql.Stmt
@@ -688,8 +679,13 @@ type rederiveWriter struct {
 }
 
 func prepareReDeriveWriter(ctx context.Context, tx *sql.Tx) (*rederiveWriter, error) {
-	w, err := prepareEventWriter(ctx, tx, rederiveOriginalQuery, rederiveMoveQuery)
+	payloads, err := prepareRederivePayloadReader(ctx, tx)
 	if err != nil {
+		return nil, fmt.Errorf("store: re-derive: prepare statement: %w", err)
+	}
+	w, err := prepareEventWriter(ctx, tx, payloads, rederiveMoveQuery)
+	if err != nil {
+		payloads.Close()
 		return nil, fmt.Errorf("store: re-derive: prepare statement: %w", err)
 	}
 	rw := &rederiveWriter{
@@ -700,7 +696,6 @@ func prepareReDeriveWriter(ctx context.Context, tx *sql.Tx) (*rederiveWriter, er
 		dst   **sql.Stmt
 		query string
 	}{
-		{&rw.read, rederiveReadQuery},
 		{&rw.refill, rederiveRewriteQuery},
 		{&rw.firstNativeOf, `SELECT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id WHERE e.id = ?`},
 		{&rw.setFirstNative, `UPDATE sources SET first_native_id = ? WHERE id = ?`},
@@ -725,7 +720,7 @@ func prepareReDeriveWriter(ctx context.Context, tx *sql.Tx) (*rederiveWriter, er
 
 func (w *rederiveWriter) Close() {
 	for _, stmt := range []*sql.Stmt{
-		w.read, w.refill, w.firstNativeOf, w.setFirstNative, w.ftsDelete, w.ftsInsert,
+		w.refill, w.firstNativeOf, w.setFirstNative, w.ftsDelete, w.ftsInsert,
 		w.cjkDelete, w.cjkInsert, w.clearUsage, w.sessionRows, w.sessionSources,
 	} {
 		if stmt != nil {
@@ -733,6 +728,9 @@ func (w *rederiveWriter) Close() {
 		}
 	}
 	w.eventWriter.Close()
+	if w.payloads != nil {
+		w.payloads.Close()
+	}
 }
 
 func (w *rederiveWriter) touch(ctx context.Context, sid string) (*touchedSession, error) {
@@ -819,28 +817,7 @@ func walkSource(ctx context.Context, w *rederiveWriter, p ParserDeriver, src *re
 }
 
 func (w *rederiveWriter) readPage(ctx context.Context, sourceID string, after int64) ([]storedEvent, bool, error) {
-	rows, err := w.read.QueryContext(ctx, sourceID, after, rederiveReadRows)
-	if err != nil {
-		return nil, false, err
-	}
-	defer rows.Close()
-	var page []storedEvent
-	size := 0
-	complete := true
-	for rows.Next() {
-		var e storedEvent
-		if err := rows.Scan(&e.id, &e.offset, &e.session, &e.text, &e.duplicate, &e.version, &e.raw); err != nil {
-			return nil, false, err
-		}
-		page = append(page, e)
-		size += len(e.raw)
-		if size >= rederiveReadBytes {
-			complete = false
-			break
-		}
-	}
-	exhausted := complete && len(page) < rederiveReadRows
-	return page, exhausted, rows.Err()
+	return w.payloads.readRederivePage(ctx, sourceID, after, rederiveReadRows, rederiveReadBytes)
 }
 
 func checkDerived(p ParserDeriver, ev Event, id, offset int64, raw string) error {
@@ -944,15 +921,10 @@ func (w *rederiveWriter) rewrite(ctx context.Context, src *rederiveSource, p Par
 }
 
 func (w *rederiveWriter) originalBefore(ctx context.Context, sid string, e *Event, sourceID string, stored storedEvent) (sql.NullInt64, error) {
-	var id sql.NullInt64
 	if !e.HasOrdinal {
-		return id, nil
+		return sql.NullInt64{}, nil
 	}
-	err := w.findOriginal.QueryRowContext(ctx, sid, e.Ordinal, e.RawJSON, sourceID, stored.offset, stored.id).Scan(&id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return id, nil
-	}
-	return id, err
+	return w.payloads.findOriginalBefore(ctx, sid, e.Ordinal, e.RawJSON, sourceID, stored.offset, stored.id)
 }
 
 func (w *rederiveWriter) reindex(ctx context.Context, id int64, oldText, newText sql.NullString) error {
