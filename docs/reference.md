@@ -510,7 +510,11 @@ decoder. Older clients can sync a packed database but fail to query
 
 `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` accept `--replica`
 to query `replica.db` directly, and `--remote` automatically falls back to a
-local read-only replica with a stderr warning when the primary is unreachable. An exchange that fails on the connection — a failed
+local read-only replica with a stderr warning when the primary is unreachable.
+Every reader of a replica, also the one of `ohya mcp --replica`, opens
+`replica.db` read-only with the reader driver of the store, so the SQL
+functions of the store such as `cjk_bigrams()` work on a replica as on a hub.
+An exchange that fails on the connection — a failed
 request write or reply read — makes the same call drop the connection,
 reconnect, and repeat the exchange once. When that fails too, the tool
 error names the first attempt and how long it ran. A failed first dial or

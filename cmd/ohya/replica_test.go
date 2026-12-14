@@ -276,6 +276,44 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	_ = io.Discard
 }
 
+func TestReplicaReadersServeTheFunctionsOfTheStore(t *testing.T) {
+	_, srv := setupCLIFakeReplica(t, "hub-cli-functions", "ohya_rep_cli")
+	repDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"replica", "enroll", "--endpoint", srv.URL, "--hub-id", "hub-cli-functions", "--token", "ohya_rep_cli", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica enroll: %v (%s)", err, stdout.String())
+	}
+	if err := run([]string{"replica", "sync", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica sync: %v (%s)", err, stdout.String())
+	}
+	const word = "認証処理"
+	const query = "SELECT cjk_bigrams('" + word + "') AS bigrams"
+	want := store.CJKBigrams(word)
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := runSQLCommand([]string{"--replica", "--state", repDir, query}, strings.NewReader(""), &stdout, &stderr); err != nil {
+		t.Fatalf("sql --replica with a function of the store: %v (%s)", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), want) {
+		t.Fatalf("sql --replica printed %q, want the bigrams %q", stdout.String(), want)
+	}
+
+	cmd := exec.Command(os.Args[0], "child-mcp", "--replica", "--state", repDir, "--observe", "off")
+	session := connectMcpProcess(t, cmd)
+	result := callSql(t, session, query)
+	if result.IsError {
+		t.Fatalf("mcp --replica with a function of the store: %+v", result)
+	}
+	raw, err := json.Marshal(result.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), want) {
+		t.Fatalf("mcp --replica returned %s, want the bigrams %q", raw, want)
+	}
+}
+
 func TestReplicaCLISyncReportsTheReasonOfAReseed(t *testing.T) {
 	fake, srv := setupCLIFakeReplica(t, "hub-cli-reason", "ohya_rep_cli")
 	repDir := t.TempDir()

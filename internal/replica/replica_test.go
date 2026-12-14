@@ -386,6 +386,33 @@ func queryReplicaCount(t *testing.T, replicaDir, match string) int {
 	return cnt
 }
 
+func TestOpenReaderServesTheFunctionsOfTheStore(t *testing.T) {
+	ctx := context.Background()
+	_, primaryPath := createTestPrimaryDB(t, t.TempDir())
+	srv, ts := newFakeReplicaServer(t, "hub-reader-functions", "tok", 8)
+	dir := enrolledDir(t, ts, "hub-reader-functions", "tok")
+	if err := srv.publish(ctx, primaryPath, false, 1000); err != nil {
+		t.Fatal(err)
+	}
+	mustSync(t, ctx, SyncOptions{Dir: dir}, "seeded")
+	r, err := OpenReader(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	const word = "認証処理"
+	var got string
+	if err := r.QueryRow(`SELECT cjk_bigrams(?)`, word).Scan(&got); err != nil {
+		t.Fatalf("the reader of the replica has no cjk_bigrams: %v", err)
+	}
+	if want := store.CJKBigrams(word); got != want {
+		t.Fatalf("cjk_bigrams(%s) = %q, want %q", word, got, want)
+	}
+	if _, err := r.Exec(`CREATE TABLE written_by_the_reader(a INTEGER)`); err == nil {
+		t.Fatal("the reader of the replica wrote to the database")
+	}
+}
+
 func readLiveReplica(replicaDir, match string) error {
 	staging := DBPath(replicaDir) + stagingSuffix
 	deadline := time.Now().Add(5 * time.Second)
