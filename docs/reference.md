@@ -712,7 +712,10 @@ named source, and it tombstones each of them. A Session matches only when
 the Device, agent, and native ID all match. The named source takes its
 tombstone from the flags, and each other source takes its tombstone from its
 stored row. Run the command once for each recorded source. A second run
-moves the tombstone up to the larger cursor and deletes nothing more.
+moves the tombstone up to the larger cursor and deletes nothing more. With
+`--json`, `cursor_bytes` is the cursor of the tombstone as this hub keeps
+it: the larger of `--cursor` and the cursor that the hub already held for
+the source.
 
 Every stored row also names the parser output version that derived its
 normalized fields (`events.parser_version`), separate from the schema

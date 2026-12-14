@@ -98,6 +98,11 @@ Timestamps are RFC 3339 UTC strings.
   `events` and `bytes` totals. The bytes are the evicted sources'
   committed cursors, the mirrored-transcript measure of ADR 0013.
 - `sources reallow`: `source_id` and `cursor_bytes` (the restored cursor).
+- `sources reconcile-purge` (amendment of 2026-12-14): `source_id` and
+  `cursor_bytes`, the cursor of the tombstone as this hub keeps it after
+  the commit: the larger of `--cursor` and the cursor that the hub already
+  held for the source. Before, the command printed the value of the flag.
+- `devices reconcile-revocation` (amendment of 2026-12-14): `device_id`.
 - `rederive`: `events` (rows of sources that were stale when their chunk
   began; at the end of a complete pass, the stale rows of the plan),
   `sessions` (sessions finalized or dropped), `chunks` (committed

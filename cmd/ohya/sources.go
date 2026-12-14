@@ -157,11 +157,29 @@ func runSourcesReconcilePurge(args []string, stdout, stderr io.Writer) error {
 		return jsonFailurePrint(*asJSON, stdout, sourcesReconcilePurgeSpec.name,
 			classify(err, "reconcile_purge_failed", "verify --device-id and --agent"))
 	}
+	tombstone, err := reconciledTombstone(ctx, hub, sourceID)
+	if err != nil {
+		return jsonFailurePrint(*asJSON, stdout, sourcesReconcilePurgeSpec.name,
+			classify(err, "reconcile_purge_failed", "check the hub database state, then run the command again; a second run deletes nothing more"))
+	}
 	if *asJSON {
 		return printJSON(stdout, sourcesReconcilePurgeSpec.name, reallowJSONData{
-			SourceID: sourceID, CursorBytes: *cursor,
+			SourceID: sourceID, CursorBytes: tombstone.Cursor,
 		})
 	}
 	fmt.Fprintf(stdout, "%s purge reconciled\n", sourceID)
 	return nil
+}
+
+func reconciledTombstone(ctx context.Context, hub *store.DB, sourceID string) (store.PurgedSourceInfo, error) {
+	purged, err := hub.ListPurgedSources(ctx)
+	if err != nil {
+		return store.PurgedSourceInfo{}, err
+	}
+	for _, p := range purged {
+		if p.SourceID == sourceID {
+			return p, nil
+		}
+	}
+	return store.PurgedSourceInfo{}, fmt.Errorf("store: reconcile purged source %s: the hub holds no tombstone after the commit", sourceID)
 }
