@@ -1,0 +1,12 @@
+Audit entries L133, L135, L141, L143, and L149 of the bug audit of
+2026-12-11. Test harness of cmd/ohya.
+childLog guards the buffer of a child with a mutex (L135). The race
+detector flagged nothing on the old code in the run of the fix agent,
+so L135 has no failing proof without the fix.
+startServeChild registers its cleanup right after Start (L141). The
+leak check reads /proc and runs on Linux only.
+startBacklogWriter reports its errors on a channel (L143).
+childExit owns the single Wait of a child (L149). Commit 02e856d adds
+the test that pins the guard of measureFreshness.
+assertRemoteUsageRecords waits for one record per successful poll
+(L133).
