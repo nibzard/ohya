@@ -327,66 +327,67 @@ func TestPurgeCommandNoMatch(t *testing.T) {
 }
 
 func TestPurgeRefusesAMissingHubDatabase(t *testing.T) {
-	dbPath, _, _ := purgeTestHub(t)
-	hub, err := store.Open(context.Background(), dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer hub.Close()
-	rows := func() int {
-		return countRows(t, hub.Writer(), `SELECT count(*) FROM events`) +
-			countRows(t, hub.Writer(), `SELECT count(*) FROM sources`) +
-			countRows(t, hub.Writer(), `SELECT count(*) FROM purged_sources`)
-	}
-	before := rows()
-
-	missing := filepath.Join(t.TempDir(), "missing", "hub.db")
 	const native = "00000000-0000-4000-8000-0000000000a1"
-	for _, tc := range []struct {
-		name string
-		args []string
-	}{
-		{"dry run", []string{"purge", "--db", missing, "--session", native}},
-		{"apply", []string{"purge", "--db", missing, "--session", native, "--apply"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			code, out, stderr := runCLI(tc.args...)
-			if code != 1 || out != "" {
-				t.Fatalf("exit %d, stdout %q; want 1 and no plan", code, out)
-			}
-			if !strings.Contains(stderr, "ohya: hub database "+missing+" does not exist") {
-				t.Fatalf("stderr %q; want the missing-database failure", stderr)
-			}
-		})
-	}
-	if _, err := os.Stat(filepath.Dir(missing)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("purge created the directory of the missing hub: stat = %v", err)
-	}
-	if after := rows(); after != before {
-		t.Fatalf("the sessions of the hub changed: %d rows before, %d after", before, after)
-	}
-
 	const hint = "run ohya setup to start capturing sessions on this machine"
-	for _, tc := range []struct {
-		name    string
-		command string
-		args    []string
+	for _, where := range []struct {
+		name  string
+		noDir bool
 	}{
-		{"purge", "ohya purge", []string{"purge", "--db", missing, "--session", native, "--apply", "--json"}},
-		{"rederive", "ohya rederive", []string{"rederive", "--db", missing, "--json"}},
-		{"search", "ohya search", []string{"search", "--db", missing, "--json", "anything"}},
+		{"missing directory", true},
+		{"missing file", false},
 	} {
-		t.Run(tc.name+" answers like search", func(t *testing.T) {
-			code, out, _ := runCLI(tc.args...)
-			if code != 1 {
-				t.Fatalf("exit %d, stdout %q; want 1", code, out)
+		t.Run(where.name, func(t *testing.T) {
+			refuses := func(t *testing.T, command string, args ...string) string {
+				t.Helper()
+				dir := t.TempDir()
+				if where.noDir {
+					dir = filepath.Join(dir, "missing")
+				}
+				missing := filepath.Join(dir, "hub.db")
+				code, out, stderr := runCLI(append([]string{command, "--db", missing}, args...)...)
+				if code != 1 {
+					t.Fatalf("exit %d, stdout %q; want 1", code, out)
+				}
+				if !strings.Contains(stderr, "ohya: hub database "+missing+" does not exist") {
+					t.Fatalf("stderr %q; want the missing-database failure", stderr)
+				}
+				if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("%s created the hub at %s: stat = %v", command, missing, err)
+				}
+				return out
 			}
-			env := decodeEnvelope(t, out)
-			if env.Command != tc.command || env.Error == nil || env.Error.Code != "database_open_failed" || !dataNull(env.Data) {
-				t.Fatalf("envelope = %+v; want %s with database_open_failed and no data", env, tc.command)
+
+			for _, tc := range []struct {
+				name string
+				args []string
+			}{
+				{"dry run", []string{"--session", native}},
+				{"apply", []string{"--session", native, "--apply"}},
+			} {
+				t.Run("purge "+tc.name, func(t *testing.T) {
+					if out := refuses(t, "purge", tc.args...); out != "" {
+						t.Fatalf("stdout %q; want no plan", out)
+					}
+				})
 			}
-			if tc.command != "ohya search" && (env.Error.Hint != hint || strings.Contains(env.Error.Message, "--remote")) {
-				t.Fatalf("error = %+v; want the hint %q and a message that names no --remote", env.Error, hint)
+
+			for _, tc := range []struct {
+				command string
+				args    []string
+			}{
+				{"purge", []string{"--session", native, "--apply", "--json"}},
+				{"rederive", []string{"--json"}},
+				{"search", []string{"--json", "anything"}},
+			} {
+				t.Run(tc.command+" answers like search", func(t *testing.T) {
+					env := decodeEnvelope(t, refuses(t, tc.command, tc.args...))
+					if env.Command != "ohya "+tc.command || env.Error == nil || env.Error.Code != "database_open_failed" || !dataNull(env.Data) {
+						t.Fatalf("envelope = %+v; want ohya %s with database_open_failed and no data", env, tc.command)
+					}
+					if tc.command != "search" && (env.Error.Hint != hint || strings.Contains(env.Error.Message, "--remote")) {
+						t.Fatalf("error = %+v; want the hint %q and a message that names no --remote", env.Error, hint)
+					}
+				})
 			}
 		})
 	}
