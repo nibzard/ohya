@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L80 (fix): fixed. Commit: 4a0cfeb. Test: TestRunOnceStopsTheDaemonWhenAProbeFails (perf/observeoverhead). `runOnce` stops the ingest daemon on each return after it started the daemon.
