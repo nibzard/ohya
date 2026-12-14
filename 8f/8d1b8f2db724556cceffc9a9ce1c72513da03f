@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit store.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L41 (fix): fixed. Test: TestReDerivePrunesTheWorkspaceOfADroppedSession, TestReDeriveMovesSessions. finishSessions in internal/store/rederive.go now writes the aggregates first and drops an emptied session through the purge deletion, so a unit that edits the same function must merge after 5e528a5.
