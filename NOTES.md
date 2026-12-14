@@ -32,12 +32,14 @@ How to use this file:
   `ErrDecodeBudget`, redaction, and single-snapshot WAL isolation.
   Plan 004 D2's TLA+ state machine (`tla/ArchivePacking.tla`, covering
   packing, snapshots, GC, purge, rederivation, restart, disable/export,
-  and rollback) is also TLC-verified (`ArchivePacking.cfg`: 1,178,576
+  and rollback) is TLC-verified (`ArchivePacking.cfg`: 1,178,576
   distinct states, `ArchivePackingLiveness.cfg`, plus 3 caught mutations),
-  and D2 step 2 payload reads are centralized in
-  `internal/store/payload.go` (covering retry comparisons, duplicate
-  detection, raw scans, export/point reads, and rederivation, verified
-  across all 5 agent fixtures including search and backup/restore).
+  and the opt-in D2 archive storage engine is implemented and verified
+  (`internal/store/payload.go`, `archive_codec.go` + `FuzzDecodeArchiveBlock`,
+  `archive_schema.go`, `archive_pack.go`, `archive_migrate.go`,
+  `internal/memory/query.go` default `ArchiveDeniedIdentifiers` +
+  `MaxDecodeBytes`, and `internal/events/archive_e2e_test.go` across all
+  5 agent fixtures; schema 19 remains default until external D1 gates clear).
   Remaining D1 gates are external: T099 (129/200 Codex calls) and runs on
   2 more hubs. Keep bulk JSON analysis separate (3 Sessions made 85% of
   explicit raw queries in 30d). See `/notes/2026-12-14-ohya-hub-storage.md`.

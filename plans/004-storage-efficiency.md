@@ -72,13 +72,13 @@ estimates; read compatibility (`events`/`events_settled`, `events_fts` +
 statement/decode budgets, redaction, and single-snapshot WAL isolation)
 is verified in `internal/storeanalysis/compat_test.go`, the D2 packing
 state machine is modeled and TLC-verified in `tla/ArchivePacking.tla`, and
-Event payload reads are centralized in `internal/store/payload.go` and
-verified against all 5 agent fixtures (`internal/store/payload_test.go`,
-`internal/events/payload_fixtures_test.go`). Packed storage rollout
-and the external D1 gates (T099 and two more hubs) remain open. Keep the
-hub format
-unchanged until the benchmark, recovery tests and usage evidence support
-a decision. Use one Go binary and one hub-owned SQLite database.
+the opt-in D2 archive storage engine is implemented and verified across all
+5 agent fixtures (`internal/store/payload.go`, `internal/store/archive_codec.go`,
+`internal/store/archive_schema.go`, `internal/store/archive_pack.go`,
+`internal/store/archive_migrate.go`, `internal/memory/query.go`, and
+`internal/events/archive_e2e_test.go`). Default hubs remain unchanged on
+schema 19 until the external D1 gates (T099 and two more hubs) support a
+live pilot cutover. Use one Go binary and one hub-owned SQLite database.
 
 The [storage experiment](../docs/storage-analysis.md) projects 6.44 to
 7.79 GiB for compressed originals, a compact Event directory and search
@@ -174,27 +174,31 @@ D1 decision are prerequisites for rollout.
    and `internal/events/payload_fixtures_test.go`). Covers retry comparisons,
    duplicate detection, raw scans, point reads and full scans for export,
    rederivation, search, backup and restore across all 5 agent fixtures.
-3. Build a candidate outside the write transaction. Decode it and compare
-   each record byte for byte. In one short writer transaction, recheck
-   identities, content and parser versions. Publish the block, switch
-   locations and retire old payloads together. Discard stale work.
-4. Keep purge and rederivation atomic at their existing boundaries.
-   Rebuild any affected block from surviving records. Invalidate cached
-   generations. Test corruption, disk exhaustion, process termination at
-   each transition and recovery from a verified backup.
-5. Rehearse a compact rebuild on separate storage. Measure peak space for
-   the source, destination, recovery point, temporary files and write-ahead
-   log. Free pages inside a SQLite file do not guarantee a smaller file.
-   Refuse migration if space or recovery checks fail.
-6. Pilot on one opted-in hub. Quiesce writes for final reconciliation and
-   cutover. Compare counts, hashes, Cursors, annotations, purge state,
-   queries and integrity checks before resuming. Keep the verified original
-   until rollback has been rehearsed. Protect the backup under the same
-   retention and purge rules.
-7. Disabling packing must leave all existing blocks readable. Before
-   resuming writes, rollback can restore the original. After new commits,
-   export the current state to the previous format and verify it before
-   switching back. Never replace newer acknowledged data with a stale copy.
+3. Build a candidate outside the write transaction (`internal/store/archive_pack.go`
+   and `EncodeArchiveBlock` in `internal/store/archive_codec.go` implemented
+   2026-12-14). Decodes and compares every slot byte for byte, then rechecks
+   identities, content and parser versions in one short writer transaction,
+   publishing `event_blocks`, switching `event_records` locations and retiring
+   inline payloads together while discarding stale work.
+4. Keep purge and rederivation atomic at their existing boundaries
+   (`internal/store/purge.go`, `internal/store/rederive.go`, `GCArchiveBlocks`,
+   and cache generation invalidation; tested across corruption, fuzzing in
+   `FuzzDecodeArchiveBlock`, concurrent ingest/purge/rederive, pinned WAL
+   snapshots and backup recovery).
+5. Rehearse a compact rebuild on separate storage (`CompactRebuildArchive`
+   and `ArchiveSpaceReport` in `internal/store/archive_migrate.go`). Checks
+   destination and backup free space before staging (`ErrArchiveSpace`),
+   measures source/backup/destination/peak WAL sizes, rebuilds search
+   indexes, and refuses publication if integrity, FK, or equivalence checks
+   fail.
+6. Pilot on one opted-in hub using `VerifyArchiveEquivalence` (comparing
+   counts, SHA-256 digests, Cursors, annotations, purged sources, queries,
+   foreign keys, and `FTSIndexConsistent`) and `KeepBackupPath`. Live hub
+   cutover stays gated on external D1 completion (T099 and two more hubs).
+7. Disabling packing (`SetPackingEnabled(false)`), live unpack (`UnpackArchiveToLive`),
+   and rollback export (`ExportUnpackedArchive`) leave existing blocks
+   readable, preserve newer acknowledged commits and purges, and export
+   verified plain schema-19 databases back with `VerifyArchiveEquivalence`.
 
 ### D3. Optimize from measured workload
 
