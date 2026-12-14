@@ -1,5 +1,15 @@
 # Project learnings
 
+## 2026-12-14 · Hub storage
+
+- Measure compression against the whole database. On 100,000 Events,
+  Zstandard reduced raw records by 2.18× individually and 4.31× in
+  groups of 500. Adding text and metadata increased the compressed
+  sample from 100.5 to 110.9 MB. The search index still needs its own
+  budget. Its block payload alone took 1.46 GiB on a 31.88 GiB hub.
+  See [plan 004](plans/004-storage-efficiency.md) and
+  `/notes/2026-12-14-ohya-hub-storage.md`.
+
 ## 2026-12-13 · Statement memory budget of the `sql` tool (H2)
 
 - One limit on one value does not bound a statement. SQLite multiplies

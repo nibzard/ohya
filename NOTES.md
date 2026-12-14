@@ -16,6 +16,11 @@ How to use this file:
   the backlog; use this file for unresolved working knowledge.
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
+- Hub storage (2026-12-14). Plan 004 D1 should compare joint compression
+  of raw records, text and metadata with raw-only blocks. Measure snippet
+  latency and peak migration space. One Device likely drove most of the
+  growth on December 8. See `/notes/2026-12-14-ohya-hub-storage.md`.
+
 - Recall during an ingest outage (2026-12-11). A host memory shortage
   killed the ingest service and systemd reached its restart limit. Recall
   still returned older sessions without an ingest warning. See
