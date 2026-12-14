@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M21 (fix): fixed. Commit: bbfef7b. Test: TestParseMetaRecordHasItsOwnContentForm (internal/claudecode), TestClaudeCodeMetaRecordSetsNoPrompt (internal/events), TestRederiveMovesAClaudeCodeMetaRecordOutOfTheFirstPrompt (cmd/ohya). Claude Code parser output is 4 now: add the row `claudecode
