@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit mcp.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M19 (fix): fixed. Test: TestPublishedRecipesRunVerbatim. DB.md:1100-1120 still repeats the old handoff recipe and the old sentence, and DB.md is out of my scope, so another unit must update them.
