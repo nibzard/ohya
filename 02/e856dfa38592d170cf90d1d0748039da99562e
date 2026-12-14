@@ -1,0 +1,5 @@
+Repair of the review of the fix for audit entry L149.
+TestChildExitReportsTheEndOfWait pins exitedChildren, the guard of
+measureFreshness. The review found that the whole package passed with
+an empty report.
+Test-only change.
