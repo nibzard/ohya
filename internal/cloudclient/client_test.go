@@ -394,6 +394,49 @@ func TestExportKeepsTheOldFilesWhenAMemberIsADirectory(t *testing.T) {
 	}
 }
 
+func TestExportMovesNoFileWhenAMemberIsADirectory(t *testing.T) {
+	base := t.TempDir()
+	outDir, stage := filepath.Join(base, "out"), filepath.Join(base, "stage")
+	for _, dir := range []string{outDir, stage, filepath.Join(outDir, "registry.db")} {
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	members := []string{"SHA256SUMS", "hub.db", "manifest.json", "registry.db"}
+	for _, name := range members {
+		if err := os.WriteFile(filepath.Join(stage, name), []byte("new "+name), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := map[string]string{"hub.db": "old hub", "manifest.json": "old manifest"}
+	for name, body := range old {
+		if err := os.WriteFile(filepath.Join(outDir, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	err := publishExport(stage, outDir, members)
+	if err == nil || !strings.Contains(err.Error(), "registry.db in the output directory is a directory") {
+		t.Fatalf("publishExport = %v; want the error that names the directory registry.db", err)
+	}
+	for name, body := range old {
+		if got, err := os.ReadFile(filepath.Join(outDir, name)); err != nil || string(got) != body {
+			t.Fatalf("%s in the output directory is %q (%v); a refused publish must not change it", name, got, err)
+		}
+	}
+	if got := outputDirNames(t, outDir); !slices.Equal(got, []string{"hub.db", "manifest.json", "registry.db"}) {
+		t.Fatalf("the output directory holds %v", got)
+	}
+	for _, name := range members {
+		got, err := os.ReadFile(filepath.Join(stage, name))
+		if err != nil || string(got) != "new "+name {
+			t.Fatalf("%s in the stage is %q (%v); the check of every name runs before the first move", name, got, err)
+		}
+	}
+	if got := outputDirNames(t, stage); !slices.Equal(got, members) {
+		t.Fatalf("the stage holds %v; a refused publish must create no directory for old files", got)
+	}
+}
+
 func TestPublishExportMovesTheOldFilesBack(t *testing.T) {
 	base := t.TempDir()
 	outDir, stage := filepath.Join(base, "out"), filepath.Join(base, "stage")

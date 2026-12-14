@@ -319,6 +319,11 @@ func openExportStage(outDir string) (string, error) {
 }
 
 func publishExport(stage, outDir string, names []string) error {
+	for _, name := range names {
+		if info, err := os.Lstat(filepath.Join(outDir, name)); err == nil && info.IsDir() {
+			return fmt.Errorf("cloudclient: %s in the output directory is a directory", name)
+		}
+	}
 	previous, err := os.MkdirTemp(stage, previousDirPrefix)
 	if err != nil {
 		return err
@@ -341,9 +346,6 @@ func publishExport(stage, outDir string, names []string) error {
 	}
 	for _, name := range names {
 		target := filepath.Join(outDir, name)
-		if info, err := os.Lstat(target); err == nil && info.IsDir() {
-			return restore(fmt.Errorf("cloudclient: %s in the output directory is a directory", name))
-		}
 		if err := os.Rename(target, filepath.Join(previous, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return restore(err)
 		}
