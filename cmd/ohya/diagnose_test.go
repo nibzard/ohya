@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,6 +19,51 @@ func runDiagnoseForTest(t *testing.T, args ...string) (string, error) {
 	var stdout, stderr bytes.Buffer
 	err := runDiagnoseCommand(args, &stdout, &stderr)
 	return stderr.String(), err
+}
+
+func readDiagnoseArtifact(t *testing.T, path string) diagnoseData {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var data diagnoseData
+	if err := json.Unmarshal(raw, &data); err != nil {
+		t.Fatalf("artifact must decode: %v", err)
+	}
+	return data
+}
+
+func runDiagnoseInto(t *testing.T, output string, args ...string) diagnoseData {
+	t.Helper()
+	if _, err := runDiagnoseForTest(t, append(args, "--output", output, "--force")...); err != nil && !errors.Is(err, errDegraded) {
+		t.Fatalf("diagnose failed: %v", err)
+	}
+	return readDiagnoseArtifact(t, output)
+}
+
+func TestDiagnoseStateDirectorySelectsItsHubDatabase(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	homeDB := filepath.Join(home, ".ohya", "hub.db")
+	writeFile(t, homeDB, strings.Repeat("h", 4096))
+	stateDir := t.TempDir()
+	stateDB := filepath.Join(stateDir, "hub.db")
+	writeFile(t, stateDB, strings.Repeat("s", 300000))
+	output := filepath.Join(stateDir, "diag.json")
+
+	data := runDiagnoseInto(t, output, "--state", stateDir)
+	if data.Status == nil {
+		t.Fatal("status section missing")
+	}
+	if data.Status.Storage.Path == nil || *data.Status.Storage.Path != stateDB || data.Status.Storage.Files["db"] != 300000 {
+		t.Fatalf("storage = %+v; want the sizes of %s, the hub.db of --state", data.Status.Storage, stateDB)
+	}
+
+	data = runDiagnoseInto(t, output, "--state", stateDir, "--db", homeDB)
+	if data.Status.Storage.Path == nil || *data.Status.Storage.Path != homeDB || data.Status.Storage.Files["db"] != 4096 {
+		t.Fatalf("storage = %+v; want the sizes of the --db database", data.Status.Storage)
+	}
 }
 
 func TestDiagnoseExportsPrivateArtifactWithSections(t *testing.T) {

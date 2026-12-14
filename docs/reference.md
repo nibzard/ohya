@@ -1438,6 +1438,12 @@ partial artifact with the failure identified replaces an abort. Exit 0
 means the artifact is complete; exit 3 means partial (for example the
 remote gap or an unreadable local section).
 
+`--state DIR` names the directory whose `observe/` tree holds the
+sections; without it, the directory of `--db` is the state directory.
+As for `ohya status`, `--state` alone also selects `hub.db` in that
+directory for the storage sizes of the status section. Pass `--db` to
+report another database.
+
 ## Setup and installer
 
 The integrated installer is under development; see
