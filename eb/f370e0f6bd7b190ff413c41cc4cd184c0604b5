@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit sync-hub.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M34 (fix): fixed. Commit: ebf370e. Test: TestOwnershipAndIdentity, TestUnauthenticatedConnectionClose, TestBrokenFramesCloseConnection, TestEndpointFailedHandshakeReleasesPendingAuth; mutation of the audit: the hub answers a refused handshake, a broken frame, and a registration of another device, then drains the connection; failure of each: "the hub holds the connection open in silence until the read deadline; want a close: hubsync: read frame: read tcp ...: i/o timeout"; the same helper in internal/registry fails TestPairingEnrollsAndServes, TestRevocationCheckedOnEveryRequest, TestRevocationCancelsInFlightRequest, and TestRegistryFailureAnswersBusy under a draining refused handshake. none
