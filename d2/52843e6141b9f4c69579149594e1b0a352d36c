@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L79 (fix): fixed. Commit: d252843. Test: TestS0JoinReadsTheGivenTable (perf/recallduration). The shape `s0-join-settled` now reads `events_settled`.
