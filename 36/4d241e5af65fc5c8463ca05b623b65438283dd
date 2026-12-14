@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit setup.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L63 (fix): fixed. Commit: 364d241. Test: TestSetupRewritesKeepTheModeOfAUserFile, TestSetupCreatesAUserFileOwnerOnly, TestWriteModeSetsThePermissionBits. The file in another package is internal/durablefile/durablefile.go: WriteMode sets the permission bits on the temporary file, and Write stays owner-only.
+L63: repaired on c01a394
