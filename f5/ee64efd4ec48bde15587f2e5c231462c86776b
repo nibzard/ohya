@@ -1,0 +1,9 @@
+Fix of the bug audit of 2026-12-11, unit audit-demo.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M40 (fix): fixed. Commit: f5ee64e. Test: audit.ablation.test_harness.NewTestsTest (python3 -m unittest). The stored scores come from the old new_tests, so `harness.py score <run>` must run on each stored run before a `freeze` (protocol amendment 40a).
+L99 (fix): fixed. Commit: f5ee64e. Test: audit.ablation.test_harness.ConditionTest (2 tests, one on the real tree of the base commit). The copy of condition C changes: each run of C that the old code prepared had 15 broken links (amendment 40f).
+L100 (fix): fixed. Commit: f5ee64e. Test: audit.ablation.test_harness.KitTest.test_kit_stops_when_the_base_test_replay_fails_or_a_limit_ends_it. `harness.py kit` now stops when the replay of the base tests fails.
+L101 (fix): fixed. Commit: f5ee64e. Test: audit.ablation.test_harness.KitTest.test_kit_measures_the_cold_and_the_warm_check_each_on_its_own and .test_facts_take_the_warm_check_from_its_own_measurement. The existing `kit.json` has no `warm_make_check`, so the next `facts` writes `{}` until `kit` runs again; `audit/REPORT.md:1579-1580` still describes the old kit.
+L102 (fix): fixed. Commit: f5ee64e. Test: audit.ablation.test_harness.AnalyzeTest.test_one_bash_read_of_the_manifesto_counts_once and ConditionTest.test_each_condition_reads_only_the_instruction_files_that_it_keeps. A Bash read still matches by the last part of the file name, so `cat docs/MANIFESTO.md` in condition A counts as a read of `MANIFESTO.md`.
+L177 (fix): fixed. Commit: f5ee64e. Test: audit.ablation.test_harness.KitTest.test_kit_names_the_log_of_the_last_cold_attempt. The stop of a failed cold check now names `kit-check-3.log`.
