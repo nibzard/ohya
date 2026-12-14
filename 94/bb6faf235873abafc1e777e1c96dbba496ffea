@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L139 (fix): fixed. Commit: f72079f. Test: TestInstallerJoinReadsTerminalWithoutEcho. One change outside my packages: install.sh now runs stty -echo before it prints the prompt, at read_join_code. The test waits for the prompt, then writes the join code, and wants an output without the echo of the code. The old test failed when the installer started slowly.
+L139 (repair): repaired. Commit: 94bb6fa replaces f72079f; the tip 3b14be3 replaces 967956a. Test: none: a commit subject has no test. The subject is now "Wait for the join code prompt in the pty test" (45 characters), and the diff of the old tip and of the new tip against aae4d47 is byte-identical.
