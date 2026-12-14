@@ -23,7 +23,7 @@ the measured limits and how to reproduce them are documented in
 tests run as part of `make check`, and so does the recall evaluation
 guard: `internal/recalleval` replays the synthetic question set in
 [testdata/recall/](testdata/recall/README.md) through the `sql` tool
-engine and fails when a known answer leaves the top 10. To compare commits instead of single
+engine and fails when a known answer leaves the top 10 or does not hold its pinned rank. To compare commits instead of single
 runs, `make bench-save` writes a repeated run (default 10 per benchmark)
 and `make bench-diff BASE=<old> NEW=<new>` prints the benchstat table
 between two saved runs. Use the same development machine for both
@@ -103,6 +103,12 @@ The gate (`cmd/memory-e2e`) works as follows:
   resolves the cited ID through its own session on the `sql` tool.
 - Claude Code gets an environment allowlist (`PATH` and `ANTHROPIC_*`), a
   scratch `HOME`, and an isolated `CLAUDE_CONFIG_DIR`.
+- Both clients work outside the checkout, so its instruction files and
+  skills cannot change a result. `newGate` creates the agent working
+  root with `os.MkdirTemp` under the system temporary directory, each
+  client runs each case in its own directory under that root, and
+  `close` removes the root at exit. The client state and the traces
+  stay under `-out`.
 - Codex keeps the operator's `HOME`, because a mise shim launcher
   busy-spins when `HOME` is redirected (verified 2026-11-14).
   `CODEX_HOME` still isolates every file that Codex reads or writes.
@@ -119,18 +125,19 @@ The gate (`cmd/memory-e2e`) works as follows:
   server-name collision (verified against 0.169.0), which would point
   the gate's `ohya` server at the machine's real hub whenever the gate
   runs under such a tree. `codex mcp list` reads only `$CODEX_HOME`, so
-  the registration check cannot detect this. The gate keeps every
-  codex child's working directory outside all `.codex`-bearing
-  ancestors: it uses the trace tree when that tree is clean, otherwise a
-  scratch directory under the system temporary directory, and it fails
-  fast with the shadowing configs named when no clean location exists.
+  the registration check cannot detect this. The agent working root can
+  itself sit under such a tree. The gate then moves the Codex children
+  to a second scratch directory (`os.TempDir()`, then `/tmp`) that has
+  no such ancestor, and it fails fast with the shadowing configs named
+  when no clean location exists.
 - Codex emits WebSocket fallback error items even on successful runs: the
   wss endpoint rejects API-key auth, Codex falls back to HTTPS, and the
   run completes. The observed message starts with "Falling back from
   WebSockets to HTTPS transport." The trace parser records each error
-  item and keeps reading. That known fallback item is report-only — it
-  is printed in the report as a note and never fails a case. Any other
-  error item still fails the case, so an unexpected Codex error on a
+  item and each top-level `error` event, and keeps reading. That known
+  fallback message is report-only in both forms: it is printed in the
+  report as a note and never fails a case. Any other error item or
+  error event still fails the case, so an unexpected Codex error on a
   release run stays visible.
 
 ## Command implementation
