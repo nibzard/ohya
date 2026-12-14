@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L117 (fix): fixed. Commit: 21f3ed3. Test: TestDeviceDrainAfterFailedDial. Test change only; the guard on d.started was correct. The dial runs under the live context of the test, the test asserts that the device resets its client, and then it calls Drain. Without the guard in the product the new test causes a nil pointer panic; the old test passed.
