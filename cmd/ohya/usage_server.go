@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -25,6 +26,7 @@ func collectServerUsage(stateDir string, window usageWindow) (*usageServer, erro
 	readCalls := map[string]int64{}
 	functionCalls := map[string]int64{}
 	latencies := map[string][]float64{}
+	var readErrs []error
 	for _, path := range matches {
 		instance := filepath.Base(filepath.Dir(path))
 		if !instances[instance] {
@@ -32,7 +34,7 @@ func collectServerUsage(stateDir string, window usageWindow) (*usageServer, erro
 			server.Instances++
 		}
 		if err := readUsageFile(path, window, server, weekCalls, outcomeCalls, readCalls, functionCalls, latencies); err != nil {
-			return nil, err
+			readErrs = append(readErrs, fmt.Errorf("%s: %w", path, err))
 		}
 	}
 	server.Found = len(matches) > 0
@@ -69,7 +71,7 @@ func collectServerUsage(stateDir string, window usageWindow) (*usageServer, erro
 		server.LatencyMS = append(server.LatencyMS, latencyStat(tool, values))
 	}
 	sort.Slice(server.LatencyMS, func(i, j int) bool { return server.LatencyMS[i].Tool < server.LatencyMS[j].Tool })
-	return server, nil
+	return server, errors.Join(readErrs...)
 }
 
 func readUsageFile(

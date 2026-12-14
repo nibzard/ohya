@@ -304,13 +304,17 @@ func TestUsageReportTranscriptEvidence(t *testing.T) {
 		}
 	}
 
-	for _, stat := range report.Transcript.ResultBytes {
+	var sqlSizes *usageResultSize
+	for i, stat := range report.Transcript.ResultBytes {
 		if stat.Tool == "sql" {
-			wantMax := int64(len(usageTimeoutResult))
-			if stat.N != 4 || stat.MaxBytes != wantMax {
-				t.Fatalf("sql result bytes = %+v, want n 4 max %d", stat, wantMax)
-			}
+			sqlSizes = &report.Transcript.ResultBytes[i]
 		}
+	}
+	if sqlSizes == nil {
+		t.Fatalf("result_bytes holds no sql row: %+v", report.Transcript.ResultBytes)
+	}
+	if wantMax := int64(len(usageTimeoutResult)); sqlSizes.N != 4 || sqlSizes.MaxBytes != wantMax {
+		t.Fatalf("sql result bytes = %+v, want n 4 max %d", sqlSizes, wantMax)
 	}
 
 	if report.Transcript.RawJSONCalls != 1 {
@@ -326,19 +330,15 @@ func TestUsageReportTranscriptEvidence(t *testing.T) {
 		t.Fatalf("sessions with calls = %d, want the calling claude session and the codex thread", report.Transcript.SessionsWithCalls)
 	}
 
-	week := isoWeek(1794784320000)
 	var weekRows int
 	for _, row := range report.Transcript.ByAgentDeviceWeek {
-		if row.Week == "" {
-			t.Fatalf("week missing on row %+v", row)
+		if row.Week != "2026-W46" {
+			t.Fatalf("week of row %+v = %q; want the ISO week 2026-W46 of 2026-11-15", row, row.Week)
 		}
 		weekRows += int(row.Calls)
 	}
 	if weekRows != 6 {
 		t.Fatalf("by_agent_device_week calls sum = %d, want 6", weekRows)
-	}
-	if week == "" {
-		t.Fatal("isoWeek helper returned an empty label")
 	}
 }
 
@@ -494,8 +494,150 @@ func TestUsageReportServerRecords(t *testing.T) {
 		key := row.Tool + "/" + row.Client + "/" + row.Path + "/" + row.Week
 		found[key] += row.Calls
 	}
-	if found["sql/claude-code/local/"+isoWeek(1794786000000)] != 2 {
-		t.Fatalf("by_tool_client_week = %+v", server.ByToolClientWeek)
+	if found["sql/claude-code/local/2026-W46"] != 2 {
+		t.Fatalf("by_tool_client_week = %+v, want 2 calls of sql in the ISO week 2026-W46", server.ByToolClientWeek)
+	}
+}
+
+func TestUsageReportKeepsRecordsBeforeAnUnreadableFile(t *testing.T) {
+	dbPath, stateDir := buildUsageHub(t)
+	instanceDir := filepath.Join(stateDir, "observe", "0123456789abcdef0123456789abcdef")
+	if err := os.MkdirAll(instanceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		usageServerLine(t, 1794786000000, "sql", "ok", 100, 2048, nil, nil, false, nil),
+		usageServerLine(t, 1794786100000, "sql", "timeout", 0, 0, nil, nil, false, nil),
+	}
+	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oversized := usageServerLine(t, 1794786200000, "sql", "ok", 1, 2, []string{strings.Repeat("x", 2<<20)}, nil, false, nil)
+	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl.1"), []byte(oversized+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, _, code := runUsage(t, dbPath, stateDir, "--json")
+	if code != 0 {
+		t.Fatalf("exit %d, stdout:\n%s", code, stdout)
+	}
+	report := decodeUsageJSON(t, stdout)
+	if !report.Partial {
+		t.Fatalf("partial = false with an unreadable record file; notes %v", report.Notes)
+	}
+	var names bool
+	for _, note := range report.Notes {
+		if strings.Contains(note, "server usage records unreadable") && strings.Contains(note, "usage.jsonl.1") {
+			names = true
+		}
+	}
+	if !names {
+		t.Fatalf("no note names the unreadable record file: %v", report.Notes)
+	}
+	if !report.Server.Found || report.Server.Records != 2 {
+		t.Fatalf("server section = %+v; want the 2 records of the readable file", report.Server)
+	}
+	text, _, code := runUsage(t, dbPath, stateDir)
+	if code != 0 {
+		t.Fatalf("text exit %d", code)
+	}
+	for _, want := range []string{"records: 2 from 1 instances", "Partial report:", "server usage records unreadable", "usage.jsonl.1"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("text report lacks %q; it must keep the records it read and name the file it could not:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "none found") {
+		t.Fatalf("text report says none found although it read 2 records:\n%s", text)
+	}
+}
+
+func TestUsageAvailabilityCountsTheCallingSessionsWithEvidence(t *testing.T) {
+	calls := []usageCall{{Agent: usageClaudeAgent, DeviceID: "dev1", SessionID: "claude-code:dev1:calling-without-snapshot", Tool: "sql", Outcome: "ok"}}
+	available := []usageSession{
+		{ID: "claude-code:dev1:quiet-1", Agent: usageClaudeAgent, Project: "/p", FirstPrompt: "short one"},
+		{ID: "claude-code:dev1:quiet-2", Agent: usageClaudeAgent, Project: "/p", FirstPrompt: "short two"},
+	}
+	section := transcriptSection(calls, available, nil, true)
+	availability := section.ToolsAvailable
+	if availability.AvailableSessions != 2 || availability.AvailableUnusedSessions != 2 {
+		t.Fatalf("tools available = %+v; want 2 sessions and 2 with no call: the calling session has no availability evidence", availability)
+	}
+	var called int64
+	for _, row := range section.BySessionClass {
+		called += row.Called
+	}
+	if called != 0 {
+		t.Fatalf("by_session_class counts %d calling sessions among the available ones; the report must agree with tools_available", called)
+	}
+
+	calls[0].SessionID = "claude-code:dev1:quiet-1"
+	section = transcriptSection(calls, available, nil, true)
+	if availability = section.ToolsAvailable; availability.AvailableUnusedSessions != 1 {
+		t.Fatalf("tools available = %+v; want 1 unused session once an available session called", availability)
+	}
+}
+
+func usageParallelToolResultsSession(ohyaFirst bool) string {
+	const cwd = "/home/dev/usage"
+	sid := "21111111-1111-4111-8111-333333333333"
+	if ohyaFirst {
+		sid = "21111111-1111-4111-8111-333333333334"
+	}
+	read := `{"type":"tool_result","tool_use_id":"call_read","content":` + jsonString(strings.Repeat("r", 3000)) + `}`
+	ohya := `{"type":"tool_result","tool_use_id":"call_sql","is_error":true,"content":` + jsonString(usageTimeoutResult) + `}`
+	pair := read + "," + ohya
+	if ohyaFirst {
+		pair = ohya + "," + read
+	}
+	return strings.Join([]string{
+		fmt.Sprintf(`{"type":"user",%s,"gitBranch":"main","message":{"role":"user","content":"query memory"},"timestamp":"2026-11-15T22:30:00.000Z"}`, claudeFixtureHead("u1", "", cwd, sid)),
+		fmt.Sprintf(`{"type":"assistant",%s,"apiBlockIndex":0,"message":{"id":"msg_p","type":"message","role":"assistant","model":"fixture-model-v1","content":[{"type":"tool_use","id":"call_read","name":"Read","input":{"file_path":"/x"}},{"type":"tool_use","id":"call_sql","name":"mcp__ohya__sql","input":{"query":"SELECT count(*) FROM sessions"}}],"usage":{"input_tokens":10,"output_tokens":2}},"timestamp":"2026-11-15T22:30:02.000Z"}`, claudeFixtureHead("p1", "u1", cwd, sid)),
+		fmt.Sprintf(`{"type":"user",%s,"message":{"role":"user","content":[%s]},"timestamp":"2026-11-15T22:30:07.000Z"}`, claudeFixtureHead("r1", "p1", cwd, sid), pair),
+	}, "\n") + "\n"
+}
+
+func TestUsageMeasuresTheOneToolResultBlock(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		ohyaFirst bool
+	}{
+		{"ohya result second", false},
+		{"ohya result first", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			dbPath := filepath.Join(dir, "hub", "hub.db")
+			stateDir := filepath.Join(dir, "state")
+			for _, path := range []string{filepath.Dir(dbPath), stateDir} {
+				if err := os.MkdirAll(path, 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ingestUsageRoot(t, dbPath, stateDir, "claude-code", map[string]string{"parallel.jsonl": usageParallelToolResultsSession(tc.ohyaFirst)})
+			stdout, _, code := runUsage(t, dbPath, stateDir, "--json", "--local-detail")
+			if code != 0 {
+				t.Fatalf("exit %d, stdout:\n%s", code, stdout)
+			}
+			report := decodeUsageJSON(t, stdout)
+			if got := outcomeCalls(t, report, "sql", "timeout"); got != 1 {
+				t.Fatalf("sql timeout outcomes = %d, want 1: the ohya result of the shared record is an error at the deadline", got)
+			}
+			if got := outcomeCalls(t, report, "sql", "error"); got != 0 {
+				t.Fatalf("sql error outcomes = %d, want 0", got)
+			}
+			var sizes *usageResultSize
+			for i, stat := range report.Transcript.ResultBytes {
+				if stat.Tool == "sql" {
+					sizes = &report.Transcript.ResultBytes[i]
+				}
+			}
+			if sizes == nil || sizes.N != 1 || sizes.MaxBytes != int64(len(usageTimeoutResult)) {
+				t.Fatalf("sql result bytes = %+v; want the %d bytes of the ohya result alone", sizes, len(usageTimeoutResult))
+			}
+			if len(report.Transcript.Detail) != 1 || report.Transcript.Detail[0].ResultBytes == nil || *report.Transcript.Detail[0].ResultBytes != int64(len(usageTimeoutResult)) {
+				t.Fatalf("detail = %+v; want one sql call with the bytes of its own result", report.Transcript.Detail)
+			}
+		})
 	}
 }
 
@@ -535,6 +677,7 @@ func TestUsageWindowAndFlagErrors(t *testing.T) {
 		want string
 	}{
 		{[]string{"--db", dbPath, "--state", dir, "--until", usageUntil, "--since", "abc"}, "--since"},
+		{[]string{"--db", dbPath, "--state", dir, "--until", usageUntil, "--since", "106752d"}, "--since"},
 		{[]string{"--db", dbPath, "--state", dir, "--until", "yesterday"}, "--until"},
 		{[]string{"--db", dbPath, "--state", dir, "--deadline", "0s"}, "--deadline"},
 	} {
@@ -602,6 +745,8 @@ func TestParseUsageSince(t *testing.T) {
 		{"7d", 7 * 24 * time.Hour, true},
 		{"48h", 48 * time.Hour, true},
 		{"90m", 90 * time.Minute, true},
+		{"106751d", 106751 * 24 * time.Hour, true},
+		{"106752d", 0, false},
 		{"0d", 0, false},
 		{"-5d", 0, false},
 		{"dd", 0, false},

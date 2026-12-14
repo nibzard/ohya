@@ -551,7 +551,10 @@ func TestMCPReplicaAnnotateWritesADeviceSideUsageRecord(t *testing.T) {
 		t.Fatalf("ohya mcp --replica exited with %v after the client closed the connection; stderr:\n%s", err, stderr.String())
 	}
 
-	records := readUsageRecords(t, replicaDir)
+	records, err := readUsageRecords(replicaDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(records) != 1 {
 		t.Fatalf("ohya mcp --replica wrote %d device-side usage records for one annotate call, want 1: %+v", len(records), records)
 	}

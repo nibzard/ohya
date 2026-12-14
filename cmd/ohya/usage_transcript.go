@@ -121,7 +121,7 @@ func collectClaudeCodeCalls(ctx context.Context, reader *sql.DB, window usageWin
 
 func pairClaudeResult(ctx context.Context, reader *sql.DB, call *usageCall, callID string) {
 	rows, err := reader.QueryContext(ctx, `
-		SELECT e.time_ms, e.metadata, length(coalesce(e.text, '')), substr(coalesce(e.text, ''), 1, 512)
+		SELECT e.time_ms, e.metadata, e.raw_json
 		FROM events e
 		WHERE e.session_id = ? AND e.duplicate_of IS NULL
 		  AND e.time_ms >= ? AND e.metadata LIKE ?
@@ -134,9 +134,8 @@ func pairClaudeResult(ctx context.Context, reader *sql.DB, call *usageCall, call
 	defer rows.Close()
 	for rows.Next() {
 		var timeMS int64
-		var metadata, textPrefix string
-		var textLen int64
-		if err := rows.Scan(&timeMS, &metadata, &textLen, &textPrefix); err != nil {
+		var metadata, raw string
+		if err := rows.Scan(&timeMS, &metadata, &raw); err != nil {
 			return
 		}
 		var meta claudeBlockMeta
@@ -147,24 +146,70 @@ func pairClaudeResult(ctx context.Context, reader *sql.DB, call *usageCall, call
 			if block.ToolUseID != callID {
 				continue
 			}
+			result, ok := claudeResultText(raw, callID)
+			if !ok {
+				continue
+			}
 			latency := float64(timeMS - call.TimeMS)
 			if latency < 0 {
 				latency = 0
 			}
 			call.LatencyMS = latency
 			call.HasLatency = true
-			call.ResultBytes = textLen
+			call.ResultBytes = int64(len(result))
 			call.HasResult = true
 			call.Outcome = "ok"
 			if block.IsError != nil && *block.IsError {
 				call.Outcome = "error"
-				if strings.Contains(textPrefix, usageTimeoutMarker) {
+				if strings.Contains(result, usageTimeoutMarker) {
 					call.Outcome = "timeout"
 				}
 			}
 			return
 		}
 	}
+}
+
+func claudeResultText(raw, callID string) (string, bool) {
+	var record struct {
+		Message struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(raw), &record); err != nil {
+		return "", false
+	}
+	var blocks []struct {
+		ToolUseID string          `json:"tool_use_id"`
+		Content   json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(record.Message.Content, &blocks); err != nil {
+		return "", false
+	}
+	for _, block := range blocks {
+		if block.ToolUseID != callID {
+			continue
+		}
+		var text string
+		if err := json.Unmarshal(block.Content, &text); err == nil {
+			return text, true
+		}
+		var parts []struct {
+			Type string `json:"type"`
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(block.Content, &parts); err != nil {
+			return "", false
+		}
+		var texts []string
+		for _, part := range parts {
+			if part.Type == "text" {
+				texts = append(texts, part.Text)
+			}
+		}
+		return strings.Join(texts, "\n"), true
+	}
+	return "", false
 }
 
 type codexMcpRecord struct {

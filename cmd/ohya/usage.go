@@ -18,6 +18,7 @@ import (
 
 const (
 	usageDefaultSince  = "30d"
+	usageMaxDays       = math.MaxInt64 / int64(24*time.Hour)
 	usageDefaultDeadln = 120 * time.Second
 	usageMaxSessions   = 5000
 	usageMaxCalls      = 20000
@@ -82,8 +83,8 @@ func parseUsageSince(s string) (time.Duration, error) {
 	}
 	if n := len(s); s[n-1] == 'd' {
 		days, err := strconv.Atoi(s[:n-1])
-		if err != nil || days <= 0 {
-			return 0, fmt.Errorf("invalid day count %q", s)
+		if err != nil || days <= 0 || int64(days) > usageMaxDays {
+			return 0, fmt.Errorf("invalid day count %q; pass 1 to %d days", s, usageMaxDays)
 		}
 		return time.Duration(days) * 24 * time.Hour, nil
 	}
@@ -370,10 +371,12 @@ func collectUsageReport(ctx context.Context, dbPath, stateDir string, window usa
 	report.Transcript = transcriptSection(calls, available, starts, !report.Partial)
 
 	server, serverErr := collectServerUsage(stateDir, window)
-	if serverErr != nil {
-		report.Notes = append(report.Notes, "server usage records unreadable: "+serverErr.Error())
-	} else {
+	if server != nil {
 		report.Server = *server
+	}
+	if serverErr != nil {
+		report.Partial = true
+		report.Notes = append(report.Notes, "server usage records unreadable: "+serverErr.Error())
 	}
 	return report, calls, nil
 }
@@ -491,7 +494,13 @@ func transcriptSection(calls []usageCall, available, starts []usageSession, incl
 		AvailableSessions: int64(len(available)),
 		Note:              "codex transcripts do not record tool availability; Claude Code prompt snapshots and deferred tool deltas list the tools",
 	}
-	availability.AvailableUnusedSessions = max(0, availability.AvailableSessions-int64(len(claudeCalled)))
+	var availableCalled int64
+	for _, session := range available {
+		if claudeCalled[session.ID] {
+			availableCalled++
+		}
+	}
+	availability.AvailableUnusedSessions = max(0, availability.AvailableSessions-availableCalled)
 	section.ToolsAvailable = availability
 	if includeClasses {
 		section.BySessionClass, section.ByTriggerClass = usageClassCounts(available, starts, claudeCalled)

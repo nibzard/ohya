@@ -3,8 +3,10 @@ package main
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,36 +14,72 @@ import (
 	"github.com/nibzard/ohya/internal/observe"
 )
 
-func readUsageRecords(t *testing.T, stateDir string) []observe.UsageRecord {
-	t.Helper()
+func readUsageRecords(stateDir string) ([]observe.UsageRecord, error) {
 	matches, err := filepath.Glob(filepath.Join(stateDir, "observe", "*", "usage.jsonl"))
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	var records []observe.UsageRecord
 	for _, path := range matches {
 		file, err := os.Open(path)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("open %s: %w", path, err)
 		}
 		scanner := bufio.NewScanner(file)
+		scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		for scanner.Scan() {
 			var record observe.UsageRecord
 			if err := json.Unmarshal(scanner.Bytes(), &record); err != nil {
-				t.Fatalf("decode %s: %v", path, err)
+				file.Close()
+				return nil, fmt.Errorf("decode %s: %w", path, err)
 			}
 			records = append(records, record)
 		}
-		file.Close()
+		scanErr, closeErr := scanner.Err(), file.Close()
+		if scanErr != nil {
+			return nil, fmt.Errorf("read %s: %w", path, scanErr)
+		}
+		if closeErr != nil {
+			return nil, fmt.Errorf("close %s: %w", path, closeErr)
+		}
 	}
-	return records
+	return records, nil
+}
+
+func TestReadUsageRecordsFailsOnAnUnreadableRecord(t *testing.T) {
+	stateDir := t.TempDir()
+	instanceDir := filepath.Join(stateDir, "observe", "0123456789abcdef0123456789abcdef")
+	if err := os.MkdirAll(instanceDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	valid := usageServerLine(t, 1794786000000, "sql", "ok", 1, 1, nil, nil, false, nil)
+	oversized := usageServerLine(t, 1794786100000, "sql", "ok", 1, 1, []string{strings.Repeat("x", 2<<20)}, nil, false, nil)
+	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl"), []byte(valid+"\n"+oversized+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readUsageRecords(stateDir); err == nil || !strings.Contains(err.Error(), "usage.jsonl") {
+		t.Fatalf("readUsageRecords = %v; want an error that names the file with the line above the bound, or a lost record looks like a record that was never written", err)
+	}
+	if err := os.Remove(filepath.Join(instanceDir, "usage.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl"), []byte(valid+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	records, err := readUsageRecords(stateDir)
+	if err != nil || len(records) != 1 || records[0].Outcome != "ok" {
+		t.Fatalf("readUsageRecords = %d records, %v; want the one readable record", len(records), err)
+	}
 }
 
 func waitUsageRecords(t *testing.T, stateDir string, want int) []observe.UsageRecord {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		records := readUsageRecords(t, stateDir)
+		records, err := readUsageRecords(stateDir)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if len(records) >= want {
 			return records[:want]
 		}
@@ -118,7 +156,11 @@ func TestMCPStdioServesWithoutUsageRecords(t *testing.T) {
 	if err := session.Close(); err != nil {
 		t.Fatalf("close client session: %v", err)
 	}
-	if records := readUsageRecords(t, stateDir); len(records) != 0 {
+	records, err := readUsageRecords(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 0 {
 		t.Fatalf("usage records = %d, want none with the writer disabled", len(records))
 	}
 }

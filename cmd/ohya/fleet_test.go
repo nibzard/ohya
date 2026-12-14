@@ -489,6 +489,7 @@ func TestFleetFailures(t *testing.T) {
 		want string
 	}{
 		{"bad window", []string{"--db", fixture.dbPath, "--since", "soon"}, "--since"},
+		{"day count above the bound", []string{"--db", fixture.dbPath, "--since", "106752d"}, "--since"},
 		{"zero deadline", []string{"--db", fixture.dbPath, "--deadline", "0s"}, "--deadline must be positive"},
 		{"extra argument", []string{"--db", fixture.dbPath, "T7"}, "unexpected argument"},
 	} {

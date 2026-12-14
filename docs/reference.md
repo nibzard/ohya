@@ -1097,7 +1097,9 @@ the hub. Transcript evidence covers calls the server records cannot see —
 calls made before instrumentation, and the latency and outcome the agent
 itself observed. For Claude Code it pairs `mcp__ohya__sql` and
 `mcp__ohya__annotate` `tool_use` blocks with their `tool_result` blocks,
-found through `events_fts`. For Codex it reads
+found through `events_fts`. The result size and the timeout outcome of a
+call come from its own `tool_result` block, also when the record holds the
+results of other tools. For Codex it reads
 `item_completed` records that carry an `McpToolCall` item for the `ohya`
 server and the older `mcp_tool_call_end` records. A call counts as a
 timeout when the result is an error that names the execution deadline.
@@ -1106,7 +1108,9 @@ The report lists calls per agent, tool, device, and ISO week; outcomes;
 agent-observed latency and result sizes; how many `sql` queries read
 `raw_json` columns; and, for Claude Code, sessions where the tools were
 available but never called (prompt snapshots and deferred tool deltas list
-the tools; Codex transcripts record no availability).
+the tools; Codex transcripts record no availability). `available_unused_sessions`
+counts the available sessions that made no call, so it agrees with the class
+tables below.
 
 The report also splits those Claude Code sessions that had the tools in
 the window. `by_session_class` sorts each session by its first prompt: a
@@ -1133,14 +1137,17 @@ The report omits both tables when the transcript evidence is incomplete.
 The report is deterministic and bounded. It runs under a deadline
 (`--deadline`, default 120 s) with caps on sessions and calls per agent; a
 report that hits a bound or the deadline is marked partial and lists what
-was skipped, and the command exits 1 only when it collected nothing. It
+was skipped, and the command exits 1 only when it collected nothing. A
+server usage record file that cannot be read also marks the report partial:
+it names the file in `notes` and keeps the records of the files it could
+read. It
 prints no SQL text, query text, or transcript excerpts: the JSON envelope
 carries counts and aggregates only. Pass `--local-detail` to add one row
 per call with the local query text; result text is never printed. The text
 report replaces control characters of stored fields, except the line break
 and the tab, with a space. The window defaults to the last 30 days and ends now; `--since` and `--until`
-move it (`--since` takes `30d` or a Go duration, `--until` an RFC 3339
-time). The command takes the same `--db` and `--state` flags as `ingest`
+move it (`--since` takes `30d`, at most 106751 days, or a Go duration,
+`--until` an RFC 3339 time). The command takes the same `--db` and `--state` flags as `ingest`
 and opens the database read-only.
 
 ### The fleet ledger
