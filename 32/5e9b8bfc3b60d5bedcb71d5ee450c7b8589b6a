@@ -1,0 +1,6 @@
+Follow-up of the fix of L76 of the bug audit of 2026-12-11 (2fa2e48).
+
+The repair agent of the unit bench reported that the error of the Codex isolation check still advised -out after 2fa2e48 moved the working directory of the clients to the system temporary directory. The advice now names TMPDIR.
+
+Test: TestChooseCodexWorkFailsWithoutCleanFallback fails with the old advice (checked by hand: it wants "set TMPDIR"). CONTRIBUTING.md states the rule.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
