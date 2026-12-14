@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L138 (fix): fixed. Commit: d53b4ec. Test: TestHubKeepsAddressAcrossRestart. The test holds 127.0.0.1:9027 for its whole run, because the hub port is a constant and the test cannot select another port. A Listen that binds the host port now fails the test. A foreign holder of the port skips the test and names the cause; the old test failed in that case.
