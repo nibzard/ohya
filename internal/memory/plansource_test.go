@@ -997,10 +997,6 @@ func (f sqliteFlow) bindOf(text string, at int, name string, in map[string]sqlit
 	return sqliteBind{unknown: true}, false
 }
 
-func sqliteStatement(text string) string {
-	return text[:min(max(strings.IndexByte(text, ';'), 0)+1, len(text))]
-}
-
 func (f sqliteFlow) operandOf(index string, state map[string]sqliteBind) sqliteBind {
 	index = strings.TrimSpace(index)
 	if m := sqliteOperand.FindStringSubmatch(index); m != nil {
