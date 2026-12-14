@@ -47,6 +47,10 @@ type workload struct {
 func workloads() []workload {
 	session := func(e sampleEvent, _ int) []any { return []any{e.session} }
 	id := func(e sampleEvent, _ int) []any { return []any{e.id} }
+	term := func(_ sampleEvent, i int) []any {
+		terms := [...]string{"test", "error", "file", "code", "function"}
+		return []any{terms[i%len(terms)]}
+	}
 	return []workload{
 		{"sessions", "SELECT session_id,max(time_ms) AS last_seen FROM events GROUP BY session_id ORDER BY last_seen DESC,session_id LIMIT 10", func(sampleEvent, int) []any { return nil }, true},
 		{"marker", "SELECT e.id,e.kind FROM markers m JOIN events e ON e.id=m.event_id WHERE e.session_id=? ORDER BY e.id LIMIT 1", session, true},
@@ -55,9 +59,14 @@ func workloads() []workload {
 		{"conversation", "SELECT id,substr(text,1,512) FROM events WHERE session_id=? AND text IS NOT NULL ORDER BY time_ms DESC,id DESC LIMIT 12", session, false},
 		{"metadata", "SELECT id,metadata FROM events WHERE id=?", id, false},
 		{"analytics", "SELECT count(*),sum(json_extract(raw_json,'$.isSidechain') IS NOT NULL),sum(json_extract(raw_json,'$.payload.type') IS NOT NULL) FROM events WHERE id>=? AND id<?", func(e sampleEvent, _ int) []any { return []any{e.id, e.id + 500} }, false},
-		{"search", `SELECT rowid,rank,snippet(events_fts,0,'[',']','...',16) FROM events_fts WHERE events_fts MATCH ? ORDER BY rank,rowid LIMIT 8`, func(_ sampleEvent, i int) []any {
-			return []any{[]string{"test", "error", "file", "code", "function"}[i%5]}
-		}, false},
+		{"search", `SELECT rowid,rank,snippet(events_fts,0,'[',']','...',16) FROM events_fts
+ WHERE events_fts MATCH ? ORDER BY rank,rowid LIMIT 8`, term, false},
+		{"search-ranked", `WITH winners AS MATERIALIZED (
+ SELECT rowid,rank AS score FROM events_fts WHERE events_fts MATCH ?1 ORDER BY rank,rowid LIMIT 8
+ )
+ SELECT w.rowid,w.score,snippet(events_fts,0,'[',']','...',16)
+ FROM winners w CROSS JOIN events_fts
+ WHERE events_fts.rowid=w.rowid AND events_fts MATCH ?1 ORDER BY w.score,w.rowid`, term, false},
 	}
 }
 
@@ -156,6 +165,9 @@ func measure(ctx context.Context, db *sql.DB, r *blockReader, w workload, record
 			elapsed := time.Since(start).Microseconds()
 			if err != nil {
 				return nil, err
+			}
+			if w.name == "search-ranked" && got != expected["search"][i] {
+				return nil, errors.New("ranking first changed search results")
 			}
 			if control && j == 0 {
 				expected[w.name] = append(expected[w.name], got)

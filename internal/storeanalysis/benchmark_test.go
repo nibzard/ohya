@@ -69,6 +69,9 @@ func TestBenchmarkReaders(t *testing.T) {
 			t.Fatalf("%+v", l)
 		}
 		for _, q := range l.Queries {
+			if q.Name == "search-ranked" && (q.Blocks > q.Rows || q.Parsed > q.Rows) {
+				t.Fatal(q)
+			}
 			if q.Name == "timeline" && q.Blocks != 0 {
 				t.Fatal("decoded timeline")
 			}

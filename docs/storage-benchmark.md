@@ -92,3 +92,49 @@ Events gave a smaller size advantage of 3.83× for that layout. These
 results do not satisfy the latency criterion in [plan 004](../plans/004-storage-efficiency.md).
 Test disk-backed reads and address repeated snippet decoding before a
 migration decision.
+
+## Rank before generating snippets
+
+The command also compares two search queries. Both order by rank and
+Event ID and return up to eight hits. The second query, `search-ranked`,
+materializes the winning IDs and scores first. It then generates snippets
+only for those IDs. The benchmark requires identical IDs, scores, order
+and snippets. It does not change `ohya search`, which uses a different
+query with Session joins and optional filters.
+
+A fresh 40-range sample had 20,000 Events from 99 Sessions and 118 Sources.
+All readers passed the checks. The table compares median milliseconds
+with an empty decoder cache. Load counts cover 20 searches for 160 hits.
+
+| Layout | Size vs. control | Direct snippets | Rank first | Block loads before / after |
+|---|---:|---:|---:|---:|
+| `current` | 100.0% | 5.196 | 1.877 | 0 / 0 |
+| `raw-64KiB` | 26.3% | 11.891 | 3.155 | 732 / 152 |
+| `joint-64KiB` | 28.8% | 8.691 | 2.642 | 792 / 160 |
+| `raw-256KiB` | 23.7% | 16.970 | 4.319 | 520 / 152 |
+| `joint-256KiB` | 25.7% | 15.819 | 4.322 | 600 / 152 |
+| `raw-1024KiB` | 22.7% | 25.309 | 6.994 | 368 / 136 |
+| `joint-1024KiB` | 24.2% | 28.825 | 7.255 | 436 / 140 |
+| `record-dictionary` | 35.6% | 7.085 | 2.228 | 1136 / 160 |
+
+For the raw 256 KiB layout, ranking first cut parser calls from 1,136
+to 160. Search still took longer than the control with the same query.
+The 95th percentile was 7.73 ms versus 4.32 ms. Bulk analytics also took
+longer. The median was 7.47 ms versus 1.66 ms.
+
+A separate trial kept up to 32 previous blocks with 4 MiB of payloads
+in addition to the current block. The extra cache did not reduce first
+search loads on that sample. The benchmark retains the single-block
+reader. Compare query shapes before increasing the memory budget.
+
+### Scope of the search improvement
+
+A separate experiment used the ordering in [the CLI](../cmd/ohya/recall.go),
+which orders by rank alone. It included Session and Event joins, 20 hits
+and 200-character excerpts. It omitted repository output and filters.
+The direct query already parsed only the 400 returned hits across 20
+searches with raw blocks. Materializing winners did not reduce block
+reads on any layout. For raw 256 KiB blocks, both versions loaded 380
+blocks. The direct query took 10.74 ms at the median versus 12.10 ms
+with materialization. Keep the existing CLI query. Test the actual
+ordering and filters before applying the technique to another workload.

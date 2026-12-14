@@ -18,8 +18,10 @@ How to use this file:
 -->
 - [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). All eight
   layouts passed equality checks on 20,000 Events. The smallest layout
-  missed the search latency target. Measure disk reads and concurrent
-  ingestion before the [plan 004](plans/004-storage-efficiency.md) decision.
+  missed the search latency target. Ranking before snippets helped with
+  a row ID tie-breaker. The rank-only query already avoided extra reads.
+  Test disk reads and concurrent ingestion before the
+  [plan 004](plans/004-storage-efficiency.md) decision.
   Keep bulk JSON analysis separate. Three Sessions made 85% of explicit
   raw queries in 30 days. See `/notes/2026-12-14-ohya-hub-storage.md`.
 
