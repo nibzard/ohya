@@ -70,8 +70,19 @@ against the database. `internal/workspace.Sync` holds the loop for both paths.
   scheme, user information, and `.git` removed. The device sends only the
   normalized value, so a token in an `https://user:token@` URL never leaves
   the device. Local paths and `file://` URLs resolve to no repository.
+- A path that the hub refuses fails like a directory that cannot be
+  read, and before the device reads anything. The hub refuses an empty
+  path, a path longer than `MaxPathBytes` (4,096 bytes), and a path
+  that is not valid text. The device sends no observation for the
+  path and keeps it out of the batch, so the other paths of the pass
+  are observed. The path stays pending.
 - Any other read error, for example permission denied, is transient. The
   device sends no observation, so the path stays pending for a later pass.
+- Each read waits for at most `ResolveWait`, 5 seconds. A path on a file
+  system that gives no answer in that time fails in the same way. Go
+  cannot cancel the call: the read stays blocked in its goroutine until
+  the file system answers, and a later pass starts no second read of a
+  path whose earlier read is still blocked. That call fails at once.
 
 The hub treats each observation as untrusted input. It accepts an observation
 only for a path that is the `cwd` of one of that device's sessions. The
