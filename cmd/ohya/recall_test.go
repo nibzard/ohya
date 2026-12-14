@@ -1422,15 +1422,31 @@ func seedFallbackReplica(t *testing.T, dbPath, repDir string, age time.Duration)
 	if err := os.MkdirAll(repDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hub.Writer().Exec(`VACUUM INTO '` + filepath.ToSlash(filepath.Join(repDir, "replica.db")) + `'`); err != nil {
+	if _, err := hub.Writer().Exec(`VACUUM INTO '` + filepath.ToSlash(replica.DBPath(repDir)) + `'`); err != nil {
 		t.Fatal(err)
 	}
+	seedReplicaState(t, repDir, age)
+}
+
+func seedReplicaState(t *testing.T, repDir string, age time.Duration) {
+	t.Helper()
 	at := time.Now().Add(-age).UnixMilli()
 	st := replica.State{HubID: "hub_test", EndpointURL: "https://example.invalid", Generation: 1,
 		FormatVersion: 1, AppliedPosition: 1, AppliedAtMS: at, CommittedAtMS: at}
 	if err := replica.SaveState(repDir, st); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func seedUnopenableReplica(t *testing.T, repDir string) {
+	t.Helper()
+	if err := os.MkdirAll(repDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(replica.DBPath(repDir), []byte("not a database"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	seedReplicaState(t, repDir, 0)
 }
 
 func TestShowBoundsTheFirstPromptOfAHugeSession(t *testing.T) {
@@ -1543,6 +1559,63 @@ func TestRemoteFallbackNamesTheReplica(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRecallCommandsNameAReplicaThatCannotBeOpened(t *testing.T) {
+	commands := [][]string{
+		{"sql", "SELECT 1"},
+		{"search", "authentication"},
+		{"show", "any"},
+		{"sessions"},
+	}
+	replicas := []struct {
+		name, code, hint string
+		seed             func(t *testing.T, repDir string)
+	}{
+		{"a directory without a database file", "replica_not_ready", "run ohya replica enroll and ohya replica sync", func(t *testing.T, repDir string) {
+			seedReplicaState(t, repDir, 0)
+		}},
+		{"a file that is not a database", "replica_open_failed", "run ohya replica sync", seedUnopenableReplica},
+	}
+	for _, r := range replicas {
+		for _, command := range commands {
+			t.Run(r.name+"/"+command[0], func(t *testing.T) {
+				repDir := t.TempDir()
+				r.seed(t, repDir)
+				code, out, _ := runRecallCLI(t, append([]string{command[0], "--replica", "--state", repDir, "--json"}, command[1:]...)...)
+				if code != 1 {
+					t.Fatalf("exit = %d (stdout %q); want 1", code, out)
+				}
+				env := decodeEnvelope(t, out)
+				if env.Error == nil || env.Error.Code != r.code || env.Error.Hint != r.hint {
+					t.Fatalf("error = %+v; want %s with its hint for %s", env.Error, r.code, r.name)
+				}
+			})
+		}
+	}
+
+	t.Run("the fallback of --remote", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		repDir := filepath.Join(home, ".ohya", "replica")
+		target := recallTarget{remote: true, replicaDir: repDir}
+		const query = "SELECT count(*) AS n FROM sessions"
+		seedFallbackReplica(t, seedRecallDatabase(t), repDir, 72*time.Hour)
+		res, err := recallQueryWithFallback(t.Context(), failingTransportBackend{}, target, query)
+		if err != nil || res.Source != "replica" {
+			t.Fatalf("the control did not answer from the replica: res=%+v err=%v", res, err)
+		}
+		if err := os.WriteFile(replica.DBPath(repDir), []byte("not a database"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err = recallQueryWithFallback(t.Context(), failingTransportBackend{}, target, query)
+		if err == nil {
+			t.Fatal("the fallback answered from a replica that is not a database")
+		}
+		if code, hint := jsonClassOf(err); code != "hub_unreachable" || hint != "check the connection to the hub, then retry" {
+			t.Fatalf("the fallback that cannot open the replica reports code %s with hint %q; want the failure of the hub", code, hint)
+		}
+	})
 }
 
 func TestRecallCommandsRefuseRemoteWithReplicaAsAUsageError(t *testing.T) {
