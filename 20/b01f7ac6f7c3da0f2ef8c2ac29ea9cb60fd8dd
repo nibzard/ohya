@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L132 (fix): fixed. Commit: 20b01f7. Test: TestIngestStageAttribution (internal/events). The harness now runs in `make check` at 4 MiB (0.5 s here, 2 s under -race), and from 32 MiB it asserts parse at 10 MiB/s or more and the import without syncs at 2 MiB/s or more; update docs/performance.md lines 934-935 and CONTRIBUTING.md, and merge the Makefile hunks at line 1 and after `memory-e2e`.
