@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L84 (fix): fixed. Commit: 44f1297. Test: internal/uploader TestBacklogETAStaysPositiveForAHugeBacklog. An estimate above the largest Duration is reported as that value, which the log prints as 2562047h47m16.854775807s.
+L84 (repair): fixed earlier (44f1297), verified by the review. Commit: 44f1297. Test: -. No change in this repair.
