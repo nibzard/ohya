@@ -104,11 +104,12 @@ Timestamps are RFC 3339 UTC strings.
   `duration_ms`.
 - `doctor`: `findings`, one entry per check: `check`, `severity`
   (`ok`, `warn`, `error`, or `unknown`), `detail`, and `remedy` (the
-  one-line remedy, `""` when none is owed). `unknown` marks a check that
-  could not run; its `detail` names the cause, and it does not change
-  the exit code. Error findings ride in `data`, not in `error`: the
-  findings are the report and the exit code is the verdict, exactly like a
-  degraded ingest pass carries its stops through `data`.
+  one-line remedy, `""` when none is owed). `unknown` marks the
+  `stopped_sources` check when doctor could not read the hub database;
+  its `detail` names the cause, and it does not change the exit code.
+  Error findings ride in `data`, not in `error`: the findings are the
+  report and the exit code is the verdict, exactly like a degraded ingest
+  pass carries its stops through `data`.
 - `version`: `version`, `revision`, `dirty`, `go`, `schema`, `parser.claude`,
   `parser.codex`, `parser.pi` (the T061 keys), plus `parser.antigravity`
   (amendment of 2026-12-07) — so one vocabulary spans the text line and the
@@ -360,11 +361,11 @@ can need them. Every other failure of the three commands stays
 
 ## Amendment (2026-12-14): `doctor` says when a check could not run
 
-The severity of a doctor finding has a fourth value, `unknown`. A check
-that could not run reports it and names the cause in `detail`; before,
-the stop check reported `ok` whenever doctor could not read the hub
-database, although the codex and pi parsers need the first native ID that
-the hub stores for a source. An unknown finding changes neither the exit
+The severity of a doctor finding has a fourth value, `unknown`. The stop
+check, `stopped_sources`, reports it and names the cause in `detail` when
+doctor could not read the hub database; before, it reported `ok` in that
+case, although the codex and pi parsers need the first native ID that the
+hub stores for a source. An unknown finding changes neither the exit
 code nor the verdict: exit 0 still means that no finding is an error. The
 text report counts the unknown checks in its summary line and no longer
 prints `all checks passed` while one is unknown. `schema_version` stays

@@ -147,11 +147,11 @@ Upgrade ohya before running `ohya rederive` in that case.
 
 Every finding prints a severity (`ok`, `warn`, `error`, or `unknown`) and
 a one-line remedy; `--json` prints the same findings in the
-[ADR 0005](adr/0005-json-output.md) envelope. A check that cannot run
-prints `unknown` and names the cause. The stop check does so when doctor
-cannot read the hub database — it is missing, or another problem keeps
-it from opening — because the codex and pi parsers need the first native
-ID that the hub stores for a source. Doctor is read-only: it
+[ADR 0005](adr/0005-json-output.md) envelope. Only the stop check prints
+`unknown`. It does so when doctor cannot read the hub database — it is
+missing, or another problem keeps it from opening — because the codex and
+pi parsers need the first native ID that the hub stores for a source, and
+the finding names the cause. Doctor is read-only: it
 opens the database read-only — never migrates, repairs, or re-derives —
 creates no device identity, and prints no transcript content or secrets.
 The `--deep` FTS5 check copies the database to a temporary file under
