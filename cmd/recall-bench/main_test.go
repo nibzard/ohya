@@ -479,11 +479,15 @@ func inProcessResolver(t *testing.T) (*store.DB, *resolver) {
 func TestGradeRunGradesALongEventThroughTheMCPTool(t *testing.T) {
 	hub, res := inProcessResolver(t)
 	const marker = "Orion-9 deploy freeze"
+	const substringMarker = "deploy freeze"
 	longWithMarker := strings.Repeat("x", mcpserver.DefaultMaxOutputBytes) + " " + marker
 	longWithoutMarker := strings.Repeat("y", mcpserver.DefaultMaxOutputBytes)
+	longWithSubstring := strings.Repeat("z", mcpserver.DefaultMaxOutputBytes) + " deploy freezer"
 	for _, q := range []string{
 		`INSERT INTO sessions(id,agent,device_id,native_id) VALUES('codex:dev2:sess-2','codex','dev2','sess-2')`,
 		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-2','dev2','codex','/repo/b.jsonl')`,
+		`INSERT INTO sessions(id,agent,device_id,native_id) VALUES('codex:dev2:sess-3','codex','dev2','sess-3')`,
+		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-3','dev2','codex','/repo/c.jsonl')`,
 	} {
 		if _, err := hub.Writer().Exec(q); err != nil {
 			t.Fatal(err)
@@ -493,8 +497,9 @@ func TestGradeRunGradesALongEventThroughTheMCPTool(t *testing.T) {
 		`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES
 		   (3,'claude:dev1:sess-1','src-1',90,3000,'message','assistant',?,'{}'),
 		   (4,'codex:dev2:sess-2','src-2',0,4000,'message','assistant',?,'{}'),
-		   (5,'claude:dev1:sess-1','src-1',190,5000,'message','assistant','the build finished','{}')`,
-		longWithMarker, longWithoutMarker); err != nil {
+		   (5,'claude:dev1:sess-1','src-1',190,5000,'message','assistant','the build finished','{}'),
+		   (6,'codex:dev2:sess-3','src-3',0,6000,'message','assistant',?,'{}')`,
+		longWithMarker, longWithoutMarker, longWithSubstring); err != nil {
 		t.Fatal(err)
 	}
 
@@ -502,18 +507,29 @@ func TestGradeRunGradesALongEventThroughTheMCPTool(t *testing.T) {
 		Key: "long", Tier: "needle", Prompt: "p",
 		AnswerContains: []string{"freeze"}, EvidenceMarker: marker, ExpectedSessions: 1,
 	}
+	substringQ := Question{
+		Key: "long-substring", Tier: "needle", Prompt: "p",
+		AnswerContains: []string{"freezer"}, EvidenceMarker: substringMarker, ExpectedSessions: 1,
+	}
+	if phrase, err := res.sessionHasText(context.Background(), "codex:dev2:sess-3", substringMarker); err != nil || phrase {
+		t.Fatalf("the full-text search finds %q as a phrase in the session (found %v, err %v); the case needs a marker that only instr finds",
+			substringMarker, phrase, err)
+	}
 	cases := []struct {
 		name string
+		q    Question
 		id   string
 		want string
 	}{
-		{"the cited event holds the marker after 45056 bytes", "3", "correct"},
-		{"a long event of another session has no marker", "4", "bad-evidence"},
-		{"a short event of the session that holds the marker", "5", "correct"},
-		{"no such event", "999", "bad-evidence"},
+		{"the cited event holds the marker after 45056 bytes", q, "3", "correct"},
+		{"a long event of another session has no marker", q, "4", "bad-evidence"},
+		{"a short event of the session that holds the marker", q, "5", "correct"},
+		{"no such event", q, "999", "bad-evidence"},
+		{"the marker is a substring of a long event and no phrase of the full-text search", substringQ, "6", "correct"},
 	}
 	for _, tc := range cases {
-		if got := gradeRun(context.Background(), res, q, armOhya, traceMetrics{Answer: "freeze\nevidence: " + tc.id}); got != tc.want {
+		answer := traceMetrics{Answer: tc.q.AnswerContains[0] + "\nevidence: " + tc.id}
+		if got := gradeRun(context.Background(), res, tc.q, armOhya, answer); got != tc.want {
 			t.Errorf("%s: grade = %q, want %q", tc.name, got, tc.want)
 		}
 	}
