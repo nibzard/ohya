@@ -1,0 +1,6 @@
+Repair of the review of the fix for audit entry L18.
+The first version ended the pass on a link loop (ELOOP) and on a link
+whose target path crosses a regular file (ENOTDIR). Both are skipped
+now, as a link that names no file is.
+Proof: TestDiscoverSessionFilesSkipsABrokenSymlinkEntry fails when only
+one of the two errors is skipped.
