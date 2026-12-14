@@ -1,0 +1,5 @@
+Audit entries L110 and L134 of the bug audit of 2026-12-11.
+The busy hub test holds the query slot until the test cancels a
+context (L134). The wrap test writes into a pseudo-terminal of 40
+columns, because a buffer gives the width zero (L110). The file name
+gives the Linux constraint, because commentcheck refuses //go:build.
