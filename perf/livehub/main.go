@@ -256,6 +256,7 @@ func runCapture(stateDir, outDir string) error {
 				lastMS, captured, atLast = u.TimeMS, nil, nil
 			} else if captured[record] > 0 {
 				captured[record]--
+				atLast = append(atLast, record)
 				continue
 			}
 			line, err := json.Marshal(record)

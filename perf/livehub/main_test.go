@@ -270,13 +270,18 @@ func TestCaptureKeepsEachRecordOfOneMillisecond(t *testing.T) {
 		sqlUsage(id, at, 4.0, observe.UsageOutcomeOK),
 	})
 	expectCaptured(3, 3, 7.0, "third call in the same millisecond")
+	writeTestUsage(t, state, id, "usage.jsonl", []observe.UsageRecord{
+		sqlUsage(id, at, 8.0, observe.UsageOutcomeOK),
+	})
+	expectCaptured(4, 4, 15.0, "fourth call in the same millisecond with the state kept")
+	expectCaptured(4, 4, 15.0, "pass with no new call after the fourth call")
 	if err := os.Remove(filepath.Join(out, stateFileName)); err != nil {
 		t.Fatal(err)
 	}
 	writeTestUsage(t, state, id, "usage.jsonl", []observe.UsageRecord{
-		sqlUsage(id, at, 8.0, observe.UsageOutcomeOK),
+		sqlUsage(id, at, 16.0, observe.UsageOutcomeOK),
 	})
-	expectCaptured(4, 4, 15.0, "fourth call after the loss of the capture state")
+	expectCaptured(5, 5, 31.0, "fifth call after the loss of the capture state")
 }
 
 func TestCaptureLogKeepsDistinctRecordsOfOneMillisecond(t *testing.T) {
