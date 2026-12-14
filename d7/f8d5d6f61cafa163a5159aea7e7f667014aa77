@@ -1,0 +1,7 @@
+Fix of the bug audit of 2026-12-11, unit sync-hub.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M35 (fix): fixed. Commit: d7f8d5d. Test: TestReadFrameRejectsOversizedBatch; mutation: the total clause is removed from checkBatchRecord; failure: "three records of the record bound: err = <nil>; want ErrTooLarge for the total"; TestWritersRefuseOversizedFrames; mutation: the total clause is removed from validateBatch; failure: the same text. none
+L111 (fix): fixed. Commit: d7f8d5d. Test: TestReadFrameRejectsBrokenFrames, case "oversized path length"; mutation: the path bound is lifted to 1 GiB in source.go; failure: "err = hubsync: read frame: EOF; want hubsync: frame exceeds its bounds". none
+L112 (fix): fixed. Commit: d7f8d5d. Test: FuzzReadFrame with the seed of the invitation frame; mutation: the case of the invitation frame is removed from the fuzz function; failure: "re-decoding a re-encoded frame failed: hubsync: read frame: EOF". none
+L154 (fix): fixed. Commit: d7f8d5d. Test: TestReadFrameSeedsLeadWithEachFrameType; mutation: the seed of the query frame is removed; failure: "no seed of FuzzReadFrame starts with a decodable query frame". The bad-weights frame of H1 was already a seed through e905107, before the base of this branch.
