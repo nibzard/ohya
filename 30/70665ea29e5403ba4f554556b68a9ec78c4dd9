@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit sync-hub.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L136 (fix): fixed. Commit: 3070665. Test: TestEndpointPendingAuthLimitSparesAuthenticatedConnections: the trigger of the entry (the accept loop runs 200 ms late) fails the old test with "read reply: hubsync: read frame: EOF" and the repaired test passes 5 of 5; a hub that waits for a pending slot instead of refusing fails it with "read reply: hubsync: read frame: read tcp ...: i/o timeout". none
