@@ -49,7 +49,7 @@ func sortTables(names []string) {
 	})
 }
 
-func loadQueryableSchema(ctx context.Context, conn *sql.Conn, deniedTbls map[string]bool) (queryableSchema, error) {
+func loadQueryableSchema(ctx context.Context, conn *sql.Conn, deniedTbls, deniedIdent map[string]bool) (queryableSchema, error) {
 	s := queryableSchema{
 		tables:    map[string]map[string]bool{},
 		colTables: map[string][]string{},
@@ -73,7 +73,7 @@ func loadQueryableSchema(ctx context.Context, conn *sql.Conn, deniedTbls map[str
 			continue
 		}
 		lower := strings.ToLower(tblName)
-		if strings.HasPrefix(lower, "sqlite_") || deniedTbls[lower] {
+		if strings.HasPrefix(lower, "sqlite_") || deniedTbls[lower] || deniedIdent[lower] {
 			continue
 		}
 		names = append(names, lower)

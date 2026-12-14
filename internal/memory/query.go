@@ -511,7 +511,7 @@ func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, limit int, plan
 		trace.finish()
 		lookupCtx, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
 		defer cancel()
-		schema, serr := loadQueryableSchema(lookupCtx, conn, e.deniedTbls)
+		schema, serr := loadQueryableSchema(lookupCtx, conn, e.deniedTbls, e.deniedIdent)
 		if serr != nil {
 			return queryableSchema{}, false
 		}
@@ -587,7 +587,7 @@ func IsStatementRefusal(err error) bool {
 		errors.Is(err, ErrRowSet) || errors.Is(err, ErrTriggerProgram) ||
 		errors.Is(err, ErrUnknownOpcode) || errors.Is(err, ErrTooMuchTemporaryData) ||
 		errors.Is(err, ErrSQLiteHeapLimit) || errors.Is(err, ErrHighlightTooLarge) ||
-		errors.Is(err, ErrMatchPatternTooLong)
+		errors.Is(err, ErrMatchPatternTooLong) || errors.Is(err, store.ErrArchiveDecodeBudget)
 }
 
 var allowedPragmas = map[string]bool{

@@ -89,6 +89,9 @@ func (t *queryTrace) collect(op int, arg1, arg2 string) {
 	switch op {
 	case sqlite3.SQLITE_READ:
 		table := strings.ToLower(arg1)
+		if table == "event_records" || table == "event_blocks" {
+			return
+		}
 		t.tables[table] = true
 		if table == "events_fts" {
 			t.fts = true
@@ -106,6 +109,9 @@ func (t *queryTrace) collect(op int, arg1, arg2 string) {
 		t.advanceSettledView(authStep{op: op, arg1: table, arg2: column})
 	case sqlite3.SQLITE_FUNCTION:
 		name := strings.ToLower(arg2)
+		if name == "archive_field" {
+			return
+		}
 		if name != "" {
 			t.functions[name] = true
 		}

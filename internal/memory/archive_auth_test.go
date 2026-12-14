@@ -6,8 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
+	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -114,7 +117,94 @@ func TestArchiveDefaultAuthorizationAndDecodeBudget(t *testing.T) {
 	if dirRes, err := tight.Query(ctx, `SELECT id, session_id, kind FROM events ORDER BY id`); err != nil || dirRes.RowCount != 2 {
 		t.Fatalf("directory query under tight decode budget = (%+v, %v), want 2 rows", dirRes, err)
 	}
-	if _, err := tight.Query(ctx, `SELECT raw_json FROM events ORDER BY id`); !errors.Is(err, store.ErrArchiveDecodeBudget) {
-		t.Fatalf("packed read under tight decode budget err = %v, want ErrArchiveDecodeBudget", err)
+	if _, err := tight.Query(ctx, `SELECT raw_json FROM events ORDER BY id`); !errors.Is(err, store.ErrArchiveDecodeBudget) || !IsStatementRefusal(err) {
+		t.Fatalf("packed read under tight decode budget err = %v, want ErrArchiveDecodeBudget statement refusal", err)
+	}
+}
+
+type archiveUsageSink struct {
+	records []observe.UsageRecord
+}
+
+func (s *archiveUsageSink) Record(r observe.UsageRecord) bool {
+	s.records = append(s.records, r)
+	return true
+}
+
+func TestArchiveTelemetryAndHintsStayClean(t *testing.T) {
+	ctx := context.Background()
+	const dev = "0123456789abcdef0123456789abcdef"
+
+	hub, err := store.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := hub.RegisterSource(ctx, "src-1", dev, "claude-code", "/tmp/tele.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	raw := `{"type":"user","sessionId":"sess-tele","message":{"role":"user","content":"telemetry check"}}`
+	ev := store.Event{
+		Offset: 0, End: int64(len(raw)) + 1, NativeID: "sess-tele",
+		TimeMS: 1000, HasTime: true, Kind: "user", Role: "user",
+		Text: "telemetry check", RawJSON: raw, Metadata: `{}`, ParserVersion: 1,
+	}
+	if _, err := hub.Ingest(ctx, store.Batch{SourceID: "src-1", DeviceID: dev, Events: []store.Event{ev}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.EnableArchiveStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.PackArchive(ctx, store.ArchivePackOptions{KeepTailEvents: 0}); err != nil {
+		t.Fatal(err)
+	}
+
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readers.Close()
+
+	sink := &archiveUsageSink{}
+	eng := New(readers, hub, Options{Usage: sink})
+
+	res, err := eng.Query(ctx, `SELECT id, text FROM events_settled ORDER BY id`)
+	if err != nil || res.RowCount != 1 {
+		t.Fatalf("events_settled text query = (%+v, %v)", res, err)
+	}
+	if res.Hint != "" {
+		t.Fatalf("unexpected hint on text-only settled query: %q", res.Hint)
+	}
+	rec := sink.records[len(sink.records)-1]
+	for _, r := range rec.Reads {
+		if strings.Contains(r, "event_records") || strings.Contains(r, "event_blocks") {
+			t.Fatalf("usage reads leaked internal archive table %q in %v", r, rec.Reads)
+		}
+	}
+	if slices.Contains(rec.Functions, "archive_field") {
+		t.Fatalf("usage functions leaked archive_field in %v", rec.Functions)
+	}
+
+	if _, err := eng.Query(ctx, `SELECT id, raw_json FROM events_settled ORDER BY id`); err != nil {
+		t.Fatal(err)
+	}
+	rawRec := sink.records[len(sink.records)-1]
+	if !slices.Contains(rawRec.Reads, "events_settled.raw_json") {
+		t.Fatalf("expected events_settled.raw_json in usage reads, got %v", rawRec.Reads)
+	}
+
+	if _, err := eng.Query(ctx, `SELECT nonexistent_col FROM events`); err == nil ||
+		strings.Contains(err.Error(), "event_records") ||
+		strings.Contains(err.Error(), "event_blocks") {
+		t.Fatalf("missing column error leaked archive internals: %v", err)
+	}
+
+	tightSink := &archiveUsageSink{}
+	tight := New(readers, hub, Options{MaxDecodeBytes: 8, Usage: tightSink})
+	if _, err := tight.Query(ctx, `SELECT raw_json FROM events`); !errors.Is(err, store.ErrArchiveDecodeBudget) {
+		t.Fatalf("expected decode budget error, got %v", err)
+	}
+	if gotOutcome := tightSink.records[len(tightSink.records)-1].Outcome; gotOutcome != observe.UsageOutcomeRejected {
+		t.Fatalf("decode budget usage outcome = %q, want %q", gotOutcome, observe.UsageOutcomeRejected)
 	}
 }

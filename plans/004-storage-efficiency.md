@@ -72,13 +72,16 @@ estimates; read compatibility (`events`/`events_settled`, `events_fts` +
 statement/decode budgets, redaction, and single-snapshot WAL isolation)
 is verified in `internal/storeanalysis/compat_test.go`, the D2 packing
 state machine is modeled and TLC-verified in `tla/ArchivePacking.tla`, and
-the opt-in D2 archive storage engine is implemented and verified across all
-5 agent fixtures (`internal/store/payload.go`, `internal/store/archive_codec.go`,
+the opt-in D2 archive storage engine and CLI tooling are implemented and verified
+across all 5 agent fixtures ([ADR 0027](../docs/adr/0027-opt-in-archive-block-storage.md);
+`internal/store/payload.go`, `internal/store/archive_codec.go`,
 `internal/store/archive_schema.go`, `internal/store/archive_pack.go`,
-`internal/store/archive_migrate.go`, `internal/memory/query.go`, and
-`internal/events/archive_e2e_test.go`). Default hubs remain unchanged on
-schema 19 until the external D1 gates (T099 and two more hubs) support a
-live pilot cutover. Use one Go binary and one hub-owned SQLite database.
+`internal/store/archive_migrate.go`, `internal/memory/query.go`,
+`internal/events/archive_e2e_test.go`, and `cmd/ohya/store_archive.go`
+supporting `ohya store rebuild|verify|export-plain|pack`). Default hubs remain
+unchanged on schema 19 until the external D1 gates (T099 and two more hubs)
+support a live pilot cutover. Use one Go binary and one hub-owned SQLite
+database.
 
 The [storage experiment](../docs/storage-analysis.md) projects 6.44 to
 7.79 GiB for compressed originals, a compact Event directory and search

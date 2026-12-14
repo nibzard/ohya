@@ -35,10 +35,20 @@ func runStoreCommand(args []string, out io.Writer) error {
 	if len(args) == 0 || isHelpArg(args[0]) {
 		args = []string{"analyze", "--help"}
 	}
-	benchmark := args[0] == "benchmark"
-	if !benchmark && args[0] != "analyze" {
-		return usageError{"ohya store", "expected analyze or benchmark"}
+	switch args[0] {
+	case "rebuild":
+		return runStoreRebuild(args[1:], out)
+	case "verify":
+		return runStoreVerify(args[1:], out)
+	case "export-plain":
+		return runStoreExportPlain(args[1:], out)
+	case "pack":
+		return runStorePack(args[1:], out)
+	case "analyze", "benchmark":
+	default:
+		return usageError{"ohya store", "expected analyze, benchmark, rebuild, verify, export-plain, or pack"}
 	}
+	benchmark := args[0] == "benchmark"
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
