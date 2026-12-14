@@ -9,14 +9,14 @@ import (
 )
 
 const (
-	driverName      = "sqlite3_ohya"
-	cjkBigramsFunc  = "cjk_bigrams"
-	cjkRunSeparator = "zz"
-	cjkRunJoin      = " " + cjkRunSeparator + " "
+	ReaderDriverName = "sqlite3_ohya"
+	cjkBigramsFunc   = "cjk_bigrams"
+	cjkRunSeparator  = "zz"
+	cjkRunJoin       = " " + cjkRunSeparator + " "
 )
 
 func init() {
-	sql.Register(driverName, &sqlite3.SQLiteDriver{
+	sql.Register(ReaderDriverName, &sqlite3.SQLiteDriver{
 		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
 			if err := registerCJKBigrams(conn); err != nil {
 				return err

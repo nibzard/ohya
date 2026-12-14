@@ -263,7 +263,7 @@ func openReaderPool(path string) (*sql.DB, error) {
 	if _, err := SQLiteTempDir(); err != nil {
 		return nil, err
 	}
-	readers, err := sql.Open(driverName, readerDSN(path))
+	readers, err := sql.Open(ReaderDriverName, readerDSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("store: open reader %s: %w", path, err)
 	}

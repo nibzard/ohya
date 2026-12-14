@@ -81,7 +81,7 @@ func (d *DB) FTSIndexConsistent(ctx context.Context) error {
 	}
 	defer os.RemoveAll(tmpDir)
 	snapPath := filepath.Join(tmpDir, "check.db")
-	snap, err := sql.Open(driverName, dsn(snapPath, nil))
+	snap, err := sql.Open(ReaderDriverName, dsn(snapPath, nil))
 	if err != nil {
 		return fmt.Errorf("store: open integrity snapshot: %w", err)
 	}

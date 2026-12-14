@@ -493,6 +493,11 @@ ordered `OHYAD1` page deltas with automatic staged reseed on `409`/`410`), and
 The `endpoint_url` of `status` is the endpoint of the last sync: a sync that
 follows an `enroll` with a new address for the same hub uses that address and
 writes it into the state file.
+Replica readers support both plain and packed Event storage. Before you
+pack a hub, update each replica client to a version with the archive
+decoder. Older clients can sync a packed database but fail to query
+`events` with `no such function: archive_field`.
+
 `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` accept `--replica`
 to query `replica.db` directly, and `--remote` automatically falls back to a
 local read-only replica with a stderr warning when the primary is unreachable. An exchange that fails on the connection — a failed

@@ -348,6 +348,30 @@ func createTestPrimaryDB(t *testing.T, dir string) (*sql.DB, string) {
 	return db, p
 }
 
+func TestOpenReaderSupportsArchiveView(t *testing.T) {
+	dir := t.TempDir()
+	hub, err := store.Open(t.Context(), DBPath(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := hub.EnableArchiveStorage(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := OpenReader(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	var n int
+	if err := reader.QueryRow("SELECT count(raw_json) FROM events").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reader.Exec("CREATE TEMP TABLE forbidden (id INTEGER)"); err == nil {
+		t.Fatal("replica reader allowed a temporary table")
+	}
+}
+
 func queryReplicaCount(t *testing.T, replicaDir, match string) int {
 	t.Helper()
 	r, err := OpenReader(replicaDir)

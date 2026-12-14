@@ -633,7 +633,7 @@ func outdatedDatabase(t *testing.T) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "hub.db")
-	db, err := sql.Open(driverName, writerDSN(path))
+	db, err := sql.Open(ReaderDriverName, writerDSN(path))
 	if err != nil {
 		t.Fatal(err)
 	}

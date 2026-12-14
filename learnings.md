@@ -555,3 +555,10 @@
 - The deep check of `ohya doctor` needs the database and the write-ahead
   log, plus 10 percent and 64 MiB, as free disk. For the live hub, that
   was about 30.3 GB. [Doctor](docs/reference.md#commands)
+
+## Packed replicas (2026-12-14)
+
+A seed can pass the SQLite integrity check even when the reader cannot
+open the `events` view. Test a payload column through the replica reader.
+The [store driver](internal/store/cjk.go) registers the archive decoder
+on each connection. Keep the replica connection in query-only mode.
