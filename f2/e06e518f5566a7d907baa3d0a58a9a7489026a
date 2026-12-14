@@ -1,0 +1,6 @@
+Repair of the review of the fix for audit entry L56.
+The row of replica_open_failed now agrees with the code: a --remote
+command whose fallback cannot open the replica reports the failure of
+the hub (hub_unreachable), not replica_open_failed. The hub is the
+target that the user asked for. The code does not change.
+TestRecallCommandsNameAReplicaThatCannotBeOpened pins the three facts.
