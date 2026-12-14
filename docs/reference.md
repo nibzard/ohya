@@ -648,7 +648,8 @@ name the owner of the source. `--cursor` gives the cursor that the source
 had committed at the purge; a value below zero is a usage error. `--path`,
 `--scope`, and `--purged-at-ms` fill the tombstone. The command removes the
 session as a unit: it evicts every source that holds the same session as the
-named source, and it tombstones each of them. The named source takes its
+named source, and it tombstones each of them. A Session matches only when
+the Device, agent, and native ID all match. The named source takes its
 tombstone from the flags, and each other source takes its tombstone from its
 stored row. Run the command once for each recorded source. A second run
 moves the tombstone up to the larger cursor and deletes nothing more.

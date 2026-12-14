@@ -203,3 +203,22 @@ func TestReconcilePurgedSourceRejectsACursorBelowZero(t *testing.T) {
 		t.Fatalf("a refused reconcile left %d events, want the stored record", n)
 	}
 }
+
+func TestReconcilePurgeKeepsAnotherDevicesSession(t *testing.T) {
+	hub := ingestHub(t)
+	const other = "1123456789abcdef0123456789abcdef"
+	for _, dev := range []string{deviceHex, other} {
+		id := "src-" + dev
+		mustRegisterAs(t, hub, id, dev, "codex", "/tmp/test.jsonl")
+		mustIngestAs(t, hub, dev, batchOf(id, dev, "thread-x", "test"))
+	}
+	if err := hub.ReconcilePurgedSource(context.Background(), PurgedSourceInfo{SourceID: "src-" + deviceHex, DeviceID: deviceHex, Agent: "codex", PurgedAtMS: 2000}); err != nil {
+		t.Fatal(err)
+	}
+	if n := hubCount(t, hub, "SELECT count(*) FROM events WHERE session_id = ?", SessionID(other, "codex", "thread-x")); n != 1 {
+		t.Fatalf("other Device retains %d Events, want 1", n)
+	}
+	if n := hubCount(t, hub, "SELECT count(*) FROM purged_sources WHERE device_id = ?", other); n != 0 {
+		t.Fatalf("other Device has %d tombstones", n)
+	}
+}

@@ -199,6 +199,10 @@ func (d *DB) PlanPurge(ctx context.Context, sel PurgeSelector) (PurgePlan, error
 
 func planPurge(ctx context.Context, q purgeQuerier, sel PurgeSelector) (PurgePlan, error) {
 	filter, args := sel.sessionFilter()
+	return planPurgeWhere(ctx, q, filter, args)
+}
+
+func planPurgeWhere(ctx context.Context, q purgeQuerier, filter string, args []any) (PurgePlan, error) {
 	plan := PurgePlan{Sessions: []PurgeSession{}, Sources: []PurgeSource{}}
 
 	sessionRows, err := q.QueryContext(ctx,
@@ -656,27 +660,27 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 
 func purgeSourcesSharingSessionsTx(ctx context.Context, tx *sql.Tx, info PurgedSourceInfo, archive bool) error {
 	rows, err := tx.QueryContext(ctx,
-		`SELECT DISTINCT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id
+		`SELECT DISTINCT s.id FROM events e JOIN sessions s ON s.id = e.session_id
 		 WHERE e.source_id = ? AND s.native_id NOT GLOB ? || '*'`, info.SourceID, syntheticNativePrefix)
 	if err != nil {
 		return fmt.Errorf("store: reconcile purged source %s: read sessions: %w", info.SourceID, err)
 	}
-	var natives []string
+	var sessionIDs []string
 	for rows.Next() {
-		var native string
-		if err := rows.Scan(&native); err != nil {
+		var sessionID string
+		if err := rows.Scan(&sessionID); err != nil {
 			rows.Close()
 			return fmt.Errorf("store: reconcile purged source %s: read session: %w", info.SourceID, err)
 		}
-		natives = append(natives, native)
+		sessionIDs = append(sessionIDs, sessionID)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
 		return fmt.Errorf("store: reconcile purged source %s: read sessions: %w", info.SourceID, err)
 	}
 	rows.Close()
-	for _, native := range natives {
-		plan, err := planPurge(ctx, tx, PurgeSelector{Session: native})
+	for _, sessionID := range sessionIDs {
+		plan, err := planPurgeWhere(ctx, tx, "s.id = ?", []any{sessionID})
 		if err != nil {
 			return fmt.Errorf("store: reconcile purged source %s: %w", info.SourceID, err)
 		}
