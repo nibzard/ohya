@@ -1,0 +1,7 @@
+Fix of the bug audit of 2026-12-11, unit audit-demo.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L95 (fix): fixed. Commit: b1f99c1. Test: demo.test_record.RecordScriptTest.test_an_early_exit_stops_the_scene. The script was not run because it spends API credit; bash runs the EXIT trap on TERM, INT and HUP (checked with a copy of the handler and stubs).
+L96 (fix): fixed. Commit: b1f99c1 and 1d45542. Test: demo.test_build (7 tests; one reads a real tmux screen and needs tmux). `scenes()` now needs tmux, before it replaces a file; `build.py` was not run to its end.
+L168 (fix): fixed. Commit: b1f99c1. Test: demo.test_record.RecordScriptTest.test_the_demo_hub_reads_the_claude_code_sessions_only. The test reads the source flags from `cmd/ohya/roots.go`, so a new source flag fails the test until the script turns it off.
+L96: repaired on 1693404
