@@ -1,0 +1,8 @@
+Audit entries M5, L9, L11, L14, L144, L146, L151, and L152 of the bug
+audit of 2026-12-11.
+ohya usage keeps the records before an unreadable server file and is
+partial with a note. The size of a tool result is the size of its one
+tool_result block. A day count above 106751 is a usage error.
+The test helper readUsageRecords returns an error, and each caller
+fails the test on it. The rebase kept the wait for one record per poll
+of commit 19d08d7 (L133) and adapted the caller that 5a681dd added.
