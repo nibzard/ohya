@@ -851,8 +851,21 @@ func TestChildExitReportsTheEndOfWait(t *testing.T) {
 	if longExit.exited() {
 		t.Fatalf("a running child reports as exited: %s", longExit.status())
 	}
+	stack := &freshnessStack{serveExit: quickExit, joinExit: longExit}
+	devices := &freshnessStack{extraDevices: []*extraDevice{{exit: longExit}, {exit: quickExit}}}
+	assertExits := func(step, wantStack, wantDevices string) {
+		t.Helper()
+		if got := stack.exitedChildren(); got != wantStack {
+			t.Fatalf("%s: exited stack children = %q, want %q", step, got, wantStack)
+		}
+		if got := devices.exitedChildren(); got != wantDevices {
+			t.Fatalf("%s: exited extra devices = %q, want %q", step, got, wantDevices)
+		}
+	}
+	assertExits("while the join child runs", "serve exit status 1", "device 3 exit status 1")
 	longExit.stop(t, log, 30*time.Second)
 	if status := longExit.status(); status != "exit 0" {
 		t.Fatalf("status of the stopped child = %q; stderr:\n%s", status, log.String())
 	}
+	assertExits("after the stop", "serve exit status 1; join exit 0", "device 2 exit 0; device 3 exit status 1")
 }
