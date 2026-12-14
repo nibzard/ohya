@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L83 (fix): fixed. Commit: 3d27c82. Test: TestBenchConfigRefusesAMeasureHalfWithoutBlocks and TestBenchConfigMeasuresBlocks (perf/zstdbench). A measure half without a block is now an error.
