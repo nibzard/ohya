@@ -1,0 +1,7 @@
+Audit entries M16, M7, L8, and L105 of the bug audit of 2026-12-11.
+One function, neutralizeControl in style.go, replaces each control
+character, except the line break and the tab, with a space in each
+text report that prints a stored field. Before, a record from any
+paired device could change the clipboard or the window title of the
+terminal. JSON output does not change.
+Security fix of the class "session content is untrusted".
