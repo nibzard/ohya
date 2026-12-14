@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit store.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L147 (fix): fixed. Test: TestRowIDsReportsAFailedRead. The helper rowIDs now returns the error of rows.Err(), so each CJK test that uses cjkMatch fails on a failed read; no document changed.
