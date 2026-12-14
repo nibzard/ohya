@@ -988,3 +988,71 @@ func TestStatusTopologyDeviceIdentity(t *testing.T) {
 		})
 	}
 }
+
+func TestStatusSnapshotPublishedDuringTheReportIsFresh(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	writeFile(t, dbPath, "db")
+	writeFile(t, filepath.Join(dir, "setup", "service.json"), `{"path":"/nonexistent/.config/systemd/user/ohya.service","content":"eA=="}`)
+	id := strings.Repeat("1", 32)
+	var clock, published int64
+	loaded := func(context.Context, []string) error {
+		time.Sleep(2 * time.Millisecond)
+		published = time.Now().UnixMilli()
+		writeStatusFixture(t, dir, id, os.Getpid(), 0, func(s *observe.Snapshot) { s.SampledWallMS = published })
+		return nil
+	}
+	data, err := buildStatus(context.Background(), statusOptions{
+		dbPath:     dbPath,
+		stateDir:   dir,
+		setupState: dir,
+		home:       dir,
+		nowMS:      func() int64 { clock = time.Now().UnixMilli(); return clock },
+		probePID:   observe.ProbePID,
+		loadedRun:  loaded,
+		checkRun:   func(context.Context, []string) error { return nil },
+	})
+	if err != nil {
+		t.Fatalf("buildStatus: %v", err)
+	}
+	if published == 0 {
+		t.Fatal("the fixture must publish its snapshot while the report is built")
+	}
+	instance := data.Instances[0]
+	if !instance.Fresh || instance.Process != "running" || findingsDegraded(data.Findings) {
+		t.Errorf("a snapshot published during the report is the newest sample: fresh=%v process=%s age=%d findings=%+v",
+			instance.Fresh, instance.Process, *instance.SampleAgeMS, data.Findings)
+	}
+	if data.GeneratedWallMS < published {
+		t.Errorf("the report clock %d is before the sample it reports (%d)", data.GeneratedWallMS, published)
+	}
+}
+
+func TestStatusCountsASampleAfterTheClockAsFresh(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	writeFile(t, dbPath, "db")
+	now := time.Now()
+	writeStatusFixture(t, dir, strings.Repeat("2", 32), os.Getpid(), 0, func(s *observe.Snapshot) {
+		s.SampledWallMS = now.Add(500 * time.Millisecond).UnixMilli()
+	})
+	data, err := buildStatus(context.Background(), statusOptions{
+		dbPath:     dbPath,
+		stateDir:   dir,
+		setupState: dir,
+		home:       dir,
+		nowMS:      func() int64 { return now.UnixMilli() },
+		probePID:   func(int) string { return "running" },
+	})
+	if err != nil {
+		t.Fatalf("buildStatus: %v", err)
+	}
+	instance := data.Instances[0]
+	if !instance.Fresh || instance.Process != "running" || findingsDegraded(data.Findings) {
+		t.Errorf("a sample that the publisher stamped after the clock is fresh: fresh=%v process=%s age=%d findings=%+v",
+			instance.Fresh, instance.Process, *instance.SampleAgeMS, data.Findings)
+	}
+	if *instance.SampleAgeMS != 0 {
+		t.Errorf("sample age = %d, want 0 for a sample after the clock", *instance.SampleAgeMS)
+	}
+}

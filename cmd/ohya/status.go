@@ -294,16 +294,13 @@ func resolveObserveStateDir(explicitState, dbPath string) (stateDir, setupState 
 }
 
 func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
-	nowMS := o.nowMS()
 	connection, err := setup.LoadConnection(o.setupState)
 	if err != nil {
 		return statusData{}, err
 	}
 	data := statusData{
-		FormatVersion:   statusFormatVersion,
-		GeneratedWallMS: nowMS,
-		GeneratedUTC:    time.UnixMilli(nowMS).UTC().Format(time.RFC3339),
-		CLI:             statusCLIIdentity(),
+		FormatVersion: statusFormatVersion,
+		CLI:           statusCLIIdentity(),
 		Topology: statusTopology{
 			Mode:     connection.Mode,
 			StateDir: o.stateDir,
@@ -323,7 +320,6 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 	data.Topology.AgentRoots = statusAgentRoots(o.home)
 	data.Topology.Services = statusServices(ctx, o)
 	joined := connection.Mode == "remote"
-	data.Storage = statusStorageSection(o, nowMS, joined)
 
 	views, truncated, err := observe.DiscoverInstances(filepath.Join(o.stateDir, "observe"))
 	if err != nil {
@@ -344,6 +340,10 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 		}
 		views = []observe.InstanceView{view}
 	}
+	nowMS := o.nowMS()
+	data.GeneratedWallMS = nowMS
+	data.GeneratedUTC = time.UnixMilli(nowMS).UTC().Format(time.RFC3339)
+	data.Storage = statusStorageSection(o, nowMS, joined)
 	allInstances := make([]statusInstance, 0, len(views))
 	liveByRole := map[string][]string{}
 	for _, view := range views {
@@ -737,9 +737,9 @@ func buildStatusInstance(view observe.InstanceView, nowMS int64, probe func(int)
 	instance.Scope = snapshot.Instance.Scope
 	instance.UptimeMS = &snapshot.UptimeMS
 	instance.SampledWallMS = &snapshot.SampledWallMS
-	age := nowMS - snapshot.SampledWallMS
+	age := max(nowMS-snapshot.SampledWallMS, 0)
 	instance.SampleAgeMS = &age
-	instance.Fresh = age >= 0 && age <= observe.SnapshotStaleAge.Milliseconds()
+	instance.Fresh = age <= observe.SnapshotStaleAge.Milliseconds()
 	instance.Stopped = snapshot.Stopped
 	instance.Counters = snapshot.Counters
 	instance.Gauges = snapshot.Gauges

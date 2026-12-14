@@ -1350,7 +1350,10 @@ harness with `OHYA_FRESH_OBSERVE=off` against the default. State what
 stayed unmeasured (for example the relay path) rather than implying
 coverage.
 
-A snapshot older than thirty seconds is stale. A valid recent snapshot is
+A snapshot older than thirty seconds is stale. A snapshot stamped after the
+clock of the report counts as fresh with an age of zero: the report reads
+its clock after it reads the snapshots, and a publisher can stamp a sample
+while the report is built. A valid recent snapshot is
 evidence of recent activity, not proof that the process is alive, so
 liveness is probed separately; a pid that no process answers reads as
 `dead`, and a pid held by some process with no fresh publication reads as

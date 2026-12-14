@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -477,5 +478,44 @@ func TestMetricsOmitsTerminatedEphemeralMCPWithRecentSamplesUnlessAll(t *testing
 	}
 	if len(allEnv.Data.Instances) != 2 {
 		t.Fatalf("--all instances = %d, want 2", len(allEnv.Data.Instances))
+	}
+}
+
+func TestMetricsCountsALiveSnapshotAfterTheClockAsLive(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	now := time.Now()
+	liveID := strings.Repeat("b", 32)
+	writeHistory(t, dir, liveID, []observe.Snapshot{
+		historySample(now.Add(-2*time.Minute), 60_000, func(s *observe.Snapshot) { s.Instance.InstanceID = liveID }),
+		historySample(now.Add(-time.Minute), 120_000, func(s *observe.Snapshot) { s.Instance.InstanceID = liveID }),
+	})
+	writeStatusFixture(t, dir, liveID, os.Getpid(), 0, func(s *observe.Snapshot) {
+		s.Instance.InstanceID = liveID
+		s.SampledWallMS = now.Add(time.Second).UnixMilli()
+		s.UptimeMS = 120_000
+	})
+	dead := exec.Command("sleep", "0.02")
+	if err := dead.Start(); err != nil {
+		t.Skipf("cannot spawn a child process: %v", err)
+	}
+	deadPID := dead.Process.Pid
+	if err := dead.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	deadID := strings.Repeat("c", 32)
+	writeHistory(t, dir, deadID, []observe.Snapshot{
+		historySample(now.Add(-3*time.Minute), 60_000, func(s *observe.Snapshot) { s.Instance.InstanceID = deadID }),
+	})
+	writeStatusFixture(t, dir, deadID, deadPID, 2*time.Minute, func(s *observe.Snapshot) {
+		s.Instance.InstanceID = deadID
+		s.Stopped = true
+	})
+	envelope, raw, err := runMetricsForTest(t, "--state", dir, "--db", dbPath, "--window", "5m", "--json")
+	if err != nil && err != errDegraded {
+		t.Fatalf("metrics must not hard-fail: %v (%s)", err, raw)
+	}
+	if len(envelope.Data.Instances) != 1 || envelope.Data.Instances[0].InstanceID != liveID {
+		t.Errorf("a stopped daemon superseded by a live instance of its role is omitted: %s", raw)
 	}
 }

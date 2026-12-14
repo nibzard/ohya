@@ -199,7 +199,7 @@ func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
 			continue
 		}
 		age := nowMS - view.Snapshot.SampledWallMS
-		if age >= 0 && age <= observe.SnapshotStaleAge.Milliseconds() && observe.ProbePID(view.Snapshot.Instance.PID) == "running" {
+		if age <= observe.SnapshotStaleAge.Milliseconds() && observe.ProbePID(view.Snapshot.Instance.PID) == "running" {
 			for _, role := range view.Snapshot.Instance.Roles {
 				liveRoles[role] = true
 			}
