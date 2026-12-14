@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M22 (fix): fixed. Commit: 54c59be. Test: TestSyncAcceptsARelativeDatabasePath (internal/opencode, three subtests). Only internal/opencode changed: the exporter opens the source database through its absolute path, so a relative `--opencode-db` works from any working directory.
