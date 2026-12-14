@@ -160,6 +160,9 @@ func TestLogEntryCarriesNoErrorText(t *testing.T) {
 		if entry.InstanceID != w.cfg.Instance.InstanceID || entry.TimeMS <= 0 {
 			t.Errorf("line %d does not hold the instance and time of the writer: %s", i, line)
 		}
+		if entry.CorrelationID != "" || entry.DurationMS != nil {
+			t.Errorf("line %d holds a field that Event takes no value for: %s", i, line)
+		}
 		if i == len(events) {
 			if entry.EventCode != string(EventSummary) || entry.Outcome != "final" {
 				t.Errorf("last line = %s, want the final summary", line)
