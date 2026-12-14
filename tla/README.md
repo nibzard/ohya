@@ -528,17 +528,33 @@ writer never change.
   workspace variable unchanged (`UNCHANGED vars`), proving these reads cannot
   mutate committed state or bypass revocation. SQL queries share the same
   read-only `Authorized(c)` guard.
+- **The device symmetry of `AuthWide.cfg` is sound.** `Init` gives every
+  device the same registry state, provenance, and observations. Every
+  action uses a device only as the session device `sesDevice[c]` or as
+  its own argument, and every property quantifies over all devices. So
+  each action and each property is the same under every permutation of
+  `Devices`. This is an argument by reading. The tool check is that each
+  mutation of the non-vacuousness section that `Auth.cfg` catches is
+  caught under the symmetry too.
 
 ## Models
 
-| Configuration | Bounds | What it exercises | Size (checked 2026-11-24) |
+| Configuration | Bounds | What it exercises | Size (checked 2026-12-14) |
 |---|---|---|---|
-| `Auth.cfg` | 2 devices, 2 invitations, 3 sessions, 2 sources, 1 workspace, 2 values, 1 purge per source | Full interleaving: pairing races, revocation under live sessions, cross-writer annotations on one slot, competing observations of one workspace, a source workspace racing purge and revocation, purge and reallow racing uploads | 18,286,389 states, ~3.5 min |
-| `AuthWide.cfg` | 3 devices, 2 invitations, 3 sessions, 2 sources, 1 workspace, 2 values, 1 purge per source | Pairing scarcity: one device stays a stranger whatever happens; one device owning both sources while another owns none | 51,982,533 states, ~11 min |
+| `Auth.cfg` | 2 devices, 2 invitations, 3 sessions, 2 sources, 1 workspace, 2 values, 1 purge per source | Full interleaving: pairing races, revocation under live sessions, cross-writer annotations on one slot, competing observations of one workspace, a source workspace racing purge and revocation, purge and reallow racing uploads | 18,286,389 states, 5 min 06 s |
+| `AuthWide.cfg` | 3 devices, 2 invitations, 3 sessions, 2 sources, 1 workspace, 2 values, 1 purge per source, symmetry over the devices | Pairing scarcity: one device stays a stranger whatever happens; one device owning both sources while another owns none | 112,831,069 states generated, 9,143,235 distinct, 3 min 17 s |
 
-The action `SetSourceWorkspace` raised both state counts by a factor of
-3.9. Each configuration stays below 30 minutes, so no constant bounds the
-action.
+Both times are from a Linux host with 8 cores and the JVM heap capped
+at 1.5 GiB. The action `SetSourceWorkspace` raised both state counts by a
+factor of 3.9.
+
+`AuthWide.cfg` checks the model under a symmetry over the devices
+(`Symmetry == Permutations(Devices)`). TLC accepts a symmetry only over
+model values, so the configuration declares `d1`, `d2`, and `d3` as model
+values. Without the symmetry, the model has 51,982,533 states and took
+59 minutes on the CI image (`NOTES.md`, 2026-11-29). `Auth.cfg` uses no
+symmetry: it is the complete check of the same specification, and it
+rests on no argument about the symmetry.
 
 In `Auth.cfg`, three session slots let both devices hold live sessions
 and still close a session and open a new one on a fresh slot. In
@@ -599,6 +615,14 @@ Three mutations of `SetSourceWorkspace`, run on 2026-11-24 against
   mutation above: a report for an owned purged source changes no
   authorization state. The refusal is pinned by Go tests
   (`internal/hubsync`, `internal/store`).
+
+Under the symmetry of `AuthWide.cfg`, the ten mutations above that
+`Auth.cfg` catches were caught again (run 2026-12-14). For nine of them
+TLC named the invariant or the property of the list above. For the
+mutation that lets a device consume a used or an expired invitation,
+TLC named `InvitationSingleUse`, which the configuration lists before
+`InvitationUsedByPairer`: both are false when two devices consume one
+invitation.
 
 ## No liveness property
 

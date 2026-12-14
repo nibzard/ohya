@@ -1,6 +1,6 @@
 ---- MODULE Auth ----
 
-EXTENDS Naturals, FiniteSets
+EXTENDS Naturals, FiniteSets, TLC
 
 CONSTANTS
   Devices,
@@ -325,5 +325,7 @@ Quiescent ==
   /\ \A i \in Invitations : invState[i] # "open"
   /\ \A d \in Devices : registry[d] # "active"
   /\ \A c \in Sessions : ~sesLive[c]
+
+Symmetry == Permutations(Devices)
 
 ====
