@@ -1,0 +1,8 @@
+Audit entry L16 of the bug audit of 2026-12-11.
+purge and rederive refuse a --db whose file does not exist before
+they open the store. The answer is database_open_failed with exit 1.
+Before, both commands created an empty hub and exited 0.
+sources reallow still creates the database.
+Proof: TestPurgeRefusesAMissingHubDatabase and
+TestRederiveRefusesAMissingHubDatabase.
+Commit 9ec1e5d adds the cases of the dry run, --apply, and JSON.
