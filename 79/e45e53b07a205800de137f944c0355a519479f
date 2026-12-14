@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M26 (fix): fixed. Commit: 79e45e5. Test: TestCountFilesWithTextReportsAMissingRoot and TestCountFilesWithTextReportsAGrepFailure (cmd/recall-bench). Each root is checked with `os.Stat` before grep runs, exit code 1 of grep is an empty result, and the error carries the stderr of grep.
