@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L128 (fix): fixed. Commit: 3d4f836. Test: TestWriteGivesEachVersionItsOwnInode (internal/durablefile). The test proves the replace by rename; the removal of `tmp.Sync` or of the flush of the directory stays unseen, as the entry states, because a test cannot observe an fsync without a hook.
