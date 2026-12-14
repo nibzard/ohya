@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit cloud-migrate.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L36 (fix): fixed. Commit: 48f32f4. Test: TestMigrationRefusesAStagingDirectoryOfAnotherUse, TestMigrationAbortKeepsTheFilesOfASharedStagingDirectory (internal/migrate), TestCloudMigrateRefusesASharedStagingDirectory (cmd/ohya). removeStagedFiles reads the directory first and removes nothing when it holds another entry; check that /dev/shm/ohya-fix-wt/cloud-migrate/docs/adr/0005-json-output.md gets a row for migration_staging_shared and that the coordinator closes NOTES.md line 53.
+- (repair): repaired. Commit: 2ea7258. Test: none: the change is one row of a document. No deterministic test is possible, because jsonClassOf exposes no list of its codes; a script confirmed that the hint of the row equals the hint in cmd/ohya/jsonout.go.
