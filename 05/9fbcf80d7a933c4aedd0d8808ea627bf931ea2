@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit cloud-migrate.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L50 (fix): fixed. Commit: 45de0db. Test: TestPublishExportMovesTheOldFilesBack, TestExportKeepsTheOldFilesWhenAMemberIsADirectory (internal/cloudclient). A hard kill between the renames of the publish step can still leave --out without some old members, which stay in the .ohya-export-* directory of --out until the next run removes it.
+- (repair): repaired. Commit: 059fbcf. Test: TestExportMovesNoFileWhenAMemberIsADirectory (internal/cloudclient). The check stays a check for a directory: a symlink or a FIFO with the name of a member is still replaced, and a directory that appears in --out during the renames is still moved into the stage (the window is now the whole publish, before it was one member).
