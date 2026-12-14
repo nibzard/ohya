@@ -1,0 +1,149 @@
+package storeanalysis
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/mattn/go-sqlite3"
+	"github.com/nibzard/ohya/internal/events"
+)
+
+func benchmarkHub(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	db.SetMaxOpenConns(1)
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TABLE sessions(id TEXT PRIMARY KEY,agent TEXT,native_id TEXT);
+ CREATE TABLE sources(id TEXT PRIMARY KEY,path TEXT);
+ CREATE TABLE events(id INTEGER PRIMARY KEY,session_id,source_id,source_offset,time_ms,kind,role,tool_name,ordinal,duplicate_of,parser_version,raw_json,text,metadata);`)
+	for _, agent := range events.Agents {
+		source := "private-source-" + agent
+		path := "/brain/abc-123/.system_generated/logs/transcript_full.jsonl"
+		data := []byte("{\"sessionID\":\"private-session\",\"type\":\"session\"}\n")
+		if agent != "opencode" {
+			data, err = os.ReadFile("../../testdata/" + agent + "/main-session.jsonl")
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		parsed, err := events.Parse(agent, data, 0, events.Options{SourceScope: source, SourcePath: path})
+		if err != nil || len(parsed.Events) == 0 {
+			t.Fatal(agent, err)
+		}
+		exec("INSERT INTO sources VALUES(?,?)", source, path)
+		for _, ev := range parsed.Events {
+			session := agent + ev.NativeID
+			exec("INSERT OR IGNORE INTO sessions VALUES(?,?,?)", session, agent, ev.NativeID)
+			exec("INSERT INTO events VALUES(NULL,?,?,?,?,?,?,?,NULL,NULL,?,?,NULLIF(?,''),?)", session, source, ev.Offset, ev.TimeMS, ev.Kind, ev.Role, ev.ToolName, ev.ParserVersion, ev.RawJSON, ev.Text, ev.Metadata)
+		}
+	}
+	exec("PRAGMA query_only=ON")
+	return db
+}
+
+func TestBenchmarkReaders(t *testing.T) {
+	db := benchmarkHub(t)
+	report, err := Benchmark(t.Context(), db, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Layouts) != 8 || report.Events < 5 {
+		t.Fatal("missing layout or records")
+	}
+	for _, l := range report.Layouts {
+		if l.Rejected != "" || l.Verified != report.Events || l.DatabaseBytes <= 0 || len(l.Queries) != 2*len(workloads()) {
+			t.Fatalf("%+v", l)
+		}
+		for _, q := range l.Queries {
+			if q.Name == "timeline" && q.Blocks != 0 {
+				t.Fatal("decoded timeline")
+			}
+			if q.Name == "record" && l.Name != "current" {
+				if q.Cache == "empty" && q.Blocks != q.Runs || q.Cache == "repeat" && q.Blocks != 0 {
+					t.Fatal(q)
+				}
+			}
+		}
+	}
+	out, _ := json.Marshal(report)
+	if strings.Contains(string(out), "private-") {
+		t.Fatal("leaked sample")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Benchmark(ctx, db, 1); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
+func TestBenchmarkRejectsStaleParserAndCorruptBlock(t *testing.T) {
+	ctx := t.Context()
+	records, err := readSample(ctx, benchmarkHub(t), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records[0].version++
+	result, err := runLayout(ctx, layout{name: "raw", size: 256 << 10}, records, nil)
+	if err != nil || result.Rejected == "" || len(result.Queries) != 0 {
+		t.Fatal(err, result)
+	}
+	l := layout{size: 256 << 10, joint: true}
+	r, err := newReader(true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.decoder.Close()
+	db := sql.OpenDB(scratchConnector{&sqlite3.SQLiteDriver{ConnectHook: r.register}})
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if err := populate(ctx, db, l, records); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE blocks SET checksum=zeroblob(32)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = verifyLayout(ctx, db, records); err == nil {
+		t.Fatal("accepted corrupt block")
+	}
+}
+
+func FuzzBenchmarkFrame(f *testing.F) {
+	f.Add([]byte{1, 'x', 0, 2, '{', '}'}, true)
+	f.Add([]byte{255, 0}, false)
+	f.Fuzz(func(t *testing.T, data []byte, joint bool) {
+		if len(data) > 65536 {
+			return
+		}
+		rows, err := unpack(data, joint)
+		if err != nil {
+			return
+		}
+		var frame []byte
+		for _, p := range rows {
+			frame = p.appendTo(frame, joint)
+		}
+		again, err := unpack(frame, joint)
+		if err != nil || len(again) != len(rows) {
+			t.Fatal("frame did not round-trip")
+		}
+		for i, p := range again {
+			if p != rows[i] {
+				t.Fatal("field did not round-trip")
+			}
+		}
+	})
+}

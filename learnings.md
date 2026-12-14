@@ -2,6 +2,11 @@
 
 ## 2026-12-14 · Hub storage
 
+- A smaller database can cost more to search. On 20,000 Events, 1 MiB
+  raw blocks used 4.48× less space. Median in-memory snippet search took
+  25.4 ms instead of 4.0 ms. Count actual block decodes, including repeated
+  reads by the search index. See the [reader benchmark](docs/storage-benchmark.md).
+
 - Count both calls and Sessions before selecting fields to keep
   uncompressed. In 30 days, 13 of 100 calling Sessions named `raw_json`.
   Three Sessions accounted for 409 of 484 such queries. See

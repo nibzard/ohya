@@ -1,0 +1,204 @@
+package storeanalysis
+
+import (
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"database/sql/driver"
+	"errors"
+	"fmt"
+
+	"github.com/klauspost/compress/zstd"
+	"github.com/mattn/go-sqlite3"
+)
+
+type sampleEvent struct {
+	id, offset, version                        int64
+	session, source, kind, agent, native, path string
+	stamp, ordinal, duplicate                  sql.NullInt64
+	role, tool                                 sql.NullString
+	payload
+}
+
+const readEvents = `SELECT e.id,e.session_id,e.source_id,e.source_offset,e.time_ms,e.kind,e.role,e.tool_name,
+ e.ordinal,e.duplicate_of,e.parser_version,s.agent,s.native_id,f.path,
+ CASE WHEN length(CAST(e.raw_json AS BLOB))<=16777216 THEN e.raw_json END,e.text,e.metadata
+ FROM events e JOIN sessions s ON s.id=e.session_id JOIN sources f ON f.id=e.source_id
+ WHERE e.id>=? AND e.id<? ORDER BY e.id`
+
+func readSample(ctx context.Context, hub *sql.DB, ranges int) ([]sampleEvent, error) {
+	if ranges < 1 || ranges > 40 {
+		return nil, errors.New("benchmark requires 1 to 40 ranges")
+	}
+	var maxID int64
+	if err := hub.QueryRowContext(ctx, "SELECT coalesce(max(id),0) FROM events").Scan(&maxID); err != nil {
+		return nil, err
+	}
+	var records []sampleEvent
+	total := 0
+	for i := range ranges {
+		start, end := sampleBounds(maxID, i, ranges)
+		rows, err := hub.QueryContext(ctx, readEvents, start, end)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var e sampleEvent
+			if err := rows.Scan(&e.id, &e.session, &e.source, &e.offset, &e.stamp, &e.kind, &e.role, &e.tool, &e.ordinal, &e.duplicate, &e.version, &e.agent, &e.native, &e.path, &e.raw, &e.text, &e.meta); err != nil {
+				rows.Close()
+				return nil, errors.New("cannot read sampled Event or record exceeds 16 MiB")
+			}
+			total += len(e.raw) + len(e.text.String) + len(e.meta) + len(e.path) + len(e.session) + len(e.source) + len(e.native)
+			if total > 128<<20 {
+				rows.Close()
+				return nil, errors.New("benchmark sample exceeds 128 MiB, reduce --ranges")
+			}
+			records = append(records, e)
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if len(records) == 0 {
+		return nil, errors.New("no Events in benchmark sample")
+	}
+	return records, nil
+}
+
+type scratchConnector struct{ driver *sqlite3.SQLiteDriver }
+
+func (c scratchConnector) Driver() driver.Driver { return c.driver }
+func (c scratchConnector) Connect(context.Context) (driver.Conn, error) {
+	return c.driver.Open(":memory:")
+}
+
+type layout struct {
+	name  string
+	size  int
+	joint bool
+	dict  []byte
+}
+
+const catalog = `PRAGMA temp_store=MEMORY;
+PRAGMA max_page_count=131072;
+CREATE TABLE sessions(key INTEGER PRIMARY KEY,id TEXT UNIQUE,agent TEXT,native TEXT);
+CREATE TABLE markers(event_id INTEGER PRIMARY KEY);
+CREATE TABLE sources(key INTEGER PRIMARY KEY,id TEXT UNIQUE,path TEXT);
+CREATE VIRTUAL TABLE events_fts USING fts5(text,content='events',content_rowid='id',tokenize='porter unicode61');`
+
+func createTables(ctx context.Context, db *sql.DB, l layout) error {
+	table, kind, fields := "events", "TEXT", "text TEXT,raw_json TEXT,metadata TEXT"
+	if l.size > 0 {
+		table, kind, fields = "directory", "INTEGER", "block INTEGER,slot INTEGER,has_text INTEGER"
+	}
+	schema := fmt.Sprintf(`CREATE TABLE %[1]s(id INTEGER PRIMARY KEY, session_id %[2]s,source_id %[2]s,source_offset INTEGER,
+ time_ms INTEGER,kind TEXT,role TEXT,tool_name TEXT,ordinal INTEGER,duplicate_of INTEGER,parser_version INTEGER,
+ %[3]s, UNIQUE(source_id,source_offset));
+ CREATE INDEX timeline ON %[1]s(session_id,time_ms,id);
+ CREATE INDEX replay ON %[1]s(session_id,ordinal) WHERE ordinal IS NOT NULL AND duplicate_of IS NULL;
+ CREATE INDEX duplicates ON %[1]s(duplicate_of) WHERE duplicate_of IS NOT NULL;`, table, kind, fields)
+	if l.size > 0 {
+		col := func(n int) string {
+			return fmt.Sprintf("CAST(bench_field(d.block,d.slot,%d,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,s.agent,s.native,f.id,f.path) AS TEXT)", n)
+		}
+		schema += fmt.Sprintf(`CREATE TABLE blocks(id INTEGER PRIMARY KEY,frame BLOB,checksum BLOB);
+ CREATE VIEW events AS SELECT d.id,s.id AS session_id,f.id AS source_id,d.source_offset,d.time_ms,d.kind,d.role,d.tool_name,
+ d.ordinal,d.duplicate_of,d.parser_version,CASE WHEN d.has_text THEN %s END AS text,%s AS raw_json,%s AS metadata
+ FROM directory d JOIN sessions s ON s.key=d.session_id JOIN sources f ON f.key=d.source_id;`, col(1), col(0), col(2))
+	}
+	if _, err := db.ExecContext(ctx, schema+catalog); err != nil {
+		return err
+	}
+	if len(l.dict) > 0 {
+		if _, err := db.ExecContext(ctx, "CREATE TABLE dictionaries(id INTEGER PRIMARY KEY,data BLOB)"); err != nil {
+			return err
+		}
+		_, err := db.ExecContext(ctx, "INSERT INTO dictionaries VALUES(1,?)", l.dict)
+		return err
+	}
+	return nil
+}
+
+func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) error {
+	if err := createTables(ctx, db, l); err != nil {
+		return err
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var enc *zstd.Encoder
+	if l.size > 0 {
+		opts := []zstd.EOption{zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedBetterCompression)}
+		if len(l.dict) > 0 {
+			opts = append(opts, zstd.WithEncoderDictRaw(1, l.dict))
+		}
+		enc, err = zstd.NewWriter(nil, opts...)
+		if err != nil {
+			return err
+		}
+		defer enc.Close()
+	}
+	sessions, sources := map[string]int{}, map[string]int{}
+	block, slot := 1, 0
+	var data []byte
+	flush := func() error {
+		if slot == 0 {
+			return nil
+		}
+		h := sha256.Sum256(data)
+		if _, err := tx.ExecContext(ctx, "INSERT INTO blocks VALUES(?,?,?)", block, enc.EncodeAll(data, nil), h[:]); err != nil {
+			return err
+		}
+		block++
+		slot = 0
+		data = nil
+		return nil
+	}
+	for i, e := range records {
+		if sessions[e.session] == 0 {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO markers VALUES(?)", e.id); err != nil {
+				return err
+			}
+			sessions[e.session] = len(sessions) + 1
+			if _, err = tx.ExecContext(ctx, "INSERT INTO sessions VALUES(?,?,?,?)", sessions[e.session], e.session, e.agent, e.native); err != nil {
+				return err
+			}
+		}
+		if sources[e.source] == 0 {
+			sources[e.source] = len(sources) + 1
+			if _, err = tx.ExecContext(ctx, "INSERT INTO sources VALUES(?,?,?)", sources[e.source], e.source, e.path); err != nil {
+				return err
+			}
+		}
+		if l.size == 0 {
+			_, err = tx.ExecContext(ctx, "INSERT INTO events VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", e.id, e.session, e.source, e.offset, e.stamp, e.kind, e.role, e.tool, e.ordinal, e.duplicate, e.version, e.text, e.raw, e.meta)
+		} else {
+			encoded := e.appendTo(nil, l.joint)
+			if slot > 0 && (len(data)+len(encoded) > l.size || slot >= 500 || records[i-1].session != e.session || records[i-1].source != e.source || records[i-1].id+1 != e.id) {
+				if err := flush(); err != nil {
+					return err
+				}
+			}
+			_, err = tx.ExecContext(ctx, "INSERT INTO directory VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", e.id, sessions[e.session], sources[e.source], e.offset, e.stamp, e.kind, e.role, e.tool, e.ordinal, e.duplicate, e.version, block, slot, e.text.Valid)
+			data = append(data, encoded...)
+			slot++
+		}
+		if err != nil {
+			return err
+		}
+		if e.text.Valid && e.text.String != "" {
+			if _, err = tx.ExecContext(ctx, "INSERT INTO events_fts(rowid,text) VALUES(?,?)", e.id, e.text.String); err != nil {
+				return err
+			}
+		}
+	}
+	if err = flush(); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO events_fts(events_fts) VALUES('optimize')"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

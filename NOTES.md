@@ -16,13 +16,12 @@ How to use this file:
   the backlog; use this file for unresolved working knowledge.
 - Never put secrets, transcripts, or large dumps here; link to sources instead.
 -->
-- Hub storage (2026-12-14). [The experiment](docs/storage-analysis.md)
-  favors ordinary compressed blocks. [Plan 004](plans/004-storage-efficiency.md)
-  proposes an offline benchmark. Compare raw and joint layouts for
-  snippet latency, parser cost and peak space during interrupted migration.
-  Benchmark bulk JSON analysis separately from ordinary recall. Three
-  Sessions accounted for 85% of explicit raw queries in 30 days.
-  See `/notes/2026-12-14-ohya-hub-storage.md`.
+- [Reader benchmark](docs/storage-benchmark.md) (2026-12-14). All eight
+  layouts passed equality checks on 20,000 Events. The smallest layout
+  missed the search latency target. Measure disk reads and concurrent
+  ingestion before the [plan 004](plans/004-storage-efficiency.md) decision.
+  Keep bulk JSON analysis separate. Three Sessions made 85% of explicit
+  raw queries in 30 days. See `/notes/2026-12-14-ohya-hub-storage.md`.
 
 - Recall during an ingest outage (2026-12-11). A host memory shortage
   killed the ingest service and systemd reached its restart limit. Recall

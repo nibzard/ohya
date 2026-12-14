@@ -63,7 +63,10 @@ analysis scripts. Keep scripts and results in `perf/` and the summary in
 
 ## Proposed implementation sequence, 2026-12-14
 
-The first deliverable is an offline reader benchmark. Keep the hub format
+The [offline reader benchmark](../docs/storage-benchmark.md) now compares
+eight layouts in memory. It checks row equality and runs fixed workloads.
+Disk reads, concurrent ingestion, authorization and recovery remain open.
+Keep the hub format
 unchanged until the benchmark, recovery tests and usage evidence support
 a decision. Use one Go binary and one hub-owned SQLite database.
 

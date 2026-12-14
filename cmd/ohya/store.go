@@ -17,29 +17,52 @@ var analyzeSpec = commandSpec{
 	synopsis:    "compare storage strategies on a read-only sample",
 	usageLine:   "ohya store analyze --deep [flags]",
 	description: "Print aggregate JSON byte counts. The default tests up to 100,000 Events. Scratch indexes use memory. No transcript paths or commands are executed.",
-	examples:    []string{"ohya store analyze --deep", "ohya store analyze --deep --ranges 10 --repo ."},
+	examples:    []string{"ohya store analyze --deep", "ohya store analyze --deep --ranges 10 --repo .", "ohya store benchmark"},
+}
+
+var benchmarkSpec = commandSpec{
+	name:        "ohya store benchmark",
+	synopsis:    "measure storage and retrieval on an in-memory sample",
+	usageLine:   "ohya store benchmark [flags]",
+	description: "Compare eight scratch layouts on the same read-only Event sample. Only aggregate sizes, timings and counters leave memory.",
+	examples:    []string{"ohya store benchmark", "ohya store benchmark --ranges 2"},
 }
 
 func runStoreCommand(args []string, out io.Writer) error {
 	if len(args) == 0 || isHelpArg(args[0]) {
 		args = []string{"analyze", "--help"}
 	}
-	if args[0] != "analyze" {
-		return usageError{"ohya store", "expected analyze"}
+	benchmark := args[0] == "benchmark"
+	if !benchmark && args[0] != "analyze" {
+		return usageError{"ohya store", "expected analyze or benchmark"}
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
 	}
-	c := newCommandFlags(analyzeSpec)
+	spec := analyzeSpec
+	if benchmark {
+		spec = benchmarkSpec
+	}
+	c := newCommandFlags(spec)
 	path := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "hub database path")
-	deep := c.fs.Bool("deep", false, "run the compression and index experiments")
-	repo := c.fs.String("repo", "", "optional local Git checkout for blob matching")
-	ranges := c.fs.Int("ranges", 200, "number of ranges of up to 500 Event IDs (1 to 400)")
+	var deep bool
+	var repo string
+	var ranges int
+	if benchmark {
+		c.fs.IntVar(&ranges, "ranges", 8, "number of ranges of up to 500 Event IDs (1 to 40)")
+	} else {
+		c.fs.BoolVar(&deep, "deep", false, "run the compression and index experiments")
+		c.fs.StringVar(&repo, "repo", "", "optional local Git checkout for blob matching")
+		c.fs.IntVar(&ranges, "ranges", 200, "number of ranges of up to 500 Event IDs (1 to 400)")
+	}
 	if err = c.parse(args[1:], out); err != nil {
 		return err
 	}
-	if !*deep || c.fs.NArg() != 0 || *ranges < 1 || *ranges > 400 {
+	if benchmark && (c.fs.NArg() != 0 || ranges < 1 || ranges > 40) {
+		return usageError{spec.name, "expected 1 to 40 ranges"}
+	}
+	if !benchmark && (!deep || c.fs.NArg() != 0 || ranges < 1 || ranges > 400) {
 		return usageError{analyzeSpec.name, "expected --deep and 1 to 400 ranges"}
 	}
 	hub, err := store.OpenReadOnly(*path)
@@ -54,7 +77,12 @@ func runStoreCommand(args []string, out io.Writer) error {
 	defer reader.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
-	report, err := storeanalysis.Analyze(ctx, reader, *repo, *ranges)
+	var report any
+	if benchmark {
+		report, err = storeanalysis.Benchmark(ctx, reader, ranges)
+	} else {
+		report, err = storeanalysis.Analyze(ctx, reader, repo, ranges)
+	}
 	if err != nil {
 		return err
 	}

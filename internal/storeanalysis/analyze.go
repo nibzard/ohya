@@ -283,10 +283,8 @@ func Analyze(ctx context.Context, db *sql.DB, repo string, ranges int) (Report, 
 		return Report{}, err
 	}
 	for i := range ranges {
-		lo := s.MaxID*int64(i)/int64(ranges) + 1
-		hi := s.MaxID*int64(i+1)/int64(ranges) + 1
-		start := lo + max(int64(0), (hi-lo-500)/2)
-		rows, err := db.QueryContext(ctx, sample, start, min(start+500, hi))
+		start, end := sampleBounds(s.MaxID, i, ranges)
+		rows, err := db.QueryContext(ctx, sample, start, end)
 		if err != nil {
 			return Report{}, err
 		}
@@ -328,4 +326,11 @@ func Analyze(ctx context.Context, db *sql.DB, repo string, ranges int) (Report, 
 	s.PlainBytes = pages[1] + s.DirectoryBytes + s.Search.AllIndexBytes
 	s.JointBytes = pages[2] + s.DirectoryBytes + s.Search.AllIndexBytes
 	return *s, nil
+}
+
+func sampleBounds(maxID int64, i, ranges int) (int64, int64) {
+	lo := maxID*int64(i)/int64(ranges) + 1
+	hi := maxID*int64(i+1)/int64(ranges) + 1
+	start := lo + max(int64(0), (hi-lo-500)/2)
+	return start, min(start+500, hi)
 }
