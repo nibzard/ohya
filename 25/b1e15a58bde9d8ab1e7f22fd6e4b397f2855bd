@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit setup.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L60 (fix): fixed. Commit: 25b1e15. Test: TestDryRunReportsAMissingRequestedAgent. A dry run prints the detail of a client with status failed, as the apply run does.
