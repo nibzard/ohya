@@ -1,0 +1,7 @@
+Audit entry M10 of the bug audit of 2026-12-11.
+ohya status reads its clock after discovery and the service queries. A
+sample stamped after the clock counts as fresh with age zero. The
+liveness rule of ohya metrics follows the same rule.
+Proof: TestStatusSnapshotPublishedDuringTheReportIsFresh,
+TestStatusCountsASampleAfterTheClockAsFresh, and
+TestMetricsCountsALiveSnapshotAfterTheClockAsLive.
