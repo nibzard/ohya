@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit audit-demo.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L178 (fix): fixed. Commit: b0ddeff. Test: audit.ablation.test_harness.ProtocolTest.test_row_3_names_the_table_row_that_condition_c_leaves_out. Row L3 of Table 4.2 (the `NOTES.md` mandate) stays out of condition C.
+L179 (fix): fixed. Commit: b0ddeff. Test: audit.ablation.test_harness.ProtocolTest.test_row_17_names_the_command_that_repeats_a_run. The repeat stays a manual step: `freeze` stops and the operator runs `harness.py batch <run>`; no scheduler was built.
