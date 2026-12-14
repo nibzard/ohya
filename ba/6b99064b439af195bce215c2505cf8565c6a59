@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit sync-hub.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L94 (fix): fixed. Commit: ba6b990, d111933. Test: No test of the fix: it is a runbook step, and its commands are covered by cmd/ohya/reconcile_test.go, internal/registry/reconcile_test.go, and the golden revoked_at of cmd/ohya/json_test.go. I chose the runbook step and not a store of revocations: a store on the hub is restored with the hub, and a flag on a device does not bind an offline or dishonest device; the operator must now keep the device list off the host of the hub.
