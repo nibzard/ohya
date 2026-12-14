@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M24 (fix): fixed. Commit: fd0bc0d. Test: TestGradeRunGradesALongEventThroughTheMCPTool (cmd/recall-bench). The grader asks the hub with `instr` whether the event text holds each marker, so it reads no text that can exceed the output cap of 45056 bytes.
+M24 (repair): repaired. Commit: 62c6bf7. Test: TestGradeRunGradesALongEventThroughTheMCPTool (cmd/recall-bench). The new case holds a long event in a session of its own whose marker `deploy freeze` is a substring of `deploy freezer` and no phrase of the full-text search, and the test checks that premise first.
