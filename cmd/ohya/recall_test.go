@@ -149,18 +149,35 @@ func TestSearchSnippetCentersDeepMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, args := range [][]string{
-		{"search", "--db", db, "deepmatchneedle"},
-		{"search", "--db", db, "--json", "deepmatchneedle"},
-	} {
-		code, out, errOut := runRecallCLI(t, args...)
+	t.Run("text", func(t *testing.T) {
+		code, out, errOut := runRecallCLI(t, "search", "--db", db, "deepmatchneedle")
 		if code != 0 || errOut != "" {
-			t.Fatalf("%v: exit %d, stderr %q", args, code, errOut)
+			t.Fatalf("exit %d, stderr %q", code, errOut)
 		}
 		if !strings.Contains(out, "deepmatchneedle") {
-			t.Fatalf("%v: the excerpt of a match %d characters into the text lacks the term:\n%s", args, len(longPrefix), out)
+			t.Fatalf("the excerpt of a match %d characters into the text lacks the term:\n%s", len(longPrefix), out)
 		}
-	}
+	})
+	t.Run("json", func(t *testing.T) {
+		code, out, errOut := runRecallCLI(t, "search", "--db", db, "--json", "deepmatchneedle")
+		if code != 0 || errOut != "" {
+			t.Fatalf("exit %d, stderr %q", code, errOut)
+		}
+		env := decodeEnvelope(t, out)
+		if env.Error != nil {
+			t.Fatalf("error = %+v", env.Error)
+		}
+		var got searchJSONData
+		if err := json.Unmarshal(env.Data, &got); err != nil {
+			t.Fatal(err)
+		}
+		if len(got.Matches) != 1 {
+			t.Fatalf("matches = %+v; want the one event that holds the term", got.Matches)
+		}
+		if excerpt := got.Matches[0].Excerpt; !strings.Contains(excerpt, "deepmatchneedle") {
+			t.Fatalf("the excerpt of a match %d characters into the text lacks the term: %q", len(longPrefix), excerpt)
+		}
+	})
 }
 
 func TestSearchFtsSyntaxErrorIsAFailure(t *testing.T) {
