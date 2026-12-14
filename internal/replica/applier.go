@@ -86,11 +86,19 @@ func (g *spaceGuard) require(need int64) error {
 	if err != nil {
 		return err
 	}
-	if free < uint64(need)+uint64(spaceReserve) {
+	want := needWithReserve(need)
+	if free < uint64(want) {
 		return fmt.Errorf("%w: need %s, have %s", ErrDiskSpace,
-			store.FormatBytes(need+spaceReserve), store.FormatBytes(int64(free)))
+			store.FormatBytes(want), store.FormatBytes(int64(free)))
 	}
 	return nil
+}
+
+func needWithReserve(need int64) int64 {
+	if need > math.MaxInt64-spaceReserve {
+		return math.MaxInt64
+	}
+	return need + spaceReserve
 }
 
 func (g *spaceGuard) wrote(n int64) error {

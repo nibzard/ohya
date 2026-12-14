@@ -1342,3 +1342,24 @@ func TestSpaceGuardWrote(t *testing.T) {
 		t.Fatal("a need above the free space passed")
 	}
 }
+
+func TestSpaceGuardRequireNamesANeedThatFits(t *testing.T) {
+	oldReserve := spaceReserve
+	t.Cleanup(func() { spaceReserve = oldReserve })
+	spaceReserve = 1 << 50
+	g := &spaceGuard{dir: t.TempDir(), next: guardStep}
+
+	size, err := pageBytes(math.MaxInt64/4096, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, need := range []int64{math.MaxInt64 - spaceReserve + 1, size, math.MaxInt64} {
+		err := g.require(need)
+		if !errors.Is(err, ErrDiskSpace) {
+			t.Fatalf("require(%d) = %v, want ErrDiskSpace", need, err)
+		}
+		if !strings.Contains(err.Error(), "need 8589934592.0 GB") {
+			t.Fatalf("require(%d) = %q; want the largest file size as the need in the text", need, err)
+		}
+	}
+}
