@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit cloud-migrate.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M39 (fix): fixed. Commit: cc4ed17. Test: TestExportHasNoFixedTimeout (internal/cloudclient). Test only: the fake server now delays the download by the same delay (150 ms) and the client timeout is 20 ms, so the product does not change and no total timeout was added.
+L148 (fix): fixed. Commit: cc4ed17. Test: TestExportKeepsTheOutputDirectoryCleanAfterAFailure/member_shorter_than_its_header (internal/cloudclient). The case now wants the text "unexpected EOF", which the incomplete zstd frame produces before any member is read.
