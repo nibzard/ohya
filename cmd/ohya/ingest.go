@@ -271,6 +271,7 @@ type ingestor struct {
 	sourceWorkspace func(sourcePath string) (string, bool)
 	workspaceTried  map[string]bool
 	workspaceFailed map[string]bool
+	failed          map[string]string
 	workspacesDue   bool
 	discovery       *discoveryCache
 }
@@ -307,7 +308,7 @@ func newIngestor(hub *store.DB, w *watch.Watcher, agent, deviceID string, maxRec
 		missingReported: map[string]bool{}, present: map[string]bool{}, noProgress: map[string]noProgressMark{}, tails: map[string]int64{},
 		sources: map[string]ingestSourceState{}, workspacesDue: true,
 		workspaceTried: map[string]bool{}, workspaceFailed: map[string]bool{},
-		discovery: newDiscoveryCache(),
+		failed: map[string]string{}, discovery: newDiscoveryCache(),
 	}
 }
 
@@ -389,6 +390,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 				missingAtStartup = append(missingAtStartup, o.Path)
 			}
 			delete(r.tails, o.SourceID)
+			delete(r.failed, o.SourceID)
 			continue
 		}
 		if r.missingReported[o.SourceID] {
@@ -408,6 +410,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 				delete(r.present, o.ReplacedSourceID)
 				delete(r.workspaceTried, o.ReplacedSourceID)
 				delete(r.workspaceFailed, o.ReplacedSourceID)
+				delete(r.failed, o.ReplacedSourceID)
 			}
 			if o.Reason != "new file" {
 				fmt.Fprintf(r.stderr, "ohya: %s: new source %s re-imports from byte zero: %s\n",
@@ -427,7 +430,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 				}
 				continue
 			}
-			r.reportSource(o.Path, err)
+			r.reportFailure(o, err)
 			stats.failed++
 			pendingComplete += o.End - o.Cursor
 			continue
@@ -461,11 +464,12 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			if ctx.Err() != nil {
 				break
 			}
-			r.reportSource(o.Path, err)
 			if errors.Is(err, store.ErrSourcePurged) {
+				r.reportSource(o.Path, err)
 				r.markPurged(o.SourceID)
 				continue
 			}
+			r.reportFailure(o, err)
 			stats.failed++
 			pendingComplete += o.End - o.Cursor
 			if errors.Is(err, store.ErrSourceNotRegistered) {
@@ -473,6 +477,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			}
 			continue
 		}
+		delete(r.failed, o.SourceID)
 		mark := noProgressMark{end: o.End, cursor: committed, modTime: o.ModTime}
 		if stop != nil {
 			stats.stopped++
@@ -491,7 +496,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			grew[o.SourceID] = true
 		}
 		if err := r.watcher.Acknowledge(o.Path, o.SourceID, committed); err != nil {
-			r.reportSource(o.Path, err)
+			r.reportFailure(o, err)
 			r.observer.Add("ingest_failures", 1, "checkpoint")
 			r.event(observe.LevelWarn, observe.EventCheckpointFailed, "acknowledge", nil)
 			stats.failed++
@@ -634,6 +639,7 @@ func (r *ingestor) markPurged(id string) {
 	delete(r.tails, id)
 	delete(r.noProgress, id)
 	delete(r.reported, id)
+	delete(r.failed, id)
 }
 
 func (r *ingestor) reconcileCursor(path, id string, checkpoint, hub int64) error {
@@ -755,6 +761,14 @@ func (r *ingestor) ingestSource(ctx context.Context, o watch.Outcome) (int, int6
 
 func (r *ingestor) reportSource(path string, err error) {
 	fmt.Fprintf(r.stderr, "ohya: %s: %v\n", path, err)
+}
+
+func (r *ingestor) reportFailure(o watch.Outcome, err error) {
+	if r.failed[o.SourceID] == err.Error() {
+		return
+	}
+	r.failed[o.SourceID] = err.Error()
+	r.reportSource(o.Path, err)
 }
 
 func (r *ingestor) reportMissing(o watch.Outcome) (missingAtStartup bool) {

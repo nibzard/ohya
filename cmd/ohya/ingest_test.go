@@ -1404,3 +1404,49 @@ func TestIngestSavesDeferredCheckpointsWhenCanceled(t *testing.T) {
 		t.Fatalf("saved checkpoints = %+v, want one at %d", snaps, info.Size())
 	}
 }
+
+func TestIngestReportsARepeatedSourceFailureOnce(t *testing.T) {
+	e := newSliceEnv(t)
+	session := e.session("main-session.jsonl")
+	copyFixture(t, session, "main-session.jsonl")
+	var stderr bytes.Buffer
+	r, done := e.newRunner(t, &stderr)
+	defer done()
+	candidates, _, err := discoverSessionFiles(e.dirs(), nil, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	outcomes, err := r.watcher.Poll(candidates)
+	if err != nil || len(outcomes) != 1 {
+		t.Fatalf("poll: %v, %d outcomes", err, len(outcomes))
+	}
+	if err := r.hub.RegisterSource(context.Background(), outcomes[0].SourceID, "device-other", claudecode.AgentName, outcomes[0].Path); err != nil {
+		t.Fatal(err)
+	}
+	poll := func(wantFailed int) {
+		t.Helper()
+		stats, err := r.poll(context.Background(), e.dirs(), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stats.failed != wantFailed {
+			t.Fatalf("pass failed = %d, want %d; stderr:\n%s", stats.failed, wantFailed, stderr.String())
+		}
+	}
+	for range 3 {
+		poll(1)
+	}
+	if n := strings.Count(stderr.String(), "\n"); n != 1 || !strings.Contains(stderr.String(), session) {
+		t.Fatalf("the same failure over three passes is reported %d times, want once:\n%s", n, stderr.String())
+	}
+
+	if err := os.Remove(session); err != nil {
+		t.Fatal(err)
+	}
+	poll(0)
+	copyFixture(t, session, "main-session.jsonl")
+	poll(1)
+	if n := strings.Count(stderr.String(), "\n"); n != 3 {
+		t.Fatalf("after the file went missing and returned, the diagnostics = %d lines, want the disappearance and the failure again:\n%s", n, stderr.String())
+	}
+}

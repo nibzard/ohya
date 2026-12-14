@@ -8,7 +8,7 @@ Note of 2026-12-06, completed on 2026-12-07: commit `f0661b0` moved the memory e
 
 **Summary:** **53** verified per-subsystem implicit state machines (**10 high**, **29 medium**, **14 low**), **5** cross-package implicit state machines (**3 high**, **2 medium**), and **3** rejected stateless false positives.
 
-> Note of 2026-12-14: `ingest --once` returns the `interrupted` error when a signal cuts a pass, where it returned `nil` before; the poll loop still returns `nil`.
+> Note of 2026-12-14: the `ingestor` holds an eighth `SourceID` map, `failed`, with the text of the last failure it reported for a source. `reportFailure` prints a failure once per distinct text; a clean pass, a disappearance, a replacement, or a purge clears the entry. The `ReplacedSourceID` cleanup now also deletes `failed`. `ingest --once` returns the `interrupted` error when a signal cuts a pass, where it returned `nil` before; the poll loop still returns `nil`.
 
 This audit describes the code at `c5ae9c1`. The findings and line numbers refer to that revision, except the parts that the notes above name.
 

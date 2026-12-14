@@ -242,7 +242,9 @@ session file; under an Antigravity root, discovery matches only
 truncated `transcript.jsonl` and byte-sliced `chunks/` mirrors. A replaced or
 truncated file starts a new source that re-imports from byte zero, and ingest
 prints one
-line about it; new files stay silent. The watcher follows moves by file
+line about it; new files stay silent. A source that fails pass after pass with the same error prints
+that failure once; it prints again when the source recovers, goes
+missing, is replaced, or fails with a different error. The watcher follows moves by file
 identity, so a rollout moved between the two Codex roots keeps its
 checkpoint and continues where it left off. A watched file that stops being
 statable — deleted, or moved to a place no root watches — prints one
