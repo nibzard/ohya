@@ -10,6 +10,12 @@
   See [plan 004](plans/004-storage-efficiency.md) and
   `/notes/2026-12-14-ohya-hub-storage.md`.
 
+- Count repetition after compression. In the same sample, 135 MB of
+  long JSON strings repeated. A shared dictionary of exact strings saved
+  only 1.1 MB over compressed blocks before lookup costs. With stronger
+  compression, storing derived text and metadata alongside raw records
+  cost 9.1 MB extra. Test read latency before removing those fields.
+
 ## 2026-12-13 · Statement memory budget of the `sql` tool (H2)
 
 - One limit on one value does not bound a statement. SQLite multiplies
