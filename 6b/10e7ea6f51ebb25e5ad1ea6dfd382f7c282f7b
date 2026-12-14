@@ -1,0 +1,7 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L115 (fix): fixed. Commit: 6b10e7e. Test: internal/uploader TestReconcileClearsStopsOnCursorRegression. The dialer of the fixture has a test-only hook onDataBatch, and the test asserts an empty stop cache before the first replayed batch leaves.
+L137 (fix): fixed. Commit: 6b10e7e. Test: internal/uploader TestBusyHubRetries. The test waits for hub_connections{conn_result="active"} of the hub: under a mutation that admits the first connection 300 ms late, the old 50 ms wait fails in 3 of 3 runs and the new wait passes in 3 of 3.
+L115 (repair): fixed earlier (6b10e7e), verified by the review. Commit: 6b10e7e. Test: -. No change in this repair.
+L137 (repair): fixed earlier (6b10e7e), verified by the review. Commit: 6b10e7e. Test: -. No change in this repair.
