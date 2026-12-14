@@ -114,7 +114,7 @@ class ScreenLinesTest(TempCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 build.screen_lines([(0.0, "o", "hello")], self.root)
         self.assertEqual(commands[-1][-1], "kill-server")
-        self.assertEqual(len({args[args.index("-L") + 2] for args in commands}), 1)
+        self.assertEqual(len({args[args.index("-L") + 1] for args in commands}), 1)
 
 
 if __name__ == "__main__":
