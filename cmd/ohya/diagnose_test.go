@@ -198,74 +198,100 @@ func TestDiagnoseDropsSectionsForSizeCap(t *testing.T) {
 
 func TestDiagnoseNeverExportsSeededSecrets(t *testing.T) {
 	stateDir := t.TempDir()
-	secrets := []string{
-		"sk-ant-t096-transcript-secret",
-		"sk-ant-t096-sql-literal-secret",
-		"sk-ant-t096-annotation-secret",
-		"sk-ant-t096-source-path-secret",
-		"sk-ant-t096-error-secret",
-		"sk-ant-t096-pairing-secret",
+	const (
+		transcriptSecret = "sk-ant-t096-transcript-secret"
+		sqlSecret        = "sk-ant-t096-sql-literal-secret"
+		annotationSecret = "sk-ant-t096-annotation-secret"
+		pathSecret       = "sk-ant-t096-source-path-secret"
+		pairingSecret    = "sk-ant-t096-pairing-secret"
+		transportSecret  = "sk-ant-t096-transport-secret"
+	)
+	logFields := []string{"error", "error_text", "err", "message", "reason", "detail", "path", "source_path", "sql", "query", "text", "raw", "stack"}
+	secrets := []string{transcriptSecret, sqlSecret, annotationSecret, pathSecret, pairingSecret, transportSecret}
+	for _, field := range logFields {
+		secrets = append(secrets, "sk-ant-t096-log-"+field+"-secret")
+	}
+	assertNoSecret := func(out string) {
+		t.Helper()
+		for _, secret := range secrets {
+			if strings.Contains(out, secret) {
+				t.Fatalf("the output leaked %q", secret)
+			}
+		}
 	}
 	id := strings.Repeat("3", 32)
 	now := time.Now()
 	instanceDir := seedLogInstance(t, stateDir, id, "ingest", now.UnixMilli(), []observe.LogEntry{
 		logEntryAt(id, "ingest", observe.LevelWarn, observe.EventCommitFailed, now.Add(-time.Minute)),
 	})
+	entry := map[string]any{
+		"format_version": observe.LogFormatVersion,
+		"time_ms":        now.Add(-30 * time.Second).UnixMilli(),
+		"instance_id":    id,
+		"component":      "ingest",
+		"level":          "error",
+		"event_code":     string(observe.EventCommitFailed),
+	}
+	for _, field := range logFields {
+		entry[field] = "sk-ant-t096-log-" + field + "-secret"
+	}
+	line, err := json.Marshal(entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logFile, err := os.OpenFile(filepath.Join(instanceDir, "events.jsonl"), os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := logFile.Write(append(line, '\n')); err != nil {
+		t.Fatal(err)
+	}
+	logFile.Close()
 
-	secretRoot := filepath.Join(stateDir, "projects", secrets[3]+"-dir", "projects")
+	secretRoot := filepath.Join(stateDir, "projects", pathSecret+"-dir", "projects")
 	if err := os.MkdirAll(secretRoot, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	transcript := filepath.Join(secretRoot, "session.jsonl")
-	if err := os.WriteFile(transcript, []byte(`{"type":"user","message":"`+secrets[0]+`"}`+"\n"), 0o600); err != nil {
+	if err := os.WriteFile(transcript, []byte(`{"type":"user","message":"`+transcriptSecret+`"}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	dbFile := filepath.Join(stateDir, "hub.db")
-	dbBlob := []byte(`sqlite format 3 ... insert into events values ('` + secrets[1] +
-		`') ... annotation value '` + secrets[2] + `' ... transport error: ` + secrets[4])
+	dbBlob := []byte(`sqlite format 3 ... insert into events values ('` + sqlSecret +
+		`') ... annotation value '` + annotationSecret + `' ... transport error: ` + transportSecret)
 	if err := os.WriteFile(dbFile, dbBlob, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(stateDir, "device.json"), []byte(`{"secret":"`+secrets[5]+`"}`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(stateDir, "device.json"), []byte(`{"secret":"`+pairingSecret+`"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tornFile, err := os.OpenFile(filepath.Join(instanceDir, "events.jsonl"), os.O_WRONLY|os.O_APPEND, 0o600)
-	if err != nil {
-		t.Fatal(err)
+
+	var logsOut, logsErr bytes.Buffer
+	if err := runLogsCommand([]string{"--state", stateDir, "--since", "1h", "--json"}, &logsOut, &logsErr); err != nil && err != errDegraded {
+		t.Fatalf("logs failed: %v", err)
 	}
-	torn := []byte(`{"format_version":1,"time_ms":` + jsonInt(now.Add(-time.Minute).UnixMilli()) +
-		`,"error":"` + secrets[4] + `"}` + "\n")
-	if _, err := tornFile.Write(torn); err != nil {
-		t.Fatal(err)
+	var logs logsEnvelope
+	if err := json.Unmarshal(logsOut.Bytes(), &logs); err != nil {
+		t.Fatalf("logs output must decode as one JSON envelope: %v: %s", err, logsOut.String())
 	}
-	tornFile.Close()
+	if len(logs.Data.Entries) != 2 {
+		t.Fatalf("logs exported %d entries; want the seeded entry and the valid entry that carries the secrets: %+v",
+			len(logs.Data.Entries), logs.Data.Instances)
+	}
+	assertNoSecret(logsOut.String() + logsErr.String())
 
 	output := filepath.Join(stateDir, "diag.json")
-	if _, err := runDiagnoseForTest(t, "--state", stateDir, "--db", dbFile, "--output", output, "--force"); err != nil {
+	diagStderr, err := runDiagnoseForTest(t, "--state", stateDir, "--db", dbFile, "--output", output, "--force")
+	if err != nil && err != errDegraded {
 		t.Fatalf("diagnose failed: %v", err)
+	}
+	data := readDiagnoseArtifact(t, output)
+	if len(data.Logs) != 2 {
+		t.Fatalf("the artifact holds %d log entries; want both seeded entries: %+v", len(data.Logs), data.Logs)
 	}
 	raw, err := os.ReadFile(output)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, secret := range secrets {
-		if strings.Contains(string(raw), secret) {
-			t.Fatalf("the artifact leaked %q", secret)
-		}
-	}
-
-	_, out, err := runLogsForTest(t, "--state", stateDir, "--since", "1h", "--json")
-	if err != nil && err != errDegraded {
-		t.Fatalf("logs failed: %v", err)
-	}
-	for _, secret := range secrets {
-		if strings.Contains(out, secret) {
-			t.Fatalf("ohya logs leaked %q", secret)
-		}
-	}
-}
-
-func jsonInt(v int64) string {
-	raw, _ := json.Marshal(v)
-	return string(raw)
+	assertNoSecret(string(raw) + diagStderr)
 }
