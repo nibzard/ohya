@@ -475,6 +475,7 @@ To disable the reminder, remove the Ohya hook from the workspace file.
 | `ohya sources reallow` | Re-admit a purged source so its device syncs again |
 | `ohya rederive` | Rebuild normalized rows after a parser upgrade |
 | `ohya doctor` | Read-only health checks |
+| `ohya store analyze --deep` | [Compare storage strategies](docs/storage-analysis.md) on a read-only sample of hub events |
 | `ohya status` | Runtime state from published local snapshots: freshness, backlog, resources |
 | `ohya metrics` | Counter rates and duration quantiles over 1m/5m/1h/24h windows |
 | `ohya logs` | Structured application logs from local instances, with `--follow` |

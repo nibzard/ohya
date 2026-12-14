@@ -41,6 +41,7 @@ sources    manage stored sources on the hub
 purge      plan or apply an owner-decided purge of stored sessions
 secrets    report secret-shaped values found in stored records
 rederive   rebuild stale rows and search index entries after a parser upgrade
+store      analyze hub storage costs
 doctor     run read-only health checks the sql tool cannot answer
 status     report runtime state from published local snapshots
 metrics    report counter rates and durations over a time window
@@ -108,6 +109,8 @@ func run(args []string, stdout, stderr io.Writer) error {
 		return runSourcesCommand(rest, stdout, stderr)
 	case "rederive":
 		return runRederiveCommand(rest, stdout, stderr)
+	case "store":
+		return runStoreCommand(rest, stdout)
 	case "doctor":
 		return runDoctorCommand(rest, stdout, stderr)
 	case "status":
