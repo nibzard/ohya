@@ -67,7 +67,7 @@ by `internal/memory` and exposed to operators via `ohya store`.
    - `commitPackCandidate` takes one short writer transaction, checks source
      presence and absence from `purged_sources`, rechecks every member's
      identity, offset, `parser_version`, and payload bytes, and discards stale
-     candidates cleanly on concurrent purge or re-derivation.
+     candidates cleanly on concurrent packing, purge, or re-derivation.
    - `ApplyPurge`, `ReDerive`, `GCArchiveBlocks`, and `UnpackArchiveToLive`
      preserve atomicity, unpack overwritten rows cleanly, reclaim unreferenced
      `event_blocks`, and let `SetPackingEnabled(false)` halt packing indefinitely
@@ -89,7 +89,11 @@ by `internal/memory` and exposed to operators via `ohya store`.
      writing (`ErrArchiveSpace`), creates an optional pre-cutover backup, packs
      into a fresh staged SQLite database, rebuilds and optimizes FTS5/CJK indexes,
      records peak WAL/file sizes (`ArchiveSpaceReport`), and verifies full
-     equivalence before renaming.
+     equivalence before publication.
+   - Rebuild and plain export share a private staging file in the destination
+     directory. Each run creates a unique file with mode `0600`. Publication
+     uses a hard link so it fails if the destination already exists. Use a
+     filesystem that supports hard links. Give the backup a separate path.
    - `VerifyArchiveEquivalence` (`ohya store verify`) checks canonical SHA-256
      table digests across all user tables (`events`, `sessions`, `sources`,
      `event_annotations`, `purged_sources`, `session_token_usage`, `workspaces`,

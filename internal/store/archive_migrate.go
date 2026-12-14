@@ -530,7 +530,7 @@ func removeStageArtifacts(stagePath string) {
 }
 
 func finishStagedFile(stagePath, dstAbs string) (int64, error) {
-	if err := os.Rename(stagePath, dstAbs); err != nil {
+	if err := os.Link(stagePath, dstAbs); err != nil {
 		return 0, fmt.Errorf("store: publish rebuilt database %s: %w", dstAbs, err)
 	}
 	dir, err := os.Open(filepath.Dir(dstAbs))
@@ -552,6 +552,15 @@ func finishStagedFile(stagePath, dstAbs string) (int64, error) {
 }
 
 func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts ArchiveRebuildOptions) (ArchiveSpaceReport, error) {
+	return migrateArchive(ctx, sourcePath, dstPath, opts, true)
+}
+
+func ExportUnpackedArchive(ctx context.Context, sourcePath, dstPath string, opts ArchiveRebuildOptions) (ArchiveSpaceReport, error) {
+	opts.KeepBackupPath = ""
+	return migrateArchive(ctx, sourcePath, dstPath, opts, false)
+}
+
+func migrateArchive(ctx context.Context, sourcePath, dstPath string, opts ArchiveRebuildOptions, pack bool) (ArchiveSpaceReport, error) {
 	srcAbs, err := filepath.Abs(sourcePath)
 	if err != nil {
 		return ArchiveSpaceReport{}, fmt.Errorf("store: resolve source %s: %w", sourcePath, err)
@@ -561,10 +570,10 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 		return ArchiveSpaceReport{}, fmt.Errorf("store: resolve destination %s: %w", dstPath, err)
 	}
 	if srcAbs == dstAbs {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: rebuild destination %s must differ from source", dstAbs)
+		return ArchiveSpaceReport{}, fmt.Errorf("store: migration destination %s must differ from source", dstAbs)
 	}
-	if _, err := os.Stat(dstAbs); err == nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: rebuild destination %s already exists", dstAbs)
+	if _, err := os.Lstat(dstAbs); err == nil {
+		return ArchiveSpaceReport{}, fmt.Errorf("store: migration destination %s already exists", dstAbs)
 	} else if !os.IsNotExist(err) {
 		return ArchiveSpaceReport{}, fmt.Errorf("store: stat destination %s: %w", dstAbs, err)
 	}
@@ -575,16 +584,44 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 	}
 	report := ArchiveSpaceReport{SourceBytes: srcMain, SourceWALBytes: srcWAL}
 
+	src, err := OpenReadOnly(srcAbs)
+	if err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+	defer src.Close()
+
+	wantVer, err := SchemaVersion()
+	if err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+	gotVer, _, err := src.AppliedSchemaVersion(ctx)
+	if err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+	if gotVer != wantVer {
+		return ArchiveSpaceReport{}, fmt.Errorf("store: source schema version %d differs from build %d", gotVer, wantVer)
+	}
+
+	var expandedBytes int64
+	if !pack && src.ArchiveEnabled() {
+		if err := src.readerPool().QueryRowContext(ctx,
+			`SELECT coalesce(sum(uncompressed_bytes), 0) FROM event_blocks`).Scan(&expandedBytes); err != nil {
+			return ArchiveSpaceReport{}, fmt.Errorf("store: estimate unpacked size: %w", err)
+		}
+	}
 	margin := opts.SpaceMarginBytes
 	if margin == 0 {
 		margin = archiveSpaceMarginBytes
 	}
 	baseNeed := uint64(srcMain+srcWAL) + margin
-	dstNeed := baseNeed
+	dstNeed := baseNeed + uint64(expandedBytes)
 	if opts.KeepBackupPath != "" {
 		backupAbs, err := filepath.Abs(opts.KeepBackupPath)
 		if err != nil {
 			return ArchiveSpaceReport{}, fmt.Errorf("store: resolve backup %s: %w", opts.KeepBackupPath, err)
+		}
+		if backupAbs == dstAbs {
+			return ArchiveSpaceReport{}, errors.New("store: backup and destination must differ")
 		}
 		if err := checkDestinationSpace(backupAbs, baseNeed, opts.FreeBytesFn); err != nil {
 			return ArchiveSpaceReport{}, err
@@ -608,35 +645,15 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 		report.BackupBytes = bInfo.Size()
 	}
 
-	src, err := OpenReadOnly(srcAbs)
+	stage, err := os.CreateTemp(filepath.Dir(dstAbs), ".ohya-migration-*")
 	if err != nil {
+		return ArchiveSpaceReport{}, fmt.Errorf("store: create private staging file: %w", err)
+	}
+	stagePath := stage.Name()
+	defer removeStageArtifacts(stagePath)
+	if err := stage.Close(); err != nil {
 		return ArchiveSpaceReport{}, err
 	}
-	defer src.Close()
-
-	wantVer, err := SchemaVersion()
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	gotVer, _, err := src.AppliedSchemaVersion(ctx)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if gotVer != wantVer {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: source schema version %d differs from build %d", gotVer, wantVer)
-	}
-
-	stagePath := dstAbs + ".tmp"
-	if _, err := os.Stat(stagePath); err == nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: staging path %s already exists", stagePath)
-	}
-	cleanupStage := true
-	defer func() {
-		if cleanupStage {
-			removeStageArtifacts(stagePath)
-		}
-	}()
-
 	stageDB, err := Open(ctx, stagePath)
 	if err != nil {
 		return ArchiveSpaceReport{}, err
@@ -648,34 +665,113 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 		}
 	}()
 
+	if err := copyMigration(ctx, src, stageDB, pack, opts, &report); err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+	peak1, err := DatabaseBytes(stagePath)
+	if err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+	if _, err := stageDB.writer.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return ArchiveSpaceReport{}, fmt.Errorf("store: checkpoint migration: %w", err)
+	}
+	peak2, err := DatabaseBytes(stagePath)
+	if err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+	report.PeakDestinationBytes = max(peak1, peak2)
+
+	if _, err := VerifyArchiveEquivalence(ctx, src, stageDB); err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+
+	closeStage = false
+	if err := stageDB.Close(); err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+	dstSize, err := finishStagedFile(stagePath, dstAbs)
+	if err != nil {
+		return ArchiveSpaceReport{}, err
+	}
+
+	report.DestinationBytes = dstSize
+	if dstSize > 0 {
+		report.CompressionRatio = float64(srcMain+srcWAL) / float64(dstSize)
+	}
+	return report, nil
+}
+
+func copyMigration(ctx context.Context, src, stageDB *DB, pack bool, opts ArchiveRebuildOptions, report *ArchiveSpaceReport) error {
 	srcTx, err := src.readerPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: begin archive rebuild read: %w", err)
+		return fmt.Errorf("store: begin migration read: %w", err)
 	}
 	defer srcTx.Rollback()
 
 	if err := verifyKnownUserTables(ctx, srcTx); err != nil {
-		return ArchiveSpaceReport{}, err
+		return err
 	}
 
 	dstTx, err := stageDB.writer.BeginTx(ctx, nil)
 	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: begin archive rebuild write: %w", err)
+		return fmt.Errorf("store: begin migration write: %w", err)
 	}
 	defer dstTx.Rollback()
 
-	if err := convertEmptyDBToArchiveSchema(ctx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
+	if pack {
+		if err := convertEmptyDBToArchiveSchema(ctx, dstTx); err != nil {
+			return err
+		}
+	} else if _, err := dstTx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
+		return err
 	}
 	if err := copySupportTablesTx(ctx, srcTx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
+		return err
 	}
+	if pack {
+		if err := copyPackedEvents(ctx, srcTx, dstTx, opts.packOptions(), report); err != nil {
+			return err
+		}
+	} else if err := copyPlainEvents(ctx, srcTx, dstTx, report); err != nil {
+		return err
+	}
+	if err := copyEventAnnotationsTx(ctx, srcTx, dstTx); err != nil {
+		return err
+	}
+	if pack {
+		for _, stmt := range []string{
+			`INSERT INTO events_fts(events_fts) VALUES ('delete-all')`,
+			`INSERT INTO events_fts(rowid, text) SELECT id, text FROM events WHERE text IS NOT NULL AND length(text) > 0`,
+			`INSERT INTO events_fts(events_fts) VALUES ('optimize')`,
+			`DELETE FROM event_cjk`,
+			`INSERT INTO event_cjk(event_id, bigrams) SELECT id, b FROM (SELECT id, cjk_bigrams(text) AS b FROM events WHERE text IS NOT NULL AND length(text) > 0) WHERE b <> ''`,
+		} {
+			if _, err := dstTx.ExecContext(ctx, stmt); err != nil {
+				return fmt.Errorf("store: rebuild search index: %w", err)
+			}
+		}
+	}
+	if err := syncEventIDsTx(ctx, srcTx, dstTx); err != nil {
+		return err
+	}
+	if err := checkForeignKeysTx(ctx, dstTx); err != nil {
+		return err
+	}
+	if err := dstTx.Commit(); err != nil {
+		return fmt.Errorf("store: commit migration: %w", err)
+	}
+	stageDB.archive.Store(pack)
+	invalidateArchiveCache()
 
+	return nil
+}
+
+func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts ArchivePackOptions, report *ArchiveSpaceReport) error {
 	insBlockStmt, err := dstTx.PrepareContext(ctx,
 		`INSERT INTO event_blocks (format_version, source_id, record_count, uncompressed_bytes, sha256, payload)
 		 VALUES (?, ?, ?, ?, ?, ?)`)
 	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: prepare block insert: %w", err)
+		return fmt.Errorf("store: prepare block insert: %w", err)
 	}
 	defer insBlockStmt.Close()
 
@@ -685,7 +781,7 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 		  text, raw_json, metadata, ordinal, duplicate_of, parser_version, block_id, block_slot)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)`)
 	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: prepare packed event insert: %w", err)
+		return fmt.Errorf("store: prepare packed event insert: %w", err)
 	}
 	defer insPackedStmt.Close()
 
@@ -695,11 +791,10 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 		  text, raw_json, metadata, ordinal, duplicate_of, parser_version, block_id, block_slot)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL)`)
 	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: prepare live event insert: %w", err)
+		return fmt.Errorf("store: prepare live event insert: %w", err)
 	}
 	defer insLiveStmt.Close()
 
-	packOpts := opts.packOptions()
 	flushGroup := func(rows []rebuildEventRow) error {
 		if len(rows) == 0 {
 			return nil
@@ -771,7 +866,7 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 		 FROM events
 		 ORDER BY source_id, session_id, id`)
 	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: stream source events: %w", err)
+		return fmt.Errorf("store: stream source events: %w", err)
 	}
 	var group []rebuildEventRow
 	curSrc, curSess := "", ""
@@ -782,13 +877,13 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 			&r.text, &r.rawJSON, &r.metadata, &r.ordinal, &r.duplicateOf, &r.parserVersion,
 		); err != nil {
 			evRows.Close()
-			return ArchiveSpaceReport{}, fmt.Errorf("store: scan source event: %w", err)
+			return fmt.Errorf("store: scan source event: %w", err)
 		}
 		report.EventsCopied++
 		if len(group) > 0 && (r.sourceID != curSrc || r.sessionID != curSess) {
 			if err := flushGroup(group); err != nil {
 				evRows.Close()
-				return ArchiveSpaceReport{}, err
+				return err
 			}
 			group = group[:0]
 		}
@@ -797,183 +892,24 @@ func CompactRebuildArchive(ctx context.Context, sourcePath, dstPath string, opts
 	}
 	if err := evRows.Err(); err != nil {
 		evRows.Close()
-		return ArchiveSpaceReport{}, fmt.Errorf("store: stream source events: %w", err)
+		return fmt.Errorf("store: stream source events: %w", err)
 	}
 	evRows.Close()
 	if err := flushGroup(group); err != nil {
-		return ArchiveSpaceReport{}, err
+		return err
 	}
 
-	if err := copyEventAnnotationsTx(ctx, srcTx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	for _, stmt := range []string{
-		`INSERT INTO events_fts(events_fts) VALUES ('delete-all')`,
-		`INSERT INTO events_fts(rowid, text) SELECT id, text FROM events WHERE text IS NOT NULL AND length(text) > 0`,
-		`INSERT INTO events_fts(events_fts) VALUES ('optimize')`,
-		`DELETE FROM event_cjk`,
-		`INSERT INTO event_cjk(event_id, bigrams) SELECT id, b FROM (SELECT id, cjk_bigrams(text) AS b FROM events WHERE text IS NOT NULL AND length(text) > 0) WHERE b <> ''`,
-	} {
-		if _, err := dstTx.ExecContext(ctx, stmt); err != nil {
-			return ArchiveSpaceReport{}, fmt.Errorf("store: rebuild search index: %w", err)
-		}
-	}
-	if err := syncEventIDsTx(ctx, srcTx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if err := checkForeignKeysTx(ctx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if err := dstTx.Commit(); err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: commit rebuilt archive: %w", err)
-	}
-	stageDB.archive.Store(true)
-	invalidateArchiveCache()
-	_ = srcTx.Rollback()
-
-	peak1, err := DatabaseBytes(stagePath)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if _, err := stageDB.writer.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: checkpoint rebuilt archive: %w", err)
-	}
-	peak2, err := DatabaseBytes(stagePath)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	report.PeakDestinationBytes = max(peak1, peak2)
-
-	if _, err := VerifyArchiveEquivalence(ctx, src, stageDB); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-
-	closeStage = false
-	if err := stageDB.Close(); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	dstSize, err := finishStagedFile(stagePath, dstAbs)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	cleanupStage = false
-	report.DestinationBytes = dstSize
-	if dstSize > 0 {
-		report.CompressionRatio = float64(srcMain+srcWAL) / float64(dstSize)
-	}
-	return report, nil
+	return nil
 }
 
-func ExportUnpackedArchive(ctx context.Context, sourcePath, dstPath string, opts ArchiveRebuildOptions) (ArchiveSpaceReport, error) {
-	srcAbs, err := filepath.Abs(sourcePath)
-	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: resolve source %s: %w", sourcePath, err)
-	}
-	dstAbs, err := filepath.Abs(dstPath)
-	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: resolve destination %s: %w", dstPath, err)
-	}
-	if srcAbs == dstAbs {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: export destination %s must differ from source", dstAbs)
-	}
-	if _, err := os.Stat(dstAbs); err == nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: export destination %s already exists", dstAbs)
-	} else if !os.IsNotExist(err) {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: stat destination %s: %w", dstAbs, err)
-	}
-
-	srcMain, srcWAL, err := sourceFileSizes(srcAbs)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	report := ArchiveSpaceReport{SourceBytes: srcMain, SourceWALBytes: srcWAL}
-
-	src, err := OpenReadOnly(srcAbs)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	defer src.Close()
-
-	wantVer, err := SchemaVersion()
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	gotVer, _, err := src.AppliedSchemaVersion(ctx)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if gotVer != wantVer {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: source schema version %d differs from build %d", gotVer, wantVer)
-	}
-
-	var expandedBytes int64
-	if src.ArchiveEnabled() {
-		if err := src.readerPool().QueryRowContext(ctx,
-			`SELECT coalesce(sum(uncompressed_bytes), 0) FROM event_blocks`).Scan(&expandedBytes); err != nil {
-			return ArchiveSpaceReport{}, fmt.Errorf("store: estimate unpacked size: %w", err)
-		}
-	}
-	margin := opts.SpaceMarginBytes
-	if margin == 0 {
-		margin = archiveSpaceMarginBytes
-	}
-	need := uint64(srcMain+srcWAL+expandedBytes) + margin
-	if err := checkDestinationSpace(dstAbs, need, opts.FreeBytesFn); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-
-	stagePath := dstAbs + ".tmp"
-	if _, err := os.Stat(stagePath); err == nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: staging path %s already exists", stagePath)
-	}
-	cleanupStage := true
-	defer func() {
-		if cleanupStage {
-			removeStageArtifacts(stagePath)
-		}
-	}()
-
-	stageDB, err := Open(ctx, stagePath)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	closeStage := true
-	defer func() {
-		if closeStage {
-			_ = stageDB.Close()
-		}
-	}()
-
-	srcTx, err := src.readerPool().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: begin archive export read: %w", err)
-	}
-	defer srcTx.Rollback()
-
-	if err := verifyKnownUserTables(ctx, srcTx); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-
-	dstTx, err := stageDB.writer.BeginTx(ctx, nil)
-	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: begin archive export write: %w", err)
-	}
-	defer dstTx.Rollback()
-
-	if _, err := dstTx.ExecContext(ctx, `PRAGMA defer_foreign_keys = ON`); err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: defer export foreign keys: %w", err)
-	}
-	if err := copySupportTablesTx(ctx, srcTx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-
+func copyPlainEvents(ctx context.Context, srcTx, dstTx *sql.Tx, report *ArchiveSpaceReport) error {
 	insStmt, err := dstTx.PrepareContext(ctx,
 		`INSERT INTO events
 		 (id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
 		  text, raw_json, metadata, ordinal, duplicate_of, parser_version)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
 	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: prepare unpacked event insert: %w", err)
+		return fmt.Errorf("store: prepare unpacked event insert: %w", err)
 	}
 	defer insStmt.Close()
 
@@ -982,7 +918,7 @@ func ExportUnpackedArchive(ctx context.Context, sourcePath, dstPath string, opts
 		        text, raw_json, metadata, ordinal, duplicate_of, parser_version
 		 FROM events ORDER BY id`)
 	if err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: stream events for export: %w", err)
+		return fmt.Errorf("store: stream events for export: %w", err)
 	}
 	for evRows.Next() {
 		var r rebuildEventRow
@@ -991,65 +927,21 @@ func ExportUnpackedArchive(ctx context.Context, sourcePath, dstPath string, opts
 			&r.text, &r.rawJSON, &r.metadata, &r.ordinal, &r.duplicateOf, &r.parserVersion,
 		); err != nil {
 			evRows.Close()
-			return ArchiveSpaceReport{}, fmt.Errorf("store: scan event for export: %w", err)
+			return fmt.Errorf("store: scan event for export: %w", err)
 		}
 		if _, err := insStmt.ExecContext(ctx,
 			r.id, r.sessionID, r.sourceID, r.sourceOffset, r.timeMS, r.kind, r.role, r.toolName,
 			r.text, r.rawJSON, r.metadata, r.ordinal, r.duplicateOf, r.parserVersion); err != nil {
 			evRows.Close()
-			return ArchiveSpaceReport{}, fmt.Errorf("store: insert unpacked event %d: %w", r.id, err)
+			return fmt.Errorf("store: insert unpacked event %d: %w", r.id, err)
 		}
 		report.EventsCopied++
 	}
 	if err := evRows.Err(); err != nil {
 		evRows.Close()
-		return ArchiveSpaceReport{}, fmt.Errorf("store: stream events for export: %w", err)
+		return fmt.Errorf("store: stream events for export: %w", err)
 	}
 	evRows.Close()
 
-	if err := copyEventAnnotationsTx(ctx, srcTx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if err := syncEventIDsTx(ctx, srcTx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if err := checkForeignKeysTx(ctx, dstTx); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if err := dstTx.Commit(); err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: commit unpacked export: %w", err)
-	}
-	_ = srcTx.Rollback()
-
-	peak1, err := DatabaseBytes(stagePath)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	if _, err := stageDB.writer.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
-		return ArchiveSpaceReport{}, fmt.Errorf("store: checkpoint unpacked export: %w", err)
-	}
-	peak2, err := DatabaseBytes(stagePath)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	report.PeakDestinationBytes = max(peak1, peak2)
-
-	if _, err := VerifyArchiveEquivalence(ctx, src, stageDB); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-
-	closeStage = false
-	if err := stageDB.Close(); err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	dstSize, err := finishStagedFile(stagePath, dstAbs)
-	if err != nil {
-		return ArchiveSpaceReport{}, err
-	}
-	cleanupStage = false
-	report.DestinationBytes = dstSize
-	if dstSize > 0 {
-		report.CompressionRatio = float64(srcMain+srcWAL) / float64(dstSize)
-	}
-	return report, nil
+	return nil
 }

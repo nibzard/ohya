@@ -281,3 +281,51 @@ func TestVerifyArchiveEquivalenceDetectsMismatch(t *testing.T) {
 	checkMutated("sources", `UPDATE sources SET cursor_bytes = cursor_bytes + 1 WHERE id = 'src-1'`)
 	checkMutated("event_ids", `UPDATE event_ids SET next_id = next_id + 1`)
 }
+
+func TestArchiveMigrationPrivateOutputs(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	src, archive, plain := filepath.Join(dir, "src"), filepath.Join(dir, "archive"), filepath.Join(dir, "plain")
+	hub, _ := seedMigrationSourceHub(t, ctx, src)
+	defer hub.Close()
+	if _, err := CompactRebuildArchive(ctx, src, archive, ArchiveRebuildOptions{KeepBackupPath: archive}); err == nil {
+		t.Fatal("accepted the same backup and destination")
+	}
+	if _, err := os.Lstat(archive); !os.IsNotExist(err) {
+		t.Fatalf("destination after refusal: %v", err)
+	}
+	if _, err := CompactRebuildArchive(ctx, src, archive, ArchiveRebuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ExportUnpackedArchive(ctx, archive, plain, ArchiveRebuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{archive, plain} {
+		f, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if f.Mode().Perm() != 0600 {
+			t.Errorf("%s permissions %o", path, f.Mode().Perm())
+		}
+	}
+	if files, err := filepath.Glob(filepath.Join(dir, ".ohya-migration-*")); err != nil || len(files) != 0 {
+		t.Fatalf("staging files %v, %v", files, err)
+	}
+}
+
+func TestMigrationPreservesLateDestination(t *testing.T) {
+	dir := t.TempDir()
+	stage, dst := filepath.Join(dir, "stage"), filepath.Join(dir, "dst")
+	for _, p := range []string{stage, dst} {
+		if err := os.WriteFile(p, []byte(p), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := finishStagedFile(stage, dst); !errors.Is(err, os.ErrExist) {
+		t.Fatalf("publish: %v", err)
+	}
+	if got, err := os.ReadFile(dst); err != nil || string(got) != dst {
+		t.Fatalf("destination %q, %v", got, err)
+	}
+}
