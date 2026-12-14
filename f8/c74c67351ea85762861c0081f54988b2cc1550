@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit sync-hub.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L73 (fix): fixed. Commit: 4fceca5. Test: TestOpenRefusesAForeignDatabaseWithoutASchemaVersion; mutation: only the two registry tables count; failure: "a database that is not a registry was accepted". Behavior change: registry.Open now refuses each database that holds a schema object and no schema version.
+L73 (repair): repaired. Commit: f8c74c6 Name each schema object the registry refuses. Test: TestOpenRefusesAForeignDatabaseWithoutASchemaVersion, new subtest view (internal/registry/registry_test.go). Text only in ARCHITECTURE.md; no test can fail on the old prose, but the old two-table check makes both subtests fail and a count of tables only makes the view subtest fail.
