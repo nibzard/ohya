@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit store.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L40 (fix): fixed. Test: TestReconcilePurgedSourceRemovesTheSessionAsAUnit, TestReconcilePurgedSourceRefusesToLoseAnUnselectedSession. store.ReconcilePurgedSource now goes through planPurge and evicts and tombstones every source that holds the same session, so check that ADR 0025 section 6, tla/HostedHub.tla (it models only a purged boolean) and the caller in the hosted control plane follow, because one record can now write several tombstones.
+L42 (fix): fixed. Test: TestReconcilePurgedSourceRejectsACursorBelowZero, TestReconcileCLICommands. The store refuses a cursor below zero with ErrBatchRejected and the command answers a usage error that names --cursor before it opens the database; cmd/ohya/sources.go changed the description and the alignment of the spec struct near the JSON output of L24, so merge that hunk after 3d0f269.
