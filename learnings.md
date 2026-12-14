@@ -16,6 +16,11 @@
   compression, storing derived text and metadata alongside raw records
   cost 9.1 MB extra. Test read latency before removing those fields.
 
+- Compare delta savings after compression and include SQLite indexes.
+  On 200,000 Events, deltas copied 37.28 MB of raw spans but saved
+  1.47 MB after compression. Templates, deltas and search deduplication
+  together saved 1.47% over the [plain layout](docs/storage-analysis.md).
+
 ## 2026-12-13 · Statement memory budget of the `sql` tool (H2)
 
 - One limit on one value does not bound a statement. SQLite multiplies
