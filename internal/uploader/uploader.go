@@ -83,7 +83,7 @@ type Uploader struct {
 	unregistered   map[string]bool
 	blocked        map[string]hubsync.ErrorCode
 	purged         map[string]purgedState
-	paused         map[string]time.Time
+	paused         map[string]pausedState
 	stops          map[string]stopMark
 	idle           map[string]stopMark
 	seen           map[string]int64
@@ -131,6 +131,11 @@ type purgedState struct {
 	recheckDue bool
 }
 
+type pausedState struct {
+	reason  string
+	retryAt time.Time
+}
+
 func New(w *watch.Watcher, cred device.Credential, dial Dialer, opts Options) (*Uploader, error) {
 	switch {
 	case w == nil:
@@ -175,7 +180,7 @@ func New(w *watch.Watcher, cred device.Credential, dial Dialer, opts Options) (*
 		watcher: w, credential: cred, dial: dial, opts: opts, log: log, observer: observer,
 		events: opts.Events,
 		ready:  map[string]bool{}, unregistered: map[string]bool{}, blocked: map[string]hubsync.ErrorCode{},
-		purged: map[string]purgedState{}, paused: map[string]time.Time{},
+		purged: map[string]purgedState{}, paused: map[string]pausedState{},
 		stops: map[string]stopMark{}, idle: map[string]stopMark{}, seen: map[string]int64{},
 		lossReported: map[string]bool{}, gapReported: map[string]int64{},
 		checkpointFail: map[string]string{},
@@ -440,7 +445,7 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 	if p, isPurged := u.purged[o.SourceID]; isPurged && !u.shouldRecheckPurged(o, p, time.Now()) {
 		return nil
 	}
-	if nextCheck, held := u.paused[o.SourceID]; held && time.Now().Before(nextCheck) {
+	if p, held := u.paused[o.SourceID]; held && time.Now().Before(p.retryAt) {
 		return nil
 	}
 	if u.registeredPath[o.SourceID] != o.Path {
@@ -923,25 +928,25 @@ func (u *Uploader) sourceRefused(o watch.Outcome, perr *hubsync.Error) error {
 	}
 }
 
-func (u *Uploader) pause(o watch.Outcome) bool {
-	_, already := u.paused[o.SourceID]
+func (u *Uploader) pause(o watch.Outcome, reason string) bool {
+	prev, held := u.paused[o.SourceID]
 	var nextCheck time.Time
 	if u.opts.QuotaRecheckInterval > 0 {
 		nextCheck = time.Now().Add(u.opts.QuotaRecheckInterval)
 	}
-	u.paused[o.SourceID] = nextCheck
-	return already
+	u.paused[o.SourceID] = pausedState{reason: reason, retryAt: nextCheck}
+	return held && prev.reason == reason
 }
 
 func (u *Uploader) markQuotaExceeded(o watch.Outcome, reason string) {
-	if !u.pause(o) {
+	if !u.pause(o, reason) {
 		u.logf("%s: hub storage quota reached for source %s at protected cursor %d; uploads paused without advancing checkpoint: %s",
 			o.Path, o.SourceID, o.Cursor, reason)
 	}
 }
 
 func (u *Uploader) markReadOnly(o watch.Outcome, reason string) {
-	if !u.pause(o) {
+	if !u.pause(o, reason) {
 		u.logf("%s: source %s waits at cursor %d: %s; uploads retry when the hub accepts writes, without advancing the checkpoint",
 			o.Path, o.SourceID, o.Cursor, reason)
 	}
@@ -1111,8 +1116,9 @@ func (u *Uploader) dialHello(ctx context.Context) error {
 		p.recheckDue = true
 		u.purged[id] = p
 	}
-	for id := range u.paused {
-		u.paused[id] = time.Time{}
+	for id, p := range u.paused {
+		p.retryAt = time.Time{}
+		u.paused[id] = p
 	}
 	u.workspacesDue = true
 	return nil

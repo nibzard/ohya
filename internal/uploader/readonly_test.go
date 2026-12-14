@@ -64,6 +64,48 @@ func TestReadOnlyHubPausesSourcesUntilTheHubAcceptsWrites(t *testing.T) {
 	}
 }
 
+func TestQuotaRefusalAfterAReadOnlyPauseIsReported(t *testing.T) {
+	f := newFixture(t, Options{QuotaRecheckInterval: 20 * time.Millisecond})
+	dbPath := filepath.Join(t.TempDir(), "hub.db")
+	db := openHubDB(t, dbPath)
+	ro := serve(t, db, f.reg, hubsync.Options{ReadOnly: true, DBPath: dbPath})
+	f.dialer.point(ro.addr)
+	a := filepath.Join(f.dir, "a.jsonl")
+	writeFile(t, a, line(sessA, "one"))
+	nothingInserted := func(step string) {
+		t.Helper()
+		if got := f.mustSync(); got.Inserted != 0 || got.Acknowledged != 0 {
+			t.Fatalf("%s = %+v; want no acknowledgment", step, got)
+		}
+	}
+
+	nothingInserted("a pass against a read-only hub")
+	ro.stop()
+	quota := serve(t, db, f.reg, hubsync.Options{DBPath: dbPath, MaxDBBytes: 1})
+	f.dialer.point(quota.addr)
+	time.Sleep(25 * time.Millisecond)
+	nothingInserted("a pass against an over-quota hub")
+	wantOneReport(t, f, "hub storage quota reached for source")
+
+	time.Sleep(25 * time.Millisecond)
+	nothingInserted("a second pass against the same over-quota hub")
+	f.up.Close()
+	nothingInserted("a pass on a new connection to the same over-quota hub")
+	if got, want := f.dialer.batches.Load(), int32(3); got != want {
+		t.Fatalf("data batches sent to the over-quota hub = %d, want %d, one for each pass that reaches the hub", got, want)
+	}
+	if got := strings.Count(f.log.String(), "hub is in read-only mode"); got != 1 {
+		t.Fatalf("the read-only pause is reported %d times, want once:\n%s", got, f.log)
+	}
+	wantOneReport(t, f, "hub storage quota reached for source")
+	if strings.Contains(f.log.String(), "stops uploading") {
+		t.Fatalf("a refusal that pauses the source blocked it:\n%s", f.log)
+	}
+	if got := f.checkpoint(a); got != 0 {
+		t.Fatalf("checkpoint = %d after refusals; want 0", got)
+	}
+}
+
 func TestReadOnlyPauseEndsOnTheOpenConnection(t *testing.T) {
 	f := newFixture(t, Options{QuotaRecheckInterval: 20 * time.Millisecond})
 	hub := serveOldHub(t, hubsync.CapZstdBatches)
