@@ -88,6 +88,15 @@ func TestManagedIngestWaitsForMissingRoots(t *testing.T) {
 
 func TestRemoteSetupDryRunAndSecretHandling(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "state")
+	home := t.TempDir()
+	savedHome := filepath.Join(home, ".ohya", "setup")
+	if err := os.MkdirAll(savedHome, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(savedHome, "connection.json"), []byte("not a connection file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
 	t.Setenv("SHELL", "/bin/sh")
 	t.Setenv("OHYA_TEST_JOIN_CODE", "ohya1.synthetic-one-time-code.tcaddress")
 	var stdout, stderr bytes.Buffer
@@ -111,8 +120,8 @@ func TestRemoteSetupDryRunAndSecretHandling(t *testing.T) {
 	stdout.Reset()
 	stderr.Reset()
 	code = cliMain([]string{"setup", "--local", "--remote", "--dry-run", "--state", state, "--json"}, &stdout, &stderr)
-	if code != 2 {
-		t.Fatalf("conflicting mode exit %d", code)
+	if code != 2 || !bytes.Contains(stderr.Bytes(), []byte("--local cannot be combined with remote setup")) {
+		t.Fatalf("conflicting mode exit %d: %s %s", code, stdout.String(), stderr.String())
 	}
 }
 
