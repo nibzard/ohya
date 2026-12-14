@@ -217,11 +217,13 @@ func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
 		}
 	}
 	seen := 0
+	matched := 0
 	omittedRetained := 0
 	for _, view := range views {
 		if o.role != "" && !view.HasRole(o.role) {
 			continue
 		}
+		matched++
 		m := buildInstanceMetrics(view, sinceMS, nowMS, requestedMS)
 		if o.instanceID == "" && !o.all && isOmittedMetricsInstance(view, m, liveRoles) {
 			omittedRetained++
@@ -234,7 +236,10 @@ func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
 		data.Coverage.Notes = append(data.Coverage.Notes,
 			fmt.Sprintf("%d retained terminated instances omitted; pass --all to include", omittedRetained))
 	}
-	if seen == 0 && o.instanceID == "" {
+	if matched == 0 && len(views) > 0 {
+		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
+		data.Findings = append(data.Findings, noMatchingInstanceFinding(o.stateDir, o.role, len(views)))
+	} else if seen == 0 && o.instanceID == "" {
 		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
 		data.Findings = append(data.Findings, statusFinding{
 			Code: "no_instances", Severity: sevWarn,

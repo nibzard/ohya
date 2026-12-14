@@ -293,6 +293,15 @@ func resolveObserveStateDir(explicitState, dbPath string) (stateDir, setupState 
 	if stateDir == "" {
 		stateDir = setupState
 	}
+	if explicitState != "" && filepath.Base(explicitState) == "join" {
+		parent, err := setup.LoadConnection(filepath.Dir(explicitState))
+		if err != nil {
+			return "", "", err
+		}
+		if parent.Mode == "remote" {
+			setupState = filepath.Dir(explicitState)
+		}
+	}
 	return stateDir, setupState, nil
 }
 
@@ -412,7 +421,6 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 	}
 	slices.Sort(data.Coverage.Present)
 	data.Findings = append(data.Findings, instanceFindings(data.Instances, nowMS)...)
-	data.Storage = mergeStorageFromInstances(data.Storage, data.Instances)
 	data.OtherStates = statusOtherStates(o, data.Topology.Mode)
 	if joined {
 		data.Coverage.Notes = append(data.Coverage.Notes, "joined device: hub-side aggregates are outside this build's local visibility")
@@ -480,7 +488,11 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 			slices.Sort(data.Coverage.Present)
 		}
 	}
-	if primaryCount == 0 && o.instanceID == "" {
+	switch {
+	case len(views) > 0 && len(allInstances) == 0:
+		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
+		data.Findings = append(data.Findings, noMatchingInstanceFinding(o.stateDir, o.role, len(views)))
+	case primaryCount == 0 && o.instanceID == "":
 		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
 		if len(data.Topology.Services) == 0 {
 			data.Findings = append(data.Findings, statusFinding{
@@ -494,7 +506,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 			Evidence: fmt.Sprintf("no instance publishes snapshots under %s", filepath.Join(o.stateDir, "observe")),
 			Hint:     "no long-running ohya process may be running in this state directory, or one runs with --observe off; snapshots also appear a moment after startup",
 		})
-	} else if !findingsDegraded(data.Findings) {
+	case !findingsDegraded(data.Findings):
 		data.Findings = append(data.Findings, statusFinding{
 			Code: "observation_current", Severity: sevOK,
 			Evidence: "every selected instance published a fresh snapshot and no degraded component was found",
@@ -676,34 +688,9 @@ func statusStorageSection(o statusOptions, nowMS int64, joined bool) statusStora
 	return storage
 }
 
-func mergeStorageFromInstances(storage statusStorage, instances []statusInstance) statusStorage {
-	if storage.Location != "local" {
-		return storage
-	}
-	for _, instance := range instances {
-		if instance.DecodeError != "" || !instance.Fresh || instance.SampledWallMS == nil {
-			continue
-		}
-		files := map[string]int64{}
-		for label, value := range instance.Gauges {
-			if after, ok := strings.CutPrefix(label, "sqlite_file_bytes{file="); ok {
-				files[strings.TrimSuffix(after, "}")] = int64(value)
-			}
-		}
-		if len(files) == 0 {
-			continue
-		}
-		storage.Files = files
-		storage.ObservedWallMS = *instance.SampledWallMS
-		storage.Source = "published gauge from instance " + shortID(instance.InstanceID)
-		break
-	}
-	return storage
-}
-
 func statusOtherStates(o statusOptions, mode string) []statusOtherState {
 	var out []statusOtherState
-	if mode == "remote" {
+	if mode == "remote" && !sameDir(o.setupState, o.stateDir) {
 		if views, truncated, err := observe.DiscoverInstances(filepath.Join(o.setupState, "observe")); err == nil && (len(views) > 0 || truncated) {
 			entry := statusOtherState{StateDir: o.setupState, Mode: "local-hub-candidates"}
 			for _, view := range views {
@@ -913,8 +900,9 @@ func instanceFindings(instances []statusInstance, nowMS int64) []statusFinding {
 				Hint: "ingestion or upload has not caught up; compare against upload_backlog_bytes rates with ohya metrics",
 			})
 		}
-		for agent, bytes := range safeUploadBytes(instance) {
-			if bytes > 0 {
+		uploadBytes := safeUploadBytes(instance)
+		for _, agent := range slices.Sorted(maps.Keys(uploadBytes)) {
+			if bytes := uploadBytes[agent]; bytes > 0 {
 				out = append(out, statusFinding{
 					Code: "upload_backlog", Severity: sevWarn,
 					Evidence: fmt.Sprintf("instance %s still has %s of %s records to upload",
@@ -964,6 +952,9 @@ func safeUploadBytes(instance statusInstance) map[string]float64 {
 
 func statusDeviceIdentity(stateDir string) (string, []statusFinding) {
 	cred, err := device.LoadCredential(stateDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", []statusFinding{statusIdentityUnusable(err, credentialRemedy)}
+	}
 	if err == nil {
 		err := device.CheckPairedIdentity(stateDir, cred)
 		switch {
@@ -987,6 +978,17 @@ func statusDeviceIdentity(stateDir string) (string, []statusFinding) {
 	}
 	return id, nil
 }
+
+func noMatchingInstanceFinding(stateDir, role string, instances int) statusFinding {
+	return statusFinding{
+		Code:     "no_matching_instance",
+		Severity: sevWarn,
+		Evidence: fmt.Sprintf("the role filter %s matches none of the %d instances that publish under %s", role, instances, filepath.Join(stateDir, "observe")),
+		Hint:     "ohya status --json lists every instance with its roles; pass --role one of those roles, or omit it",
+	}
+}
+
+const credentialRemedy = "restore credential.json from a backup, or ask the hub to revoke this device identity and re-pair with a new one"
 
 func instanceNotFoundFinding(stateDir, instanceID string) statusFinding {
 	return statusFinding{

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/setup"
 )
 
 type statusEnvelope struct {
@@ -914,6 +916,8 @@ func TestStatusTopologyDeviceIdentity(t *testing.T) {
 		{name: "paired without identity file", credential: paired, wantID: paired},
 		{name: "paired as another device", identity: local, credential: paired, wantID: paired, wantFinding: "device_identity_mismatch"},
 		{name: "paired with unusable identity file", identity: "{not json", credential: paired, wantID: paired, wantFinding: "device_identity_unusable"},
+		{name: "unusable credential", identity: local, credential: "{not json", wantFinding: "device_identity_unusable"},
+		{name: "unusable credential without identity file", credential: "{not json", wantFinding: "device_identity_unusable"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -930,7 +934,12 @@ func TestStatusTopologyDeviceIdentity(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if tc.credential != "" {
+			switch {
+			case strings.HasPrefix(tc.credential, "{"):
+				if err := os.WriteFile(filepath.Join(dir, device.CredentialFileName), []byte(tc.credential), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			case tc.credential != "":
 				if err := device.SaveCredential(dir, device.Credential{DeviceID: tc.credential, Secret: "s3cret"}); err != nil {
 					t.Fatal(err)
 				}
@@ -961,13 +970,21 @@ func TestStatusTopologyDeviceIdentity(t *testing.T) {
 					if finding.Code != tc.wantFinding {
 						continue
 					}
-					if tc.credential != "" {
+					switch {
+					case strings.HasPrefix(tc.credential, "{"):
+						if !strings.Contains(finding.Hint, "restore credential.json from a backup") ||
+							strings.Contains(finding.Evidence+" "+finding.Hint, "start over") {
+							t.Errorf("misleading credential recovery: %+v", finding)
+						}
+					case tc.credential != "":
 						if !strings.Contains(finding.Hint, "credential.json preserves the device identity") ||
 							strings.Contains(finding.Evidence+" "+finding.Hint, "start over") {
 							t.Errorf("misleading paired recovery: %+v", finding)
 						}
-					} else if !strings.Contains(finding.Hint, "start over as a new device") {
-						t.Errorf("missing unpaired recovery: %+v", finding)
+					default:
+						if !strings.Contains(finding.Hint, "start over as a new device") {
+							t.Errorf("missing unpaired recovery: %+v", finding)
+						}
 					}
 				}
 			}
@@ -1122,5 +1139,182 @@ func TestStatusNamedInstanceBypassesTheLiveInstanceCap(t *testing.T) {
 	}
 	if len(envelope.Data.Instances) != 1 || envelope.Data.Instances[0].InstanceID != target {
 		t.Errorf("instances = %+v, want the named one", envelope.Data.Instances)
+	}
+}
+
+func quietStatusOptions(stateDir, dbPath, home string, nowMS func() int64) statusOptions {
+	return statusOptions{
+		dbPath:     dbPath,
+		stateDir:   stateDir,
+		setupState: stateDir,
+		home:       home,
+		nowMS:      nowMS,
+		probePID:   observe.ProbePID,
+		loadedRun:  func(context.Context, []string) error { return nil },
+		checkRun:   func(context.Context, []string) error { return nil },
+	}
+}
+
+func TestStatusExplicitJoinStateReadsTheSetupStateOfItsParent(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, ".ohya")
+	join := filepath.Join(root, "join")
+	if err := setup.SaveConnection(root, setup.Connection{Mode: "remote"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := setup.SaveConnection(join, setup.Connection{Mode: "remote"}); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(root, "setup", "service.json"), `{"path":"/nonexistent/.config/systemd/user/ohya.service","content":"eA=="}`)
+	writeStatusFixture(t, join, strings.Repeat("9", 32), os.Getpid(), time.Second, func(s *observe.Snapshot) {
+		s.Instance.Roles = []string{"join"}
+	})
+	stateDir, setupState, err := resolveObserveStateDir(join, filepath.Join(join, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sameDir(stateDir, join) || !sameDir(setupState, root) {
+		t.Fatalf("--state <setup>/join resolves the state %s and the setup state %s, want %s and %s", stateDir, setupState, join, root)
+	}
+	tenant := filepath.Join(root, "tenant")
+	if err := os.MkdirAll(tenant, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, tenantSetup, err := resolveObserveStateDir(tenant, filepath.Join(tenant, "hub.db")); err != nil || !sameDir(tenantSetup, tenant) {
+		t.Fatalf("a state directory with another name keeps its own setup state: %s, %v", tenantSetup, err)
+	}
+
+	o := quietStatusOptions(stateDir, filepath.Join(join, "hub.db"), home, func() int64 { return time.Now().UnixMilli() })
+	o.setupState = setupState
+	o.role = "join"
+	data, err := buildStatus(context.Background(), o)
+	if err != nil {
+		t.Fatalf("buildStatus: %v", err)
+	}
+	if data.Topology.Mode != "remote" || data.Storage.Location != "remote-hub" {
+		t.Errorf("the join state of a remote setup is a joined device: mode %q, storage %q", data.Topology.Mode, data.Storage.Location)
+	}
+	if len(data.Topology.Services) != 1 || data.Topology.Services[0].Name != "service" {
+		t.Errorf("services = %+v, want the receipt of the parent setup state", data.Topology.Services)
+	}
+	if len(data.OtherStates) != 0 {
+		t.Errorf("the primary state is listed as another state: %+v", data.OtherStates)
+	}
+	if findFinding(data.Findings, "not_set_up") != nil || findFinding(data.Findings, "no_instances") != nil {
+		t.Errorf("a device whose parent holds the service receipt is set up: %+v", data.Findings)
+	}
+}
+
+func TestStatusOwnStateIsNotListedAsAnotherState(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, ".ohya")
+	if err := setup.SaveConnection(root, setup.Connection{Mode: "remote"}); err != nil {
+		t.Fatal(err)
+	}
+	writeStatusFixture(t, root, strings.Repeat("a", 32), os.Getpid(), time.Second, func(s *observe.Snapshot) {
+		s.Instance.Roles = []string{"serve"}
+	})
+	stateDir, setupState, err := resolveObserveStateDir(root, filepath.Join(root, "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := quietStatusOptions(stateDir, filepath.Join(root, "hub.db"), home, func() int64 { return time.Now().UnixMilli() })
+	o.setupState = setupState
+	data, err := buildStatus(context.Background(), o)
+	if err != nil {
+		t.Fatalf("buildStatus: %v", err)
+	}
+	if len(data.Instances) != 1 {
+		t.Fatalf("instances = %+v, want the instance of the state directory", data.Instances)
+	}
+	if len(data.OtherStates) != 0 {
+		t.Errorf("the state directory of the report is listed as another state: %+v", data.OtherStates)
+	}
+}
+
+func TestStatusRoleFilterWithoutAMatchIsNotNotSetUp(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	writeFile(t, dbPath, "db")
+	writeStatusFixture(t, dir, strings.Repeat("1", 32), os.Getpid(), time.Second, func(s *observe.Snapshot) {
+		s.Instance.Roles = []string{"serve"}
+	})
+	envelope, raw, err := runStatusForTest(t, statusArgs(dir, dbPath, "--role", "ingest")...)
+	if err != errDegraded {
+		t.Fatalf("a filter that matches nothing gives a degraded report: %v (%s)", err, raw)
+	}
+	for _, code := range []string{"not_set_up", "no_instances"} {
+		if findFinding(envelope.Data.Findings, code) != nil {
+			t.Errorf("%s is wrong for a directory where an instance runs: %+v", code, envelope.Data.Findings)
+		}
+	}
+	finding := findFinding(envelope.Data.Findings, "no_matching_instance")
+	if finding == nil || finding.Severity != sevWarn || !strings.Contains(finding.Evidence, "ingest") || !strings.Contains(finding.Evidence, "1 instances") {
+		t.Fatalf("findings = %+v, want no_matching_instance for role ingest", envelope.Data.Findings)
+	}
+	if len(envelope.Data.Instances) != 0 || !containsString(envelope.Data.Coverage.Missing, "instances") {
+		t.Errorf("instances = %+v, coverage = %+v", envelope.Data.Instances, envelope.Data.Coverage)
+	}
+	if _, control, err := runStatusForTest(t, statusArgs(dir, dbPath)...); err != nil || !strings.Contains(control, "observation_current") {
+		t.Errorf("control without the filter: err = %v, report %s", err, control)
+	}
+	var text bytes.Buffer
+	if err := runStatusCommand([]string{"--state", dir, "--db", dbPath, "--role", "ingest"}, &text, &text); err != errDegraded {
+		t.Errorf("the text report of a filter without a match must exit three, got %v", err)
+	}
+	if !strings.Contains(text.String(), "no_matching_instance") {
+		t.Errorf("the text report must name the filter without a match:\n%s", text.String())
+	}
+}
+
+func TestStatusUploadBacklogFindingsFollowTheAgentOrder(t *testing.T) {
+	sampled := time.Now().UnixMilli()
+	instance := statusInstance{
+		InstanceID: strings.Repeat("a", 32),
+		PID:        1,
+		Roles:      []string{"join"},
+		Fresh:      true,
+		Process:    "running",
+		Backlog:    &statusBacklog{UploadBytes: map[string]float64{"pi": 30, "claude-code": 10, "codex": 20}},
+	}
+	instance.SampledWallMS = &sampled
+	want := []string{"claude-code", "codex", "pi"}
+	for report := 0; report < 200; report++ {
+		var agents []string
+		for _, finding := range instanceFindings([]statusInstance{instance}, sampled) {
+			if finding.Code != "upload_backlog" {
+				t.Fatalf("unexpected finding %+v", finding)
+			}
+			agents = append(agents, strings.TrimSuffix(strings.SplitN(finding.Evidence, " of ", 2)[1], " records to upload"))
+		}
+		if !slices.Equal(agents, want) {
+			t.Fatalf("upload_backlog findings follow the order %v in report %d, want %v", agents, report, want)
+		}
+	}
+}
+
+func TestStatusStorageSizesComeFromTheReportedDatabase(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	writeFile(t, dbPath, "12345")
+	writeStatusFixture(t, dir, strings.Repeat("1", 32), os.Getpid(), time.Second, func(s *observe.Snapshot) {
+		s.Gauges["sqlite_file_bytes{file=db}"] = 987654321
+	})
+	clock := time.Now().UnixMilli()
+	data, err := buildStatus(context.Background(), quietStatusOptions(dir, dbPath, dir, func() int64 { return clock }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if data.Storage.Source != "stat" || data.Storage.ObservedWallMS != clock || data.Storage.Files["db"] != 5 {
+		t.Errorf("storage = %+v, want the 5 bytes of %s measured when the report is built", data.Storage, dbPath)
+	}
+	missing := filepath.Join(dir, "absent.db")
+	data, err = buildStatus(context.Background(), quietStatusOptions(dir, missing, dir, func() int64 { return clock }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Storage.Files) != 0 || data.Storage.Path == nil || *data.Storage.Path != missing {
+		t.Errorf("storage = %+v, want no sizes for a database that does not exist", data.Storage)
 	}
 }

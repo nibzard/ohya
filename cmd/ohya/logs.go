@@ -296,6 +296,9 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 	switch {
 	case instanceNotFound:
 		data.Findings = append(data.Findings, instanceNotFoundFinding(o.stateDir, o.instanceID))
+	case len(selected) == 0 && len(views) > 0:
+		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
+		data.Findings = append(data.Findings, noMatchingInstanceFinding(o.stateDir, o.role, len(views)))
 	case len(selected) == 0 && o.instanceID == "":
 		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
 		data.Findings = append(data.Findings, statusFinding{

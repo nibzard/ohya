@@ -317,6 +317,22 @@ func TestLogsTruncationReasonNamesOneCut(t *testing.T) {
 	}
 }
 
+func TestLogsRoleFilterWithoutAMatchIsNotNoInstances(t *testing.T) {
+	stateDir := t.TempDir()
+	id := strings.Repeat("8", 32)
+	now := time.Now()
+	seedLogInstance(t, stateDir, id, "serve", now.UnixMilli(), []observe.LogEntry{
+		logEntryAt(id, "serve", observe.LevelInfo, observe.EventStartup, now.Add(-time.Minute)),
+	})
+	envelope, raw, err := runLogsForTest(t, "--state", stateDir, "--since", "1h", "--role", "ingest", "--json")
+	if err != errDegraded {
+		t.Fatalf("a filter that matches nothing gives a degraded report: %v (%s)", err, raw)
+	}
+	if hasFindingCode(envelope.Data.Findings, "no_instances", sevWarn) || !hasFindingCode(envelope.Data.Findings, "no_matching_instance", sevWarn) {
+		t.Errorf("findings = %+v, want no_matching_instance for role ingest", envelope.Data.Findings)
+	}
+}
+
 type syncBuf struct {
 	mu  sync.Mutex
 	buf bytes.Buffer

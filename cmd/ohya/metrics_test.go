@@ -577,3 +577,30 @@ func TestMetricsNamedInstanceBypassesTheLiveInstanceCap(t *testing.T) {
 		t.Errorf("instances = %+v, want the named one", envelope.Data.Instances)
 	}
 }
+
+func TestMetricsRoleFilterWithoutAMatchIsNotNoInstances(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	id := strings.Repeat("f", 32)
+	now := time.Now()
+	writeHistory(t, dir, id, []observe.Snapshot{
+		historySample(now.Add(-2*time.Minute), 60_000, func(s *observe.Snapshot) {
+			s.Instance.InstanceID = id
+			s.Instance.Roles = []string{"serve"}
+		}),
+		historySample(now.Add(-1*time.Minute), 120_000, func(s *observe.Snapshot) {
+			s.Instance.InstanceID = id
+			s.Instance.Roles = []string{"serve"}
+		}),
+	})
+	writeStatusFixture(t, dir, id, os.Getpid(), time.Second, func(s *observe.Snapshot) {
+		s.Instance.Roles = []string{"serve"}
+	})
+	envelope, raw, err := runMetricsForTest(t, "--state", dir, "--db", filepath.Join(dir, "hub.db"), "--role", "ingest", "--json")
+	if err != errDegraded {
+		t.Fatalf("a filter that matches nothing gives a degraded report: %v (%s)", err, raw)
+	}
+	if hasFindingCode(envelope.Data.Findings, "no_instances", sevWarn) || !hasFindingCode(envelope.Data.Findings, "no_matching_instance", sevWarn) {
+		t.Errorf("findings = %+v, want no_matching_instance for role ingest", envelope.Data.Findings)
+	}
+}

@@ -1367,13 +1367,19 @@ it never contacts the hub, starts a service, migrates a database, or
 repairs files. It resolves the state directory the way doctor does —
 `--state` wins, otherwise the database directory, switching to
 `<state>/join` when `setup/connection.json` selects remote memory — and
-`--role`, `--instance`, and `--all` narrow or expand the report.
+`--role`, `--instance`, and `--all` narrow or expand the report. An
+explicit state directory named `join` whose parent selects remote
+memory is the data state of that parent: the report reads the
+connection and the service receipts from the parent. The state
+directory of the report is never listed as another state.
 `--instance` takes the id of one instance, 32 lowercase hex characters;
 `ohya status --json` lists one `instance_id` per instance. A malformed id
 is a usage error (exit 2). A well-formed id that names no instance
 directory gives a degraded report (exit 3) with the finding
 `instance_not_found` and no instance. A named instance is read on its
 own, so the bound of 64 discovered instances does not apply to it.
+A `--role` filter that matches no instance gives a degraded report
+(exit 3) with the finding `no_matching_instance`.
 When you set `--state` alone, status looks for `hub.db` in that directory.
 Set `--db` to report a different database.
 By default `ohya status` reports live instances plus the newest
@@ -1386,9 +1392,9 @@ list retained instances explicitly. `multiple_instances` checks only
 live daemon roles (`ingest`, `serve`, `join`); multiple concurrent
 `mcp` stdio sessions are normal. Output carries the CLI identity,
 topology (mode, state directory, this device's ID, agent-root counts
-without paths, owned service loaded/running facts), storage sizes with
-their observation time
-(a joined client never reports its old local database as the hub),
+without paths, owned service loaded/running facts), storage sizes of
+the reported database, measured by `stat` when the report is built (a
+joined client never reports its old local database as the hub),
 active instances with freshness, liveness, clean-shutdown state
 (`stopped`), source-state gauges, per-agent counts of files skipped by
 `--exclude`, pending and upload backlog in bytes, resource readings, and
@@ -1398,7 +1404,9 @@ code, severity, evidence, and hint:
 `instance_terminated`, `instance_stale`, `instance_unreadable`,
 `instance_unsupported_version`, `not_set_up` (no owned service and no
 running instance), `no_instances`, `instance_not_found` (the id of
-`--instance` names no instance directory), `multiple_instances`,
+`--instance` names no instance directory), `no_matching_instance` (the
+`--role` filter matches no instance that publishes there),
+`multiple_instances`,
 `pending_backlog`, `upload_backlog`, `sources_stopped`,
 `discovery_truncated`, `telemetry_write_failed` (the evidence names
 each failed target with its count and cause code),
@@ -1419,7 +1427,9 @@ or degraded.
 This device's ID is the ID under which the hub stores the sessions of
 this device. On a paired state directory, `credential.json` names it; a
 `device.json` there that names another device gives
-`device_identity_mismatch`. Without a credential, `device.json` names it.
+`device_identity_mismatch`. A `credential.json` that cannot be read
+gives `device_identity_unusable` and no device ID. Without a
+credential, `device.json` names it.
 The text report prints it in the `Device` row. The `Remote hub` row shows
 the serve process's ID as `device=`. Remote JSON also lists the IDs recorded
 by the hub's local ingest processes in `remote_hub.hub.local_ingest_device_ids`.
@@ -1449,8 +1459,10 @@ omitted by default; pass `--all` or `--instance` to include them.
 error (exit 2). A well-formed id that names no instance directory gives
 a degraded report (exit 3) with the finding `instance_not_found` and no
 instance. A named instance is read on its own; the bound of 64
-discovered instances applies only without `--instance`.
-Exit 3 marks a sample-less, gapped, or partial window.
+discovered instances applies only without `--instance`. A `--role`
+filter that matches no instance gives the finding
+`no_matching_instance`. Exit 3 marks a sample-less, gapped, or partial
+window.
 
 ### `ohya logs`
 
@@ -1489,7 +1501,8 @@ cancelled. The stream continues at the end of what the replay read, so
 an entry written while the replay runs is not lost; a line that is
 still being written is held until it is complete. With `--follow
 --json` each entry is one independently versioned envelope per line.
-Exit 3 marks a partial report: no instances, skipped lines, or an
+Exit 3 marks a partial report: no instances, no instance that matches
+`--role` (the finding `no_matching_instance`), skipped lines, or an
 unreadable instance.
 
 ### `ohya diagnose`
