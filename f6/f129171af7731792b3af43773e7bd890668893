@@ -1,0 +1,7 @@
+Audit entry M8 of the bug audit of 2026-12-11.
+A pass of ingest --once that SIGINT or SIGTERM cuts is a failure:
+exit 1 with the class interrupted. Under --json the envelope holds the
+error code interrupted and data null. Without --once the poll loop
+still exits 0.
+Behavior change for scripts: a pass under a timeout no longer looks
+like a success.
