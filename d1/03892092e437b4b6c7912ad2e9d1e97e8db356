@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L120 (fix): fixed. Commit: d103892. Test: TestDictSamplesCapsCountAndSize (perf/hubdata). The oversized record is now at index 50 of 101 samples, inside the path of the sampler.
