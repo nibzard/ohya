@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit store.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L85 (fix): fixed. Test: TestASessionThatDiffersFromTheSyntheticPrefixInCaseOnlyIsReal, TestSettledViewsUseOneComparisonForTheCutoff, TestMigrateUpgradesReleasedSchemas. Migration 019 writes native_id NOT GLOB 'ohya-synthetic:*' in sessions_settled and the purge planner uses the same GLOB; LIKE stays at internal/store/taskrun.go:58, cmd/ohya/recall.go:805, cmd/ohya/usage_class.go:64, cmd/ohya/fleet.go:199, internal/mcpserver/guides.go:105 and :236, cmd/recall-bench/manifest.go:58, and docs/reference.md:851, so decide whether they move to GLOB.
