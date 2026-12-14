@@ -1,0 +1,5 @@
+Audit entry L145 of the bug audit of 2026-12-11.
+TestStatusChildLifecycleHealthyKilledDisabled waits for the device.json
+of the disabled child before it kills the child.
+Proof: a child that fails at start makes the test fail at "must
+start"; the old sleep passed.
