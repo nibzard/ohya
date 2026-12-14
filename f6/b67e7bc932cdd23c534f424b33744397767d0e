@@ -1,0 +1,11 @@
+Audit entries M2, M3, M4, L10, and L106 of the bug audit of
+2026-12-11.
+ohya show clips session.first_prompt to 200 characters (M2).
+ohya search cuts the excerpt around the matched term (M3).
+A --remote recall command that falls back to the replica prints one
+warning line on stderr in both modes, and its JSON data holds source
+"replica" and replica_age_seconds (M4). Exit code stays 0.
+--remote with --replica is a usage error, exit 2 (L10).
+Wire changes: the fields source and replica_age_seconds; the exit code
+of the flag clash. Commit 14f8f4a repairs the JSON case of the test of
+M3.
