@@ -147,7 +147,9 @@ func TestStatusChildLifecycleHealthyKilledDisabled(t *testing.T) {
 
 	disabledState := t.TempDir()
 	disabled := startIngestChild(t, disabledState, "--observe", "off")
-	time.Sleep(400 * time.Millisecond)
+	if !waitForFile(t, filepath.Join(disabledState, "device.json"), 10*time.Second) {
+		t.Fatal("the ingest child with --observe off must start: it never wrote device.json")
+	}
 	if err := disabled.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
