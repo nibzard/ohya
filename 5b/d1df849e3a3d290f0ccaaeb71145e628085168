@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit setup.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M17 (fix): fixed. Commit: 5bd1df8. Test: TestControlServiceStopOfAStoppedSystemdUnitIsNoOp, TestControlServiceStopStopsAUnitTheManagerHolds, TestControlServiceStatusReportsLoadedOnlyForAHeldUnit, TestServiceCLIReportsAStoppedServiceAsStopped. The probe reads ActiveState: a unit that is inactive or failed is stopped, so stop is a no-op and the status shows stopped with no note.
+M17: repaired on 2312de8
