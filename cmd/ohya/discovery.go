@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/nibzard/ohya/internal/antigravity"
@@ -95,6 +96,10 @@ func isAgentSessionFile(agent, path string) bool {
 	return true
 }
 
+func linkTargetMissing(err error) bool {
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ELOOP) || errors.Is(err, syscall.ENOTDIR)
+}
+
 func (c *discoveryCache) walkRoot(agent, root string, now time.Time, visited *int) ([]string, error) {
 	var files []string
 	err := c.walkDir(agent, root, true, now, &files, visited, nil)
@@ -171,10 +176,10 @@ func (c *discoveryCache) walkDir(agent, dir string, isRoot bool, now time.Time, 
 		isDir, isRegular := d.IsDir(), d.Type().IsRegular()
 		if d.Type()&os.ModeSymlink != 0 {
 			resolved, err := os.Stat(sub)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
 			if err != nil {
+				if linkTargetMissing(err) {
+					continue
+				}
 				return fmt.Errorf("discover %s: %w", sub, err)
 			}
 			isDir, isRegular = resolved.IsDir(), resolved.Mode().IsRegular()

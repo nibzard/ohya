@@ -231,6 +231,11 @@ func TestDiscoverSessionFilesSkipsABrokenSymlinkEntry(t *testing.T) {
 	writeFile(t, session, "{}\n")
 	symlinkOrSkip(t, filepath.Join(root, "nowhere"), filepath.Join(root, "dangling.jsonl"))
 	symlinkOrSkip(t, filepath.Join(root, "nowhere-dir"), filepath.Join(root, "dangling-dir"))
+	symlinkOrSkip(t, filepath.Join(root, "y"), filepath.Join(root, "x"))
+	symlinkOrSkip(t, filepath.Join(root, "x"), filepath.Join(root, "y"))
+	plain := filepath.Join(root, "notes.txt")
+	writeFile(t, plain, "x")
+	symlinkOrSkip(t, filepath.Join(plain, "child.jsonl"), filepath.Join(root, "through.jsonl"))
 
 	for _, excludes := range []excludeGlobs{nil, {filepath.Join(root, "nothing-*.jsonl")}} {
 		files, _, err := discoverSessionFiles([]agentDir{{dir: root}}, excludes, false)
