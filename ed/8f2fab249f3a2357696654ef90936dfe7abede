@@ -1,0 +1,7 @@
+Audit entry M14 of the bug audit of 2026-12-11.
+ohya mcp --replica opened the replica one time and served the file of
+an earlier publish after a sync. The backend compares the device and
+the inode of the published file (replica.StatDBFile) before each query
+and opens the new file when they differ.
+Open risk: one of two concurrent sql calls can fail with
+"sql: database is closed" at the moment of a reopen.
