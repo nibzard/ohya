@@ -1,0 +1,8 @@
+Audit entries L2, L3, L26, and L92 of the bug audit of 2026-12-11.
+--instance of status, logs, and metrics: a malformed id is a usage
+error (exit 2). A well-formed id without an instance directory gives
+the finding instance_not_found (exit 3, error null); logs --follow
+exits 1. The bound of 64 discovered instances applies only without
+--instance.
+Wire changes: new finding instance_not_found; exit codes above.
+Commit 9151328 corrects the cause that the first message named.
