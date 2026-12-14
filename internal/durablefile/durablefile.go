@@ -13,63 +13,21 @@ func Write(path string, data []byte) error {
 }
 
 func WriteMode(path string, data []byte, mode os.FileMode) error {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	name, err := writeTemporary(path, data, mode)
 	if err != nil {
-		return fmt.Errorf("durablefile: create temporary file in %s: %w", dir, err)
-	}
-	name := tmp.Name()
-	if perm := mode.Perm(); perm != 0o600 {
-		if err := tmp.Chmod(perm); err != nil {
-			_ = tmp.Close()
-			_ = os.Remove(name)
-			return fmt.Errorf("durablefile: set mode of %s: %w", name, err)
-		}
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("durablefile: write %s: %w", name, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("durablefile: flush %s: %w", name, err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("durablefile: close %s: %w", name, err)
+		return err
 	}
 	if err := os.Rename(name, path); err != nil {
 		_ = os.Remove(name)
 		return fmt.Errorf("durablefile: replace %s: %w", path, err)
 	}
-	if err := syncDir(dir); err != nil {
-		return err
-	}
-	return nil
+	return syncDir(filepath.Dir(path))
 }
 
 func CreateExclusive(path string, data []byte) (bool, error) {
-	dir := filepath.Dir(path)
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	name, err := writeTemporary(path, data, 0o600)
 	if err != nil {
-		return false, fmt.Errorf("durablefile: create temporary file in %s: %w", dir, err)
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return false, fmt.Errorf("durablefile: write %s: %w", name, err)
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return false, fmt.Errorf("durablefile: flush %s: %w", name, err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return false, fmt.Errorf("durablefile: close %s: %w", name, err)
+		return false, err
 	}
 	if err := os.Link(name, path); err != nil {
 		_ = os.Remove(name)
@@ -79,7 +37,38 @@ func CreateExclusive(path string, data []byte) (bool, error) {
 		return false, fmt.Errorf("durablefile: create %s: %w", path, err)
 	}
 	_ = os.Remove(name)
-	return true, syncDir(dir)
+	return true, syncDir(filepath.Dir(path))
+}
+
+func writeTemporary(path string, data []byte, mode os.FileMode) (string, error) {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return "", fmt.Errorf("durablefile: create temporary file in %s: %w", dir, err)
+	}
+	name := tmp.Name()
+	if perm := mode.Perm(); perm != 0o600 {
+		if err := tmp.Chmod(perm); err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(name)
+			return "", fmt.Errorf("durablefile: set mode of %s: %w", name, err)
+		}
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return "", fmt.Errorf("durablefile: write %s: %w", name, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(name)
+		return "", fmt.Errorf("durablefile: flush %s: %w", name, err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(name)
+		return "", fmt.Errorf("durablefile: close %s: %w", name, err)
+	}
+	return name, nil
 }
 
 func syncDir(dir string) error {

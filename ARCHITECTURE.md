@@ -82,6 +82,12 @@ Local state files:
   a crash. A crash leaves either the old file or the complete new one. The
   target directory must exist, and the file is owner-only. Every local
   state file uses it.
+- `internal/durablefile.CreateExclusive` creates a file that keeps one
+  writer: it writes the same complete temporary file and links it to the
+  final name, so a concurrent starter loses and reads what the winner
+  stored, and a reader never sees a half-written file. `device.json` uses
+  it. The state directory must be on a file system that supports hard
+  links; on one that does not, the start fails with the error of the link.
 - `device.json` (format version 1) holds the Device ID: 16 bytes from
   `crypto/rand`, written as 32 lowercase hex characters. `device.Load` reads
   it without creating anything, for `ohya doctor`. An unusable file is
