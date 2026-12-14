@@ -1,0 +1,6 @@
+Audit entries L130 and L131 of the bug audit of 2026-12-11.
+make freshness-load and make workload-import run the two loaded tests
+of the stack outside make check. CONTRIBUTING.md and
+docs/performance.md name the targets.
+Open point: the loaded configuration of freshness-load only logs
+timeouts, so the target has no threshold.
