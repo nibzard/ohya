@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit bench.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L98 (fix): fixed. Commit: 5f5ba52. Test: TestProcReadingsFailForAMissingProcess, TestRunOnceNamesAMissingProcReading and TestProcReadingsOnSelf (perf/observeoverhead). The readers of `/proc` return an error, and the run fails with that error.
