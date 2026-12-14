@@ -1,0 +1,1 @@
+Fix of the bug audit of 2026-12-11: orphan of part 3 (macOS/OhyaMenuBar/Sources/OhyaMenuBarCore/OhyaRunner.swift). CLIResponse.degraded was set from exit code 3 and never read. The field is removed with its only argument. This host has no Swift toolchain: xcrun swift test and xcrun swift build did not run here. go run ./cmd/commentcheck passed.
