@@ -282,10 +282,14 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	res, err := recallQueryWithFallback(context.Background(), failingTransportBackend{}, recallTarget{
 		remote:     true,
 		replicaDir: repDir,
-	}, "SELECT count(*) FROM sessions", &fbErr, false)
+	}, "SELECT count(*) FROM sessions")
 	if err != nil || res.RowCount != 1 {
 		t.Fatalf("expected offline fallback query to succeed cleanly, got res=%+v err=%v", res, err)
 	}
+	if res.Source != "replica" || res.ReplicaAgeSeconds == nil {
+		t.Fatalf("expected the fallback result to name the replica and its age, got res=%+v", res)
+	}
+	printFallbackWarning(&fbErr, repDir, res)
 	if !strings.Contains(fbErr.String(), "falling back to local read-only replica") {
 		t.Fatalf("expected fallback warning on stderr, got %q", fbErr.String())
 	}

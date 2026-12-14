@@ -536,12 +536,15 @@ decoder. Older clients can sync a packed database but fail to query
 `events` with `no such function: archive_field`.
 
 `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` accept `--replica`
-to query `replica.db` directly, and `--remote` automatically falls back to a
-local read-only replica with a stderr warning when the primary is unreachable.
+to query `replica.db` directly; `--remote` with `--replica` is a usage error
+(exit 2), as in `ohya mcp`. With `--remote`, a command falls back to the
+local read-only replica when the primary is unreachable. It exits 0, prints
+one warning line on stderr in the text mode and in the JSON mode, and its
+JSON data holds `source: "replica"` and `replica_age_seconds`.
 Every reader of a replica, also the one of `ohya mcp --replica`, opens
 `replica.db` read-only with the reader driver of the store, so the SQL
-functions of the store such as `cjk_bigrams()` work on a replica as on a hub.
-An exchange that fails on the connection — a failed
+functions of the store such as `cjk_bigrams()` work on a replica as on a
+hub. An exchange that fails on the connection — a failed
 request write or reply read — makes the same call drop the connection,
 reconnect, and repeat the exchange once. When that fails too, the tool
 error names the first attempt and how long it ran. A failed first dial or
@@ -932,7 +935,9 @@ hub database fails without creating an empty database or device identity.
 ranking over stored events (the `events` table, so live sessions are
 searchable too) and prints the best 20 matches, each as two lines: the
 event id, session id, agent, repo (`-` when the session stored none), and
-UTC time, then an indented FTS5 `snippet()` excerpt centered on the match. The query is SQLite FTS5 syntax, for
+UTC time, then an indented FTS5 `snippet()` excerpt of at most 200 characters,
+cut around the matched term; a leading `...` marks text that the cut removed.
+The query is SQLite FTS5 syntax, for
 example `error AND panic`, `"exact phrase"`, or `auth OR token`; a term
 with punctuation — an apostrophe, or a hyphenated directory or branch name
 such as `auth-refresh` — must sit inside double quotes, as in
@@ -952,7 +957,8 @@ run of characters and centers the excerpt near the match. Other queries
 use normal FTS5 syntax. Older hubs keep their word-index behavior.
 
 `ohya show <session-id>` prints one session's header — agent, device,
-native id, repo, working directory, branch, model, first prompt, timing,
+native id, repo, working directory, branch, model, first prompt (its first
+200 characters, as `ohya sessions` prints it), timing,
 and event count — followed by its `--last` newest events (default 20),
 excerpted, oldest first, one line per event with its id, time, kind (with
 role and tool when stored), and excerpt. Byte-identical replay duplicates

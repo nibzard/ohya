@@ -22,6 +22,7 @@ import (
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/registry"
+	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -139,7 +140,7 @@ func TestSearchSnippetCentersDeepMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	longPrefix := strings.Repeat("filler word ", 40)
+	longPrefix := strings.Repeat("filler ", 40)
 	_, err = hub.Writer().Exec(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,raw_json,text)
 		 VALUES(8,'claude-code:dev1:sess-1','src-1',6,`+itoa(1763000007000)+`,'message','assistant','{}',?)`,
 		longPrefix+"decided on deepmatchneedle for recovery")
@@ -147,12 +148,17 @@ func TestSearchSnippetCentersDeepMatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	code, out, errOut := runRecallCLI(t, "search", "--db", db, "deepmatchneedle")
-	if code != 0 || errOut != "" {
-		t.Fatalf("exit %d, stderr %q", code, errOut)
-	}
-	if !strings.Contains(out, "deepmatchneedle") {
-		t.Fatalf("search excerpt missed the deep match:\n%s", out)
+	for _, args := range [][]string{
+		{"search", "--db", db, "deepmatchneedle"},
+		{"search", "--db", db, "--json", "deepmatchneedle"},
+	} {
+		code, out, errOut := runRecallCLI(t, args...)
+		if code != 0 || errOut != "" {
+			t.Fatalf("%v: exit %d, stderr %q", args, code, errOut)
+		}
+		if !strings.Contains(out, "deepmatchneedle") {
+			t.Fatalf("%v: the excerpt of a match %d characters into the text lacks the term:\n%s", args, len(longPrefix), out)
+		}
 	}
 }
 
@@ -1365,5 +1371,174 @@ func TestSearchFindsJapaneseWordInsideText(t *testing.T) {
 	code, out, errOut = runRecallCLI(t, "search", "--db", db, "認証処理")
 	if code != 0 || !strings.Contains(out, "no matches") {
 		t.Fatalf("search on old schema = %d, %q, %q", code, out, errOut)
+	}
+}
+
+func seedFallbackReplica(t *testing.T, dbPath, repDir string, age time.Duration) {
+	t.Helper()
+	hub, err := store.Open(t.Context(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := os.MkdirAll(repDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hub.Writer().Exec(`VACUUM INTO '` + filepath.ToSlash(filepath.Join(repDir, "replica.db")) + `'`); err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-age).UnixMilli()
+	st := replica.State{HubID: "hub_test", EndpointURL: "https://example.invalid", Generation: 1,
+		FormatVersion: 1, AppliedPosition: 1, AppliedAtMS: at, CommittedAtMS: at}
+	if err := replica.SaveState(repDir, st); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestShowBoundsTheFirstPromptOfAHugeSession(t *testing.T) {
+	for _, tc := range []struct{ name, prompt string }{
+		{"plain 270 KB", strings.Repeat("a", 270_000)},
+		{"HTML-heavy 168 KB", strings.Repeat("<b>y</b>\n", 21_000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := seedRecallDatabase(t)
+			hub, err := store.Open(t.Context(), db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,first_prompt,started_at_ms,last_event_at_ms,event_count)
+				VALUES('claude-code:dev1:big','claude-code','dev1','big',?,1763000000000,1763000009000,0)`, tc.prompt)
+			hub.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			code, out, errOut := runRecallCLI(t, "show", "--db", db, "--json", "claude-code:dev1:big")
+			if code != 0 || errOut != "" {
+				t.Fatalf("show --json exit %d, stderr %q; the session exists and ohya sessions lists it", code, errOut)
+			}
+			env := decodeEnvelope(t, out)
+			var got showJSONData
+			if err := json.Unmarshal(env.Data, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Session.ID != "claude-code:dev1:big" {
+				t.Fatalf("show --json holds session %+v", got.Session)
+			}
+			if want := excerptText(tc.prompt[:recallExcerptChars]); got.Session.FirstPrompt != want {
+				t.Fatalf("show --json first_prompt holds %q; want the first %d characters as ohya sessions prints them", got.Session.FirstPrompt, recallExcerptChars)
+			}
+			code, out, errOut = runRecallCLI(t, "show", "--db", db, "claude-code:dev1:big")
+			if code != 0 || errOut != "" || !strings.Contains(out, "claude-code:dev1:big") {
+				t.Fatalf("show exit %d, stderr %q; want the header of the session", code, errOut)
+			}
+		})
+	}
+}
+
+func TestRemoteFallbackNamesTheReplica(t *testing.T) {
+	for _, asJSON := range []bool{false, true} {
+		t.Run(fmt.Sprintf("json=%v", asJSON), func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			db := seedRecallDatabase(t)
+			seedFallbackReplica(t, db, filepath.Join(home, ".ohya", "replica"), 72*time.Hour)
+			state := pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", "hub.example:443")
+			common := []string{"--remote", "--state", state}
+			if asJSON {
+				common = append(common, "--json")
+			}
+			type answer struct {
+				name, wantText string
+				run            func(stdout, stderr *bytes.Buffer) error
+			}
+			answers := []answer{
+				{"sql", "2", func(stdout, stderr *bytes.Buffer) error {
+					args := append(slices.Clone(common), "SELECT count(*) AS n FROM sessions")
+					return runSQLWithOpener(args, strings.NewReader(""), stdout, stderr, unreachableRecallBackendOpener)
+				}},
+				{"search", "refresh token expires", func(stdout, stderr *bytes.Buffer) error {
+					return runSearchWithOpener(append(slices.Clone(common), "refresh"), stdout, stderr, unreachableRecallBackendOpener)
+				}},
+				{"show", "Find primes", func(stdout, stderr *bytes.Buffer) error {
+					return runShowWithOpener(append(slices.Clone(common), "claude-code:dev1:sess-1"), stdout, stderr, unreachableRecallBackendOpener)
+				}},
+				{"sessions", "claude-code:dev1:sess-1", func(stdout, stderr *bytes.Buffer) error {
+					return runSessionsWithOpener(slices.Clone(common), stdout, stderr, unreachableRecallBackendOpener)
+				}},
+			}
+			for _, a := range answers {
+				t.Run(a.name, func(t *testing.T) {
+					var stdout, stderr bytes.Buffer
+					if err := a.run(&stdout, &stderr); err != nil {
+						t.Fatalf("%s: %v (stdout %q)", a.name, err, stdout.String())
+					}
+					warning := "warning: hub unreachable; falling back to local read-only replica"
+					if got := strings.Count(stderr.String(), warning); got != 1 {
+						t.Fatalf("%s prints the fallback warning %d times on stderr; want one line for the whole command (stderr %q)", a.name, got, stderr.String())
+					}
+					if lines := strings.Count(strings.TrimRight(stderr.String(), "\n"), "\n") + 1; lines != 1 {
+						t.Fatalf("%s prints %d lines on stderr; want the one warning line (stderr %q)", a.name, lines, stderr.String())
+					}
+					if !asJSON {
+						if !strings.Contains(stdout.String(), a.wantText) {
+							t.Fatalf("%s: the text answer from the replica lacks %q:\n%s", a.name, a.wantText, stdout.String())
+						}
+						return
+					}
+					env := decodeEnvelope(t, stdout.String())
+					if env.Error != nil {
+						t.Fatalf("%s: error = %+v", a.name, env.Error)
+					}
+					var data map[string]any
+					if err := json.Unmarshal(env.Data, &data); err != nil {
+						t.Fatal(err)
+					}
+					if data["source"] != "replica" {
+						t.Fatalf("%s: --json data holds source %v from a 3 day old replica; want \"replica\": %s", a.name, data["source"], env.Data)
+					}
+					age, ok := data["replica_age_seconds"].(float64)
+					if !ok || age < 71*3600 || age > 73*3600 {
+						t.Fatalf("%s: --json data holds replica_age_seconds %v; want about %d: %s", a.name, data["replica_age_seconds"], 72*3600, env.Data)
+					}
+				})
+			}
+		})
+	}
+}
+
+func TestRecallCommandsRefuseRemoteWithReplicaAsAUsageError(t *testing.T) {
+	db := seedRecallDatabase(t)
+	state := pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", "hub.example:443")
+	for _, command := range [][]string{
+		{"sql", "SELECT 1"},
+		{"search", "needle"},
+		{"show", "claude-code:dev1:sess-1"},
+		{"sessions"},
+	} {
+		for _, asJSON := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s json=%v", command[0], asJSON), func(t *testing.T) {
+				args := []string{command[0], "--remote", "--replica", "--state", state, "--db", db}
+				if asJSON {
+					args = append(args, "--json")
+				}
+				code, out, errOut := runRecallCLI(t, append(args, command[1:]...)...)
+				if code != 2 {
+					t.Fatalf("exit = %d; want 2 like the same conflict in ohya mcp (stdout %q stderr %q)", code, out, errOut)
+				}
+				if out != "" {
+					t.Fatalf("stdout = %q; a usage error prints nothing on stdout, also with --json", out)
+				}
+				for _, want := range []string{"--remote and --replica cannot be combined", command[0] + " --help"} {
+					if !strings.Contains(errOut, want) {
+						t.Fatalf("stderr = %q; want it to name %q", errOut, want)
+					}
+				}
+			})
+		}
+	}
+	code, _, errOut := runRecallCLI(t, "mcp", "--remote", "--replica")
+	if code != 2 || !strings.Contains(errOut, "--remote and --replica cannot be combined") {
+		t.Fatalf("mcp exit %d stderr %q; want the same usage error", code, errOut)
 	}
 }

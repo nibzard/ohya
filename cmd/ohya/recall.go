@@ -105,12 +105,14 @@ var sessionsSpec = commandSpec{
 }
 
 type searchJSONData struct {
-	Query            string          `json:"query"`
-	Matches          []searchHitJSON `json:"matches"`
-	Truncated        bool            `json:"truncated"`
-	TruncationReason string          `json:"truncation_reason,omitempty"`
-	Redactions       int             `json:"redactions,omitempty"`
-	InjectionFlags   int             `json:"injection_flags,omitempty"`
+	Query             string          `json:"query"`
+	Matches           []searchHitJSON `json:"matches"`
+	Truncated         bool            `json:"truncated"`
+	TruncationReason  string          `json:"truncation_reason,omitempty"`
+	Redactions        int             `json:"redactions,omitempty"`
+	InjectionFlags    int             `json:"injection_flags,omitempty"`
+	Source            string          `json:"source,omitempty"`
+	ReplicaAgeSeconds *int64          `json:"replica_age_seconds,omitempty"`
 }
 
 type searchHitJSON struct {
@@ -124,20 +126,24 @@ type searchHitJSON struct {
 }
 
 type showJSONData struct {
-	Session          sessionSummaryJSON `json:"session"`
-	Events           []showEventJSON    `json:"events"`
-	Truncated        bool               `json:"truncated"`
-	TruncationReason string             `json:"truncation_reason,omitempty"`
-	Redactions       int                `json:"redactions,omitempty"`
-	InjectionFlags   int                `json:"injection_flags,omitempty"`
+	Session           sessionSummaryJSON `json:"session"`
+	Events            []showEventJSON    `json:"events"`
+	Truncated         bool               `json:"truncated"`
+	TruncationReason  string             `json:"truncation_reason,omitempty"`
+	Redactions        int                `json:"redactions,omitempty"`
+	InjectionFlags    int                `json:"injection_flags,omitempty"`
+	Source            string             `json:"source,omitempty"`
+	ReplicaAgeSeconds *int64             `json:"replica_age_seconds,omitempty"`
 }
 
 type sessionsJSONData struct {
-	Sessions         []sessionSummaryJSON `json:"sessions"`
-	Truncated        bool                 `json:"truncated"`
-	TruncationReason string               `json:"truncation_reason,omitempty"`
-	Redactions       int                  `json:"redactions,omitempty"`
-	InjectionFlags   int                  `json:"injection_flags,omitempty"`
+	Sessions          []sessionSummaryJSON `json:"sessions"`
+	Truncated         bool                 `json:"truncated"`
+	TruncationReason  string               `json:"truncation_reason,omitempty"`
+	Redactions        int                  `json:"redactions,omitempty"`
+	InjectionFlags    int                  `json:"injection_flags,omitempty"`
+	Source            string               `json:"source,omitempty"`
+	ReplicaAgeSeconds *int64               `json:"replica_age_seconds,omitempty"`
 }
 
 type sessionSummaryJSON struct {
@@ -193,6 +199,9 @@ func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 	if c.fs.NArg() != 1 {
 		return c.usageErrorf("sql needs exactly one SQL query argument (or - for stdin)")
 	}
+	if *remote && *useReplica {
+		return c.usageErrorf("--remote and --replica cannot be combined")
+	}
 	query := c.fs.Arg(0)
 	if query == "-" {
 		raw, err := io.ReadAll(io.LimitReader(stdin, memory.DefaultMaxQueryBytes+1))
@@ -222,10 +231,11 @@ func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 	if target.replica && !*asJSON {
 		printReplicaBanner(stderr, target.replicaDir)
 	}
-	res, err := recallQueryWithFallback(ctx, backend, target, query, stderr, *asJSON)
+	res, err := recallQueryWithFallback(ctx, backend, target, query)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
 	}
+	printFallbackWarning(stderr, target.replicaDir, res)
 	if *asJSON {
 		return printJSON(stdout, sqlSpec.name, res)
 	}
@@ -234,6 +244,10 @@ func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 }
 
 func runSearchCommand(args []string, stdout, stderr io.Writer) error {
+	return runSearchWithOpener(args, stdout, stderr, openRecallBackend)
+}
+
+func runSearchWithOpener(args []string, stdout, stderr io.Writer, opener recallBackendOpener) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
@@ -258,13 +272,16 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 	if c.fs.NArg() != 1 {
 		return c.usageErrorf("search needs exactly one FTS query argument")
 	}
+	if *remote && *useReplica {
+		return c.usageErrorf("--remote and --replica cannot be combined")
+	}
 	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	backend, closeBackend, err := openRecallBackend(target)
+	backend, closeBackend, err := opener(target)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, err)
 	}
@@ -282,13 +299,14 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 	if useCJK {
 		query = searchQuery(ftsQuery, *repo, *agent, term)
 	}
-	res, err := recallQueryWithFallback(ctx, backend, target, query, stderr, *asJSON)
+	res, err := recallQueryWithFallback(ctx, backend, target, query)
 	if useCJK && err != nil && strings.Contains(err.Error(), "no such table: events_cjk_fts") {
-		res, err = recallQueryWithFallback(ctx, backend, target, searchQuery(ftsQuery, *repo, *agent, ""), stderr, *asJSON)
+		res, err = recallQueryWithFallback(ctx, backend, target, searchQuery(ftsQuery, *repo, *agent, ""))
 	}
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, ftsQuotingHint(err, ftsQuery))
 	}
+	printFallbackWarning(stderr, target.replicaDir, res)
 	if *asJSON {
 		return printJSON(stdout, searchSpec.name, buildSearchJSON(ftsQuery, res))
 	}
@@ -297,6 +315,10 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 }
 
 func runShowCommand(args []string, stdout, stderr io.Writer) error {
+	return runShowWithOpener(args, stdout, stderr, openRecallBackend)
+}
+
+func runShowWithOpener(args []string, stdout, stderr io.Writer, opener recallBackendOpener) error {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home directory: %w", err)
@@ -322,13 +344,16 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 	if *last < 1 {
 		return c.usageErrorf("--last must be a positive integer")
 	}
+	if *remote && *useReplica {
+		return c.usageErrorf("--remote and --replica cannot be combined")
+	}
 	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	backend, closeBackend, err := openRecallBackend(target)
+	backend, closeBackend, err := opener(target)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
@@ -337,7 +362,7 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 		printReplicaBanner(stderr, target.replicaDir)
 	}
 	sessionID := c.fs.Arg(0)
-	header, err := recallQueryWithFallback(ctx, backend, target, showSessionQuery(sessionID), stderr, *asJSON)
+	header, err := recallQueryWithFallback(ctx, backend, target, showSessionQuery(sessionID))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
@@ -349,10 +374,11 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 		)
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
-	events, err := recallQueryWithFallback(ctx, backend, target, showEventsQuery(sessionID, *last), stderr, *asJSON)
+	events, err := recallQueryWithFallback(ctx, backend, target, showEventsQuery(sessionID, *last))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
+	printFallbackWarning(stderr, target.replicaDir, header, events)
 	if *asJSON {
 		return printJSON(stdout, showSpec.name, buildShowJSON(header, events))
 	}
@@ -396,6 +422,9 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 	if *limit < 1 || *limit > sessionsMaxLimit {
 		return c.usageErrorf("--limit must be between 1 and %d", sessionsMaxLimit)
 	}
+	if *remote && *useReplica {
+		return c.usageErrorf("--remote and --replica cannot be combined")
+	}
 	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
@@ -410,10 +439,11 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 	if target.replica && !*asJSON {
 		printReplicaBanner(stderr, target.replicaDir)
 	}
-	res, err := listSessionsWithFallback(ctx, backend, target, *repo, *agent, *limit, stderr, *asJSON)
+	res, err := listSessionsWithFallback(ctx, backend, target, *repo, *agent, *limit)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
 	}
+	printFallbackWarning(stderr, target.replicaDir, res)
 	if *asJSON {
 		return printJSON(stdout, sessionsSpec.name, buildSessionsJSON(res))
 	}
@@ -421,10 +451,10 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 	return nil
 }
 
-func listSessionsWithFallback(ctx context.Context, backend recallBackend, target recallTarget, repo, agent string, limit int, stderr io.Writer, asJSON bool) (memory.Result, error) {
-	res, err := recallQueryWithFallback(ctx, backend, target, sessionsQuery(repo, agent, limit), stderr, asJSON)
+func listSessionsWithFallback(ctx context.Context, backend recallBackend, target recallTarget, repo, agent string, limit int) (memory.Result, error) {
+	res, err := recallQueryWithFallback(ctx, backend, target, sessionsQuery(repo, agent, limit))
 	if err != nil && strings.Contains(err.Error(), "no such table: sessions_settled") {
-		res, err = recallQueryWithFallback(ctx, backend, target, sessionsQueryOnHubWithoutSettledView(repo, agent, limit), stderr, asJSON)
+		res, err = recallQueryWithFallback(ctx, backend, target, sessionsQueryOnHubWithoutSettledView(repo, agent, limit))
 	}
 	return res, err
 }
@@ -438,13 +468,6 @@ type recallTarget struct {
 }
 
 func resolveRecallTargetWithReplica(home, state, dbPath string, remoteFlag, replicaFlag, dbExplicit bool) (recallTarget, error) {
-	if remoteFlag && replicaFlag {
-		return recallTarget{}, classify(
-			errors.New("--remote and --replica cannot be combined"),
-			"conflicting_flags",
-			"pass either --remote or --replica",
-		)
-	}
 	if replicaFlag {
 		return recallTarget{
 			replica:    true,
@@ -646,7 +669,7 @@ func printReplicaBanner(w io.Writer, replicaDir string) {
 		st.HubID, st.Generation, st.AppliedPosition, appliedAt, replica.AgeSeconds(st, time.Now()))
 }
 
-func recallQueryWithFallback(ctx context.Context, backend recallBackend, target recallTarget, query string, stderr io.Writer, asJSON bool) (memory.Result, error) {
+func recallQueryWithFallback(ctx context.Context, backend recallBackend, target recallTarget, query string) (memory.Result, error) {
 	res, err := recallQuery(ctx, backend, query)
 	if err == nil {
 		return res, nil
@@ -657,19 +680,39 @@ func recallQueryWithFallback(ctx context.Context, backend recallBackend, target 
 		repBackend, closeRep, rerr := openLocalReplicaBackend(target.replicaDir)
 		if rerr == nil {
 			defer closeRep()
-			if stderr != nil && !asJSON {
-				st, stErr := replica.LoadState(target.replicaDir)
-				if stErr == nil {
-					fmt.Fprintf(stderr, "warning: hub unreachable; falling back to local read-only replica (hub=%s pos=%d age=%ds)\n",
-						st.HubID, st.AppliedPosition, replica.AgeSeconds(st, time.Now()))
-				} else {
-					fmt.Fprintln(stderr, "warning: hub unreachable; falling back to local read-only replica")
-				}
+			res, rerr = recallQuery(ctx, repBackend, query)
+			if rerr != nil {
+				return res, rerr
 			}
-			return recallQuery(ctx, repBackend, query)
+			res.Source = "replica"
+			if st, stErr := replica.LoadState(target.replicaDir); stErr == nil {
+				age := replica.AgeSeconds(st, time.Now())
+				res.ReplicaAgeSeconds = &age
+			}
+			return res, nil
 		}
 	}
 	return res, err
+}
+
+func printFallbackWarning(w io.Writer, replicaDir string, results ...memory.Result) {
+	if w == nil {
+		return
+	}
+	fellBack := false
+	for _, res := range results {
+		fellBack = fellBack || res.Source == "replica"
+	}
+	if !fellBack {
+		return
+	}
+	st, err := replica.LoadState(replicaDir)
+	if err != nil {
+		fmt.Fprintln(w, "warning: hub unreachable; falling back to local read-only replica")
+		return
+	}
+	fmt.Fprintf(w, "warning: hub unreachable; falling back to local read-only replica (hub=%s pos=%d age=%ds)\n",
+		st.HubID, st.AppliedPosition, replica.AgeSeconds(st, time.Now()))
 }
 
 func recallQuery(ctx context.Context, backend recallBackend, query string) (memory.Result, error) {
@@ -754,16 +797,13 @@ func sqlString(s string) string {
 
 func searchQuery(ftsQuery, repo, agent, cjkTerm string) string {
 	index := "events_fts"
-	excerpt := "snippet(events_fts, 0, '', '', '...', 32)"
-	start := "1"
+	excerpt := centeredSearchExcerpt()
 	if cjkTerm != "" {
 		index = "events_cjk_fts"
-		excerpt = "e.text"
-		start = "max(1, instr(e.text, '" + sqlString(cjkTerm) + "') - 40)"
+		excerpt = "substr(e.text, max(1, instr(e.text, '" + sqlString(cjkTerm) + "') - 40), " + strconv.Itoa(recallExcerptChars) + ")"
 		ftsQuery = `"` + store.CJKBigrams(cjkTerm) + `"`
 	}
-	query := "SELECT e.id, s.id, s.agent, s.repo, e.time_ms, substr(" + excerpt + ", " + start + ", " +
-		strconv.Itoa(recallExcerptChars) + ") AS excerpt " +
+	query := "SELECT e.id, s.id, s.agent, s.repo, e.time_ms, " + excerpt + " AS excerpt " +
 		"FROM " + index + " JOIN events e ON e.id = " + index + ".rowid " +
 		"JOIN sessions s ON s.id = e.session_id " +
 		"WHERE " + index + " MATCH '" + sqlString(ftsQuery) + "'"
@@ -776,8 +816,18 @@ func searchQuery(ftsQuery, repo, agent, cjkTerm string) string {
 	return query + " ORDER BY " + index + ".rank LIMIT " + strconv.Itoa(searchHitLimit)
 }
 
+func centeredSearchExcerpt() string {
+	snippet := "snippet(events_fts, 0, char(1), char(2), '...', 32)"
+	at := "instr(" + snippet + ", char(1))"
+	half := recallExcerptChars / 2
+	return "(CASE WHEN " + at + " > " + strconv.Itoa(half+1) +
+		" THEN '...' || substr(" + snippet + ", " + at + " - " + strconv.Itoa(half-3) + ", " + strconv.Itoa(recallExcerptChars-3) + ")" +
+		" ELSE substr(" + snippet + ", 1, " + strconv.Itoa(recallExcerptChars) + ") END)"
+}
+
 func showSessionQuery(sessionID string) string {
-	return "SELECT s.id, s.agent, s.device_id, s.native_id, s.repo, s.cwd, s.branch, s.model, s.first_prompt, " +
+	return "SELECT s.id, s.agent, s.device_id, s.native_id, s.repo, s.cwd, s.branch, s.model, " +
+		"substr(s.first_prompt, 1, " + strconv.Itoa(recallExcerptChars) + ") AS first_prompt, " +
 		"s.started_at_ms, s.last_event_at_ms, s.event_count, " + settledWindowClause + " AS settled " +
 		"FROM sessions s WHERE s.id = '" + sqlString(sessionID) + "'"
 }
@@ -814,12 +864,14 @@ func sessionsQuerySettledBy(settled, repo, agent string, limit int) string {
 
 func buildSearchJSON(ftsQuery string, res memory.Result) searchJSONData {
 	out := searchJSONData{
-		Query:            ftsQuery,
-		Matches:          make([]searchHitJSON, 0, len(res.Rows)),
-		Truncated:        res.Truncated,
-		TruncationReason: res.TruncationReason,
-		Redactions:       res.Redactions,
-		InjectionFlags:   res.InjectionFlags,
+		Query:             ftsQuery,
+		Matches:           make([]searchHitJSON, 0, len(res.Rows)),
+		Truncated:         res.Truncated,
+		TruncationReason:  res.TruncationReason,
+		Redactions:        res.Redactions,
+		InjectionFlags:    res.InjectionFlags,
+		Source:            res.Source,
+		ReplicaAgeSeconds: res.ReplicaAgeSeconds,
 	}
 	for _, row := range res.Rows {
 		if len(row) != 6 {
@@ -831,7 +883,7 @@ func buildSearchJSON(ftsQuery string, res memory.Result) searchJSONData {
 			SessionID: recallValue(row[1]),
 			Agent:     recallValue(row[2]),
 			Repo:      recallValue(row[3]),
-			Excerpt:   excerptText(recallValue(row[5])),
+			Excerpt:   searchExcerpt(recallValue(row[5])),
 		}
 		if ms, ok := recallInt64(row[4]); ok {
 			hit.TimeMS = &ms
@@ -873,12 +925,18 @@ func buildSessionSummaryJSON(row []any) sessionSummaryJSON {
 }
 
 func buildShowJSON(header, events memory.Result) showJSONData {
+	source, age := header.Source, header.ReplicaAgeSeconds
+	if source == "" {
+		source, age = events.Source, events.ReplicaAgeSeconds
+	}
 	out := showJSONData{
-		Events:           make([]showEventJSON, 0, len(events.Rows)),
-		Truncated:        events.Truncated,
-		TruncationReason: events.TruncationReason,
-		Redactions:       header.Redactions + events.Redactions,
-		InjectionFlags:   header.InjectionFlags + events.InjectionFlags,
+		Events:            make([]showEventJSON, 0, len(events.Rows)),
+		Truncated:         events.Truncated,
+		TruncationReason:  events.TruncationReason,
+		Redactions:        header.Redactions + events.Redactions,
+		InjectionFlags:    header.InjectionFlags + events.InjectionFlags,
+		Source:            source,
+		ReplicaAgeSeconds: age,
 	}
 	if len(header.Rows) > 0 && len(header.Rows[0]) >= 12 {
 		out.Session = buildSessionSummaryJSON(header.Rows[0])
@@ -907,11 +965,13 @@ func buildShowJSON(header, events memory.Result) showJSONData {
 
 func buildSessionsJSON(res memory.Result) sessionsJSONData {
 	out := sessionsJSONData{
-		Sessions:         make([]sessionSummaryJSON, 0, len(res.Rows)),
-		Truncated:        res.Truncated,
-		TruncationReason: res.TruncationReason,
-		Redactions:       res.Redactions,
-		InjectionFlags:   res.InjectionFlags,
+		Sessions:          make([]sessionSummaryJSON, 0, len(res.Rows)),
+		Truncated:         res.Truncated,
+		TruncationReason:  res.TruncationReason,
+		Redactions:        res.Redactions,
+		InjectionFlags:    res.InjectionFlags,
+		Source:            res.Source,
+		ReplicaAgeSeconds: res.ReplicaAgeSeconds,
 	}
 	for _, row := range res.Rows {
 		if len(row) < 12 {
@@ -976,7 +1036,7 @@ func printSearchResult(w io.Writer, res memory.Result) {
 			meta = append(meta, repo)
 		}
 		meta = append(meta, s.dim(recallTime(row[4])))
-		writeRecordLines(w, s, meta, excerptText(recallValue(row[5])), recallValue(row[1]))
+		writeRecordLines(w, s, meta, searchExcerpt(recallValue(row[5])), recallValue(row[1]))
 	}
 	if res.Truncated {
 		fmt.Fprintf(w, "\n%s\n", s.yellow(fmt.Sprintf("; result truncated (%s)", res.TruncationReason)))
@@ -1157,4 +1217,10 @@ func excerptText(s string) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+var searchMarkReplacer = strings.NewReplacer("\x01", "", "\x02", "")
+
+func searchExcerpt(s string) string {
+	return excerptText(searchMarkReplacer.Replace(s))
 }

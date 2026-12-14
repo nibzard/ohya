@@ -134,6 +134,12 @@ Timestamps are RFC 3339 UTC strings.
   `ohya-synthetic:` companions; same session shape as `show.session` with
   `settled` computed against the hub's 10-minute `events_settled` threshold),
   `truncated`, optional `truncation_reason`, and optional `redactions`.
+- `sql`, `search`, `show`, and `sessions` add `source` and
+  `replica_age_seconds` when a `--remote` command answers from the local
+  read-only replica (amendment of 2026-12-14): `source` is `"replica"`, and
+  `replica_age_seconds` is the age of the replica in seconds. The command
+  prints one warning line on stderr in the text mode and in the JSON mode,
+  and exits 0.
 - `fleet` (amendment of 2026-12-09): `since`, `until`, `partial`, optional
   `notes`, `runs`, `unread_runs`, the four outcome counts `done`,
   `blocked`, `no_close_out`, and `in_progress`, `tasks` (`[]` when empty),
@@ -445,3 +451,22 @@ and `metrics` exited 3 with a finding about a missing snapshot or history,
 and `logs` exited 0 with `logs_complete`. The finding `instance_not_found`
 is not an error code: a report of an unknown instance is a completed,
 degraded report, and `error` stays `null`.
+
+## Amendment (2026-12-14): a `--remote` recall command names the replica
+
+When the primary is unreachable and a `--remote` recall command falls back
+to the local read-only replica, the command prints one warning line on
+stderr in the text mode and in the JSON mode, where the JSON mode printed
+nothing. The command exits 0. The data of `sql`, `search`, `show`, and
+`sessions` holds `source: "replica"` and `replica_age_seconds`, so a
+consumer can see that the answer is old. Before, the data held no source.
+
+`--remote` with `--replica` is a usage error of the recall commands, as it
+was of `ohya mcp`: exit 2, one stderr line plus a `--help` pointer, and
+nothing on stdout, also with `--json`. Before, the recall commands exited 1
+with the code `conflicting_flags`, which this table never listed.
+
+`ohya show` clips `session.first_prompt` to its first 200 characters, as
+`ohya sessions` does. Before, the full prompt went through the 256 KiB
+output bound of the engine, and a session with a prompt above that bound
+was reported as `session_not_found`.
