@@ -1,0 +1,6 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M12 (fix): fixed. Commit: bcc2e07. Test: internal/hubsync TestReadOnlyHubAnswersCodeReadOnlyAndKeepsTheConnection, TestRemoteSessionReportsAReadOnlyHubOnceOnOneConnection; internal/uploader TestReadOnlyHubPausesSourcesUntilTheHubAcceptsWrites, TestReadOnlyPauseEndsOnTheOpenConnection, TestRunPassesAReadOnlyWindowWithoutStopping; cmd/ohya TestAnnotateApplyErrorClassification. New wire constant CodeReadOnly = 16 on five hub refusals: a device below the change ends its upload loop on that code and tries again at its next start (upgrade order in the ADR 0025 amendment), and docs/adr/0005-json-output.md must give the annotate_rejected row (line 186) the new hint of a read-only hub.
+M12 (repair): repaired. Commit: 350d398. Test: internal/uploader TestQuotaRefusalAfterAReadOnlyPauseIsReported. Reproduced before the repair (the quota line came 0 times) and with `pause` changed back to `return held`; `paused` now holds the message of the hub beside the retry time, a refusal writes its line when the source was not paused or the message changed, and a repeated refusal with the same message (also on a new connection) writes no second line; no change on the wire.
+M12: repaired on 0ea644b
