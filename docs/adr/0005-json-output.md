@@ -173,6 +173,7 @@ Every failure maps to exactly one code.
 | `replica_seed_pending` | The server answered `503` to the request of the seed of `replica sync` for 30 minutes | check the hub and the control plane on the server, then run the sync again |
 | `replica_unauthorized` | The server answered `401` or `403` to a request of `replica sync` | request a new replica token, run `ohya replica enroll` with it, then run the sync again |
 | `replica_server_error` | The server ended `replica sync` with an answer of another status, for example `404` with `seed_unavailable` or `500` | the message has the status and the code of the server; check the server, then run the sync again |
+| `replica_open_failed` | A recall command could not open the local read-only replica: with `--replica`, or after a `--remote` command fell back to it (`sql`, `search`, `show`, and `sessions`). A replica without a database file is `replica_not_ready` | run `ohya replica sync` |
 | `rederive_stopped` | `rederive` stopped on an interrupt, or on an error after it committed at least one chunk; a full disk and a blocked log are the two neighboring codes; any other error before the first commit is `internal_error` | the hint says whether committed chunks stay; rerun `ohya rederive` |
 | `write_ahead_log_blocked` | `rederive` stopped because a reader kept the write-ahead log at 2 GiB or larger | wait until long readers finish, then rerun; the committed chunks stay |
 | `state_recovery_failed` | The state directory's identity or checkpoint files exist but cannot be used (`ingest`) | restore them from a backup |
@@ -202,6 +203,7 @@ Every failure maps to exactly one code.
 | `annotate_failed` | `annotate` failed with no class above | — |
 | `source_not_purged` | `sources reallow` named a source that is not purged | run `ohya purge` with the selectors of the purge; its report prints the purged source IDs |
 | `reallow_failed` | `sources reallow` failed | check the hub database state and retry |
+| `reconcile_purge_failed` | `sources reconcile-purge` could not replay the purge onto this hub | verify `--device-id` and `--agent` |
 | `hub_unreachable` / `annotate_unreachable` | a `--remote` recall command got no answer from the hub: the dial, the hello, the request, or the reply failed on the connection. A hub at its bound of authenticating connections sends its busy answer and closes at once. The device can lose that answer, and the command then reports this code instead of `server_busy` | check the connection to the hub, then retry; for `annotate`: the hub may or may not have stored the request, and annotate is idempotent, so retry it |
 
 Classification is by sentinel (`errors.Is`), never by matching message text:

@@ -73,7 +73,10 @@ are spelled with two dashes (`--db`); the parser also accepts one dash.
 Text output uses ANSI color and semantic symbols only on an interactive
 terminal; piped output, `TERM=dumb`, and any non-empty `NO_COLOR` emit
 plain text (`FORCE_COLOR=1` or `CLICOLOR_FORCE=1` forces color when
-`NO_COLOR` is unset).
+`NO_COLOR` is unset). On a terminal, long lines wrap and wide tables stack
+to fit the width of the terminal; a positive `COLUMNS` replaces that width,
+and the width is never below 40 columns. Piped output is never cut or
+wrapped.
 Flags may appear before or after positional arguments:
 `ohya join --state DIR CODE` and `ohya join CODE --state DIR` both parse.
 A bare `--` ends flag parsing; every argument after it is positional. No
@@ -456,7 +459,9 @@ row/byte truncation, and `>4 MiB` blobs on demand.
 plan summary), `enroll` (create Polar checkout and poll token), `poll`
 (retrieve one-time `ohya1` join code), `status`, `export` (download verified
 `.tar.zst` archive), and `migrate` (chunked seed upload, live page-delta
-catch-up, final delta, and handoff, with `--resume` and `--abort`).
+catch-up, final delta, and handoff, with `--resume` and `--abort`). Each
+subcommand takes its endpoint from `--endpoint`, or from the environment
+variable `OHYA_CLOUD_URL` when the flag is empty.
 
 Every subcommand of `ohya cloud` (`estimate`, `enroll`, `poll`, `status`,
 `export`, and `migrate`) refuses an endpoint that does not use `https`. `http`
@@ -1575,7 +1580,12 @@ approve the recovery point and migration, rerun without `--no-migrate`.
 
 Setup configures a user ingestion service, native MCP entries, and an owned
 `ohya` agent skill (`skills/ohya/SKILL.md` under each agent's config root) for
-installed agents. The skill carries progressive-disclosure guidance — when to
+installed agents. The MCP entry and the skill of each agent go under its
+configuration directory: `CLAUDE_CONFIG_DIR` (else the home directory) for
+Claude Code, `CODEX_HOME` (else `~/.codex`) for Codex, `PI_CODING_AGENT_DIR`
+(else `~/.pi/agent`) for Pi, and `AGY_CONFIG_DIR` (else `~/.gemini/config`)
+for Antigravity. Setup saves these four values and uses a saved value when
+the variable is unset on a rerun. The skill carries progressive-disclosure guidance — when to
 recall, core SQL recipes, the garbage-audit and analytics playbooks, and
 `ohya sql --json` scripting — so clients without automatic MCP resource reads
 still have the full playbooks on demand. Use `--agents claude,codex` to select
