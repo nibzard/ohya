@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit parsers.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L68 (fix): fixed. Commit: c86845f. Test: TestObserverCountsAMissingSourceOnceWhenAFlushFails (internal/watch, three subtests). `abort` restores only the missing markers that the rename step removed; a restore of the whole map, as the entry proposes, fails two of the three subtests.
