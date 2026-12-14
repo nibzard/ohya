@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit device-sync.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M13 (fix): fixed. Commit: 13fce73. Test: internal/replica TestApplyPageDeltaRefusesASizeThatDoesNotFit, TestPageBytesRefusesAProductThatDoesNotFit. A header with a page count times a page size above math.MaxInt64 is now a malformed delta (errMalformedDimensions), and the page loop checks each offset with the same product.
+M13: repaired on 04c303a
