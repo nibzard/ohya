@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit observe.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M20 (fix): fixed. Commit: 12dc042. Test: TestRecorderDropsInvalidCalls, TestSnapshotCountsDroppedCallsThroughEveryDropPath, TestResolveDropsMetricWithUndeclaredLabel. The snapshot holds instrumentation_metrics_dropped only after the first drop, and the catalog declares the counter. Against the unfixed recorder the tests read a count of 0.
