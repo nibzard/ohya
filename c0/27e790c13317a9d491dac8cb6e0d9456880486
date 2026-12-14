@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit setup.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L61 (fix): fixed. Commit: c027e79. Test: TestRotateStderrLogMovesAnOversizeFileAndKeepsTheTargetWritable, TestRotateStderrLogLeavesOtherFilesAlone, TestDarwinServicePlanPassesTheStderrLogToTheService, TestServiceLogRotatesWhileTheServiceRuns, TestMainStartsTheStderrRotation. The service moves its stderr log to .1 above 8 MiB and points its standard error at a new file; launchd was not run, because this host is Linux.
