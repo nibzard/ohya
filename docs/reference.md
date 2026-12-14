@@ -635,10 +635,13 @@ with `annotate` (namespace `tags`, key `garbage`), and hand the owner the
 exact purge commands; the marks are persistent and writer-attributed, they
 die with their events on purge, and the value splits at the first dot, so
 a namespace used with `--marked` gets no dot. At least one selector is
-required. Without `--apply` the command is a dry
-run that prints the affected sessions, sources, event counts, and bytes and
-changes nothing. `--apply` plans and deletes in a single write transaction.
-An error before commit leaves all sources intact. Every evicted
+required. Without `--apply` the command is a dry run that prints the
+affected sessions, sources, event counts, and bytes and changes
+nothing. `--apply` plans and deletes in a single write transaction.
+An error before commit leaves all sources intact. The command never
+creates the hub database: a `--db` whose file does not exist is
+refused before anything is opened, in a dry run and with `--apply`
+alike, with exit 1 and the path of the missing file. Every evicted
 source is tombstoned: its device's registration and batches are refused
 with the purge date and the remedy, other sources keep syncing, and the
 device's own files and checkpoints are untouched. `ohya sources reallow
@@ -670,7 +673,8 @@ version. When an ohya upgrade changes what a parser derives, run
 `ohya rederive` (same `--db` flag). It has no `--state` flag because it
 uses only the database, without device identity, pairing credentials, or
 source checkpoints. Run it on the hub; use `--db` to select its database.
-It re-derives stale rows from the stored
+It never creates the database: a `--db` whose file does not exist is
+refused with exit 1 before the pass starts. It re-derives stale rows from the stored
 raw records — inside the hub, with no access to the original files — chunk
 by chunk. Each chunk rewrites whole sessions in one short transaction,
 recomputes sessions and token totals, and updates the search index for each

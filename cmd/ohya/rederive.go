@@ -39,13 +39,16 @@ func runRederive(ctx context.Context, args []string, stdout, stderr io.Writer) e
 	}
 	c := newCommandFlags(rederiveSpec)
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path`")
+		"hub database `path` to re-derive; the command never creates it")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
 	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
 	if c.fs.NArg() > 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	}
+	if err := requireHubDatabase(*db); err != nil {
+		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name, err)
 	}
 	hub, err := store.Open(ctx, *db, store.WaitForLock(reportLockWait(stderr)))
 	if err != nil {

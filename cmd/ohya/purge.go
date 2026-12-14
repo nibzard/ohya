@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -40,7 +42,7 @@ func runPurgeCommand(args []string, stdout, stderr io.Writer) error {
 	}
 	c := newCommandFlags(purgeSpec)
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path`")
+		"hub database `path` of the sessions to purge; the command never creates it")
 	session := c.fs.String("session", "",
 		"purge sessions with this `native-id`")
 	repo := c.fs.String("repo", "",
@@ -91,6 +93,9 @@ func runPurgeCommand(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	if err := requireHubDatabase(*db); err != nil {
+		return jsonFailurePrint(*asJSON, stdout, purgeSpec.name, err)
+	}
 	hub, err := store.Open(ctx, *db)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, purgeSpec.name,
@@ -124,6 +129,13 @@ func runPurgeCommand(args []string, stdout, stderr io.Writer) error {
 		fmt.Fprintf(stdout, "%s %s %s\n", s.green("purged source"), s.bold(src.ID), s.dim(fmt.Sprintf("(%d events, cursor %d)", src.Events, src.Cursor)))
 	}
 	printPurgeTotals(stdout, plan, "purged")
+	return nil
+}
+
+func requireHubDatabase(path string) error {
+	if _, err := os.Stat(path); errors.Is(err, fs.ErrNotExist) {
+		return missingLocalHubDatabase(path)
+	}
 	return nil
 }
 

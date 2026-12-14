@@ -71,6 +71,41 @@ func TestRederiveCommandIsNoOpWhenCurrent(t *testing.T) {
 	}
 }
 
+func TestRederiveRefusesAMissingHubDatabase(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "hub.db")
+	const hint = "run ohya setup to start capturing sessions on this machine"
+
+	var stdout, stderr bytes.Buffer
+	err := runRederiveCommand([]string{"--db", missing}, &stdout, &stderr)
+	if code := cliExit(err, &stderr); code != 1 {
+		t.Fatalf("exit %d with stdout %q and stderr %q; want 1", code, stdout.String(), stderr.String())
+	}
+	if !strings.Contains(stderr.String(), "ohya: hub database "+missing+" does not exist") {
+		t.Fatalf("stderr %q; want the missing-database failure", stderr.String())
+	}
+	if code, got := jsonClassOf(err); code != "database_open_failed" || got != hint {
+		t.Fatalf("code %q with hint %q; want database_open_failed with %q", code, got, hint)
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	err = runRederiveCommand([]string{"--db", missing, "--json"}, &stdout, &stderr)
+	if code := cliExit(err, &stderr); code != 1 {
+		t.Fatalf("--json: exit %d with stdout %q; want 1", code, stdout.String())
+	}
+	env := decodeEnvelope(t, stdout.String())
+	if env.Command != rederiveSpec.name || env.Error == nil || env.Error.Code != "database_open_failed" ||
+		env.Error.Hint != hint || !strings.Contains(env.Error.Message, missing) || strings.Contains(env.Error.Message, "--remote") {
+		t.Fatalf("envelope = %+v; want database_open_failed with the hint %q", env, hint)
+	}
+	if want := "ohya: " + env.Error.Message + "\n"; stderr.String() != want {
+		t.Fatalf("--json: stderr %q; want the message of the envelope %q", stderr.String(), want)
+	}
+	if _, statErr := os.Stat(missing); !errors.Is(statErr, os.ErrNotExist) {
+		t.Fatalf("rederive created %s: stat = %v", missing, statErr)
+	}
+}
+
 func TestRederiveProgressLimitsUpdatesWithinAStage(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		var stderr bytes.Buffer

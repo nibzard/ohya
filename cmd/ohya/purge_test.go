@@ -326,6 +326,72 @@ func TestPurgeCommandNoMatch(t *testing.T) {
 	}
 }
 
+func TestPurgeRefusesAMissingHubDatabase(t *testing.T) {
+	dbPath, _, _ := purgeTestHub(t)
+	hub, err := store.Open(context.Background(), dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	rows := func() int {
+		return countRows(t, hub.Writer(), `SELECT count(*) FROM events`) +
+			countRows(t, hub.Writer(), `SELECT count(*) FROM sources`) +
+			countRows(t, hub.Writer(), `SELECT count(*) FROM purged_sources`)
+	}
+	before := rows()
+
+	missing := filepath.Join(t.TempDir(), "missing", "hub.db")
+	const native = "00000000-0000-4000-8000-0000000000a1"
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{"dry run", []string{"purge", "--db", missing, "--session", native}},
+		{"apply", []string{"purge", "--db", missing, "--session", native, "--apply"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, out, stderr := runCLI(tc.args...)
+			if code != 1 || out != "" {
+				t.Fatalf("exit %d, stdout %q; want 1 and no plan", code, out)
+			}
+			if !strings.Contains(stderr, "ohya: hub database "+missing+" does not exist") {
+				t.Fatalf("stderr %q; want the missing-database failure", stderr)
+			}
+		})
+	}
+	if _, err := os.Stat(filepath.Dir(missing)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("purge created the directory of the missing hub: stat = %v", err)
+	}
+	if after := rows(); after != before {
+		t.Fatalf("the sessions of the hub changed: %d rows before, %d after", before, after)
+	}
+
+	const hint = "run ohya setup to start capturing sessions on this machine"
+	for _, tc := range []struct {
+		name    string
+		command string
+		args    []string
+	}{
+		{"purge", "ohya purge", []string{"purge", "--db", missing, "--session", native, "--apply", "--json"}},
+		{"rederive", "ohya rederive", []string{"rederive", "--db", missing, "--json"}},
+		{"search", "ohya search", []string{"search", "--db", missing, "--json", "anything"}},
+	} {
+		t.Run(tc.name+" answers like search", func(t *testing.T) {
+			code, out, _ := runCLI(tc.args...)
+			if code != 1 {
+				t.Fatalf("exit %d, stdout %q; want 1", code, out)
+			}
+			env := decodeEnvelope(t, out)
+			if env.Command != tc.command || env.Error == nil || env.Error.Code != "database_open_failed" || !dataNull(env.Data) {
+				t.Fatalf("envelope = %+v; want %s with database_open_failed and no data", env, tc.command)
+			}
+			if tc.command != "ohya search" && (env.Error.Hint != hint || strings.Contains(env.Error.Message, "--remote")) {
+				t.Fatalf("error = %+v; want the hint %q and a message that names no --remote", env.Error, hint)
+			}
+		})
+	}
+}
+
 func TestSourcesReallowErrors(t *testing.T) {
 	dbPath, _, _ := purgeTestHub(t)
 	code, _, stderr := runCLI("sources", "reallow", "--db", dbPath, "src-1")

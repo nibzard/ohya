@@ -446,7 +446,6 @@ func TestWriterCommandsNameAHubThatCannotBeOpened(t *testing.T) {
 		args []string
 	}{
 		{"ingest --once", []string{"ingest", "--once", "--db", broken, "--state", dir, "--claude-root", root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "", "--json"}},
-		{"purge on a missing directory", []string{"purge", "--db", missing, "--session", "nope", "--json"}},
 		{"sources reallow on a missing directory", []string{"sources", "reallow", "--db", missing, "--json", "src-x"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -460,6 +459,16 @@ func TestWriterCommandsNameAHubThatCannotBeOpened(t *testing.T) {
 			}
 		})
 	}
+	t.Run("purge on a missing directory", func(t *testing.T) {
+		code, out, _ := runCLI("purge", "--db", missing, "--session", "nope", "--json")
+		if code != 1 {
+			t.Fatalf("exit = %d (stdout %q); want 1", code, out)
+		}
+		env := decodeEnvelope(t, out)
+		if env.Error == nil || env.Error.Code != "database_open_failed" || env.Error.Hint != "run ohya setup to start capturing sessions on this machine" {
+			t.Fatalf("error = %+v; want database_open_failed with the hint of a missing file", env.Error)
+		}
+	})
 	if _, err := os.Stat(filepath.Dir(missing)); !os.IsNotExist(err) {
 		t.Fatalf("a command created the directory of the missing hub: stat = %v", err)
 	}
@@ -492,7 +501,8 @@ func TestAnnotateJSONGolden(t *testing.T) {
 func TestJSONSharedEnvelopeDecoder(t *testing.T) {
 	const deviceID = "0123456789abcdef0123456789abcdef"
 
-	emptyDB := filepath.Join(t.TempDir(), "hub.db")
+	rederiveDB := filepath.Join(t.TempDir(), "hub.db")
+	ingestFixtureOnce(t, rederiveDB)
 	freshState := t.TempDir()
 	pairedState := t.TempDir()
 	pairDevice(t, pairedState, deviceID)
@@ -513,7 +523,7 @@ func TestJSONSharedEnvelopeDecoder(t *testing.T) {
 		wantError bool
 	}{
 		{"version", []string{"version", "--json"}, "ohya version", false},
-		{"rederive", []string{"rederive", "--json", "--db", emptyDB}, "ohya rederive", false},
+		{"rederive", []string{"rederive", "--json", "--db", rederiveDB}, "ohya rederive", false},
 		{"devices list", []string{"devices", "list", "--json", "--state", freshState}, "ohya devices list", false},
 		{"devices invite", []string{"devices", "invite", "--json", "--state", pairedState}, "ohya devices invite", false},
 		{"devices revoke", []string{"devices", "revoke", "--json", "--state", otherPaired, "0123456789abcdef0123456789abcdea"}, "ohya devices revoke", false},

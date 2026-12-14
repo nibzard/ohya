@@ -149,7 +149,7 @@ Every failure maps to exactly one code.
 | Code | Meaning | Hint |
 |---|---|---|
 | `internal_error` | Any failure no rule below classifies | — |
-| `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands without `--remote`); for `annotate`, `usage`, `fleet`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of the writer commands: `ingest` creates the database and its directory, and `rederive`, `purge`, and `sources reallow` create the database when its directory exists and report this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands add `another ohya process may hold the database` (`rederive` waits for the lock instead); for `annotate` and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage` and `fleet`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
+| `database_open_failed` | The hub database could not be opened (`ingest`, `rederive`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands without `--remote`); for `annotate`, `usage`, `fleet`, `purge`, `rederive`, and the recall commands without `--remote`, also when its file does not exist. A missing file is not a failure of `ingest` and `sources reallow`: `ingest` creates the database and its directory, and `sources reallow` creates the database when its directory exists and reports this code when it does not | check the `--db` path and its permissions; when the open fails, `ingest --once`, `purge`, `annotate`, `sources reallow`, `usage`, `fleet`, and the recall commands add `another ohya process may hold the database` (`rederive` waits for the lock instead); for `annotate` and the recall commands, when the file does not exist: run `ohya setup` to start capturing sessions, or pass `--remote` to query a joined hub; for `usage`, `fleet`, `purge`, and `rederive`, when the file does not exist: run `ohya setup` to start capturing sessions on this machine |
 | `insufficient_disk_space` | A command found less free disk than it needs (`rederive`: before a chunk, or SQLite reported a full disk inside a chunk or at the checkpoint after one; `setup`: a recovery point; `cloud migrate`: the staging directory cannot hold the hub; `replica sync`: less than 64 MiB stay free on the disk of the replica directory) | free space where the hint names it, then rerun |
 | `interrupted` | SIGINT or SIGTERM stopped a command that runs once: `cloud migrate`, `cloud export`, or `replica sync`. The process exits 1, because the command did not finish. `ingest`, `join`, and `serve` stop with exit 0 and print no JSON | the command to run again, and what stays |
 | `migration_staging_incomplete` | `cloud migrate --resume` found staged files of a migration that are not complete | run `ohya cloud migrate --abort`, then start the migration again without `--resume` |
@@ -376,3 +376,16 @@ keeps its result.
 of each source with pending bytes into memory, and the largest int64
 overflowed that addition. The bound keeps the read finite and the
 addition exact.
+
+## Amendment (2026-12-14): `purge` and `rederive` never create the hub database
+
+Both commands opened the hub database with an open that creates. On a
+`--db` whose directory existed but whose file did not, `purge --apply`
+created an empty hub, purged nothing, and exited 0; `rederive` created
+one and reported that nothing was re-derived. With `--db` in a missing
+directory, the same commands failed with the plain open error and its
+hint. Since this day both commands refuse a `--db` whose file does not
+exist before they open anything: the dry run and `--apply` of `purge`
+alike. The failure is `database_open_failed` with the hint of `usage`,
+exit 1, in text and with `--json`; the `message` names the missing
+path. Nothing is created. The row of the code above says so.
