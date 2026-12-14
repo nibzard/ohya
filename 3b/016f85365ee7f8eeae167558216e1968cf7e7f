@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cloud-migrate.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L37 (fix): fixed. Commit: 3b016f8. Test: TestExportSendsTheBearerTokenToTheHubOriginOnly, TestNewRefusesAnEndpointWithoutHTTPS (internal/cloudclient). New accepts http only on a loopback IP address, so http://localhost by name is now refused; the unit that edits cmd/ohya/cloud.go can state the https rule in the help of --endpoint.
