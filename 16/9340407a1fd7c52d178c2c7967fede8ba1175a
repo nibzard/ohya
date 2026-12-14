@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit audit-demo.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L96 (fix): fixed. Commit: b1f99c1 and 1d45542. Test: demo.test_build (7 tests; one reads a real tmux screen and needs tmux). `scenes()` now needs tmux, before it replaces a file; `build.py` was not run to its end.
+L96 (repair): fixed. Commit: 1693404. Test: demo.test_build.ScreenLinesTest.test_the_server_stops_when_a_tmux_command_fails (python3 -m unittest demo.test_build). Problem 1 of the review: the assertion now reads the socket name of each tmux command (+ 1), and the mutation -L ohya-demo-build-other on kill-server fails it with 2 != 1; no document needs an update.
