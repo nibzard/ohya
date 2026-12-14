@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 )
 
-func validInstanceName(name string) bool {
+func ValidInstanceID(name string) bool {
 	if len(name) != 32 {
 		return false
 	}
@@ -20,7 +20,7 @@ func validInstanceName(name string) bool {
 }
 
 func EnsureInstanceDir(dir, instanceID string) (string, error) {
-	if !validInstanceName(instanceID) {
+	if !ValidInstanceID(instanceID) {
 		return "", fmt.Errorf("observe: instance id %q is not a valid directory name", instanceID)
 	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {

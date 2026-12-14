@@ -235,6 +235,9 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) error {
 			return c.usageErrorf("--role must be one of serve, join, ingest, mcp")
 		}
 	}
+	if *instance != "" && !observe.ValidInstanceID(*instance) {
+		return c.usageErrorf("--instance must be the id of one instance: 32 lowercase hex characters")
+	}
 	if *state != "" && !dbFlagExplicit(c) {
 		*db = filepath.Join(*state, "hub.db")
 	}
@@ -321,24 +324,31 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 	data.Topology.Services = statusServices(ctx, o)
 	joined := connection.Mode == "remote"
 
-	views, truncated, err := observe.DiscoverInstances(filepath.Join(o.stateDir, "observe"))
-	if err != nil {
-		return statusData{}, err
-	}
-	if truncated {
-		data.Coverage.TruncatedDiscovery = true
-		data.Findings = append(data.Findings, statusFinding{
-			Code: "discovery_truncated", Severity: sevWarn,
-			Evidence: fmt.Sprintf("more than %d live instances publish under %s", observe.MaxLiveInstances, o.stateDir),
-			Hint:     "pass --instance or --role to select one instance explicitly",
-		})
-	}
+	var views []observe.InstanceView
 	if o.instanceID != "" {
 		view, err := observe.LoadInstanceView(filepath.Join(o.stateDir, "observe"), o.instanceID)
+		switch {
+		case errors.Is(err, observe.ErrInstanceNotFound):
+			data.Findings = append(data.Findings, instanceNotFoundFinding(o.stateDir, o.instanceID))
+		case err != nil:
+			return statusData{}, err
+		default:
+			views = []observe.InstanceView{view}
+		}
+	} else {
+		var truncated bool
+		views, truncated, err = observe.DiscoverInstances(filepath.Join(o.stateDir, "observe"))
 		if err != nil {
 			return statusData{}, err
 		}
-		views = []observe.InstanceView{view}
+		if truncated {
+			data.Coverage.TruncatedDiscovery = true
+			data.Findings = append(data.Findings, statusFinding{
+				Code: "discovery_truncated", Severity: sevWarn,
+				Evidence: fmt.Sprintf("more than %d live instances publish under %s", observe.MaxLiveInstances, o.stateDir),
+				Hint:     "pass --instance or --role to select one instance explicitly",
+			})
+		}
 	}
 	nowMS := o.nowMS()
 	data.GeneratedWallMS = nowMS
@@ -976,6 +986,15 @@ func statusDeviceIdentity(stateDir string) (string, []statusFinding) {
 		return "", []statusFinding{statusIdentityUnusable(err, "run ohya doctor; restore the device identity file, or delete it to start over as a new device")}
 	}
 	return id, nil
+}
+
+func instanceNotFoundFinding(stateDir, instanceID string) statusFinding {
+	return statusFinding{
+		Code:     "instance_not_found",
+		Severity: sevWarn,
+		Evidence: fmt.Sprintf("no instance %s publishes under %s", instanceID, filepath.Join(stateDir, "observe")),
+		Hint:     "ohya status --json lists the instance_id of every instance of this state directory",
+	}
 }
 
 func statusIdentityUnusable(err error, hint string) statusFinding {

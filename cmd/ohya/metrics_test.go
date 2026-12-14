@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -517,5 +518,62 @@ func TestMetricsCountsALiveSnapshotAfterTheClockAsLive(t *testing.T) {
 	}
 	if len(envelope.Data.Instances) != 1 || envelope.Data.Instances[0].InstanceID != liveID {
 		t.Errorf("a stopped daemon superseded by a live instance of its role is omitted: %s", raw)
+	}
+}
+
+func TestMetricsRejectsAMalformedInstanceIDAsAUsageError(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, id := range []string{"short", "../x"} {
+		var stdout, stderr bytes.Buffer
+		code := cliMain([]string{"metrics", "--state", t.TempDir(), "--instance", id, "--json"}, &stdout, &stderr)
+		if code != 2 || stdout.Len() > 0 {
+			t.Errorf("--instance %q exits %d with %q on stdout; want a usage error on stderr", id, code, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "--instance must be the id of one instance") || !strings.Contains(stderr.String(), "'ohya metrics --help'") {
+			t.Errorf("stderr = %q", stderr.String())
+		}
+	}
+}
+
+func TestMetricsReportsAnUnknownInstanceAsNotFound(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	writeHistory(t, dir, strings.Repeat("d", 32), []observe.Snapshot{
+		historySample(time.Now().Add(-time.Minute), 60_000, nil),
+	})
+	const unknown = "fedcba9876543210fedcba9876543210"
+	envelope, raw, err := runMetricsForTest(t, "--state", dir, "--db", dbPath, "--instance", unknown, "--json")
+	if err != errDegraded {
+		t.Fatalf("an unknown instance id must exit three: %v (%s)", err, raw)
+	}
+	if len(envelope.Data.Instances) != 0 || len(envelope.Data.Coverage.Stale) != 0 {
+		t.Errorf("an unknown instance must not appear as an instance: %s", raw)
+	}
+	if hasFindingCode(envelope.Data.Findings, "no_history_samples", sevWarn) || !hasFindingCode(envelope.Data.Findings, "instance_not_found", sevWarn) {
+		t.Errorf("findings must name the unknown instance: %+v", envelope.Data.Findings)
+	}
+}
+
+func TestMetricsNamedInstanceBypassesTheLiveInstanceCap(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	stateDir := t.TempDir()
+	target := fmt.Sprintf("%032x", 1)
+	for i := 1; i <= observe.MaxLiveInstances+2; i++ {
+		id := fmt.Sprintf("%032x", i)
+		seedObservedInstance(t, stateDir, id, int64(i*1000), nil)
+		writeHistory(t, stateDir, id, []observe.Snapshot{historySample(time.Now().Add(-time.Minute), 60_000, func(s *observe.Snapshot) {
+			s.Instance.InstanceID = id
+		})})
+	}
+	envelope, raw, err := runMetricsForTest(t, "--state", stateDir, "--db", filepath.Join(stateDir, "hub.db"), "--instance", target, "--json")
+	if err != nil && err != errDegraded {
+		t.Fatalf("metrics --instance with more instances than the bound must not fail: %v (%s)", err, raw)
+	}
+	if envelope.Data.Coverage.TruncatedDiscovery || hasFindingCode(envelope.Data.Findings, "discovery_truncated", sevWarn) {
+		t.Errorf("the live instance bound must not apply to a named instance: %s", raw)
+	}
+	if len(envelope.Data.Instances) != 1 || envelope.Data.Instances[0].InstanceID != target {
+		t.Errorf("instances = %+v, want the named one", envelope.Data.Instances)
 	}
 }

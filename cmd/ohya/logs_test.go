@@ -395,3 +395,56 @@ func TestLogsChildWritesLifecycleEntriesAndKeepsStdoutClean(t *testing.T) {
 		t.Fatalf("events.jsonl mode = %o, want 0600", info.Mode().Perm())
 	}
 }
+
+func TestLogsRejectsAMalformedInstanceIDAsAUsageError(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, id := range []string{"nope", "abc12345"} {
+		var stdout, stderr bytes.Buffer
+		code := cliMain([]string{"logs", "--state", t.TempDir(), "--instance", id, "--json"}, &stdout, &stderr)
+		if code != 2 || stdout.Len() > 0 {
+			t.Errorf("--instance %q exits %d with %q on stdout; want a usage error on stderr", id, code, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "--instance must be the id of one instance") || !strings.Contains(stderr.String(), "'ohya logs --help'") {
+			t.Errorf("stderr = %q", stderr.String())
+		}
+	}
+}
+
+func TestLogsReportsAnUnknownInstanceAsNotFound(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	stateDir := t.TempDir()
+	seedLogInstance(t, stateDir, strings.Repeat("c", 32), "ingest", time.Now().UnixMilli(), nil)
+	const unknown = "fedcba9876543210fedcba9876543210"
+	envelope, raw, err := runLogsForTest(t, "--state", stateDir, "--instance", unknown, "--json")
+	if err != errDegraded {
+		t.Fatalf("an unknown instance id must exit three: %v (%s)", err, raw)
+	}
+	if len(envelope.Data.Instances) != 0 {
+		t.Errorf("an unknown instance must not appear as an instance: %s", raw)
+	}
+	if hasFindingCode(envelope.Data.Findings, "logs_complete", sevOK) || !hasFindingCode(envelope.Data.Findings, "instance_not_found", sevWarn) {
+		t.Errorf("findings must name the unknown instance: %+v", envelope.Data.Findings)
+	}
+	var stdout bytes.Buffer
+	err = runLogs(context.Background(), logsOptions{
+		stateDir:   stateDir,
+		instanceID: unknown,
+		follow:     true,
+		since:      time.Hour,
+		limit:      10,
+		nowMS:      func() int64 { return time.Now().UnixMilli() },
+	}, &stdout, &stdout)
+	if err == nil || !strings.Contains(err.Error(), "no instance "+unknown) {
+		t.Errorf("follow on an unknown instance must name it, got %v", err)
+	}
+}
+
+func TestLogsHelpExampleNamesAValidInstanceID(t *testing.T) {
+	var stdout bytes.Buffer
+	if code := cliMain([]string{"logs", "--help"}, &stdout, &bytes.Buffer{}); code != 0 {
+		t.Fatalf("help exits %d", code)
+	}
+	if !observe.ValidInstanceID(strings.TrimPrefix(logsSpec.examples[1], "ohya logs --follow --instance ")) {
+		t.Errorf("the follow example must name an id that --instance accepts: %q", logsSpec.examples[1])
+	}
+}

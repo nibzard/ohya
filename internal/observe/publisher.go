@@ -490,7 +490,7 @@ func CleanStaleInstances(dir string, clock Clock) error {
 	var candidates []staleCandidate
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.IsDir() || !validInstanceName(name) {
+		if !entry.IsDir() || !ValidInstanceID(name) {
 			continue
 		}
 		info, err := entry.Info()

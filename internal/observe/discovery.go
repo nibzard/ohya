@@ -9,6 +9,8 @@ import (
 	"sort"
 )
 
+var ErrInstanceNotFound = errors.New("observe: no instance directory of this id")
+
 type InstanceView struct {
 	InstanceID string
 	Dir        string
@@ -30,7 +32,7 @@ func DiscoverInstances(dir string) ([]InstanceView, bool, error) {
 	truncated := false
 	for _, entry := range entries {
 		name := entry.Name()
-		if !entry.IsDir() || !validInstanceName(name) {
+		if !entry.IsDir() || !ValidInstanceID(name) {
 			continue
 		}
 		view, err := LoadInstanceView(dir, name)
@@ -53,11 +55,14 @@ func DiscoverInstances(dir string) ([]InstanceView, bool, error) {
 }
 
 func LoadInstanceView(dir, instanceID string) (InstanceView, error) {
-	if !validInstanceName(instanceID) {
+	if !ValidInstanceID(instanceID) {
 		return InstanceView{}, fmt.Errorf("observe: instance id %q is not a valid directory name", instanceID)
 	}
 	instanceDir := filepath.Join(dir, instanceID)
 	view := InstanceView{InstanceID: instanceID, Dir: instanceDir}
+	if _, err := os.Lstat(instanceDir); errors.Is(err, os.ErrNotExist) {
+		return view, ErrInstanceNotFound
+	}
 	if _, err := os.Lstat(filepath.Join(instanceDir, usageFileName)); err == nil {
 		view.HasUsage = true
 	}

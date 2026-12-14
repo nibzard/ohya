@@ -40,7 +40,7 @@ var logsSpec = commandSpec{
 		"A finite report stops at 1 MiB of entries and says so; --follow streams one instance, replays its lookback window once, and follows rotation. " +
 		"Logs are local only; this command never contacts the hub. " +
 		"Exit codes: 0 for a valid result, 3 for a partial or degraded result, 1 for failure, 2 for usage.",
-	examples: []string{"ohya logs --since 10m --json", "ohya logs --follow --instance abc12345"},
+	examples: []string{"ohya logs --since 10m --json", "ohya logs --follow --instance 0f3e9c4a7b2d4e6f8a1b3c5d7e9f0a2b"},
 }
 
 type logsInstance struct {
@@ -126,6 +126,9 @@ func runLogsCommand(args []string, stdout, stderr io.Writer) error {
 			return c.usageErrorf("--role must be one of serve, join, ingest, mcp")
 		}
 	}
+	if *instance != "" && !observe.ValidInstanceID(*instance) {
+		return c.usageErrorf("--instance must be the id of one instance: 32 lowercase hex characters")
+	}
 	stateDir, _, err := resolveObserveStateDir(*state, *db)
 	if err != nil {
 		return jsonFailurePrint(*asJSON && !*follow, stdout, logsSpec.name, err)
@@ -187,12 +190,17 @@ func (o logsOptions) matches(entry observe.LogEntry, sinceMS int64) bool {
 
 func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error {
 	var views []observe.InstanceView
+	instanceNotFound := false
 	if o.instanceID != "" {
 		view, err := observe.LoadInstanceView(filepath.Join(o.stateDir, "observe"), o.instanceID)
-		if err != nil {
+		switch {
+		case errors.Is(err, observe.ErrInstanceNotFound):
+			instanceNotFound = true
+		case err != nil:
 			return err
+		default:
+			views = []observe.InstanceView{view}
 		}
-		views = []observe.InstanceView{view}
 	} else {
 		var truncated bool
 		var err error
@@ -210,6 +218,9 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 			continue
 		}
 		selected = append(selected, view)
+	}
+	if instanceNotFound && o.follow {
+		return errors.New(instanceNotFoundFinding(o.stateDir, o.instanceID).Evidence)
 	}
 	if o.follow {
 		if len(selected) != 1 {
@@ -279,7 +290,10 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 	}
 	data.Entries = make([]observe.LogEntry, 0, len(all)-start)
 	data.Entries = append(data.Entries, all[start:]...)
-	if len(selected) == 0 && o.instanceID == "" {
+	switch {
+	case instanceNotFound:
+		data.Findings = append(data.Findings, instanceNotFoundFinding(o.stateDir, o.instanceID))
+	case len(selected) == 0 && o.instanceID == "":
 		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
 		data.Findings = append(data.Findings, statusFinding{
 			Code:     "no_instances",
@@ -287,7 +301,7 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 			Evidence: fmt.Sprintf("no instance publishes logs under %s", filepath.Join(o.stateDir, "observe")),
 			Hint:     "no long-running ohya process may be running in this state directory, or one runs with --observe off",
 		})
-	} else if !findingsDegraded(data.Findings) {
+	case !findingsDegraded(data.Findings):
 		data.Findings = append(data.Findings, statusFinding{
 			Code:     "logs_complete",
 			Severity: sevOK,

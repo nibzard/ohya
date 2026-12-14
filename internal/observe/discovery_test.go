@@ -2,6 +2,7 @@ package observe
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -161,5 +162,34 @@ func TestDiscoverMissingDirectoryIsEmpty(t *testing.T) {
 func TestLoadInstanceViewRejectsInvalidName(t *testing.T) {
 	if _, err := LoadInstanceView(t.TempDir(), "../escape"); err == nil {
 		t.Error("a traversal-style name must be rejected")
+	}
+}
+
+func TestLoadInstanceViewReportsAMissingInstance(t *testing.T) {
+	dir := t.TempDir()
+	id := "0123456789abcdef0123456789abcdef"
+	if _, err := LoadInstanceView(dir, id); !errors.Is(err, ErrInstanceNotFound) {
+		t.Errorf("an instance without a directory must report ErrInstanceNotFound, got %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	view, err := LoadInstanceView(dir, id)
+	if err != nil {
+		t.Fatalf("a directory that exists is a known instance before its first snapshot: %v", err)
+	}
+	if view.Snapshot != nil {
+		t.Errorf("an empty directory holds no snapshot: %+v", view.Snapshot)
+	}
+	for name, valid := range map[string]bool{
+		"0123456789abcdef0123456789abcdef": true,
+		"0123456789ABCDEF0123456789abcdef": false,
+		"0123456789abcdef0123456789abcde":  false,
+		"":                                 false,
+		"../escape":                        false,
+	} {
+		if got := ValidInstanceID(name); got != valid {
+			t.Errorf("ValidInstanceID(%q) = %v, want %v", name, got, valid)
+		}
 	}
 }

@@ -1368,6 +1368,12 @@ repairs files. It resolves the state directory the way doctor does —
 `--state` wins, otherwise the database directory, switching to
 `<state>/join` when `setup/connection.json` selects remote memory — and
 `--role`, `--instance`, and `--all` narrow or expand the report.
+`--instance` takes the id of one instance, 32 lowercase hex characters;
+`ohya status --json` lists one `instance_id` per instance. A malformed id
+is a usage error (exit 2). A well-formed id that names no instance
+directory gives a degraded report (exit 3) with the finding
+`instance_not_found` and no instance. A named instance is read on its
+own, so the bound of 64 discovered instances does not apply to it.
 When you set `--state` alone, status looks for `hub.db` in that directory.
 Set `--db` to report a different database.
 By default `ohya status` reports live instances plus the newest
@@ -1391,7 +1397,8 @@ the raw counters, gauges, duration histograms, resources, and
 code, severity, evidence, and hint:
 `instance_terminated`, `instance_stale`, `instance_unreadable`,
 `instance_unsupported_version`, `not_set_up` (no owned service and no
-running instance), `no_instances`, `multiple_instances`,
+running instance), `no_instances`, `instance_not_found` (the id of
+`--instance` names no instance directory), `multiple_instances`,
 `pending_backlog`, `upload_backlog`, `sources_stopped`,
 `discovery_truncated`, `telemetry_write_failed` (the evidence names
 each failed target with its count and cause code),
@@ -1437,6 +1444,12 @@ covers 1m, 5m, and 1h windows cleanly. Retained terminated instances with no
 samples in the requested window, terminated ephemeral `mcp` sessions, and
 terminated daemons superseded by a running instance of the same role are
 omitted by default; pass `--all` or `--instance` to include them.
+`--instance` takes the id of one instance, 32 lowercase hex characters
+(`ohya status --json` lists one per instance). A malformed id is a usage
+error (exit 2). A well-formed id that names no instance directory gives
+a degraded report (exit 3) with the finding `instance_not_found` and no
+instance. A named instance is read on its own; the bound of 64
+discovered instances applies only without `--instance`.
 Exit 3 marks a sample-less, gapped, or partial window.
 
 ### `ohya logs`
@@ -1461,7 +1474,12 @@ severity and above), `--component`, and `--limit` (default 100, maximum
 1000, newest entries win). A finite report stops at 1 MiB of entries and
 says which bound applied; oversize or unreadable lines are skipped and
 counted, never printed. Logs are local only: the command never contacts
-the hub. `--follow` requires exactly one selected instance (`--instance`
+the hub. `--instance` takes the id of one instance, 32 lowercase hex
+characters (`ohya status --json` lists one per instance). A malformed id
+is a usage error (exit 2). A well-formed id that names no instance
+directory gives the finding `instance_not_found`: exit 3 for a finite
+report, exit 1 with `--follow`, because there is nothing to stream.
+`--follow` requires exactly one selected instance (`--instance`
 or `--role` disambiguates), replays the lookback window once, then
 streams new entries, follows rotation without re-emitting the rotated
 file, and exits 0 when cancelled. With `--follow --json` each entry is

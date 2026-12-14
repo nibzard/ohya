@@ -422,3 +422,23 @@ state without a database, the `ohya mcp` process of the verification
 created the database. Setup now creates a missing database itself,
 with the current schema, before it verifies the memory tools. The
 `memory` result reports a failure of that creation.
+
+## Amendment (2026-12-14): `--instance` of the observability reports
+
+`ohya status`, `ohya logs`, and `ohya metrics` take `--instance` with
+the id of one instance: 32 lowercase hex characters. The exit codes of
+the three commands for that flag:
+
+| Value of `--instance` | Exit | Output |
+|---|---|---|
+| not 32 lowercase hex characters | 2 | the usage error of the decision above: one stderr line with a `--help` pointer, no envelope |
+| well formed, no instance directory of that id | 3 | one envelope with `error: null`, no instance, and the finding `instance_not_found` in `data.findings` |
+| well formed, no instance directory of that id, `logs --follow` | 1 | no envelope, like every failed follow; the stderr line names the id |
+
+Before this amendment a malformed id exited 1 with `internal_error`,
+because discovery treated it as the name of an instance that has no
+snapshot. An unknown id gave a phantom instance: `status` and `metrics`
+exited 3 with a finding about a missing snapshot or history, and `logs`
+exited 0 with `logs_complete`. The finding `instance_not_found` is not
+an error code: a report of an unknown instance is a completed, degraded
+report, and `error` stays `null`.

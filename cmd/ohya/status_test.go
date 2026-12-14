@@ -1056,3 +1056,71 @@ func TestStatusCountsASampleAfterTheClockAsFresh(t *testing.T) {
 		t.Errorf("sample age = %d, want 0 for a sample after the clock", *instance.SampleAgeMS)
 	}
 }
+
+const statusUnknownInstance = "fedcba9876543210fedcba9876543210"
+
+func TestStatusRejectsAMalformedInstanceIDAsAUsageError(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	for _, id := range []string{"nope", "abc12345", "../escape", "FEDCBA9876543210FEDCBA9876543210"} {
+		for _, asJSON := range []string{"", "--json"} {
+			var stdout, stderr bytes.Buffer
+			args := []string{"status", "--state", t.TempDir(), "--instance", id}
+			if asJSON != "" {
+				args = append(args, asJSON)
+			}
+			code := cliMain(args, &stdout, &stderr)
+			if code != 2 || stdout.Len() > 0 {
+				t.Errorf("--instance %q (%s) exits %d with %q on stdout; want a usage error on stderr", id, asJSON, code, stdout.String())
+			}
+			if !strings.Contains(stderr.String(), "--instance must be the id of one instance") || !strings.Contains(stderr.String(), "'ohya status --help'") {
+				t.Errorf("stderr = %q", stderr.String())
+			}
+		}
+	}
+}
+
+func TestStatusReportsAnUnknownInstanceAsNotFound(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "hub.db")
+	writeStatusFixture(t, dir, strings.Repeat("1", 32), os.Getpid(), time.Second, nil)
+	envelope, raw, err := runStatusForTest(t, statusArgs(dir, dbPath, "--instance", statusUnknownInstance)...)
+	if err != errDegraded {
+		t.Fatalf("an unknown instance id must exit three: %v (%s)", err, raw)
+	}
+	if envelope.Error != nil {
+		t.Errorf("an unknown instance is a degraded report, not a command error: %+v", envelope.Error)
+	}
+	if len(envelope.Data.Instances) != 0 {
+		t.Errorf("an unknown instance must not appear as an instance: %s", raw)
+	}
+	if !hasFindingCode(envelope.Data.Findings, "instance_not_found", sevWarn) {
+		t.Errorf("findings must name the unknown instance: %+v", envelope.Data.Findings)
+	}
+	var stdout bytes.Buffer
+	if err := runStatusCommand([]string{"--state", dir, "--db", dbPath, "--instance", statusUnknownInstance}, &stdout, &stdout); err != errDegraded {
+		t.Fatalf("text mode must exit three for an unknown instance: %v", err)
+	}
+	if !strings.Contains(stdout.String(), "instance_not_found") || strings.Contains(stdout.String(), "instance_no_snapshot") {
+		t.Errorf("text report must name the unknown instance:\n%s", stdout.String())
+	}
+}
+
+func TestStatusNamedInstanceBypassesTheLiveInstanceCap(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	stateDir := t.TempDir()
+	target := fmt.Sprintf("%032x", 1)
+	for i := 1; i <= observe.MaxLiveInstances+2; i++ {
+		seedObservedInstance(t, stateDir, fmt.Sprintf("%032x", i), int64(i*1000), nil)
+	}
+	envelope, raw, err := runStatusForTest(t, statusArgs(stateDir, filepath.Join(stateDir, "hub.db"), "--instance", target)...)
+	if err != nil && err != errDegraded {
+		t.Fatalf("status --instance with more instances than the bound must not fail: %v (%s)", err, raw)
+	}
+	if envelope.Data.Coverage.TruncatedDiscovery || hasFindingCode(envelope.Data.Findings, "discovery_truncated", sevWarn) {
+		t.Errorf("the live instance bound must not apply to a named instance: %s", raw)
+	}
+	if len(envelope.Data.Instances) != 1 || envelope.Data.Instances[0].InstanceID != target {
+		t.Errorf("instances = %+v, want the named one", envelope.Data.Instances)
+	}
+}
