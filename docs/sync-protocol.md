@@ -189,7 +189,7 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 
 | Code | Value | Meaning | Connection |
 |---|---|---|---|
-| `CodeAuth` | 1 | The registry refused the device: it is not paired or its pairing was revoked, or a frame names another device | Closes |
+| `CodeAuth` | 1 | The registry refused the device (it is not paired, or its pairing was revoked), a frame names another device, or the first frame of the connection is not a valid hello or pairing request | Closes |
 | `CodeVersion` | 2 | Unsupported protocol version | Closes |
 | `CodeMalformed` | 3 | Undecodable frame | Closes |
 | `CodeTooLarge` | 4 | A record or batch above its bound | Closes |
@@ -250,10 +250,12 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   (`hubsync.DefaultIdleTimeout`). The read deadline is set before each frame.
 - Frames on one connection are strictly sequential, so a connection holds at
   most one decoded frame in memory. The endpoint checks the registry before
-  it processes each frame. Only the verdict of the registry answers
-  `CodeAuth`. A registry that cannot be read, at the handshake or before a
-  frame, answers `CodeBusy` and the hub closes the connection, so the device
-  retries and keeps its pairing. A revocation closes the
+  it processes each frame. A verdict of the registry answers `CodeAuth`, and
+  so does a handshake frame that does not decode as a hello or a pairing
+  request; a wrong version or an oversized field answers `CodeVersion` or
+  `CodeTooLarge`. A registry that cannot be read, at the handshake or before
+  a frame, answers `CodeBusy` and the hub closes the connection, so the
+  device retries and keeps its pairing. A revocation closes the
   device's connections and cancels their requests; data already returned
   cannot be recalled. If the revocation watch fails, the per-frame check
   stays in force.

@@ -441,6 +441,26 @@ func TestPairingRefusesMalformedDeviceIDs(t *testing.T) {
 	}
 }
 
+func TestHandshakeThatDoesNotDecodeAnswersCodeAuth(t *testing.T) {
+	h := startHub(t, inertPoll, hubsync.Options{Retry: hubsync.RetryPolicy{Base: time.Millisecond}}, nil)
+	inv := freshInvitation(t, h)
+
+	registration := dialHub(t, h.addr)
+	registration.register("0123456789abcdef0123456789abcdef", "src-1", "/a.jsonl")
+	registration.wantError(hubsync.CodeAuth, "bad auth frame marker")
+	registration.expectClosed()
+
+	empty := dialHub(t, h.addr)
+	empty.deadline()
+	if _, err := empty.conn.Write([]byte{'H', hubsync.ProtocolVersion, 0, 0}); err != nil {
+		t.Fatal(err)
+	}
+	empty.wantError(hubsync.CodeAuth, "credential")
+	empty.expectClosed()
+
+	h.wantNothingPaired(t, inv)
+}
+
 func TestPairingRefusesDeviceIDsTheHubStoreUses(t *testing.T) {
 	ctx := context.Background()
 	hubStore, err := store.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
