@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 
@@ -198,25 +200,30 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 }
 
 type replicaMCPBackend struct {
-	reader     recallBackend
-	writerID   string
 	replicaDir string
-	joinDir    string
-	remote     annotateBackend
-	closeRem   func()
+	options    memory.Options
+
+	mu        sync.Mutex
+	engine    recallBackend
+	database  *sql.DB
+	published replica.DBFileID
+
+	writerID string
+	joinDir  string
+	remote   annotateBackend
+	closeRem func()
 }
 
 func openReplicaMCPBackend(replicaDir, joinDir string, opts memory.Options) (*replicaMCPBackend, func(), error) {
-	readerDB, err := replica.OpenReader(replicaDir)
-	if err != nil {
-		return nil, nil, err
-	}
 	writerID := "replica-readonly"
 	if cred, cerr := device.LoadCredential(joinDir); cerr == nil && cred.DeviceID != "" {
 		writerID = cred.DeviceID
 	}
 	opts.WriterID = writerID
-	eng := memory.New(readerDB, nil, opts)
+	b := &replicaMCPBackend{replicaDir: replicaDir, options: opts, writerID: writerID, joinDir: joinDir}
+	if err := b.reopen(); err != nil {
+		return nil, nil, err
+	}
 
 	var rem annotateBackend
 	var closeRem func()
@@ -224,31 +231,63 @@ func openReplicaMCPBackend(replicaDir, joinDir string, opts memory.Options) (*re
 		rem = r
 		closeRem = cr
 	}
+	b.remote, b.closeRem = rem, closeRem
 
-	b := &replicaMCPBackend{
-		reader:     eng,
-		writerID:   writerID,
-		replicaDir: replicaDir,
-		joinDir:    joinDir,
-		remote:     rem,
-		closeRem:   closeRem,
-	}
 	closeAll := func() {
 		if b.closeRem != nil {
 			b.closeRem()
 		}
-		_ = readerDB.Close()
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		_ = b.database.Close()
 	}
 	return b, closeAll, nil
 }
 
+func (b *replicaMCPBackend) reopen() error {
+	published, err := replica.StatDBFile(b.replicaDir)
+	if err != nil {
+		return err
+	}
+	database, err := replica.OpenReader(b.replicaDir)
+	if err != nil {
+		return err
+	}
+	engine := memory.New(database, nil, b.options)
+	if b.database != nil {
+		_ = b.database.Close()
+	}
+	b.engine, b.database, b.published = engine, database, published
+	return nil
+}
+
+func (b *replicaMCPBackend) engineForThePublishedFile() (recallBackend, error) {
+	published, err := replica.StatDBFile(b.replicaDir)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if published != b.published {
+		if err := b.reopen(); err != nil {
+			return nil, err
+		}
+	}
+	return b.engine, nil
+}
+
 func (b *replicaMCPBackend) Query(ctx context.Context, query string) (memory.Result, error) {
-	res, err := b.reader.Query(ctx, query)
+	st, stateErr := replica.LoadState(b.replicaDir)
+	engine, err := b.engineForThePublishedFile()
+	if err != nil {
+		return memory.Result{}, err
+	}
+	res, err := engine.Query(ctx, query)
 	if err != nil {
 		return res, err
 	}
 	res.Source = "replica"
-	if st, serr := replica.LoadState(b.replicaDir); serr == nil {
+	if stateErr == nil {
 		age := replica.AgeSeconds(st, time.Now())
 		res.ReplicaAgeSeconds = &age
 	}

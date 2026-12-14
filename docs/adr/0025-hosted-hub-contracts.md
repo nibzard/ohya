@@ -151,6 +151,40 @@ device restarts, and its unit does not restart in a loop. The hub and the
 devices can be upgraded in any order. Upgrade the devices before the first
 read-only window to get the resume without a restart.
 
+## Amendment (2026-12-14): a reader of a replica follows a publish
+
+`ohya mcp --replica` opened the replica one time. A publish replaces
+`replica.db` by a rename, and the open connections of the reader kept the
+earlier file. The server returned the rows of the earlier publish and
+reported the age of the new state, until the process restarted. The
+reader also opened the replica with the plain `sqlite3` driver, which
+registers no `cjk_bigrams`, so the CJK recipe of `DB.md` failed on a
+replica.
+
+- Every reader of a replica, the one of `ohya mcp --replica` and the ones
+  of the recall commands with `--replica`, opens `replica.db` with the
+  reader driver of the store. The SQL functions of the store exist on a
+  replica as on a hub. The replica keeps its own read-only DSN.
+- `replica.StatDBFile` returns the device and the inode of the published
+  database. Before each query, `ohya mcp --replica` compares them with
+  the identity of the file it serves. A difference opens the new file
+  and closes the reader of the old one, so the process does not keep the
+  earlier file open.
+- The check is one `stat` call per query. A query that sees no new file
+  costs nothing else.
+- A reader holds the file it serves open, and the file system cannot
+  give the inode of an open file to a later publish. The device and the
+  inode therefore tell the published file from the file a reader serves.
+  A reader that lost its connection opens the path again and reads the
+  published file in any case.
+- The server reads the state file before it picks the file. A publish
+  that lands between the two reads gives new rows with the age of the
+  earlier state. The age is never fresher than the rows.
+
+`ohya sql --replica`, `ohya search --replica`, `ohya show --replica`, and
+`ohya sessions --replica` run once and open the replica for that run, so
+they need no check.
+
 ## Consequences
 
 - `hub.db` requires zero SQLite schema migrations for Ohya Cloud.

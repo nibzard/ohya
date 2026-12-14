@@ -422,6 +422,18 @@ func OpenReader(dir string) (*sql.DB, error) {
 	return db, nil
 }
 
+func StatDBFile(dir string) (DBFileID, error) {
+	info, err := os.Stat(DBPath(dir))
+	if err != nil {
+		return DBFileID{}, err
+	}
+	id, ok := identityOf(info)
+	if !ok {
+		return DBFileID{}, errors.New("replica: the file system gives no identity for the database")
+	}
+	return id, nil
+}
+
 func FileSHA256(path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {

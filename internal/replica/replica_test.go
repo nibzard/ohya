@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -410,6 +411,79 @@ func TestOpenReaderServesTheFunctionsOfTheStore(t *testing.T) {
 	}
 	if _, err := r.Exec(`CREATE TABLE written_by_the_reader(a INTEGER)`); err == nil {
 		t.Fatal("the reader of the replica wrote to the database")
+	}
+}
+
+func TestStatDBFileChangesOnlyWithAPublish(t *testing.T) {
+	ctx := context.Background()
+	primaryDB, primaryPath := createTestPrimaryDB(t, t.TempDir())
+	srv, ts := newFakeReplicaServer(t, "hub-db-file", "tok", 8)
+	dir := enrolledDir(t, ts, "hub-db-file", "tok")
+	if err := srv.publish(ctx, primaryPath, false, 1000); err != nil {
+		t.Fatal(err)
+	}
+	mustSync(t, ctx, SyncOptions{Dir: dir}, "seeded")
+	held, err := OpenReader(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seeded, err := StatDBFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if seeded == (DBFileID{}) {
+		t.Fatalf("StatDBFile = %+v, want the identity of the published file", seeded)
+	}
+
+	mustSync(t, ctx, SyncOptions{Dir: dir}, "up_to_date")
+	if got, err := StatDBFile(dir); err != nil || got != seeded {
+		t.Fatalf("StatDBFile = (%+v, %v) after a sync without a publish, want %+v", got, err, seeded)
+	}
+
+	addEvent(t, primaryDB, "e2", "stat after a delta")
+	if err := srv.publish(ctx, primaryPath, false, 2000); err != nil {
+		t.Fatal(err)
+	}
+	mustSync(t, ctx, SyncOptions{Dir: dir}, "updated")
+	updated, err := StatDBFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated == seeded {
+		t.Fatalf("StatDBFile = %+v after a publish by deltas, want another file than %+v", updated, seeded)
+	}
+	next, err := OpenReader(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if err := held.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	srv.beforeServe = func(w http.ResponseWriter, r *http.Request) bool {
+		if !strings.HasSuffix(r.URL.Path, "/deltas") {
+			return false
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusGone)
+		_, _ = io.WriteString(w, `{"error":{"code":"delta_history_expired"}}`)
+		return true
+	}
+	mustSync(t, ctx, SyncOptions{Dir: dir}, "reseeded")
+	reseeded, err := StatDBFile(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reseeded == updated {
+		t.Fatalf("StatDBFile = %+v after a publish by a seed, want another file than %+v", reseeded, updated)
+	}
+
+	if err := os.Remove(DBPath(dir)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := StatDBFile(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("StatDBFile on a removed file = %v, want the error of the missing file", err)
 	}
 }
 

@@ -37,14 +37,14 @@ type State struct {
 	DBMTimeNS       int64  `json:"db_mtime_ns,omitempty"`
 }
 
-type fileIdentity struct {
+type DBFileID struct {
 	Dev uint64 `json:"dev"`
 	Ino uint64 `json:"ino"`
 }
 
 type pendingState struct {
 	State
-	File fileIdentity `json:"file"`
+	File DBFileID `json:"file"`
 }
 
 func DBPath(dir string) string {
@@ -63,14 +63,14 @@ func nextStatePath(dir string) string {
 	return StatePath(dir) + pendingSuffix
 }
 
-func identityOf(info fs.FileInfo) (fileIdentity, bool) {
+func identityOf(info fs.FileInfo) (DBFileID, bool) {
 	if st, ok := info.Sys().(*syscall.Stat_t); ok {
-		return fileIdentity{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, true
+		return DBFileID{Dev: uint64(st.Dev), Ino: uint64(st.Ino)}, true
 	}
-	return fileIdentity{}, false
+	return DBFileID{}, false
 }
 
-func writePendingState(dir string, st State, id fileIdentity) error {
+func writePendingState(dir string, st State, id DBFileID) error {
 	raw, err := json.Marshal(pendingState{State: st, File: id})
 	if err != nil {
 		return err

@@ -325,11 +325,11 @@ func TestSyncDropsAPendingStateOfAnotherFile(t *testing.T) {
 	staged := State{HubID: "hub-foreign-pending", Generation: 1, AppliedPosition: 99,
 		DBBytes: info.Size(), DBMTimeNS: info.ModTime().UnixNano()}
 	cases := map[string]struct {
-		file fileIdentity
+		file DBFileID
 		size int64
 		time int64
 	}{
-		"another identity": {file: fileIdentity{Dev: 1 << 40, Ino: 1 << 40}, size: staged.DBBytes, time: staged.DBMTimeNS},
+		"another identity": {file: DBFileID{Dev: 1 << 40, Ino: 1 << 40}, size: staged.DBBytes, time: staged.DBMTimeNS},
 		"another size":     {file: id, size: staged.DBBytes + 1, time: staged.DBMTimeNS},
 		"another time":     {file: id, size: staged.DBBytes, time: staged.DBMTimeNS + 1},
 	}

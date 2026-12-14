@@ -417,7 +417,11 @@ cannot choose it.
 `ohya mcp --replica` serves read-only `sql` queries against the local
 `~/.ohya/replica/replica.db` while routing `annotate` writes to the joined
 primary hub (failing explicitly when offline or unpaired), and annotates query
-results with `source: "replica"` and `replica_age_seconds`.
+results with `source: "replica"` and `replica_age_seconds`. Before each query,
+the server checks whether `ohya replica sync` published another `replica.db`
+since the last query (one `stat` call). It then opens the new file and closes
+the old one, so a query always reads the published database and
+`replica_age_seconds` is never fresher than the rows.
 
 The MCP server also publishes progressive-disclosure slash prompts
 (`resume-project`, `recall-topic`, `garbage-audit`) so multi-step recall and

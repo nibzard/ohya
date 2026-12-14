@@ -14,6 +14,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,9 +52,11 @@ type cliFakeReplica struct {
 	mu          sync.Mutex
 	hubID       string
 	token       string
+	hubPath     string
 	comp        []byte
 	compSum     [32]byte
 	dbSum       [32]byte
+	committedMS int64
 	deltaStatus int
 	deltaCode   string
 	seedStatus  int
@@ -66,11 +70,16 @@ func (f *cliFakeReplica) setDeltas(status int, code string) {
 	f.deltaStatus, f.deltaCode = status, code
 }
 
+func (f *cliFakeReplica) setCommitted(ms int64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.committedMS = ms
+}
+
 func setupCLIFakeReplica(t *testing.T, hubID, token string) (*cliFakeReplica, *httptest.Server) {
 	t.Helper()
 	ctx := context.Background()
-	srcDir := t.TempDir()
-	dbPath := filepath.Join(srcDir, "hub.db")
+	dbPath := filepath.Join(t.TempDir(), "hub.db")
 	hub, err := store.Open(ctx, dbPath)
 	if err != nil {
 		t.Fatal(err)
@@ -101,25 +110,57 @@ func setupCLIFakeReplica(t *testing.T, hubID, token string) (*cliFakeReplica, *h
 		t.Fatal(err)
 	}
 	hub.Close()
-	snapPath := filepath.Join(srcDir, "seed.db")
-	if err := store.Backup(ctx, dbPath, snapPath, nil); err != nil {
+
+	f := &cliFakeReplica{hubID: hubID, token: token, hubPath: dbPath, committedMS: 2000,
+		seedStarted: make(chan struct{}, 1)}
+	f.publish(t)
+	srv := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
+	t.Cleanup(srv.Close)
+	return f, srv
+}
+
+func (f *cliFakeReplica) publish(t *testing.T) {
+	t.Helper()
+	snapPath := filepath.Join(t.TempDir(), "seed.db")
+	if err := store.Backup(context.Background(), f.hubPath, snapPath, nil); err != nil {
 		t.Fatal(err)
 	}
 	raw, err := os.ReadFile(snapPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dbSum := sha256.Sum256(raw)
 	enc, _ := zstd.NewWriter(nil)
 	comp := enc.EncodeAll(raw, nil)
 	enc.Close()
-	compSum := sha256.Sum256(comp)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dbSum, f.comp, f.compSum = sha256.Sum256(raw), comp, sha256.Sum256(comp)
+}
 
-	f := &cliFakeReplica{hubID: hubID, token: token, comp: comp, compSum: compSum, dbSum: dbSum,
-		seedStarted: make(chan struct{}, 1)}
-	srv := httptest.NewServer(http.HandlerFunc(f.serveHTTP))
-	t.Cleanup(srv.Close)
-	return f, srv
+func (f *cliFakeReplica) addEvent(t *testing.T, offset int64, text string) {
+	t.Helper()
+	ctx := context.Background()
+	hub, err := store.Open(ctx, f.hubPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if _, err := hub.Ingest(ctx, store.Batch{
+		SourceID: "src-r1",
+		DeviceID: "dev-1",
+		Events: []store.Event{{
+			Offset:        offset,
+			End:           offset + 3,
+			NativeID:      "nat-1",
+			Kind:          "message",
+			Role:          "user",
+			Text:          text,
+			RawJSON:       "{}",
+			ParserVersion: 1,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *cliFakeReplica) serveHTTP(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +181,7 @@ func (f *cliFakeReplica) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Format-Version", "1")
 		w.Header().Set("X-Schema-Version", "1")
 		w.Header().Set("X-Position", "1")
-		w.Header().Set("X-Committed-At-MS", "2000")
+		w.Header().Set("X-Committed-At-MS", strconv.FormatInt(f.committedMS, 10))
 		w.Header().Set("X-Payload-SHA256", hex.EncodeToString(f.compSum[:]))
 		w.Header().Set("X-DB-SHA256", hex.EncodeToString(f.dbSum[:]))
 		if f.stallSeed {
@@ -311,6 +352,68 @@ func TestReplicaReadersServeTheFunctionsOfTheStore(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), want) {
 		t.Fatalf("mcp --replica returned %s, want the bigrams %q", raw, want)
+	}
+}
+
+func openDeletedReplicaFiles(dir string) []string {
+	entries, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		return nil
+	}
+	var links []string
+	for _, e := range entries {
+		link, err := os.Readlink(filepath.Join("/proc/self/fd", e.Name()))
+		if err == nil && strings.Contains(link, dir) && strings.HasSuffix(link, "(deleted)") {
+			links = append(links, link)
+		}
+	}
+	return links
+}
+
+func TestReplicaMCPBackendServesTheFileOfTheLastPublish(t *testing.T) {
+	fake, srv := setupCLIFakeReplica(t, "hub-cli-publish", "ohya_rep_cli")
+	fake.setCommitted(time.Now().Add(-time.Hour).UnixMilli())
+	repDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"replica", "enroll", "--endpoint", srv.URL, "--hub-id", "hub-cli-publish", "--token", "ohya_rep_cli", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica enroll: %v (%s)", err, stdout.String())
+	}
+	if err := run([]string{"replica", "sync", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("first replica sync: %v (%s)", err, stdout.String())
+	}
+	backend, closeBackend, err := openReplicaMCPBackend(repDir, t.TempDir(), memory.Options{})
+	if err != nil {
+		t.Fatalf("openReplicaMCPBackend: %v", err)
+	}
+	defer closeBackend()
+	serve := func() (events int, age int64) {
+		t.Helper()
+		res, err := backend.Query(context.Background(), "SELECT count(*) FROM events")
+		if err != nil || res.RowCount != 1 || len(res.Rows[0]) != 1 || res.ReplicaAgeSeconds == nil {
+			t.Fatalf("query = (%+v, %v), want one row and an age", res, err)
+		}
+		return int(res.Rows[0][0].(int64)), *res.ReplicaAgeSeconds
+	}
+	if events, age := serve(); events != 1 || age < 3000 {
+		t.Fatalf("after the first sync the server serves %d events at age %ds, want 1 event older than 3000 s", events, age)
+	}
+
+	fake.addEvent(t, 3, "the event of the second publish")
+	fake.publish(t)
+	fake.setCommitted(time.Now().UnixMilli())
+	fake.setDeltas(http.StatusGone, "delta_history_expired")
+	stdout.Reset()
+	if err := run([]string{"replica", "sync", "--state", repDir}, &stdout, &stderr); err != nil || !strings.HasPrefix(stdout.String(), "action=reseeded") {
+		t.Fatalf("second replica sync: %v (%s)", err, stdout.String())
+	}
+	events, age := serve()
+	if events != 2 || age > 60 {
+		t.Fatalf("after the second publish the server serves %d events at age %ds, want 2 events at the age of the new file", events, age)
+	}
+	if runtime.GOOS == "linux" {
+		if links := openDeletedReplicaFiles(repDir); len(links) != 0 {
+			t.Fatalf("the server keeps the file of the earlier publish open: %v", links)
+		}
 	}
 }
 
