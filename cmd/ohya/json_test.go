@@ -518,32 +518,45 @@ func TestJSONSharedEnvelopeDecoder(t *testing.T) {
 	}
 
 	samples := []struct {
-		name      string
-		args      []string
-		command   string
-		wantError bool
+		name            string
+		args            []string
+		command         string
+		wantError       bool
+		staleUnitInHome bool
 	}{
-		{"version", []string{"version", "--json"}, "ohya version", false},
-		{"rederive", []string{"rederive", "--json", "--db", rederiveDB}, "ohya rederive", false},
-		{"devices list", []string{"devices", "list", "--json", "--state", freshState}, "ohya devices list", false},
-		{"devices invite", []string{"devices", "invite", "--json", "--state", pairedState}, "ohya devices invite", false},
-		{"devices revoke", []string{"devices", "revoke", "--json", "--state", otherPaired, "0123456789abcdef0123456789abcdea"}, "ohya devices revoke", false},
-		{"ingest --once", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), "--claude-root", e.root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""}, "ohya ingest", false},
-		{"doctor", []string{"doctor", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state")}, "ohya doctor", false},
-		{"sql", []string{"sql", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "SELECT count(*) FROM events"}, "ohya sql", false},
-		{"sql denied", []string{"sql", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "DELETE FROM events"}, "ohya sql", true},
-		{"annotate", []string{"annotate", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), `{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"envelope","value":true}]}`}, "ohya annotate", false},
-		{"annotate rejected", []string{"annotate", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), `{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"bad","value":1,"writer_id":"spoof"}]}`}, "ohya annotate", true},
-		{"rederive failure", []string{"rederive", "--json", "--db", filepath.Join(blocker, "hub.db")}, "ohya rederive", true},
-		{"devices list failure", []string{"devices", "list", "--json", "--state", blocker}, "ohya devices list", true},
-		{"devices invite failure", []string{"devices", "invite", "--json", "--state", t.TempDir()}, "ohya devices invite", true},
-		{"devices revoke failure", []string{"devices", "revoke", "--json", "--state", freshState, "ffffffffffffffffffffffffffffffff"}, "ohya devices revoke", true},
-		{"ingest failure", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub2.db"), "--state", filepath.Join(ingestDir, "state2"), "--claude-root", filepath.Join(ingestDir, "absent"), "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""}, "ohya ingest", true},
+		{"version", []string{"version", "--json"}, "ohya version", false, false},
+		{"rederive", []string{"rederive", "--json", "--db", rederiveDB}, "ohya rederive", false, false},
+		{"devices list", []string{"devices", "list", "--json", "--state", freshState}, "ohya devices list", false, false},
+		{"devices invite", []string{"devices", "invite", "--json", "--state", pairedState}, "ohya devices invite", false, false},
+		{"devices revoke", []string{"devices", "revoke", "--json", "--state", otherPaired, "0123456789abcdef0123456789abcdea"}, "ohya devices revoke", false, false},
+		{"ingest --once", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), "--claude-root", e.root, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""}, "ohya ingest", false, false},
+		{name: "doctor", args: []string{"doctor", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state")}, command: "ohya doctor", staleUnitInHome: true},
+		{"sql", []string{"sql", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "SELECT count(*) FROM events"}, "ohya sql", false, false},
+		{"sql denied", []string{"sql", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "DELETE FROM events"}, "ohya sql", true, false},
+		{"annotate", []string{"annotate", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), `{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"envelope","value":true}]}`}, "ohya annotate", false, false},
+		{"annotate rejected", []string{"annotate", "--json", "--db", filepath.Join(ingestDir, "hub.db"), "--state", filepath.Join(ingestDir, "state"), `{"operations":[{"op":"upsert","event_id":1,"namespace":"tags","key":"bad","value":1,"writer_id":"spoof"}]}`}, "ohya annotate", true, false},
+		{"rederive failure", []string{"rederive", "--json", "--db", filepath.Join(blocker, "hub.db")}, "ohya rederive", true, false},
+		{"devices list failure", []string{"devices", "list", "--json", "--state", blocker}, "ohya devices list", true, false},
+		{"devices invite failure", []string{"devices", "invite", "--json", "--state", t.TempDir()}, "ohya devices invite", true, false},
+		{"devices revoke failure", []string{"devices", "revoke", "--json", "--state", freshState, "ffffffffffffffffffffffffffffffff"}, "ohya devices revoke", true, false},
+		{"ingest failure", []string{"ingest", "--once", "--json", "--db", filepath.Join(ingestDir, "hub2.db"), "--state", filepath.Join(ingestDir, "state2"), "--claude-root", filepath.Join(ingestDir, "absent"), "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""}, "ohya ingest", true, false},
 	}
 	codeRe := regexp.MustCompile(`^[a-z0-9_]+$`)
 	for _, s := range samples {
 		t.Run(s.name, func(t *testing.T) {
-			code, out, _ := runCLI(s.args...)
+			run := func(args []string) (int, string, string) { return runCLI(args...) }
+			if s.staleUnitInHome {
+				home := t.TempDir()
+				self, err := os.Executable()
+				if err != nil {
+					t.Fatal(err)
+				}
+				writeHubUnitFile(t, home, "ohya-stale.service", self, "serve", "--removed-flag")
+				t.Setenv("HOME", home)
+				stubHubUnitMainPID(t, 0)
+				run = func(args []string) (int, string, string) { return doctorCLI(t, args[1:]...) }
+			}
+			code, out, _ := run(s.args)
 			if want := map[bool]int{false: 0, true: 1}[s.wantError]; code != want {
 				t.Fatalf("exit code %d; want %d (stdout %q)", code, want, out)
 			}
