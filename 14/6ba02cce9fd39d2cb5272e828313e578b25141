@@ -1,0 +1,6 @@
+Audit entry L153 of the bug audit of 2026-12-11.
+The repaired test exposed a product defect: diagnose measured the
+artifact without the list of dropped sections, so the written
+artifact could stay above its cap. diagnose now records each drop
+before it measures again.
+Proof: TestDiagnoseDropsSectionsForSizeCap fails under four mutations.
