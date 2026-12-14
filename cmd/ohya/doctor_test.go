@@ -729,6 +729,94 @@ func TestDoctorMissingDatabaseWarns(t *testing.T) {
 	}
 }
 
+func TestDoctorStopCheckIsUnknownWithoutTheHubDatabase(t *testing.T) {
+	dir := t.TempDir()
+	absent := filepath.Join(dir, "absent.db")
+
+	code, out, _ := doctorCLI(t, "--db", absent, "--state", dir)
+	if code != 0 {
+		t.Fatalf("exit code %d; want 0 — an unknown check does not fail (stdout %q)", code, out)
+	}
+	f := soleFinding(t, parseDoctorFindings(t, out), "stopped_sources")
+	if f.Severity != sevUnknown {
+		t.Fatalf("stopped_sources = %+v; want unknown", f)
+	}
+	if want := "hub database " + absent + " does not exist"; !strings.Contains(f.Detail, want) {
+		t.Fatalf("detail %q misses the cause %q", f.Detail, want)
+	}
+	if !strings.Contains(f.Remedy, "run ohya ingest --once") {
+		t.Fatalf("remedy misses the creating command: %s", f.Remedy)
+	}
+
+	broken := filepath.Join(dir, "broken.db")
+	writeFile(t, broken, "not a database")
+	code, out, _ = doctorCLI(t, "--db", broken, "--state", dir)
+	if code != 1 {
+		t.Fatalf("exit code %d; want 1 for a database that cannot be opened (stdout %q)", code, out)
+	}
+	f = soleFinding(t, parseDoctorFindings(t, out), "stopped_sources")
+	if f.Severity != sevUnknown || !strings.Contains(f.Detail, "cannot open "+broken+" read-only") {
+		t.Fatalf("stopped_sources = %+v; want unknown naming the open failure", f)
+	}
+
+	code, out, _ = doctorCLI(t, "--db", absent, "--state", dir, "--json")
+	if code != 0 {
+		t.Fatalf("exit code %d; want 0 (stdout %q)", code, out)
+	}
+	env := decodeEnvelope(t, out)
+	var data doctorJSONData
+	if err := json.Unmarshal(env.Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	var stops []finding
+	for _, f := range data.Findings {
+		if f.Check == "stopped_sources" {
+			stops = append(stops, f)
+		}
+	}
+	if len(stops) != 1 || stops[0].Severity != sevUnknown || !strings.Contains(stops[0].Detail, "does not exist") {
+		t.Fatalf("JSON stopped_sources = %+v; want one unknown finding that names the cause", stops)
+	}
+}
+
+func TestDoctorSummaryCountsUnknownChecks(t *testing.T) {
+	t.Setenv("FORCE_COLOR", "1")
+	var out bytes.Buffer
+	writeFindings(&out, []finding{
+		{Check: "database", Severity: sevWarn, Detail: "hub database x does not exist"},
+		{Check: "stopped_sources", Severity: sevUnknown, Detail: "not checked"},
+		{Check: "device_identity", Severity: sevOK, Detail: "ok"},
+	})
+	if text := out.String(); !strings.Contains(text, "1 warning, 1 unknown, 1 ok") || strings.Contains(text, "checks passed") {
+		t.Fatalf("the summary line misreports an unknown check:\n%s", text)
+	}
+	out.Reset()
+	writeFindings(&out, []finding{{Check: "stopped_sources", Severity: sevUnknown, Detail: "not checked"}})
+	if text := out.String(); !strings.Contains(text, "1 unknown, 0 ok") || strings.Contains(text, "checks passed") {
+		t.Fatalf("the summary line misreports an unknown check:\n%s", text)
+	}
+}
+
+func TestDoctorRefusesARecordBoundAboveOneGibibyte(t *testing.T) {
+	e := newDoctorEnv(t)
+	appendFile(t, filepath.Join(e.root, "fixture-project", "main-session.jsonl"),
+		fmt.Sprintf(`{"type":"user","sessionId":%q,"message":{"role":"user","content":"appended after the pass"}}`+"\n", fixtureNativeID))
+	for _, value := range []string{fmt.Sprint(doctorMaxRecordBytes + 1), "9223372036854775807"} {
+		code, out, stderr := doctorRun(t, e, "--max-record-bytes", value)
+		if code != 2 || out != "" {
+			t.Fatalf("--max-record-bytes %s: code %d, stdout %q; want 2 and empty stdout", value, code, out)
+		}
+		if !strings.Contains(stderr, fmt.Sprintf("--max-record-bytes must be at most %d", int64(doctorMaxRecordBytes))) ||
+			!strings.Contains(stderr, "ohya doctor --help") {
+			t.Fatalf("--max-record-bytes %s: stderr %q; want the usage-error line", value, stderr)
+		}
+	}
+	code, out, _ := doctorRun(t, e, "--max-record-bytes", fmt.Sprint(int64(doctorMaxRecordBytes)))
+	if code != 0 {
+		t.Fatalf("the bound itself: exit code %d; want 0 (stdout %q)", code, out)
+	}
+}
+
 func TestDoctorJSONEnvelope(t *testing.T) {
 	t.Run("healthy golden", func(t *testing.T) {
 		e := newDoctorEnv(t)
@@ -847,6 +935,10 @@ func parseDoctorFindings(t *testing.T, out string) []finding {
 		if !ok {
 			rest, ok = strings.CutPrefix(line, "error ")
 			f.Severity = sevError
+		}
+		if !ok {
+			rest, ok = strings.CutPrefix(line, "unknown ")
+			f.Severity = sevUnknown
 		}
 		if !ok {
 			t.Fatalf("line lacks a severity: %q", line)

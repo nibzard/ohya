@@ -35,9 +35,11 @@ var doctorSpec = commandSpec{
 		"On a paired device, doctor also dials the hub through the tailcat transport and reports whether it answers, the path type (direct or relay), the relay region, the round-trip time, and the compatibility of sync protocol versions; a value the transport library does not report is printed as unknown, and the hub address itself never appears.\n" +
 		"Doctor opens the database read-only: it never migrates, repairs, or re-derives, and prints no transcript content or secrets.\n" +
 		"The --deep check copies the database to a temporary file under TMPDIR. It needs free disk of the size of the database and the write-ahead log, plus 10 percent and 64 MiB, and it takes time in proportion to the database size.\n" +
-		"Every finding carries a severity and a one-line remedy. Exit codes: 0 when no finding is an error, 1 otherwise; warnings do not fail. A joined device checks its own state with --state ~/.ohya/join.",
+		"Every finding carries a severity and a one-line remedy. A check that cannot run because the hub database cannot be read is unknown and names the cause. Exit codes: 0 when no finding is an error, 1 otherwise; warnings and unknown checks do not fail. A joined device checks its own state with --state ~/.ohya/join.",
 	examples: []string{"ohya doctor", "ohya doctor --state ~/.ohya/join"},
 }
+
+const doctorMaxRecordBytes = 1 << 30
 
 type finding struct {
 	Check    string `json:"check"`
@@ -88,7 +90,7 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 	state := c.fs.String("state", "",
 		"state `directory` to inspect: device identity, pairing credential, source checkpoints; defaults to the database directory")
 	maxRecordBytes := c.fs.Int64("max-record-bytes", claudecode.DefaultMaxRecordBytes,
-		"record size `bound` the stop check parses with; pass the bound ingestion last ran with (docs/adr/0004)")
+		fmt.Sprintf("record size `bound` the stop check parses with, at most %d; pass the bound ingestion last ran with (docs/adr/0004)", int64(doctorMaxRecordBytes)))
 	deep := c.fs.Bool("deep", false, "also verify events_fts against the events table; copies the database to a temporary file under TMPDIR")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text findings (docs/adr/0005)")
 	if err := c.parse(args, stdout); err != nil {
@@ -99,6 +101,9 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 	}
 	if *maxRecordBytes <= 0 {
 		return c.usageErrorf("--max-record-bytes must be positive")
+	}
+	if *maxRecordBytes > doctorMaxRecordBytes {
+		return c.usageErrorf("--max-record-bytes must be at most %d", int64(doctorMaxRecordBytes))
 	}
 	explicitState := *state != ""
 	stateDir := *state
@@ -196,29 +201,24 @@ func runDoctor(ctx context.Context, o doctorOptions) ([]finding, *doctorTranspor
 		return nil, nil, err
 	}
 	var hub *store.DB
+	var hubUnreadable, hubRemedy string
 	switch _, statErr := os.Stat(o.dbPath); {
 	case o.remote:
 		findings = append(findings, finding{Check: "database", Severity: sevOK, Detail: "remote memory uses the paired hub; no local database is required"})
 	case errors.Is(statErr, fs.ErrNotExist):
-		findings = append(findings, finding{
-			Check: "database", Severity: sevWarn,
-			Detail: fmt.Sprintf("hub database %s does not exist", o.dbPath),
-			Remedy: "run ohya ingest --once to create and migrate it",
-		})
+		hubUnreadable = fmt.Sprintf("hub database %s does not exist", o.dbPath)
+		hubRemedy = "run ohya ingest --once to create and migrate it"
+		findings = append(findings, finding{Check: "database", Severity: sevWarn, Detail: hubUnreadable, Remedy: hubRemedy})
 	case statErr != nil:
-		findings = append(findings, finding{
-			Check: "database", Severity: sevError,
-			Detail: fmt.Sprintf("cannot stat %s: %v", o.dbPath, statErr),
-			Remedy: "check the --db path and its permissions",
-		})
+		hubUnreadable = fmt.Sprintf("cannot stat %s: %v", o.dbPath, statErr)
+		hubRemedy = "check the --db path and its permissions"
+		findings = append(findings, finding{Check: "database", Severity: sevError, Detail: hubUnreadable, Remedy: hubRemedy})
 	default:
 		hub, err = store.OpenReadOnly(o.dbPath)
 		if err != nil {
-			findings = append(findings, finding{
-				Check: "database", Severity: sevError,
-				Detail: fmt.Sprintf("cannot open %s read-only: %v", o.dbPath, err),
-				Remedy: "check the --db path and its permissions; another ohya process may hold the database",
-			})
+			hubUnreadable = fmt.Sprintf("cannot open %s read-only: %v", o.dbPath, err)
+			hubRemedy = "check the --db path and its permissions; another ohya process may hold the database"
+			findings = append(findings, finding{Check: "database", Severity: sevError, Detail: hubUnreadable, Remedy: hubRemedy})
 		}
 	}
 	if hub != nil {
@@ -235,7 +235,7 @@ func runDoctor(ctx context.Context, o doctorOptions) ([]finding, *doctorTranspor
 	if o.remote {
 		findings = append(findings, checkUploadCheckpoints(o.stateDir)...)
 	} else {
-		findings = append(findings, checkStoppedSources(ctx, hub, o)...)
+		findings = append(findings, checkStoppedSources(ctx, hub, o, hubUnreadable, hubRemedy)...)
 	}
 	findings = append(findings, checkDeviceIdentity(o.stateDir))
 	join, joinFindings := checkJoinState(o)
@@ -348,7 +348,7 @@ func checkFTSIndex(ctx context.Context, database string, check func(context.Cont
 		Detail: "search index passes the FTS5 integrity-check"}}
 }
 
-func checkStoppedSources(ctx context.Context, hub *store.DB, o doctorOptions) []finding {
+func checkStoppedSources(ctx context.Context, hub *store.DB, o doctorOptions, hubUnreadable, hubRemedy string) []finding {
 	var out []finding
 	stateLost := false
 	watched := 0
@@ -362,13 +362,21 @@ func checkStoppedSources(ctx context.Context, hub *store.DB, o doctorOptions) []
 			continue
 		}
 		watched += len(snaps)
+		if hubUnreadable != "" {
+			continue
+		}
 		for _, s := range snaps {
 			if f, stopped := stoppedAt(ctx, hub, agent, s, o.maxRecordBytes); stopped {
 				out = append(out, f)
 			}
 		}
 	}
-	if len(out) == 0 && !stateLost {
+	switch {
+	case hubUnreadable != "":
+		out = append(out, finding{Check: "stopped_sources", Severity: sevUnknown,
+			Detail: "not checked: " + hubUnreadable,
+			Remedy: hubRemedy})
+	case len(out) == 0 && !stateLost:
 		detail := fmt.Sprintf("no source is stopped at its checkpoint (%d watched)", watched)
 		if watched == 0 {
 			detail = "no watched sources in the state directory yet"
@@ -661,7 +669,7 @@ func writeFindings(w io.Writer, findings []finding) {
 	}
 	findings = collapseSetupOK(findings)
 	maxCheck := 0
-	okCount, warnCount, errCount := 0, 0, 0
+	okCount, warnCount, errCount, unknownCount := 0, 0, 0, 0
 	for _, f := range findings {
 		if vw := visibleWidth(f.Check); vw > maxCheck {
 			maxCheck = vw
@@ -673,6 +681,8 @@ func writeFindings(w io.Writer, findings []finding) {
 			warnCount++
 		case sevError:
 			errCount++
+		case sevUnknown:
+			unknownCount++
 		}
 	}
 	fmt.Fprintf(w, "%s\n\n", s.bold("ohya doctor"))
@@ -698,12 +708,17 @@ func writeFindings(w io.Writer, findings []finding) {
 	if warnCount > 0 {
 		counts = append(counts, plural(warnCount, "warning", "warnings"))
 	}
+	if unknownCount > 0 {
+		counts = append(counts, plural(unknownCount, "unknown", "unknowns"))
+	}
 	counts = append(counts, fmt.Sprintf("%d ok", okCount))
 	switch {
 	case errCount > 0:
 		fmt.Fprintf(w, "%s %s\n", s.boldRed("✗"), s.red(strings.Join(counts, ", ")))
 	case warnCount > 0:
 		fmt.Fprintf(w, "%s %s\n", s.boldYellow("▲"), s.yellow(strings.Join(counts, ", ")))
+	case unknownCount > 0:
+		fmt.Fprintf(w, "%s %s\n", s.boldYellow("?"), s.yellow(strings.Join(counts, ", ")))
 	default:
 		fmt.Fprintf(w, "%s %s\n", s.boldGreen("✓"), s.green(fmt.Sprintf("all %d checks passed", okCount)))
 	}

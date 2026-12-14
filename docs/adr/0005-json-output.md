@@ -103,8 +103,10 @@ Timestamps are RFC 3339 UTC strings.
   received rows from an older parser build during the pass; rerun), and
   `duration_ms`.
 - `doctor`: `findings`, one entry per check: `check`, `severity`
-  (`ok`, `warn`, `error`), `detail`, and `remedy` (the one-line remedy, `""`
-  when none is owed). Error findings ride in `data`, not in `error`: the
+  (`ok`, `warn`, `error`, or `unknown`), `detail`, and `remedy` (the
+  one-line remedy, `""` when none is owed). `unknown` marks a check that
+  could not run; its `detail` names the cause, and it does not change
+  the exit code. Error findings ride in `data`, not in `error`: the
   findings are the report and the exit code is the verdict, exactly like a
   degraded ingest pass carries its stops through `data`.
 - `version`: `version`, `revision`, `dirty`, `go`, `schema`, `parser.claude`,
@@ -355,3 +357,22 @@ The message keeps the status and the code of the server, because a script
 can need them. Every other failure of the three commands stays
 `internal_error`. `cloud migrate` and `cloud export` print
 `internal_error` for an answer of the server.
+
+## Amendment (2026-12-14): `doctor` says when a check could not run
+
+The severity of a doctor finding has a fourth value, `unknown`. A check
+that could not run reports it and names the cause in `detail`; before,
+the stop check reported `ok` whenever doctor could not read the hub
+database, although the codex and pi parsers need the first native ID that
+the hub stores for a source. An unknown finding changes neither the exit
+code nor the verdict: exit 0 still means that no finding is an error. The
+text report counts the unknown checks in its summary line and no longer
+prints `all checks passed` while one is unknown. `schema_version` stays
+1: a consumer that treats every severity other than `error` as passing
+keeps its result.
+
+`doctor --max-record-bytes` above 1073741824 (1 GiB) is a usage error
+(exit 2, text only). The stop check reads up to the bound plus one byte
+of each source with pending bytes into memory, and the largest int64
+overflowed that addition. The bound keeps the read finite and the
+addition exact.

@@ -6,9 +6,10 @@ import (
 )
 
 const (
-	sevOK    = "ok"
-	sevWarn  = "warn"
-	sevError = "error"
+	sevOK      = "ok"
+	sevWarn    = "warn"
+	sevError   = "error"
+	sevUnknown = "unknown"
 )
 
 type statusFinding struct {

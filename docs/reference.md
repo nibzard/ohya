@@ -145,9 +145,13 @@ parser output version than the build uses. Run `ohya rederive` to update
 those rows. The check reports an error for a newer stored version.
 Upgrade ohya before running `ohya rederive` in that case.
 
-Every finding prints a severity (`ok`, `warn`, `error`) and a
-one-line remedy; `--json` prints the same findings in the
-[ADR 0005](adr/0005-json-output.md) envelope. Doctor is read-only: it
+Every finding prints a severity (`ok`, `warn`, `error`, or `unknown`) and
+a one-line remedy; `--json` prints the same findings in the
+[ADR 0005](adr/0005-json-output.md) envelope. A check that cannot run
+prints `unknown` and names the cause. The stop check does so when doctor
+cannot read the hub database — it is missing, or another problem keeps
+it from opening — because the codex and pi parsers need the first native
+ID that the hub stores for a source. Doctor is read-only: it
 opens the database read-only — never migrates, repairs, or re-derives —
 creates no device identity, and prints no transcript content or secrets.
 The `--deep` FTS5 check copies the database to a temporary file under
@@ -157,10 +161,13 @@ database size. The hub keeps running during the check. Doctor reports
 the check as an error when it cannot run, and names the free space it
 needs. It prints that space in binary units, as GB, MB, or KB. Without
 `--deep`, doctor reports the check as skipped.
-Exit code 0 means no finding is an error; warnings alone do not fail. It
-takes the same `--db` and `--state` flags as `ingest`, and
-`--max-record-bytes` for the stop check — pass the bound ingestion last
-ran with. Check a joined device's own state with `--state ~/.ohya/join`.
+Exit code 0 means no finding is an error; warnings and unknown checks
+alone do not fail. It takes the same `--db` and `--state` flags as
+`ingest`, and `--max-record-bytes` for the stop check — pass the bound
+ingestion last ran with. The bound is at most 1073741824 (1 GiB),
+because the check reads up to the bound plus one byte of each source
+with pending bytes into memory; a larger value is a usage error.
+Check a joined device's own state with `--state ~/.ohya/join`.
 
 The stop check parses the first pending record at each source's
 acknowledged cursor with the given bound and reports a stop only when the
