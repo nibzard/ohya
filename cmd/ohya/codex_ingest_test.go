@@ -231,20 +231,28 @@ func TestIngestCodexLargeFileSpansBatches(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(codexMeta("thread-big"))
 	pad := strings.Repeat("x", 64<<10)
+	lines := 1
 	for i := 1; int64(b.Len()) <= maxBatchBytes+(1<<20); i++ {
 		b.WriteString(codexLine(i, "user", pad))
+		lines++
 	}
 	writeFile(t, e.rollout("rollout-big.jsonl"), b.String())
 	stats, stderr := e.runPass(t)
-	if stderr != "" || stats.inserted < 2 {
-		t.Fatalf("pass = %+v, stderr %q", stats, stderr)
+	if stderr != "" || stats.inserted != lines {
+		t.Fatalf("pass imported %d of %d records including the header, stderr %q", stats.inserted, lines, stderr)
+	}
+	if _, cursor := soleAgentCheckpoint(t, e.stateDir, codex.AgentName); cursor != int64(b.Len()) {
+		t.Fatalf("checkpoint cursor = %d, want the file size %d", cursor, b.Len())
+	}
+	if stats, stderr = e.runPass(t); stderr != "" || stats.inserted != 0 {
+		t.Fatalf("second pass imported %d records, want 0; stderr %q", stats.inserted, stderr)
 	}
 	hub := openHub(t, e.dbPath)
 	if n := countRows(t, hub.Writer(), `SELECT count(DISTINCT session_id) FROM events`); n != 1 {
 		t.Fatalf("sessions across batches = %d, want 1", n)
 	}
-	if n := countRows(t, hub.Writer(), `SELECT count(*) FROM events`); n != stats.inserted {
-		t.Fatalf("events = %d, want %d", n, stats.inserted)
+	if n := countRows(t, hub.Writer(), `SELECT count(*) FROM events`); n != lines {
+		t.Fatalf("events = %d, want %d", n, lines)
 	}
 }
 

@@ -144,8 +144,10 @@ func TestIngestPiMalformedLineStops(t *testing.T) {
 	if n := strings.Count(stderr.String(), "offset 283"); n != 1 {
 		t.Fatalf("diagnostic reported %d times, want 1:\n%s", n, stderr.String())
 	}
-	if strings.Contains(stderr.String(), "break") {
-		t.Fatalf("diagnostic leaks transcript content:\n%s", stderr.String())
+	for _, leak := range []string{`br"eak`, "dd000002", "resp_fixture_bad1", "call_fixture_bad1"} {
+		if strings.Contains(stderr.String(), leak) {
+			t.Fatalf("diagnostic leaks the transcript text %q:\n%s", leak, stderr.String())
+		}
 	}
 	if _, cursor := soleAgentCheckpoint(t, e.stateDir, pi.AgentName); cursor != 283 {
 		t.Fatalf("checkpoint cursor = %d, want 283", cursor)
@@ -194,20 +196,28 @@ func TestIngestPiLargeFileSpansBatches(t *testing.T) {
 	var b strings.Builder
 	b.WriteString(piHeader("sess-big"))
 	pad := strings.Repeat("x", 64<<10)
+	lines := 1
 	for i := 0; int64(b.Len()) <= maxBatchBytes+(1<<20); i++ {
 		fmt.Fprintf(&b, `{"type":"message","id":"ff%06d","parentId":null,"timestamp":"2026-11-13T11:00:00.000Z","message":{"role":"user","content":[{"type":"text","text":%q}]}}`+"\n", i, pad)
+		lines++
 	}
 	writeFile(t, e.piSession("big.jsonl"), b.String())
 	stats, stderr := e.runPass(t)
-	if stderr != "" || stats.inserted < 2 {
-		t.Fatalf("pass = %+v, stderr %q", stats, stderr)
+	if stderr != "" || stats.inserted != lines {
+		t.Fatalf("pass imported %d of %d records including the header, stderr %q", stats.inserted, lines, stderr)
+	}
+	if _, cursor := soleAgentCheckpoint(t, e.stateDir, pi.AgentName); cursor != int64(b.Len()) {
+		t.Fatalf("checkpoint cursor = %d, want the file size %d", cursor, b.Len())
+	}
+	if stats, stderr = e.runPass(t); stderr != "" || stats.inserted != 0 {
+		t.Fatalf("second pass imported %d records, want 0; stderr %q", stats.inserted, stderr)
 	}
 	hub := openHub(t, e.dbPath)
 	if n := countRows(t, hub.Writer(), `SELECT count(DISTINCT session_id) FROM events`); n != 1 {
 		t.Fatalf("sessions across batches = %d, want 1", n)
 	}
-	if n := countRows(t, hub.Writer(), `SELECT count(*) FROM events`); n != stats.inserted {
-		t.Fatalf("events = %d, want %d", n, stats.inserted)
+	if n := countRows(t, hub.Writer(), `SELECT count(*) FROM events`); n != lines {
+		t.Fatalf("events = %d, want %d", n, lines)
 	}
 }
 
