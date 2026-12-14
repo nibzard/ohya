@@ -575,7 +575,7 @@ func (f annotateBackendFunc) AnnotateAs(ctx context.Context, writerID string, ra
 }
 
 func tcpAnnotateBackendOpener(_ context.Context, target annotateTarget) (annotateBackend, string, func(), error) {
-	backend, closeBackend, err := openRemoteAnnotateBackend(target.joinStateDir, tcpDialOverride)
+	backend, closeBackend, err := openRemoteAnnotateBackend(target.joinStateDir, tcpDialOverride, hubsync.RemoteSessionOptions{})
 	return backend, "", closeBackend, err
 }
 
@@ -648,7 +648,7 @@ func TestRemoteAnnotateNamesAFailingHub(t *testing.T) {
 		obs := observertest.New()
 		limits := hubsync.Options{MaxConns: 1, Observer: obs}
 		state := serveRecallHub(t, hub, &memorytest.UsageRecorder{}, memory.Options{}, limits)
-		idle, closeIdle, err := openRemoteAnnotateBackend(state, tcpDialOverride)
+		idle, closeIdle, err := openRemoteAnnotateBackend(state, tcpDialOverride, hubsync.RemoteSessionOptions{})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -140,7 +140,7 @@ func readAnnotateRequest(arg string, stdin io.Reader) (json.RawMessage, error) {
 
 func openAnnotateBackend(ctx context.Context, target annotateTarget) (annotateBackend, string, func(), error) {
 	if target.remote {
-		backend, closeBackend, err := openRemoteAnnotateBackend(target.joinStateDir, nil)
+		backend, closeBackend, err := openRemoteAnnotateBackend(target.joinStateDir, nil, hubsync.RemoteSessionOptions{})
 		return backend, "", closeBackend, err
 	}
 	if _, err := os.Stat(target.dbPath); err != nil {
@@ -170,7 +170,7 @@ func openAnnotateBackend(ctx context.Context, target annotateTarget) (annotateBa
 	return engine, deviceID, func() { hub.Close() }, nil
 }
 
-func openRemoteAnnotateBackend(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (annotateBackend, func(), error) {
+func openRemoteAnnotateBackend(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error), opts hubsync.RemoteSessionOptions) (annotateBackend, func(), error) {
 	cred, err := device.LoadCredential(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, classify(
@@ -194,7 +194,7 @@ func openRemoteAnnotateBackend(stateDir string, dialOverride func(hubAddr string
 		return nil, nil, err
 	}
 	if dialOverride != nil {
-		session := hubsync.NewRemoteSession(dialOverride(hubAddr), cred.Secret, hubsync.RemoteSessionOptions{})
+		session := hubsync.NewRemoteSession(dialOverride(hubAddr), cred.Secret, opts)
 		return session, func() { session.Close() }, nil
 	}
 	node := address.NewDevice(address.DeviceOptions{})
@@ -205,7 +205,7 @@ func openRemoteAnnotateBackend(stateDir string, dialOverride func(hubAddr string
 		}
 		return conn, nil
 	}
-	session := hubsync.NewRemoteSession(dial, cred.Secret, hubsync.RemoteSessionOptions{})
+	session := hubsync.NewRemoteSession(dial, cred.Secret, opts)
 	closeBackend := func() {
 		session.Close()
 		drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)

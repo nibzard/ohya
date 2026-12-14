@@ -421,7 +421,10 @@ results with `source: "replica"` and `replica_age_seconds`. Before each query,
 the server checks whether `ohya replica sync` published another `replica.db`
 since the last query (one `stat` call). It then opens the new file and closes
 the old one, so a query always reads the published database and
-`replica_age_seconds` is never fresher than the rows.
+`replica_age_seconds` is never fresher than the rows. An `annotate` call
+writes one device-side usage record under the replica directory's `observe/`
+tree, with the same fields as a call of `ohya mcp --remote`; the hub stores
+the matching record.
 
 The MCP server also publishes progressive-disclosure slash prompts
 (`resume-project`, `recall-topic`, `garbage-audit`) so multi-step recall and
@@ -1003,11 +1006,13 @@ Every `sql` and `annotate` call through the MCP server writes one usage record t
 runs the call, and a second, client-side record on the machine that asked
 for it. A joined device's remote calls are recorded by the hub, with the
 calling device named as `device_id` and the client as `unknown` because
-the sync frame carries no client name; `ohya mcp --remote` also records
-its own client-side outcome under the join state directory's `observe/`
-tree, keeping the MCP client name and version bucket, `path` `remote`, the
-device identity, the client-observed total time in `phase_ms.total_ms`,
-the returned row count, and the outcome as the client saw it. On the device
+the sync frame carries no client name; `ohya mcp --remote` and the
+`annotate` calls of `ohya mcp --replica` also record their own client-side
+outcome under the `observe/` tree of their state directory (the join state
+directory, or the replica directory with `--replica`), keeping the MCP
+client name and version bucket, `path` `remote`, the device identity,
+the client-observed total time in `phase_ms.total_ms`, the returned row
+count, and the outcome as the client saw it. On the device
 side, a deadline that ends the call is `timeout`: the execution deadline
 of the hub, or the deadline of the caller. A hub refusal is `busy` or
 `rejected`; this includes an annotate that the storage quota of the hub

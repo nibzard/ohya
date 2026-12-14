@@ -214,10 +214,12 @@ type replicaMCPBackend struct {
 	closeRem func()
 }
 
-func openReplicaMCPBackend(replicaDir, joinDir string, opts memory.Options) (*replicaMCPBackend, func(), error) {
+func openReplicaMCPBackend(replicaDir, joinDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error), opts memory.Options) (*replicaMCPBackend, func(), error) {
 	writerID := "replica-readonly"
+	sessionOptions := hubsync.RemoteSessionOptions{Usage: opts.Usage, Observer: opts.Observer}
 	if cred, cerr := device.LoadCredential(joinDir); cerr == nil && cred.DeviceID != "" {
 		writerID = cred.DeviceID
+		sessionOptions.DeviceID = cred.DeviceID
 	}
 	opts.WriterID = writerID
 	b := &replicaMCPBackend{replicaDir: replicaDir, options: opts, writerID: writerID, joinDir: joinDir}
@@ -227,7 +229,7 @@ func openReplicaMCPBackend(replicaDir, joinDir string, opts memory.Options) (*re
 
 	var rem annotateBackend
 	var closeRem func()
-	if r, cr, rerr := openRemoteAnnotateBackend(joinDir, nil); rerr == nil {
+	if r, cr, rerr := openRemoteAnnotateBackend(joinDir, dialOverride, sessionOptions); rerr == nil {
 		rem = r
 		closeRem = cr
 	}
@@ -320,7 +322,7 @@ func runMcpReplica(ctx context.Context, replicaDir, joinDir string, observeOn, s
 		Observer:       telem.observer(),
 		Events:         telem.eventsSink(),
 	}
-	backend, closeBackend, err := openReplicaMCPBackend(replicaDir, joinDir, opts)
+	backend, closeBackend, err := openReplicaMCPBackend(replicaDir, joinDir, nil, opts)
 	if err != nil {
 		return err
 	}

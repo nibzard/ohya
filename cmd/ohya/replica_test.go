@@ -23,8 +23,12 @@ import (
 	"time"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
+	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -288,7 +292,7 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	_ = fbOut
 
 	joinDir := t.TempDir()
-	b, closeB, err := openReplicaMCPBackend(repDir, joinDir, memory.Options{})
+	b, closeB, err := openReplicaMCPBackend(repDir, joinDir, nil, memory.Options{})
 	if err != nil {
 		t.Fatalf("openReplicaMCPBackend: %v", err)
 	}
@@ -381,7 +385,7 @@ func TestReplicaMCPBackendServesTheFileOfTheLastPublish(t *testing.T) {
 	if err := run([]string{"replica", "sync", "--state", repDir}, &stdout, &stderr); err != nil {
 		t.Fatalf("first replica sync: %v (%s)", err, stdout.String())
 	}
-	backend, closeBackend, err := openReplicaMCPBackend(repDir, t.TempDir(), memory.Options{})
+	backend, closeBackend, err := openReplicaMCPBackend(repDir, t.TempDir(), nil, memory.Options{})
 	if err != nil {
 		t.Fatalf("openReplicaMCPBackend: %v", err)
 	}
@@ -414,6 +418,148 @@ func TestReplicaMCPBackendServesTheFileOfTheLastPublish(t *testing.T) {
 		if links := openDeletedReplicaFiles(repDir); len(links) != 0 {
 			t.Fatalf("the server keeps the file of the earlier publish open: %v", links)
 		}
+	}
+}
+
+func TestReplicaMCPBackendRecordsTheAnnotateOfTheDevice(t *testing.T) {
+	repDir := t.TempDir()
+	seed, err := store.Open(t.Context(), filepath.Join(repDir, "replica.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed.Close()
+	hub, err := store.Open(t.Context(), seedRecallDatabase(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	joinDir := serveRecallHub(t, hub, &memorytest.UsageRecorder{}, memory.Options{}, hubsync.Options{})
+	usage := &memorytest.UsageRecorder{}
+	metrics := observertest.New()
+	backend, closeBackend, err := openReplicaMCPBackend(repDir, joinDir, tcpDialOverride, memory.Options{Usage: usage, Observer: metrics})
+	if err != nil {
+		t.Fatalf("openReplicaMCPBackend: %v", err)
+	}
+	defer closeBackend()
+
+	annotate := func(operations string) error {
+		t.Helper()
+		res, err := backend.AnnotateAs(t.Context(), "", json.RawMessage(operations))
+		if err == nil && res.Applied != 1 {
+			t.Fatalf("annotate %s applied %d operations, want 1", operations, res.Applied)
+		}
+		return err
+	}
+	if err := annotate(`{"operations":[{"op":"upsert","event_id":2,"namespace":"tags","key":"replica-mark","value":1}]}`); err != nil {
+		t.Fatalf("annotate through the replica backend: %v", err)
+	}
+	if err := annotate(`{"operations":[{"op":"upsert","event_id":9999,"namespace":"tags","key":"missing","value":1}]}`); err == nil {
+		t.Fatal("the hub accepted an annotate for an unknown event")
+	}
+
+	records := usage.Records()
+	if len(records) != 2 {
+		t.Fatalf("the device wrote %d usage records for two annotate calls, want 2: %+v", len(records), records)
+	}
+	for i, want := range []string{observe.UsageOutcomeOK, observe.UsageOutcomeRejected} {
+		record := records[i]
+		if record.Tool != observe.UsageToolAnnotate || record.Path != observe.UsagePathRemote || record.Outcome != want {
+			t.Fatalf("record %d holds tool %s, path %s, and outcome %s; want annotate, remote, and %s", i, record.Tool, record.Path, record.Outcome, want)
+		}
+		if record.DeviceID != "0123456789abcdef0123456789abcdef" {
+			t.Fatalf("record %d names device %q, want the paired device", i, record.DeviceID)
+		}
+		if err := record.Validate(); err != nil {
+			t.Fatalf("record %d is invalid: %v", i, err)
+		}
+		if got := metrics.Counter("sql_requests", observe.UsageToolAnnotate, want); got != 1 {
+			t.Fatalf("the device counts %d annotate calls with outcome %s, want 1", got, want)
+		}
+	}
+}
+
+func TestMCPReplicaAnnotateWritesADeviceSideUsageRecord(t *testing.T) {
+	if os.Getenv("CI") != "" && runtime.GOOS == "darwin" {
+		t.Skip("darwin CI: the pinned transport's macOS runtime behavior is unverified (backlog T046)")
+	}
+	if testing.Short() {
+		t.Skip("end-to-end stack test")
+	}
+	t.Parallel()
+	dir := transportTestDir(t)
+	hubState := filepath.Join(dir, "hub-state")
+	hubDB := filepath.Join(dir, "hub", "hub.db")
+	devState := filepath.Join(dir, "dev-state")
+	claudeRoot := filepath.Join(dir, "claude-projects")
+	if err := os.MkdirAll(claudeRoot, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fixture, err := os.ReadFile(filepath.Join("..", "..", "testdata", "claude-code", "main-session.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(claudeRoot, "session.jsonl"), fixture, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	const wantEvents = 16
+
+	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	_, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	code := inviteCode(t, hubState)
+	_, joinLog := startJoinChild(t, devState, claudeRoot, code)
+	waitForEvents(t, hubDB, wantEvents, serveLog, joinLog)
+
+	root := filepath.Join(dir, "replica-root")
+	replicaDir := filepath.Join(root, "replica")
+	joinDir := filepath.Join(root, "join")
+	for _, p := range []string{replicaDir, joinDir} {
+		if err := os.MkdirAll(p, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seed, err := store.Open(t.Context(), filepath.Join(replicaDir, "replica.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed.Close()
+	for _, name := range []string{device.CredentialFileName, device.HubAddressFileName} {
+		data, err := os.ReadFile(filepath.Join(devState, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(joinDir, name), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cmd := exec.Command(os.Args[0], "child-mcp", "--replica", "--state", replicaDir)
+	stderr := &bytes.Buffer{}
+	cmd.Stderr = stderr
+	session := connectMcpProcess(t, cmd)
+	result := callAnnotate(t, session, `[{"op":"upsert","event_id":1,"namespace":"e2e","key":"replica-proof","value":{"status":"annotated"}}]`)
+	if result.IsError {
+		t.Fatalf("annotate through ohya mcp --replica failed: %+v", result)
+	}
+	if raw, _ := json.Marshal(result.StructuredContent); !strings.Contains(string(raw), `"applied":1`) {
+		t.Fatalf("annotate through ohya mcp --replica returned %s, want applied 1", raw)
+	}
+	if err := session.Close(); err != nil {
+		t.Fatalf("ohya mcp --replica exited with %v after the client closed the connection; stderr:\n%s", err, stderr.String())
+	}
+
+	records := readUsageRecords(t, replicaDir)
+	if len(records) != 1 {
+		t.Fatalf("ohya mcp --replica wrote %d device-side usage records for one annotate call, want 1: %+v", len(records), records)
+	}
+	record := records[0]
+	if record.Tool != observe.UsageToolAnnotate || record.Path != observe.UsagePathRemote || record.Outcome != observe.UsageOutcomeOK {
+		t.Fatalf("device-side record holds tool %s, path %s, and outcome %s; want annotate, remote, and ok", record.Tool, record.Path, record.Outcome)
+	}
+	if record.DeviceID != readDeviceID(t, devState) {
+		t.Fatalf("device-side record names device %q, want the joined device %q", record.DeviceID, readDeviceID(t, devState))
+	}
+	if err := record.Validate(); err != nil {
+		t.Fatalf("device-side record is invalid: %v", err)
 	}
 }
 
