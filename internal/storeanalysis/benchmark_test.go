@@ -61,7 +61,7 @@ func TestBenchmarkReaders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Layouts) != 8 || report.Events < 5 {
+	if len(report.Layouts) != 9 || report.Events < 5 {
 		t.Fatal("missing layout or records")
 	}
 	for _, l := range report.Layouts {
@@ -69,6 +69,9 @@ func TestBenchmarkReaders(t *testing.T) {
 			t.Fatalf("%+v", l)
 		}
 		for _, q := range l.Queries {
+			if l.Name == "split-1024KiB" && q.Name == "search-cli" && (q.Parsed != 0 || q.Blocks > q.Rows) {
+				t.Fatal(q)
+			}
 			if q.Name == "search-ranked" && (q.Blocks > q.Rows || q.Parsed > q.Rows) {
 				t.Fatal(q)
 			}
@@ -100,7 +103,7 @@ func TestBenchmarkRejectsStaleParserAndCorruptBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	records[0].version++
-	result, err := runLayout(ctx, layout{name: "raw", size: 256 << 10}, records, nil)
+	result, err := runLayout(ctx, layout{name: "raw", size: 256 << 10}, records, nil, "")
 	if err != nil || result.Rejected == "" || len(result.Queries) != 0 {
 		t.Fatal(err, result)
 	}
@@ -110,7 +113,7 @@ func TestBenchmarkRejectsStaleParserAndCorruptBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer r.decoder.Close()
-	db := sql.OpenDB(scratchConnector{&sqlite3.SQLiteDriver{ConnectHook: r.register}})
+	db := sql.OpenDB(scratchConnector{driver: &sqlite3.SQLiteDriver{ConnectHook: r.register}})
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	if err := populate(ctx, db, l, records); err != nil {
@@ -149,4 +152,37 @@ func FuzzBenchmarkFrame(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestSplitText(t *testing.T) {
+	ctx := t.Context()
+	records, err := readSample(ctx, benchmarkHub(t), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	records[0].text = sql.NullString{Valid: true}
+	records[1].text = sql.NullString{}
+	l := layout{size: 1 << 20, split: true, dict: []byte("sample dictionary")}
+	r, err := newReader(false, l.dict)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.decoder.Close()
+	db := sql.OpenDB(scratchConnector{driver: &sqlite3.SQLiteDriver{ConnectHook: r.register}})
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	if err := populate(ctx, db, l, records); err != nil {
+		t.Fatal(err)
+	}
+	var empty, missing int
+	if err := db.QueryRow("SELECT sum(text=''),sum(text IS NULL) FROM events WHERE id IN (?,?)", records[0].id, records[1].id).Scan(&empty, &missing); err != nil || empty != 1 || missing != 1 {
+		t.Fatal(empty, missing, err)
+	}
+	if _, err := db.Exec("UPDATE directory SET packed=x'ff' WHERE id=?", records[0].id); err != nil {
+		t.Fatal(err)
+	}
+	var value string
+	if err := db.QueryRow("SELECT text FROM events WHERE id=?", records[0].id).Scan(&value); err == nil {
+		t.Fatal("accepted corrupt text")
+	}
 }

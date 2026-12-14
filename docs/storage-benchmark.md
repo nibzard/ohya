@@ -8,7 +8,7 @@ make build
 ```
 
 The command opens the hub read-only. Use `--db PATH` for another hub.
-It takes one sample and builds eight disposable SQLite databases in memory,
+It takes one sample and builds nine disposable SQLite databases in memory by default,
 one at a time. It prints aggregate JSON. It never runs SQL from transcripts
 or exposes the experimental readers through the live SQL tool.
 
@@ -37,10 +37,14 @@ compression and query results.
   first 64 KiB of sampled raw bytes as a shared Zstandard dictionary.
   The scratch database includes the dictionary. This is a sample prefix,
   not a trained dictionary.
+- `split-1024KiB` keeps raw records in 1 MiB blocks. It compresses text
+  separately for each Event. Both use the same prefix dictionary.
+  Snippets decode only the text frame. Metadata still needs the parser.
+  The block counter includes text frames.
 
-The compressed layouts store integer references and a flag for non-null
+The other compressed layouts store integer references and a flag for non-null
 text. A private SQLite function reads blocks on the same connection.
-Each load checks the SHA-256 digest of the decoded bytes. The reader keeps
+Each archive block load checks the SHA-256 digest of the decoded bytes. The reader keeps
 one decoded block and any fields already parsed from it. The benchmark
 checks every reconstructed Event against its input before timing queries.
 
@@ -53,14 +57,14 @@ against the control and requires zero block loads for directory queries.
 
 Each workload runs 20 pairs of prepared statements. `empty` starts with
 the decoded block cache cleared. `repeat` immediately repeats the query.
-SQLite pages remain in memory. Timings include scanning and hashing results.
+SQLite has a separate page cache. Timings include scanning and hashing results.
 `MedianUS` and `P95US` are microseconds. `Rows`, `Blocks`, `DecodedBytes`
 and `Parsed` are totals across the 20 runs. `DatabaseBytes` counts all
 allocated scratch pages. `BuildMS` excludes sampling and verification.
 
 These are exploratory measurements. The control reproduces the Event
 storage and lookup patterns of the hub. It omits unrelated tables, the
-secondary language index, live ingestion, disk reads, authorization,
+secondary language index, live ingestion, authorization,
 redaction and transport. No migration decision follows from this test.
 
 ## First hub run on December 14, 2026
@@ -90,7 +94,7 @@ The smallest layout cost 22% of the control's space. Its 95th percentile
 search time increased from 9.25 to 39.57 ms. A second sample of 10,000
 Events gave a smaller size advantage of 3.83× for that layout. These
 results do not satisfy the latency criterion in [plan 004](../plans/004-storage-efficiency.md).
-Test disk-backed reads and address repeated snippet decoding before a
+See the disk measurements below for the cost of snippet decoding. Defer a
 migration decision.
 
 ## Rank before generating snippets
@@ -138,3 +142,64 @@ reads on any layout. For raw 256 KiB blocks, both versions loaded 380
 blocks. The direct query took 10.74 ms at the median versus 12.10 ms
 with materialization. Keep the existing CLI query. Test the actual
 ordering and filters before applying the technique to another workload.
+
+## Disk experiment on December 14, 2026
+
+Use a trusted local directory with at least 2 GiB free. Each layout
+writes transcript data under a new private subdirectory. The command
+removes it on return, including cancellation. A crash or forced stop can
+leave a copy behind.
+
+```sh
+./bin/ohya store benchmark --ranges 40 --disk "$HOME"
+```
+
+SQLite uses a write-ahead log, full synchronization, an 8 MiB page cache
+and no memory mapping. Each pass pins a read snapshot.
+
+1. `Cold` releases SQLite cache pages once before the pass. On Linux,
+   `CacheAdvice` records a successful request to evict the scratch file
+   from the operating system cache. Pages may remain cached. Linux
+   `IO` reports process counters from `/proc/self/io` when available.
+2. `Warm` repeats the trace without requesting eviction.
+3. `Concurrent` starts a writer for each workload. It commits four batches
+   of 16 synthetic OpenCode Events on a second connection. The writer
+   can finish before the queries do. Pass time includes waiting for both.
+   Batch time includes compression, indexing and commit. Parsing occurs
+   before timing.
+
+After the checkpoint, the benchmark verifies every Event and counts new
+search hits. `PeakObservedBytes` includes the database, log and shared
+memory after build, after writes and after checkpoint. It can miss
+temporary peaks between measurements.
+
+The table uses the first query of each pair (`empty`). Read volume
+covers the entire cold pass. Search uses `search-cli`, the rank-only
+query described above. All timings below come from the concurrent pass.
+The 95th percentile (p95) uses only 20 samples per query.
+
+All nine layouts reproduced 20,000 Events from 107 Sessions and
+122 Sources. Each verified 20,640 Events after 40 commits.
+
+| Layout | Database MiB | Cold read MiB | Search median / p95 ms | Batch median / p95 ms | Analytics median ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| current | 120.89 | 61.5 | 3.17 / 7.86 | 15.33 / 18.81 | 2.29 |
+| raw-64KiB | 31.39 | 15.6 | 6.42 / 11.37 | 5.32 / 43.59 | 7.57 |
+| joint-64KiB | 34.48 | 17.2 | 5.23 / 9.78 | 33.02 / 41.85 | 9.46 |
+| raw-256KiB | 28.32 | 15.4 | 10.80 / 14.87 | 36.12 / 57.76 | 6.94 |
+| joint-256KiB | 30.69 | 17.1 | 9.55 / 13.97 | 10.36 / 37.59 | 9.38 |
+| raw-1024KiB | 26.90 | 15.5 | 23.59 / 25.91 | 34.54 / 51.16 | 6.76 |
+| joint-1024KiB | 28.71 | 16.5 | 24.75 / 27.95 | 39.10 / 59.28 | 7.84 |
+| record-dictionary | 42.43 | 20.9 | 3.83 / 8.68 | 34.55 / 46.62 | 13.93 |
+| split-1024KiB | 34.63 | 21.3 | 3.44 / 8.13 | 20.55 / 25.15 | 7.21 |
+
+The split layout used 71% less space than the control. Its search p95
+rose 3.4%. Reading a single original record cost 2.15 ms at p95 versus
+0.054 ms for the control. Analytics took over three times as long at
+the median. The next experiment should test smaller raw blocks with
+separate text and measure how often a query needs the original record.
+
+Do not infer sustained write throughput from these timings. Other tests
+ran on this host during the comparison. The control batch median was
+4.42 ms in an earlier pilot and 15.33 ms here. Repeat on an idle device
+with a representative stream of writes before choosing a layout.

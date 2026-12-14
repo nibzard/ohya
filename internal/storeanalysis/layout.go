@@ -65,17 +65,24 @@ func readSample(ctx context.Context, hub *sql.DB, ranges int) ([]sampleEvent, er
 	return records, nil
 }
 
-type scratchConnector struct{ driver *sqlite3.SQLiteDriver }
+type scratchConnector struct {
+	driver *sqlite3.SQLiteDriver
+	dsn    string
+}
 
 func (c scratchConnector) Driver() driver.Driver { return c.driver }
 func (c scratchConnector) Connect(context.Context) (driver.Conn, error) {
-	return c.driver.Open(":memory:")
+	if c.dsn == "" {
+		return c.driver.Open(":memory:")
+	}
+	return c.driver.Open(c.dsn)
 }
 
 type layout struct {
 	name  string
 	size  int
 	joint bool
+	split bool
 	dict  []byte
 }
 
@@ -91,6 +98,9 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
 	if l.size > 0 {
 		table, kind, fields = "directory", "INTEGER", "block INTEGER,slot INTEGER,has_text INTEGER"
 	}
+	if l.split {
+		fields = "block INTEGER,slot INTEGER,packed BLOB"
+	}
 	schema := fmt.Sprintf(`CREATE TABLE %[1]s(id INTEGER PRIMARY KEY, session_id %[2]s,source_id %[2]s,source_offset INTEGER,
  time_ms INTEGER,kind TEXT,role TEXT,tool_name TEXT,ordinal INTEGER,duplicate_of INTEGER,parser_version INTEGER,
  %[3]s, UNIQUE(source_id,source_offset));
@@ -101,10 +111,14 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
 		col := func(n int) string {
 			return fmt.Sprintf("CAST(bench_field(d.block,d.slot,%d,d.source_offset,d.duplicate_of IS NOT NULL,d.parser_version,s.agent,s.native,f.id,f.path) AS TEXT)", n)
 		}
+		text := "CASE WHEN d.has_text THEN " + col(1) + " END"
+		if l.split {
+			text = "CASE WHEN d.packed IS NOT NULL THEN bench_text(d.packed) END"
+		}
 		schema += fmt.Sprintf(`CREATE TABLE blocks(id INTEGER PRIMARY KEY,frame BLOB,checksum BLOB);
  CREATE VIEW events AS SELECT d.id,s.id AS session_id,f.id AS source_id,d.source_offset,d.time_ms,d.kind,d.role,d.tool_name,
- d.ordinal,d.duplicate_of,d.parser_version,CASE WHEN d.has_text THEN %s END AS text,%s AS raw_json,%s AS metadata
- FROM directory d JOIN sessions s ON s.key=d.session_id JOIN sources f ON f.key=d.source_id;`, col(1), col(0), col(2))
+ d.ordinal,d.duplicate_of,d.parser_version,%s AS text,%s AS raw_json,%s AS metadata
+ FROM directory d JOIN sessions s ON s.key=d.session_id JOIN sources f ON f.key=d.source_id;`, text, col(0), col(2))
 	}
 	if _, err := db.ExecContext(ctx, schema+catalog); err != nil {
 		return err
@@ -119,6 +133,17 @@ func createTables(ctx context.Context, db *sql.DB, l layout) error {
 	return nil
 }
 
+func (l layout) encoder() (*zstd.Encoder, error) {
+	if l.size == 0 {
+		return nil, nil
+	}
+	opts := []zstd.EOption{zstd.WithZeroFrames(true), zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedBetterCompression)}
+	if len(l.dict) > 0 {
+		opts = append(opts, zstd.WithEncoderDictRaw(1, l.dict))
+	}
+	return zstd.NewWriter(nil, opts...)
+}
+
 func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) error {
 	if err := createTables(ctx, db, l); err != nil {
 		return err
@@ -128,20 +153,26 @@ func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) 
 		return err
 	}
 	defer tx.Rollback()
-	var enc *zstd.Encoder
-	if l.size > 0 {
-		opts := []zstd.EOption{zstd.WithEncoderConcurrency(1), zstd.WithEncoderLevel(zstd.SpeedBetterCompression)}
-		if len(l.dict) > 0 {
-			opts = append(opts, zstd.WithEncoderDictRaw(1, l.dict))
-		}
-		enc, err = zstd.NewWriter(nil, opts...)
-		if err != nil {
-			return err
-		}
+	enc, err := l.encoder()
+	if err != nil {
+		return err
+	}
+	if enc != nil {
 		defer enc.Close()
 	}
+	if err = insertBatch(ctx, tx, l, records, enc, 0); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "INSERT INTO events_fts(events_fts) VALUES('optimize')"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func insertBatch(ctx context.Context, tx *sql.Tx, l layout, records []sampleEvent, enc *zstd.Encoder, base int) error {
+	var err error
 	sessions, sources := map[string]int{}, map[string]int{}
-	block, slot := 1, 0
+	block, slot := base+1, 0
 	var data []byte
 	flush := func() error {
 		if slot == 0 {
@@ -161,13 +192,13 @@ func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) 
 			if _, err = tx.ExecContext(ctx, "INSERT INTO markers VALUES(?)", e.id); err != nil {
 				return err
 			}
-			sessions[e.session] = len(sessions) + 1
+			sessions[e.session] = base + len(sessions) + 1
 			if _, err = tx.ExecContext(ctx, "INSERT INTO sessions VALUES(?,?,?,?)", sessions[e.session], e.session, e.agent, e.native); err != nil {
 				return err
 			}
 		}
 		if sources[e.source] == 0 {
-			sources[e.source] = len(sources) + 1
+			sources[e.source] = base + len(sources) + 1
 			if _, err = tx.ExecContext(ctx, "INSERT INTO sources VALUES(?,?,?)", sources[e.source], e.source, e.path); err != nil {
 				return err
 			}
@@ -181,7 +212,14 @@ func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) 
 					return err
 				}
 			}
-			_, err = tx.ExecContext(ctx, "INSERT INTO directory VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", e.id, sessions[e.session], sources[e.source], e.offset, e.stamp, e.kind, e.role, e.tool, e.ordinal, e.duplicate, e.version, block, slot, e.text.Valid)
+			var text any = e.text.Valid
+			if l.split {
+				text = nil
+				if e.text.Valid {
+					text = enc.EncodeAll([]byte(e.text.String), nil)
+				}
+			}
+			_, err = tx.ExecContext(ctx, "INSERT INTO directory VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)", e.id, sessions[e.session], sources[e.source], e.offset, e.stamp, e.kind, e.role, e.tool, e.ordinal, e.duplicate, e.version, block, slot, text)
 			data = append(data, encoded...)
 			slot++
 		}
@@ -197,8 +235,5 @@ func populate(ctx context.Context, db *sql.DB, l layout, records []sampleEvent) 
 	if err = flush(); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO events_fts(events_fts) VALUES('optimize')"); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }

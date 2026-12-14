@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 type BenchmarkReport struct {
@@ -26,8 +27,9 @@ type LayoutResult struct {
 	DatabaseBytes int64
 	BuildMS       int64
 	Verified      int
-	Rejected      string `json:",omitempty"`
-	Queries       []QueryResult
+	Rejected      string        `json:",omitempty"`
+	Queries       []QueryResult `json:",omitempty"`
+	Disk          *DiskResult   `json:",omitempty"`
 }
 
 type QueryResult struct {
@@ -59,6 +61,9 @@ func workloads() []workload {
 		{"conversation", "SELECT id,substr(text,1,512) FROM events WHERE session_id=? AND text IS NOT NULL ORDER BY time_ms DESC,id DESC LIMIT 12", session, false},
 		{"metadata", "SELECT id,metadata FROM events WHERE id=?", id, false},
 		{"analytics", "SELECT count(*),sum(json_extract(raw_json,'$.isSidechain') IS NOT NULL),sum(json_extract(raw_json,'$.payload.type') IS NOT NULL) FROM events WHERE id>=? AND id<?", func(e sampleEvent, _ int) []any { return []any{e.id, e.id + 500} }, false},
+		{"search-cli", `SELECT e.id,s.id,s.agent,e.time_ms,substr(snippet(events_fts,0,'','','...',32),1,200)
+ FROM events_fts JOIN events e ON e.id=events_fts.rowid JOIN sessions s ON s.id=e.session_id
+ WHERE events_fts MATCH ? ORDER BY events_fts.rank LIMIT 20`, term, false},
 		{"search", `SELECT rowid,rank,snippet(events_fts,0,'[',']','...',16) FROM events_fts
  WHERE events_fts MATCH ? ORDER BY rank,rowid LIMIT 8`, term, false},
 		{"search-ranked", `WITH winners AS MATERIALIZED (
@@ -143,7 +148,11 @@ func execute(ctx context.Context, stmt *sql.Stmt, args []any) (answer, error) {
 	return answer{[32]byte(h.Sum(nil)), n}, rows.Err()
 }
 
-func measure(ctx context.Context, db *sql.DB, r *blockReader, w workload, records []sampleEvent, expected map[string][]answer, control bool) ([]QueryResult, error) {
+type preparer interface {
+	PrepareContext(context.Context, string) (*sql.Stmt, error)
+}
+
+func measure(ctx context.Context, db preparer, r *blockReader, w workload, records []sampleEvent, expected map[string][]answer, control bool) ([]QueryResult, error) {
 	stmt, err := db.PrepareContext(ctx, w.query)
 	if err != nil {
 		return nil, err
@@ -195,7 +204,7 @@ func measure(ctx context.Context, db *sql.DB, r *blockReader, w workload, record
 	return results, nil
 }
 
-func runLayout(ctx context.Context, l layout, records []sampleEvent, expected map[string][]answer) (LayoutResult, error) {
+func runLayout(ctx context.Context, l layout, records []sampleEvent, expected map[string][]answer, path string) (LayoutResult, error) {
 	result := LayoutResult{Name: l.name}
 	start := time.Now()
 	r, err := newReader(l.joint, l.dict)
@@ -203,15 +212,30 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 		return result, err
 	}
 	defer r.decoder.Close()
-	db := sql.OpenDB(scratchConnector{&sqlite3.SQLiteDriver{ConnectHook: r.register}})
+	db := sql.OpenDB(scratchConnector{driver: &sqlite3.SQLiteDriver{ConnectHook: r.register}, dsn: scratchDSN(path)})
 	db.SetMaxOpenConns(1)
 	defer db.Close()
+	if path != "" {
+		if err = configureDisk(ctx, db); err != nil {
+			return result, err
+		}
+	}
 	if err = populate(ctx, db, l, records); err != nil {
 		return result, err
 	}
 	result.BuildMS = time.Since(start).Milliseconds()
 	if err = db.QueryRowContext(ctx, "SELECT page_count*page_size FROM pragma_page_count,pragma_page_size").Scan(&result.DatabaseBytes); err != nil {
 		return result, err
+	}
+	var buildBytes int64
+	if path != "" {
+		buildBytes, err = store.DatabaseBytes(path)
+		if err != nil {
+			return result, err
+		}
+		if err = checkpoint(ctx, db); err != nil {
+			return result, err
+		}
 	}
 	if _, err = db.ExecContext(ctx, "PRAGMA query_only=ON"); err != nil {
 		return result, err
@@ -222,6 +246,15 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 			result.Rejected = "raw parser did not reproduce stored fields"
 			return result, nil
 		}
+		return result, err
+	}
+	if path != "" {
+		result.Disk, err = benchmarkDisk(ctx, path, db, r, l, records, expected)
+		if err == nil {
+			result.Disk.BuildBytes = buildBytes
+			result.Disk.PeakObservedBytes = max(result.Disk.PeakObservedBytes, buildBytes)
+		}
+
 		return result, err
 	}
 	for _, w := range workloads() {
@@ -235,6 +268,10 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 }
 
 func Benchmark(ctx context.Context, hub *sql.DB, ranges int) (BenchmarkReport, error) {
+	return benchmark(ctx, hub, ranges, "")
+}
+
+func benchmark(ctx context.Context, hub *sql.DB, ranges int, dir string) (BenchmarkReport, error) {
 	records, err := readSample(ctx, hub, ranges)
 	if err != nil {
 		return BenchmarkReport{}, err
@@ -255,9 +292,10 @@ func Benchmark(ctx context.Context, hub *sql.DB, ranges int) (BenchmarkReport, e
 		layouts = append(layouts, layout{name: fmt.Sprintf("raw-%dKiB", size>>10), size: size}, layout{name: fmt.Sprintf("joint-%dKiB", size>>10), size: size, joint: true})
 	}
 	layouts = append(layouts, layout{name: "record-dictionary", size: 1, joint: true, dict: dict})
+	layouts = append(layouts, layout{name: "split-1024KiB", size: 1 << 20, split: true, dict: dict})
 	expected := map[string][]answer{}
 	for _, l := range layouts {
-		result, err := runLayout(ctx, l, records, expected)
+		result, err := benchmarkLayout(ctx, dir, l, records, expected)
 		if err != nil {
 			return BenchmarkReport{}, fmt.Errorf("%s: %w", l.name, err)
 		}

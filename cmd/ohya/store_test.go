@@ -46,3 +46,15 @@ func TestStoreBenchmarkCLI(t *testing.T) {
 		t.Fatal("created database")
 	}
 }
+
+func TestStoreBenchmarkDiskCLI(t *testing.T) {
+	if code, out, _ := runCLI("store", "benchmark", "--help"); code != 0 || !strings.Contains(out, "--disk") {
+		t.Fatal(code, out)
+	}
+	if code, _, _ := runCLI("store", "analyze", "--disk", t.TempDir()); code != 2 {
+		t.Fatal(code)
+	}
+	if code, _, _ := runCLI("store", "benchmark", "--disk"); code != 2 {
+		t.Fatal(code)
+	}
+}

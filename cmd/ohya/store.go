@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 
 	"github.com/nibzard/ohya/internal/store"
@@ -22,10 +24,10 @@ var analyzeSpec = commandSpec{
 
 var benchmarkSpec = commandSpec{
 	name:        "ohya store benchmark",
-	synopsis:    "measure storage and retrieval on an in-memory sample",
+	synopsis:    "measure storage and retrieval on a read-only sample",
 	usageLine:   "ohya store benchmark [flags]",
-	description: "Compare eight scratch layouts on the same read-only Event sample. Only aggregate sizes, timings and counters leave memory.",
-	examples:    []string{"ohya store benchmark", "ohya store benchmark --ranges 2"},
+	description: "Compare nine scratch layouts on the same read-only Event sample. By default all data stays in memory. --disk DIR temporarily writes private transcript copies and tests concurrent synthetic writes.",
+	examples:    []string{"ohya store benchmark", "ohya store benchmark --ranges 2", "ohya store benchmark --disk /tmp"},
 }
 
 func runStoreCommand(args []string, out io.Writer) error {
@@ -47,9 +49,10 @@ func runStoreCommand(args []string, out io.Writer) error {
 	c := newCommandFlags(spec)
 	path := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "hub database path")
 	var deep bool
-	var repo string
+	var repo, disk string
 	var ranges int
 	if benchmark {
+		c.fs.StringVar(&disk, "disk", "", "scratch parent for disk tests (needs 2 GiB free)")
 		c.fs.IntVar(&ranges, "ranges", 8, "number of ranges of up to 500 Event IDs (1 to 40)")
 	} else {
 		c.fs.BoolVar(&deep, "deep", false, "run the compression and index experiments")
@@ -78,7 +81,11 @@ func runStoreCommand(args []string, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 	var report any
-	if benchmark {
+	if benchmark && disk != "" {
+		interrupted, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		report, err = storeanalysis.BenchmarkDisk(interrupted, reader, ranges, disk)
+	} else if benchmark {
 		report, err = storeanalysis.Benchmark(ctx, reader, ranges)
 	} else {
 		report, err = storeanalysis.Analyze(ctx, reader, repo, ranges)

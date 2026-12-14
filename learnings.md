@@ -2,6 +2,12 @@
 
 ## 2026-12-14 · Hub storage
 
+- Store snippets independently of raw blocks in the next experiment.
+  [Disk measurements](docs/storage-benchmark.md) show that per-Event
+  text reduced median search from 23.59 to 3.44 ms with 1 MiB blocks.
+  The split layout also used a prefix dictionary. Isolate that variable
+  before attributing the full gain to separate text.
+
 - A smaller database can cost more to search. On 20,000 Events, 1 MiB
   raw blocks used 4.48× less space. Median in-memory snippet search took
   25.4 ms instead of 4.0 ms. Count actual block decodes, including repeated

@@ -152,6 +152,17 @@ func (r *blockReader) load(conn *sqlite3.SQLiteConn, block int64) error {
 }
 
 func (r *blockReader) register(c *sqlite3.SQLiteConn) error {
+	if err := c.RegisterFunc("bench_text", func(frame []byte) (string, error) {
+		data, err := r.decoder.DecodeAll(frame, nil)
+		if err != nil {
+			return "", errBlock
+		}
+		r.reads.Blocks++
+		r.reads.DecodedBytes += int64(len(data))
+		return string(data), nil
+	}, false); err != nil {
+		return err
+	}
 	return c.RegisterFunc("bench_field", func(block, slot, column, offset, duplicate, version int64, agent, native, source, path string) (any, error) {
 		if block != r.block {
 			if err := r.load(c, block); err != nil {
