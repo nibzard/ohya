@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit setup.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M15 (fix): fixed. Commit: 2f8439f. Test: TestSystemdUnitsRestartWithoutAStartLimit. The unit template sets StartLimitIntervalSec=0, RestartSteps=6 and RestartMaxDelaySec=5min, and the documents say that systemd before 254 ignores the two new keys and logs a warning.
