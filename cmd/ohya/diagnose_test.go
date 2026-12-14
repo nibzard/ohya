@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -171,28 +172,72 @@ func TestDiagnoseRemoteGapYieldsPartialArtifact(t *testing.T) {
 func TestDiagnoseDropsSectionsForSizeCap(t *testing.T) {
 	stateDir := t.TempDir()
 	id := strings.Repeat("2", 32)
-	now := time.Now()
-	seedLogInstance(t, stateDir, id, "ingest", now.UnixMilli(), []observe.LogEntry{
-		logEntryAt(id, "ingest", observe.LevelWarn, observe.EventSourceStopped, now.Add(-time.Minute)),
+	started := time.Now()
+	seedLogInstance(t, stateDir, id, "ingest", started.Add(-time.Hour).UnixMilli(), []observe.LogEntry{
+		logEntryAt(id, "ingest", observe.LevelWarn, observe.EventSourceStopped, started.Add(-time.Minute)),
 	})
-	data := buildDiagnose(context.Background(), diagnoseOptions{
-		stateDir:   stateDir,
-		setupState: stateDir,
-		dbPath:     filepath.Join(stateDir, "hub.db"),
-		home:       stateDir,
-		nowMS:      func() int64 { return time.Now().UnixMilli() },
-	}, 512)
-	if len(data.Dropped) == 0 {
-		t.Fatalf("no section was dropped for a 512-byte cap: %+v", data)
-	}
-	var kept []string
-	for _, name := range data.Dropped {
-		if name == "logs" {
-			kept = append(kept, name)
+	writeHistory(t, stateDir, id, []observe.Snapshot{historySample(started, 3_600_000, nil)})
+	nowMS := time.Now().UnixMilli()
+	build := func(cap int) (diagnoseData, int) {
+		t.Helper()
+		data := buildDiagnose(context.Background(), diagnoseOptions{
+			stateDir:   stateDir,
+			setupState: stateDir,
+			dbPath:     filepath.Join(stateDir, "hub.db"),
+			home:       stateDir,
+			nowMS:      func() int64 { return nowMS },
+		}, cap)
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
 		}
+		return data, len(raw)
 	}
-	if data.Logs != nil && len(data.Dropped) >= 4 {
-		t.Fatalf("logs survived every drop step: %+v", data.Dropped)
+	all := []string{"metrics.1h", "metrics.5m", "metrics.1m", "logs", "status.instance_details"}
+	steps := []struct {
+		dropped []string
+		remains func(d *diagnoseData) bool
+	}{
+		{nil, func(d *diagnoseData) bool {
+			return len(d.Metrics) == 3 && d.Logs != nil && len(d.Status.Instances) == 1
+		}},
+		{all[:1], func(d *diagnoseData) bool {
+			_, has1h := d.Metrics["1h"]
+			return !has1h && len(d.Metrics) == 2 && d.Logs != nil && len(d.Status.Instances) == 1
+		}},
+		{all[:2], func(d *diagnoseData) bool {
+			_, has5m := d.Metrics["5m"]
+			return !has5m && len(d.Metrics) == 1 && d.Logs != nil && len(d.Status.Instances) == 1
+		}},
+		{all[:3], func(d *diagnoseData) bool {
+			return d.Metrics == nil && d.Logs != nil && len(d.Status.Instances) == 1
+		}},
+		{all[:4], func(d *diagnoseData) bool {
+			return d.Metrics == nil && d.Logs == nil && len(d.Status.Instances) == 1
+		}},
+		{all, func(d *diagnoseData) bool {
+			return d.Metrics == nil && d.Logs == nil && len(d.Status.Instances) == 0
+		}},
+	}
+	_, full := build(diagnoseMaxBytes)
+	cap, prev := full, full
+	for i, step := range steps {
+		data, size := build(cap)
+		if data.Status == nil || !slices.Equal(data.Dropped, step.dropped) {
+			t.Fatalf("cap %d: dropped = %q; want %q", cap, data.Dropped, step.dropped)
+		}
+		if !step.remains(&data) {
+			t.Fatalf("cap %d: the sections that stay after %q are not intact: %+v", cap, data.Dropped, data)
+		}
+		if i > 0 && size >= prev {
+			t.Fatalf("cap %d: the artifact is %d bytes after the drop of %s; want fewer than %d",
+				cap, size, step.dropped[len(step.dropped)-1], prev)
+		}
+		prev, cap = size, size-1
+	}
+	_, floor := build(0)
+	if floor != prev {
+		t.Fatalf("a cap of 0 leaves an artifact of %d bytes; want the %d bytes of the artifact without its five sections", floor, prev)
 	}
 }
 

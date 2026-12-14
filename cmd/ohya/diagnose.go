@@ -228,12 +228,11 @@ func buildDiagnose(ctx context.Context, o diagnoseOptions, maxBytes int) diagnos
 			Hint:     "run ohya diagnose on the hub host; ohya status --remote reports the hub-side aggregates",
 		})
 	}
-	data.Dropped = dropOversize(&data, maxBytes)
+	dropOversize(&data, maxBytes)
 	return data
 }
 
-func dropOversize(data *diagnoseData, maxBytes int) []string {
-	var dropped []string
+func dropOversize(data *diagnoseData, maxBytes int) {
 	trims := []struct {
 		name string
 		cut  func(d *diagnoseData)
@@ -251,12 +250,11 @@ func dropOversize(data *diagnoseData, maxBytes int) []string {
 	for _, trim := range trims {
 		raw, err := json.Marshal(data)
 		if err != nil || len(raw) <= maxBytes {
-			break
+			return
 		}
 		trim.cut(data)
-		dropped = append(dropped, trim.name)
+		data.Dropped = append(data.Dropped, trim.name)
 	}
-	return dropped
 }
 
 func recentWarningEntries(stateDir string, limit int) []observe.LogEntry {
