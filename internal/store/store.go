@@ -48,18 +48,28 @@ func init() {
 }
 
 type DB struct {
-	path        string
-	writer      *sql.DB
-	readers     *sql.DB
-	observer    observe.Observer
-	waitForLock bool
-	lockReport  func(error)
-	chunking    rederiveChunking
-	archive     atomic.Bool
+	path             string
+	writer           *sql.DB
+	readers          *sql.DB
+	observer         observe.Observer
+	waitForLock      bool
+	lockReport       func(error)
+	chunking         rederiveChunking
+	archive          atomic.Bool
+	packingDisabled  atomic.Bool
+	beforePackCommit func(packCandidate)
 }
 
 func (d *DB) ArchiveEnabled() bool {
 	return d.archive.Load()
+}
+
+func (d *DB) PackingEnabled() bool {
+	return !d.packingDisabled.Load()
+}
+
+func (d *DB) SetPackingEnabled(enabled bool) {
+	d.packingDisabled.Store(!enabled)
 }
 
 func (d *DB) eventTable() string {
