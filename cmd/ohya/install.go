@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 
 	"github.com/nibzard/ohya/internal/buildinfo"
+	"github.com/nibzard/ohya/internal/durablefile"
 	"github.com/nibzard/ohya/internal/install"
+	"github.com/nibzard/ohya/internal/setup"
 )
 
 const installUsage = "Usage: ohya install [--version VERSION] [--bin-dir DIRECTORY] [setup flags]"
@@ -21,6 +24,13 @@ func runInstallCommand(args []string, stdout, stderr io.Writer) error {
 	home, source, err := setupPaths()
 	if err != nil {
 		return err
+	}
+	return runInstallCommandWith(args, stdout, stderr, home, source, setupRuntime{})
+}
+
+func runInstallCommandWith(args []string, stdout, stderr io.Writer, home, source string, rt setupRuntime) error {
+	if rt.home != "" {
+		home = rt.home
 	}
 	dir, version, dry, setupArgs, err := parseInstallArgs(args, filepath.Join(home, ".local", "bin"))
 	if errors.Is(err, errHelp) {
@@ -41,9 +51,13 @@ func runInstallCommand(args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 	target := filepath.Join(dir, "ohya")
-	rt := setupRuntime{}
 	if !dry {
 		rt.installBinary = func(ctx context.Context) error {
+			receiptPath := filepath.Join(dir, ".ohya-install.json")
+			previousReceipt, receiptErr := os.ReadFile(receiptPath)
+			if receiptErr != nil && !os.IsNotExist(receiptErr) {
+				return receiptErr
+			}
 			result, err := install.Binary(ctx, source, dir)
 			if err != nil {
 				return err
@@ -51,12 +65,69 @@ func runInstallCommand(args []string, stdout, stderr io.Writer) error {
 			fmt.Fprintf(stderr, "ohya: executable installed at %s\n", result.Path)
 			if result.Recovery != "" {
 				fmt.Fprintf(stderr, "ohya: previous executable saved at %s\n", result.Recovery)
+				setup.RegisterBinaryRollback(ctx, func(context.Context) error {
+					if err := restoreInstalledBinary(result.Path, result.Recovery, receiptPath, previousReceipt, receiptErr == nil); err != nil {
+						return err
+					}
+					fmt.Fprintf(stderr, "ohya: previous executable restored at %s\n", result.Path)
+					return nil
+				})
 			}
 			return nil
 		}
 	}
 	setupArgs = append([]string{"--binary", target}, setupArgs...)
 	return runSetupCommandWith(setupArgs, stdout, stderr, rt)
+}
+
+func restoreInstalledBinary(targetPath, recoveryPath, receiptPath string, previousReceipt []byte, hadReceipt bool) error {
+	dir := filepath.Dir(targetPath)
+	info, err := os.Lstat(recoveryPath)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("recovery executable %s is not a regular file", recoveryPath)
+	}
+	staging, err := os.MkdirTemp(dir, ".ohya-restore-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+	staged := filepath.Join(staging, filepath.Base(targetPath))
+	if err := copyExecutableFile(recoveryPath, staged, 0755); err != nil {
+		return err
+	}
+	if err := os.Rename(staged, targetPath); err != nil {
+		return err
+	}
+	if hadReceipt {
+		if err := durablefile.Write(receiptPath, previousReceipt); err != nil {
+			return err
+		}
+	}
+	parent, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer parent.Close()
+	return parent.Sync()
+}
+
+func copyExecutableFile(source, destination string, mode os.FileMode) error {
+	input, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer input.Close()
+	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(output, input)
+	syncErr := output.Sync()
+	closeErr := output.Close()
+	return errors.Join(copyErr, syncErr, closeErr)
 }
 
 func parseInstallArgs(args []string, defaultDir string) (dir, version string, dry bool, setupArgs []string, err error) {

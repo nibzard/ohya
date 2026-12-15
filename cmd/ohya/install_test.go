@@ -1,9 +1,19 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/nibzard/ohya/internal/install"
+	"github.com/nibzard/ohya/internal/setup"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func TestParseInstallArgsAgreesWithSetup(t *testing.T) {
@@ -57,5 +67,121 @@ func TestParseInstallArgsRejectsInvalidFlagsBeforeInstall(t *testing.T) {
 		if _, _, _, _, err := parseInstallArgs(args, "/default/bin"); err == nil {
 			t.Fatalf("parseInstallArgs(%q) succeeded", args)
 		}
+	}
+}
+
+func TestInstallCommandRestoresPreviousExecutableOnFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		wasLoaded bool
+		failure   string
+	}{
+		{name: "migration_failure", wasLoaded: true, failure: "migration"},
+		{name: "start_failure", wasLoaded: true, failure: "start"},
+		{name: "stopped_service_migration_failure", wasLoaded: false, failure: "migration"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			home := filepath.Join(root, "home")
+			binDir := filepath.Join(root, "bin")
+			stateDir := filepath.Join(home, ".ohya")
+			if err := os.MkdirAll(stateDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+
+			oldSrc := filepath.Join(root, "old-ohya")
+			newSrc := filepath.Join(root, "new-ohya")
+			oldBytes := []byte("#!/bin/sh\necho old-binary\n")
+			newBytes := []byte("#!/bin/sh\necho new-binary\n")
+			if err := os.WriteFile(oldSrc, oldBytes, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(newSrc, newBytes, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := install.Binary(context.Background(), oldSrc, binDir); err != nil {
+				t.Fatal(err)
+			}
+			target := filepath.Join(binDir, "ohya")
+			receiptBefore, err := os.ReadFile(filepath.Join(binDir, ".ohya-install.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			oldUnit, err := setup.ServicePlan("linux", home, stateDir, target, []string{"ingest", "--state", stateDir})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := setup.ApplyFile(oldUnit.Path, filepath.Join(stateDir, "setup", "service.json"), oldUnit.Content); err != nil {
+				t.Fatal(err)
+			}
+			if tc.failure == "migration" {
+				hub, err := store.Open(context.Background(), filepath.Join(stateDir, "hub.db"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := hub.Writer().Exec(`DELETE FROM schema_migrations WHERE version = (SELECT max(version) FROM schema_migrations)`); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := hub.Writer().Exec(`UPDATE schema_migrations SET checksum = 'bad' WHERE version = 1`); err != nil {
+					t.Fatal(err)
+				}
+				if err := hub.Close(); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			previous := serviceRunnersHook
+			var restartedWith []byte
+			starts := 0
+			serviceRunnersHook = func() (func(context.Context, []string) error, func(context.Context, []string) error) {
+				run := func(_ context.Context, args []string) error {
+					if strings.Contains(strings.Join(args, " "), "restart ohya.service") {
+						starts++
+						if tc.failure == "start" && starts == 1 {
+							return errors.New("new service failed")
+						}
+						restartedWith, _ = os.ReadFile(target)
+					}
+					return nil
+				}
+				loaded := func(context.Context, []string) error {
+					if tc.wasLoaded {
+						return nil
+					}
+					return errors.New("not loaded")
+				}
+				return run, loaded
+			}
+			t.Cleanup(func() { serviceRunnersHook = previous })
+
+			var stdout, stderr bytes.Buffer
+			args := []string{"--bin-dir", binDir, "--state", stateDir, "--no-agents", "--no-modify-path"}
+			err = runInstallCommandWith(args, &stdout, &stderr, home, newSrc, setupRuntime{home: home})
+			if !errors.Is(err, errSetupIncomplete) {
+				t.Fatalf("install err = %v, want errSetupIncomplete (stdout=%s stderr=%s)", err, stdout.String(), stderr.String())
+			}
+
+			gotBytes, err := os.ReadFile(target)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(gotBytes, oldBytes) {
+				t.Fatalf("installed binary = %q, want restored %q", gotBytes, oldBytes)
+			}
+			if tc.wasLoaded && !bytes.Equal(restartedWith, oldBytes) {
+				t.Fatalf("rollback restarted service with %q, want %q", restartedWith, oldBytes)
+			}
+			receiptAfter, err := os.ReadFile(filepath.Join(binDir, ".ohya-install.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(receiptAfter, receiptBefore) {
+				t.Fatalf("install receipt = %s, want %s", receiptAfter, receiptBefore)
+			}
+			if !strings.Contains(stderr.String(), "previous executable restored at "+target) {
+				t.Fatalf("stderr missing restore notice: %s", stderr.String())
+			}
+		})
 	}
 }

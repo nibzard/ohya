@@ -7,10 +7,23 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/nibzard/ohya/internal/observe"
 )
+
+type binaryRollbackKey struct{}
+
+func withBinaryRollback(ctx context.Context, slot *func(context.Context) error) context.Context {
+	return context.WithValue(ctx, binaryRollbackKey{}, slot)
+}
+
+func RegisterBinaryRollback(ctx context.Context, fn func(context.Context) error) {
+	if slot, ok := ctx.Value(binaryRollbackKey{}).(*func(context.Context) error); ok && slot != nil {
+		*slot = fn
+	}
+}
 
 type serviceSetupPhase uint8
 
@@ -60,16 +73,28 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 
 	phase := servicePreflight
 	var recovery, migration Result
+	var rollbackBinary func(context.Context) error
+	installCtx := withBinaryRollback(ctx, &rollbackBinary)
+	serviceEnabled := false
 	defer func() {
 		if err != nil {
 			result.Detail = err.Error()
-			if phase >= serviceStopped {
+			if rollbackBinary != nil || phase >= serviceStopped {
 				recoveryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 45*time.Second)
 				defer cancel()
-				detail, restored := rollbackServiceSetup(recoveryCtx, o, service, receipt, owned.Content, original, wasLoaded, phase)
-				result.Detail += detail
-				if restored {
-					result.Changed = false
+				if rollbackBinary != nil {
+					if rbErr := rollbackBinary(recoveryCtx); rbErr != nil {
+						result.Detail += "; previous executable could not be restored: " + rbErr.Error()
+					} else {
+						result.Detail += "; previous executable restored"
+					}
+				}
+				if phase >= serviceStopped {
+					detail, restored := rollbackServiceSetup(recoveryCtx, o, service, receipt, owned.Content, original, wasLoaded, phase, serviceEnabled)
+					result.Detail += detail
+					if restored {
+						result.Changed = false
+					}
 				}
 			}
 			if migration.Status == "updated" {
@@ -97,7 +122,7 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 			return results
 		}
 		if o.InstallBinary != nil {
-			if err = o.InstallBinary(ctx); err != nil {
+			if err = o.InstallBinary(installCtx); err != nil {
 				err = fmt.Errorf("install executable: %w", err)
 				return results
 			}
@@ -116,8 +141,13 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 		return results
 	}
 	phase = serviceStarting
-	if err = runServiceCommands(ctx, service.Start, o.RunService); err != nil {
-		return results
+	for _, cmd := range service.Start {
+		if err = o.RunService(ctx, cmd); err != nil {
+			return results
+		}
+		if len(cmd) >= 3 && cmd[0] == "systemctl" && slices.Contains(cmd, "enable") {
+			serviceEnabled = true
+		}
 	}
 	if err = waitService(ctx, service, o.RunService); err != nil {
 		return results
@@ -130,7 +160,7 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 	return results
 }
 
-func rollbackServiceSetup(ctx context.Context, o Options, service Service, receipt string, owned, original []byte, wasLoaded bool, phase serviceSetupPhase) (detail string, restored bool) {
+func rollbackServiceSetup(ctx context.Context, o Options, service Service, receipt string, owned, original []byte, wasLoaded bool, phase serviceSetupPhase, serviceEnabled bool) (detail string, restored bool) {
 	if wasLoaded {
 		previous := original
 		if len(previous) == 0 {
@@ -145,12 +175,12 @@ func rollbackServiceSetup(ctx context.Context, o Options, service Service, recei
 		if phase < serviceApplyingUnit {
 			return "", true
 		}
-		if err := cleanupInstalledService(ctx, o, service, receipt); err != nil {
+		if err := cleanupInstalledService(ctx, o, service, receipt, serviceEnabled); err != nil {
 			return "; newly installed service could not be removed: " + err.Error(), false
 		}
 		return "; newly installed service removed", true
 	}
-	if phase >= serviceStarting && o.LoadedService(ctx, service.Loaded) == nil {
+	if phase >= serviceStarting && (serviceEnabled || o.LoadedService(ctx, service.Loaded) == nil) {
 		if err := runServiceCommands(ctx, service.Stop, o.RunService); err != nil {
 			return "; service could not be stopped: " + err.Error(), false
 		}
@@ -161,8 +191,8 @@ func rollbackServiceSetup(ctx context.Context, o Options, service Service, recei
 	return "; previous service configuration restored", true
 }
 
-func cleanupInstalledService(ctx context.Context, o Options, service Service, receipt string) error {
-	if o.LoadedService(ctx, service.Loaded) == nil {
+func cleanupInstalledService(ctx context.Context, o Options, service Service, receipt string, serviceEnabled bool) error {
+	if serviceEnabled || o.LoadedService(ctx, service.Loaded) == nil {
 		if err := runServiceCommands(ctx, service.Stop, o.RunService); err != nil {
 			return err
 		}
