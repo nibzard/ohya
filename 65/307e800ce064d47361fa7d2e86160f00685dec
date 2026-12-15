@@ -1,0 +1,11 @@
+Follow-up F15 of the fix campaign of the bug audit of 2026-12-11. The
+entry of the audit in NOTES.md listed its open items on 2026-12-12.
+This commit brings the entry to the state of 2026-12-15: 220 of the
+228 defects are fixed on main, and the entry names the items that stay
+open for the owner.
+
+Facts read on the hub host at 05:37 CET: the installed binary is
+v0.10.0 (b14b0a2, schema 16); the two unit files hold
+StartLimitIntervalSec=60 and StartLimitBurst=5; ohya status exits 3
+with sources_stopped (2 stopped sources). The fix log is
+/notes/2026-12-12-ohya-fix-log.md.
