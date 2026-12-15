@@ -1,0 +1,5 @@
+The review of the unit docs in wave 3 found that the protocol
+document lists five frames that a read-only hub answers with
+CodeReadOnly and says nothing about an invitation request. The hub
+answers that request with CodeNoRemote (cmd/ohya/serve.go installs
+no invitation handler in that mode). ADR 0025 names it since dd1d1cd.
