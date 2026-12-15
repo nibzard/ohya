@@ -30,10 +30,7 @@ func TestSectionFromRecordsFramesWireLayout(t *testing.T) {
 func TestFileSectionMatchesRecordSection(t *testing.T) {
 	data := []byte("{\"x\":1}\n{\"y\":2}\n{\"z\":3}\n")
 	byFile := fileSection(data)
-	var records [][]byte
-	for _, line := range bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n")) {
-		records = append(records, line)
-	}
+	records := bytes.Split(bytes.TrimSuffix(data, []byte("\n")), []byte("\n"))
 	if !bytes.Equal(byFile, sectionFromRecords(records)) {
 		t.Fatalf("file section and record section differ")
 	}
