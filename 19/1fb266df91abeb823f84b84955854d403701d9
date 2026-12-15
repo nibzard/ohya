@@ -1,0 +1,7 @@
+Audit entry M16, follow-up F24 of the fix log of 2026-12-12.
+Document only. The text report of `ohya logs` neutralizes control
+characters of the component, the event code, the outcome, and the
+count names since e3f53cf. The section `ohya logs` of the reference
+now has the sentence that four other sections have. The JSON output
+does not change: its encoder escapes these bytes.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
