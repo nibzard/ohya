@@ -68,14 +68,16 @@ func TestDeltaNeverReportsNegativeCounters(t *testing.T) {
 	before := snapshotAt(instance, 10_000, 1794837600000, map[string]uint64{
 		"parse_records{agent=codex}":     10,
 		"ingest_events{result=inserted}": 4,
+		"upload_ack_bytes":               20,
 	})
 	after := snapshotAt(instance, 20_000, 1794837610000, map[string]uint64{
 		"parse_records{agent=codex}":     4,
 		"ingest_events{result=inserted}": 9,
+		"upload_ack_bytes":               19,
 	})
 	window := Delta(after, before)
-	if window.Counters["parse_records{agent=codex}"] != 0 {
-		t.Errorf("reset counter must not yield a delta: %+v", window.Counters)
+	if delta, joined := window.Counters["parse_records{agent=codex}"]; joined {
+		t.Errorf("reset counter must not yield a delta: %d: %+v", delta, window.Counters)
 	}
 	if !contains(window.UnavailableCounters, "parse_records{agent=codex}") {
 		t.Errorf("reset counter must be reported unavailable: %v", window.UnavailableCounters)
@@ -83,9 +85,10 @@ func TestDeltaNeverReportsNegativeCounters(t *testing.T) {
 	if window.Counters["ingest_events{result=inserted}"] != 5 {
 		t.Errorf("healthy counter delta wrong: %+v", window.Counters)
 	}
-	for _, delta := range window.Counters {
-		if delta < 0 {
-			t.Fatalf("negative delta %d produced: %+v", delta, window.Counters)
+	for name, delta := range window.Counters {
+		if delta > after.Counters[name] {
+			t.Fatalf("counter %s holds a delta of %d over a later sample of %d; a decrease must be unavailable, never negative: %+v",
+				name, delta, after.Counters[name], window.Counters)
 		}
 	}
 }
