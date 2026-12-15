@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit tla.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L103 (fix): fixed. Commit: 699faba. Test: scripts/test_run_tlc.py (three tests with a stand-in for TLC; the two cleanup tests fail on the former script) and a complete run of tla/run-tlc.sh. The runner keeps the state files under tla/states/<configuration>/ and removes them only there, so the old timestamped directories at the top of tla/states in /home/agent/ohya stay and need a removal by hand; make tla now needs python3.
