@@ -81,9 +81,18 @@ non-sensitive fixtures in `testdata/`.
 Fuzz targets run their seed corpus in `make check`. For deep fuzzing, run one
 target at a time, for example
 `go test -tags sqlite_fts5 -run '^$' -fuzz=FuzzReadFrame ./internal/hubsync`.
-The targets are `FuzzParse` in `internal/claudecode`, `internal/codex`, and
-`internal/pi`; `FuzzSingleStatement` in `internal/memory`; and
-`FuzzReadFrame` and `FuzzReadAuthFrame` in `internal/hubsync`.
+The repository defines 22 targets: `FuzzParse` in `internal/antigravity`,
+`internal/claudecode`, `internal/codex`, `internal/opencode`, and
+`internal/pi`; `FuzzReadProbesReply`, `FuzzReadFrame`, and
+`FuzzReadAuthFrame` in `internal/hubsync`; `FuzzColumnErrorHint`,
+`FuzzFTSTermHint`, and `FuzzSingleStatement` in `internal/memory`;
+`FuzzDecodeDeltas` in `internal/replica`; `FuzzRedact` and
+`FuzzAnchorsMatchUnfilteredScan` in `internal/secrets`; `FuzzDecodeArchiveBlock`
+and `FuzzCJKBigramsMatchesRunSplitting` in `internal/store`; `FuzzCodecs`,
+`FuzzBenchmarkFrame`, and `FuzzFactorOriginal` in `internal/storeanalysis`;
+`FuzzWatcherStateMachine` in `internal/watch`; and `FuzzNormalizeRemote` and
+`FuzzParseRemotes` in `internal/workspace`. Count them with
+`grep -rn '^func Fuzz' --include='*_test.go' .`.
 Do not commit session transcripts or credentials. See BACKLOG.md for work order.
 
 `make memory-e2e` is the memory verification gate for release claims. It

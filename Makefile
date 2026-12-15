@@ -11,7 +11,7 @@ check:
 	go run ./cmd/commentcheck
 
 check-race:
-	go test -tags sqlite_fts5 -race -p 2 -timeout 20m ./internal/...
+	go test -tags sqlite_fts5 -race -p 2 -timeout 20m ./...
 
 check-packaging:
 	python3 scripts/test_brand_logo.py
