@@ -927,6 +927,10 @@ func TestNormalizePathResolvesSymlinkedDirectories(t *testing.T) {
 	}
 }
 
+func normalizePathCached(p string, cache map[string]resolvedDir) string {
+	return normalizePathWithAncestors(p, cache, nil)
+}
+
 func TestNormalizePathCachedMatchesNormalizePath(t *testing.T) {
 	dir := t.TempDir()
 	realA := filepath.Join(dir, "real-a")

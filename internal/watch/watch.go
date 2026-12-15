@@ -690,10 +690,6 @@ func normalizePath(p string) string {
 	return normalizePathWithAncestors(p, nil, nil)
 }
 
-func normalizePathCached(p string, cache map[string]resolvedDir) string {
-	return normalizePathWithAncestors(p, cache, nil)
-}
-
 func normalizePathWithAncestors(p string, cache, ancestors map[string]resolvedDir) string {
 	var abs string
 	if filepath.IsAbs(p) {
