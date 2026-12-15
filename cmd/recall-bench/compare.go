@@ -42,11 +42,6 @@ func compareRuns(aDir, bDir string, extraQuestions []string) (string, error) {
 			tierOf[q.Key] = q.Tier
 		}
 	}
-	var keys []string
-	for k := range tierOf {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
 
 	arms := compareArms(aRecords, bRecords)
 

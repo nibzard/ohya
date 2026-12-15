@@ -33,7 +33,6 @@ func buildReport(records []runRecord, questions []Question, opts benchOptions) s
 		t.input += r.InputTokens
 		t.output += r.OutputTokens
 		t.cacheRead += r.CacheReadTokens
-		t.cacheNew += r.CacheNewTokens
 		t.resultBytes += r.ToolResultBytes
 		t.cost += r.CostUSD
 		if isUnbilledPartial(r) {
@@ -161,7 +160,6 @@ type armTotals struct {
 	input       int64
 	output      int64
 	cacheRead   int64
-	cacheNew    int64
 	resultBytes int64
 	cost        float64
 	unbilled    int

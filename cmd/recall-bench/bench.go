@@ -243,9 +243,6 @@ func bench(ctx context.Context, opts benchOptions) error {
 				fmt.Printf("%-4s %-22s %-9s %-22s %6.1fs calls=%d in=%d out=%d\n",
 					fmt.Sprintf("r%d", rep), q.Key, arm, rec.Verdict, rec.WallSeconds,
 					rec.ToolCalls, rec.InputTokens, rec.OutputTokens)
-				if ctx.Err() != nil {
-					return fmt.Errorf("interrupted at %s %s repeat %d", q.Key, arm, rep)
-				}
 			}
 		}
 	}
@@ -832,11 +829,7 @@ func preflightWithSettle(ctx context.Context, res *resolver, questions []Questio
 		}
 		fmt.Printf("waiting for settle/ingest (%d questions short, %s left): %s\n",
 			len(waiting), time.Until(deadline).Round(time.Second), strings.Join(waiting, "; "))
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(30 * time.Second):
-		}
+		time.Sleep(30 * time.Second)
 	}
 }
 
