@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L142 (fix): fixed. Commit: 6b59b48, 18658c3. Test: TestRemoteSetupDryRunAndSecretHandling (cmd/ohya/setup_test.go). The third case passes --state and runs under a HOME whose setup directory holds a file that is not a connection file, and asserts the usage error; proof: without --state the case reads HOME and exits 1 instead of 2.
