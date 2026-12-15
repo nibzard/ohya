@@ -34,7 +34,6 @@ var Fixtures = []Fixture{
 type Question struct {
 	Key    string
 	Agent  string
-	Ask    string
 	Match  string
 	Repo   string
 	Marker string
@@ -44,49 +43,42 @@ var Questions = []Question{
 	{
 		Key:    "uploader-backoff",
 		Agent:  "claude-code",
-		Ask:    "What retry backoff cap was decided for the device uploader?",
 		Match:  "retry AND backoff AND cap",
 		Marker: "oyr-41a1",
 	},
 	{
 		Key:    "cursor-diagnosis",
 		Agent:  "claude-code",
-		Ask:    "Have we seen the upload cursor regression failure before, and what was the root cause?",
 		Match:  "cursor AND acknowledged AND commit",
 		Marker: "oyr-52b2",
 	},
 	{
 		Key:    "batch-bound",
 		Agent:  "claude-code",
-		Ask:    "What is the ingestion batch byte bound after the correction?",
 		Match:  "ingestion AND batch AND bound",
 		Marker: "oyr-63c3",
 	},
 	{
 		Key:    "invitation-ttl",
 		Agent:  "claude-code",
-		Ask:    "How long is a pairing invitation valid, and is it single-use?",
 		Match:  "invitation AND ttl",
 		Marker: "oyr-74d4",
 	},
 	{
 		Key:    "registry-locked",
 		Agent:  "codex",
-		Ask:    "Have we seen SQLITE_BUSY on the registry, and under what conditions?",
 		Match:  "database AND locked AND invitation",
 		Marker: "oyr-85e5",
 	},
 	{
 		Key:    "registry-txlock",
 		Agent:  "codex",
-		Ask:    "What was decided about registry locking under concurrent joins?",
 		Match:  "registry AND txlock",
 		Marker: "oyr-96f6",
 	},
 	{
 		Key:    "server-repo-locked",
 		Agent:  "codex",
-		Ask:    "In the server repository, which invitation consumption was reported locked?",
 		Match:  "invitation AND locked",
 		Repo:   "example.com/agent/server",
 		Marker: "oyr-85e5",
@@ -94,14 +86,12 @@ var Questions = []Question{
 	{
 		Key:    "uploader-test-failure",
 		Agent:  "claude-code",
-		Ask:    "Which uploader test failed before the fix, and what did it report?",
 		Match:  "fail AND regressed",
 		Marker: "oyr-b8c8",
 	},
 	{
 		Key:    "pi-usage-key",
 		Agent:  "pi",
-		Ask:    "How does the Pi parser key token usage?",
 		Match:  "responseid AND fallback",
 		Marker: "oyr-a7b7",
 	},
@@ -118,15 +108,6 @@ type Report struct {
 	Results []QuestionResult
 	Hits    int
 	Misses  int
-}
-
-func (r Report) Result(key string) (QuestionResult, bool) {
-	for _, res := range r.Results {
-		if res.Question.Key == key {
-			return res, true
-		}
-	}
-	return QuestionResult{}, false
 }
 
 func Ingest(ctx context.Context, hub *store.DB, dir string) error {
