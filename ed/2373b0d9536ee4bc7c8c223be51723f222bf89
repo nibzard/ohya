@@ -1,0 +1,9 @@
+Follow-up F43 of the fix campaign of the bug audit of 2026-12-11. The
+review of the unit ingest-field in wave 3b observed that
+cmd/ohya/status.go compared the process state of an instance with
+string literals in four places, while it sets that state from the
+constants of internal/observe.
+
+The four places read observe.ProcessRunning, ProcessDead, and
+ProcessStopped. No value changes. The tests of ./cmd/ohya pass after
+the merge.
