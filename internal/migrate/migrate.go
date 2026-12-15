@@ -99,8 +99,6 @@ type PreflightReport struct {
 	DBBytes       int64 `json:"db_bytes"`
 	SchemaVersion int   `json:"schema_version"`
 	SourceCount   int64 `json:"source_count"`
-	FreeStaging   int64 `json:"free_staging_bytes"`
-	EstTransfer   int64 `json:"estimated_transfer_bytes"`
 }
 
 type State struct {
@@ -189,7 +187,7 @@ func Run(ctx context.Context, opts Options) (Result, error) {
 		return Result{}, ErrNothingToResume
 	}
 
-	pre, err := preflight(ctx, opts.DBPath, opts.StagingDir)
+	pre, err := preflight(ctx, opts.DBPath)
 	if err != nil {
 		return Result{}, err
 	}
@@ -542,7 +540,7 @@ func (s *session) do(req *http.Request, what string) error {
 	return nil
 }
 
-func preflight(ctx context.Context, dbPath, stagingDir string) (PreflightReport, error) {
+func preflight(ctx context.Context, dbPath string) (PreflightReport, error) {
 	dbBytes, err := store.DatabaseBytes(dbPath)
 	if err != nil {
 		return PreflightReport{}, err
@@ -565,16 +563,10 @@ func preflight(ctx context.Context, dbPath, stagingDir string) (PreflightReport,
 	if err := readers.QueryRowContext(ctx, `SELECT count(*) FROM sources`).Scan(&sourceCount); err != nil {
 		return PreflightReport{}, err
 	}
-	free, err := store.FreeBytes(stagingDir)
-	if err != nil {
-		return PreflightReport{}, err
-	}
 	return PreflightReport{
 		DBBytes:       dbBytes,
 		SchemaVersion: ver,
 		SourceCount:   sourceCount,
-		FreeStaging:   int64(free),
-		EstTransfer:   max(dbBytes/4, 1),
 	}, nil
 }
 
@@ -1096,8 +1088,4 @@ func readPageSize(dbPath string) (int, error) {
 		return 0, err
 	}
 	return ps, nil
-}
-
-func ParseIdx(s string) (int, error) {
-	return strconv.Atoi(s)
 }
