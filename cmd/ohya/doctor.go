@@ -115,11 +115,11 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, doctorSpec.name, err)
 	}
-	connection, err := setup.LoadConnection(setupState)
+	mode, _, err := resolveTopologyMode(setupState, stateDir)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, doctorSpec.name, err)
 	}
-	remote := connection.Mode == "remote" && !explicitDB
+	remote := mode == "remote" && !explicitDB
 	findings, transport, err := runDoctor(context.Background(), doctorOptions{
 		remote:         remote,
 		dbPath:         *db,
@@ -777,4 +777,41 @@ func checkUploadCheckpoints(state string) []finding {
 		out = append(out, finding{Check: "upload_checkpoints", Severity: sevOK, Detail: fmt.Sprintf("%d upload checkpoints readable; hub parser stops are reported by the uploader", count)})
 	}
 	return out
+}
+
+func resolveTopologyMode(setupState, stateDir string) (mode string, fromConnectionFile bool, err error) {
+	connPath := filepath.Join(setupState, "setup", "connection.json")
+	_, err = os.Lstat(connPath)
+	switch {
+	case err == nil:
+		conn, err := setup.LoadConnection(setupState)
+		return conn.Mode, true, err
+	case !errors.Is(err, fs.ErrNotExist):
+		return "", false, err
+	}
+	checkDir := stateDir
+	if checkDir == "" {
+		checkDir = setupState
+	}
+	joined, err := hasJoinStateFiles(checkDir)
+	if err != nil {
+		return "", false, err
+	}
+	if joined {
+		return "remote", false, nil
+	}
+	return "local", false, nil
+}
+
+func hasJoinStateFiles(dir string) (bool, error) {
+	for _, name := range []string{device.CredentialFileName, device.HubAddressFileName} {
+		_, err := os.Lstat(filepath.Join(dir, name))
+		switch {
+		case err == nil:
+			return true, nil
+		case !errors.Is(err, fs.ErrNotExist):
+			return false, err
+		}
+	}
+	return false, nil
 }

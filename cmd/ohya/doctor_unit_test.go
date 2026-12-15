@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/device"
 )
 
 func TestServeArgsProblem(t *testing.T) {
@@ -261,6 +263,72 @@ func TestDoctorExplicitRemoteJoinStateDoesNotDoubleAppendJoin(t *testing.T) {
 	f := soleFinding(t, parseDoctorFindings(t, out), "device_identity")
 	if f.Severity != sevOK || !strings.Contains(f.Detail, deviceID) {
 		t.Fatalf("device_identity finding = %+v (all output:\n%s), want ok with device %s", f, out, deviceID)
+	}
+}
+
+func TestDoctorStandaloneJoinStateWithoutSetupConnection(t *testing.T) {
+	deviceID := "0123456789abcdef0123456789abcdef"
+	for _, tc := range []struct {
+		name           string
+		writeCred      bool
+		writeHubAddr   bool
+		explicitLocal  bool
+		wantRemoteMode bool
+	}{
+		{name: "credential_only", writeCred: true, wantRemoteMode: true},
+		{name: "hub_address_only", writeHubAddr: true, wantRemoteMode: true},
+		{name: "both", writeCred: true, writeHubAddr: true, wantRemoteMode: true},
+		{name: "explicit_local_connection_wins", writeCred: true, explicitLocal: true, wantRemoteMode: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			joinDir := filepath.Join(home, ".ohya", "join")
+			if err := os.MkdirAll(joinDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(joinDir, device.FileName), []byte(`{"version":1,"device_id":"`+deviceID+`"}`), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if tc.writeCred {
+				if err := device.SaveCredential(joinDir, device.Credential{DeviceID: deviceID, Secret: "s3cret"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.writeHubAddr {
+				if err := device.SaveHubAddress(joinDir, "ohya-test-addr"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.explicitLocal {
+				if err := os.MkdirAll(filepath.Join(joinDir, "setup"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(joinDir, "setup", "connection.json"), []byte(`{"mode":"local"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			_, out, _ := runCLI("doctor", "--state", joinDir)
+			findings := parseDoctorFindings(t, out)
+			dbFinding := soleFinding(t, findings, "database")
+			if tc.wantRemoteMode {
+				if dbFinding.Severity != sevOK || !strings.Contains(dbFinding.Detail, "remote memory uses the paired hub") {
+					t.Fatalf("database finding = %+v, want remote ok", dbFinding)
+				}
+				_ = soleFinding(t, findings, "upload_checkpoints")
+				for _, f := range findings {
+					if f.Check == "stopped_sources" {
+						t.Fatalf("unexpected stopped_sources finding in remote join mode: %+v", f)
+					}
+				}
+			} else {
+				if dbFinding.Severity != sevWarn || !strings.Contains(dbFinding.Detail, "does not exist") {
+					t.Fatalf("database finding = %+v, want missing-db warn in explicit local mode", dbFinding)
+				}
+				_ = soleFinding(t, findings, "stopped_sources")
+			}
+		})
 	}
 }
 

@@ -546,6 +546,67 @@ func TestStatusCommandResolvesRemoteJoinState(t *testing.T) {
 	}
 }
 
+func TestStatusStandaloneJoinStateWithoutSetupConnection(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		writeCred     bool
+		writeHubAddr  bool
+		explicitLocal bool
+		wantMode      string
+		wantStorage   string
+	}{
+		{name: "credential_only", writeCred: true, wantMode: "remote", wantStorage: "remote-hub"},
+		{name: "hub_address_only", writeHubAddr: true, wantMode: "remote", wantStorage: "remote-hub"},
+		{name: "both", writeCred: true, writeHubAddr: true, wantMode: "remote", wantStorage: "remote-hub"},
+		{name: "explicit_local_connection_wins", writeCred: true, explicitLocal: true, wantMode: "local", wantStorage: "local"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			joinState := filepath.Join(home, ".ohya", "join")
+			writeStatusFixture(t, joinState, strings.Repeat("f", 32), os.Getpid(), time.Second, func(s *observe.Snapshot) {
+				s.Instance.Roles = []string{"join"}
+			})
+			deviceID, err := device.LoadOrCreate(joinState)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.writeCred {
+				if err := device.SaveCredential(joinState, device.Credential{DeviceID: deviceID, Secret: "s3cret"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.writeHubAddr {
+				if err := device.SaveHubAddress(joinState, "ohya-test-addr"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.explicitLocal {
+				if err := os.MkdirAll(filepath.Join(joinState, "setup"), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(joinState, "setup", "connection.json"), []byte(`{"mode":"local"}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			envelope, _, err := runStatusForTest(t, "--state", joinState, "--json")
+			if err != nil && err != errDegraded {
+				t.Fatalf("status error: %v", err)
+			}
+			if envelope.Data.Topology.Mode != tc.wantMode {
+				t.Fatalf("topology.mode = %q, want %q", envelope.Data.Topology.Mode, tc.wantMode)
+			}
+			if envelope.Data.Storage.Location != tc.wantStorage {
+				t.Fatalf("storage.location = %q, want %q", envelope.Data.Storage.Location, tc.wantStorage)
+			}
+			if len(envelope.Data.OtherStates) != 0 {
+				t.Fatalf("other_states = %+v, want empty for standalone join state", envelope.Data.OtherStates)
+			}
+		})
+	}
+}
+
 func TestStatusGoldensSeparateUnavailableFromZero(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")

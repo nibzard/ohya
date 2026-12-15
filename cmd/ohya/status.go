@@ -283,11 +283,11 @@ func resolveObserveStateDir(explicitState, dbPath string) (stateDir, setupState 
 	if stateDir == "" {
 		setupState = filepath.Dir(dbPath)
 	}
-	connection, err := setup.LoadConnection(setupState)
+	mode, fromConn, err := resolveTopologyMode(setupState, stateDir)
 	if err != nil {
 		return "", "", err
 	}
-	if stateDir == "" && connection.Mode == "remote" {
+	if stateDir == "" && fromConn && mode == "remote" {
 		stateDir = filepath.Join(setupState, "join")
 	}
 	if stateDir == "" {
@@ -306,7 +306,7 @@ func resolveObserveStateDir(explicitState, dbPath string) (stateDir, setupState 
 }
 
 func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
-	connection, err := setup.LoadConnection(o.setupState)
+	mode, fromConn, err := resolveTopologyMode(o.setupState, o.stateDir)
 	if err != nil {
 		return statusData{}, err
 	}
@@ -314,7 +314,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 		FormatVersion: statusFormatVersion,
 		CLI:           statusCLIIdentity(),
 		Topology: statusTopology{
-			Mode:     connection.Mode,
+			Mode:     mode,
 			StateDir: o.stateDir,
 		},
 		Instances: []statusInstance{},
@@ -331,7 +331,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 	data.Findings = append(data.Findings, identityFindings...)
 	data.Topology.AgentRoots = statusAgentRoots(o.home)
 	data.Topology.Services = statusServices(ctx, o)
-	joined := connection.Mode == "remote"
+	joined := mode == "remote"
 
 	var views []observe.InstanceView
 	if o.instanceID != "" {
@@ -425,8 +425,12 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 	if joined {
 		data.Coverage.Notes = append(data.Coverage.Notes, "joined device: hub-side aggregates are outside this build's local visibility")
 		if _, err := os.Stat(o.dbPath); err == nil && !sameDir(filepath.Dir(o.dbPath), o.setupState) {
+			reason := "setup/connection.json selects remote memory"
+			if !fromConn {
+				reason = fmt.Sprintf("%s holds remote join state", o.stateDir)
+			}
 			data.Topology.Ambiguity = append(data.Topology.Ambiguity,
-				fmt.Sprintf("a local database exists at %s while setup/connection.json selects remote memory; the hub owns the live data and this file is not it", o.dbPath))
+				fmt.Sprintf("a local database exists at %s while %s; the hub owns the live data and this file is not it", o.dbPath, reason))
 		}
 	} else if setup.HasServiceReceipt(o.setupState, true) {
 		if _, err := os.Stat(filepath.Join(o.setupState, "join", "observe")); err == nil {
