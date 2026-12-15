@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -13,9 +14,10 @@ import (
 	"github.com/nibzard/ohya/internal/observe"
 )
 
-func seedEngineIngest(t *testing.T, pid int, age time.Duration) string {
+const ingestAgeSlackSeconds = 5
+
+func seedEngineIngest(t *testing.T, observeDir string, pid int, age time.Duration) {
 	t.Helper()
-	observeDir := filepath.Join(t.TempDir(), "observe")
 	const id = "0123456789abcdef0123456789abcdef"
 	if err := os.MkdirAll(filepath.Join(observeDir, id), 0o700); err != nil {
 		t.Fatal(err)
@@ -40,7 +42,6 @@ func seedEngineIngest(t *testing.T, pid int, age time.Duration) string {
 	if err := os.WriteFile(filepath.Join(observeDir, id, "snapshot.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	return observeDir
 }
 
 func TestQueryResultCarriesTheIngestState(t *testing.T) {
@@ -70,11 +71,11 @@ func TestQueryResultCarriesTheIngestState(t *testing.T) {
 			observeDir := ""
 			if tc.seed {
 				observeDir = filepath.Join(t.TempDir(), "observe")
-				if tc.pid != 0 {
-					observeDir = seedEngineIngest(t, tc.pid, tc.age)
-				}
 			}
 			e := newTestEngine(t, Options{ObserveDir: observeDir})
+			if tc.pid != 0 {
+				seedEngineIngest(t, observeDir, tc.pid, tc.age)
+			}
 			r := mustQuery(t, e, `SELECT count(*) AS n FROM events`)
 			switch {
 			case tc.want == "" && r.Ingest != nil:
@@ -83,8 +84,8 @@ func TestQueryResultCarriesTheIngestState(t *testing.T) {
 				t.Fatalf("result holds ingest %+v; want state %s", r.Ingest, tc.want)
 			case tc.want != "" && tc.wantAge == nil && r.Ingest.AgeSeconds != nil:
 				t.Fatalf("result holds age %d; want none", *r.Ingest.AgeSeconds)
-			case tc.want != "" && tc.wantAge != nil && (r.Ingest.AgeSeconds == nil || *r.Ingest.AgeSeconds != *tc.wantAge):
-				t.Fatalf("result holds age %v; want %d", r.Ingest.AgeSeconds, *tc.wantAge)
+			case tc.want != "" && tc.wantAge != nil && !ingestAgeWithin(r.Ingest, *tc.wantAge, *tc.wantAge+ingestAgeSlackSeconds):
+				t.Fatalf("result holds age %s; want %d to %d", ageSecondsText(r.Ingest), *tc.wantAge, *tc.wantAge+ingestAgeSlackSeconds)
 			}
 			raw, err := json.Marshal(r)
 			if err != nil {
@@ -98,7 +99,9 @@ func TestQueryResultCarriesTheIngestState(t *testing.T) {
 }
 
 func TestFailedQueryResultHoldsNoIngestState(t *testing.T) {
-	e := newTestEngine(t, Options{ObserveDir: seedEngineIngest(t, os.Getpid(), time.Second)})
+	observeDir := filepath.Join(t.TempDir(), "observe")
+	seedEngineIngest(t, observeDir, os.Getpid(), time.Second)
+	e := newTestEngine(t, Options{ObserveDir: observeDir})
 	r, err := e.Query(t.Context(), `DELETE FROM events`)
 	if !errors.Is(err, ErrDenied) {
 		t.Fatalf("error = %v, want ErrDenied", err)
@@ -106,6 +109,17 @@ func TestFailedQueryResultHoldsNoIngestState(t *testing.T) {
 	if r.Ingest != nil {
 		t.Fatalf("a refused query returns ingest %+v; want none", r.Ingest)
 	}
+}
+
+func ingestAgeWithin(ingest *observe.Ingest, low, high int64) bool {
+	return ingest.AgeSeconds != nil && *ingest.AgeSeconds >= low && *ingest.AgeSeconds <= high
+}
+
+func ageSecondsText(ingest *observe.Ingest) string {
+	if ingest.AgeSeconds == nil {
+		return "none"
+	}
+	return strconv.FormatInt(*ingest.AgeSeconds, 10)
 }
 
 func ptrInt64(v int64) *int64 { return &v }

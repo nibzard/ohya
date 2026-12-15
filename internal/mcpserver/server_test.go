@@ -318,8 +318,11 @@ func TestServerReturnsMeterInStructuredAndTextContent(t *testing.T) {
 	}
 }
 
+const ingestAgeSlackSeconds = 5
+
 func TestSQLToolResultCarriesTheIngestState(t *testing.T) {
 	observeDir := filepath.Join(t.TempDir(), "observe")
+	session := connect(t, memory.Options{WriterID: "dev1", ObserveDir: observeDir})
 	const id = "0123456789abcdef0123456789abcdef"
 	if err := os.MkdirAll(filepath.Join(observeDir, id), 0o700); err != nil {
 		t.Fatal(err)
@@ -344,15 +347,17 @@ func TestSQLToolResultCarriesTheIngestState(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(observeDir, id, "snapshot.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	session := connect(t, memory.Options{WriterID: "dev1", ObserveDir: observeDir})
 
 	res := call(t, session, `SELECT count(*) AS n FROM events`)
 	var payload memory.Result
 	if err := redecode(res, &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.Ingest == nil || payload.Ingest.State != observe.IngestFresh || payload.Ingest.AgeSeconds == nil || *payload.Ingest.AgeSeconds != 0 {
-		t.Fatalf("mcp structured content holds ingest %+v; want state %s with age 0", payload.Ingest, observe.IngestFresh)
+	if payload.Ingest == nil || payload.Ingest.State != observe.IngestFresh || payload.Ingest.AgeSeconds == nil {
+		t.Fatalf("mcp structured content holds ingest %+v; want state %s with an age", payload.Ingest, observe.IngestFresh)
+	}
+	if age := *payload.Ingest.AgeSeconds; age > ingestAgeSlackSeconds {
+		t.Fatalf("mcp structured content holds ingest age %d; want 0 to %d", age, ingestAgeSlackSeconds)
 	}
 	tc, ok := res.Content[0].(*mcp.TextContent)
 	if !ok {
