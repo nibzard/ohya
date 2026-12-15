@@ -1,0 +1,20 @@
+Repair of the review in wave 3b, unit cmd-setup-cloud (audit entry M9).
+The review found one gap in the regression tests: no test failed when
+setup did not write the empty archived root into the unit, and no test
+read the unit of a rerun. Only the test file changes.
+
+TestSetupServicePassesAnEmptyCodexArchivedRoot pins both forms: the unit
+holds `"--codex-archived-root" ""` after `--codex-archived-root ''`, and
+a rerun without the flag keeps that unit.
+
+Proof of the repair agent, with the product code changed by hand: the
+new test is the only failure of the Setup, Preferences, CodexRoot and
+ArchivedRoot tests under `archived != "" && archived !=
+serviceDefaultArchived`. A second mutation (the saved value is not
+restored on a rerun) fails the rerun assertion. Both files were restored
+and compared before the last run.
+
+The branch had one commit over the old main. It was rebased onto main
+without a conflict and merged as 1e727d5; the tests of ./cmd/ohya pass
+on main after the rebase.
+=====
