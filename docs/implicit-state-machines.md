@@ -167,7 +167,7 @@ This audit describes the code at `c5ae9c1`. The findings and line numbers refer 
 
 #### B6. Header-first native-ID establishment & embedded-meta detection (`medium`)
 - **Location:** [`internal/codex/parser.go`](../internal/codex/parser.go#L80-L263), [`internal/pi/parser.go`](../internal/pi/parser.go#L75-L214), [`internal/antigravity/parser.go`](../internal/antigravity/parser.go#L99-L262), [`internal/claudecode/parser.go`](../internal/claudecode/parser.go#L88-L161), [`internal/events/events.go`](../internal/events/events.go#L42-L83).
-- **How state is implicitly encoded:** `(base, o.Native, res.Native, o.SourceScope)`, `ohya-synthetic:` prefix re-inference, and `id != rec.Native` → `md["embedded"] = true` in `codex.normalizeSessionMeta`.
+- **How state is implicitly encoded:** `(base, o.Native, res.Native, o.SourceScope)`, the `ohya-synthetic:` prefix of `res.Native` as the only marker of a synthetic record (the parsers set no flag), and `id != rec.Native` → `md["embedded"] = true` in `codex.normalizeSessionMeta`.
 - **States & transitions:** At `base == 0`, line 0 locks `res.Native` to `RealNativeLocked` or `SyntheticLocked` (`ohya-synthetic:<scope>`); `base > 0 && o.Native == ""` returns `ErrNoNative`.
 - **Invariants & risks:** In `codex`/`pi`, a non-header line 0 irrevocably locks the source to `ohya-synthetic:...` and misclassifies real `session_meta` on line 1+ as `embedded=true` (dropping `cwd`/`gitBranch`/`repo`). `codex`/`pi` fail with `ErrNoNative` when `base > 0 && o.Native == "" && len(data) == 0`, unlike `antigravity.Parse` (`L119`).
 
