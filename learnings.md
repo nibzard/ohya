@@ -1,5 +1,43 @@
 # Project learnings
 
+## 2026-12-15 · Fix campaign of the audit
+
+- Give each unit of a fix campaign its own worktree and branch. A fix
+  agent, a review agent, and a repair agent then run at the same time
+  without a conflict. The log of the campaign is
+  `/notes/2026-12-12-ohya-fix-log.md`.
+- A review proves a test with a mutation. A fixture that runs the real
+  command must use a scratch home and a scratch database, or a mutated
+  test runs the command on the state of the host.
+- Move a branch to `main` before its repair, so that the repair reads
+  the documents that the merged units wrote.
+- Two units that each merge clean can still break the build together.
+  One unit added a test that read the exported test clock of
+  `internal/observe`, and a later unit made that clock unexported.
+  Run the tests after the rebase and before the merge.
+- Stop the chain when a resolution script fails. `git add` and
+  `git rebase --continue` after `;` put a conflict block into a commit.
+- A test that asserts an exact age from the real clock fails by chance
+  (4 of 40 runs in one review). Give the test a clock.
+- A child process of a test needs its own log. `make check-race` on
+  `./...` found a race between the copier of a child and a plain
+  buffer that the test read (`cmd/ohya/setup_hub_e2e_test.go`).
+- A field that only tests read can be the only proof of one step.
+  `opencode.SyncStats.Sessions` stays because the mirror files of
+  OpenCode show a cumulative total only.
+- The flag `-cleanup` of TLC 1.8.0 removes the whole `states` directory
+  of the working directory. `tla/run-tlc.sh` passes no such flag and
+  removes only its own state. `make tla` needs a worktree on disk; the
+  passing runs gave Java 2700 MB of heap in a scope of `MemoryMax=4G`.
+- A gate on the frames of a loop does not gate the handshake before
+  it. A hub in `--read-only` mode still pairs a device.
+- The model provider has two limits. The burst limit (`429`, code
+  1302) ends one agent after three refusals about 33 seconds apart.
+  The usage limit stops all agents for five hours. A workflow must
+  retry a stage with a wait that grows.
+- Read a commit hash and a time from `git` and from `date`. A hash or
+  a time from memory is wrong by one entry.
+
 ## 2026-12-14 · Recovery
 
 - [Purge replay](internal/store/purge.go) needs the stored Session ID.
@@ -235,8 +273,10 @@
   stopped with them. The process that used the memory is unknown: the
   kernel log is not readable for my user. A limit of 5 starts in 60
   seconds then kept `ohya.service` and `ohya-serve.service` in the
-  state `failed` for more than 7 hours. Run a heavy check under
-  `systemd-run --scope -p MemoryMax=`, and run `systemctl --user
+  state `failed` for more than 7 hours. The unit template has no start
+  limit since `2f8439f` of 2026-12-14
+  ([ADR 0008](docs/adr/0008-integrated-setup.md)). Run a heavy check
+  under `systemd-run --scope -p MemoryMax=`, and run `systemctl --user
   --failed` before you report.
 
 ## 2026-12-10 · Replica of a large hub
