@@ -12,8 +12,6 @@ var ErrNoExecStart = errors.New("unit holds no ExecStart")
 
 type UnitExecStart struct {
 	Unit string
-	Path string
-	Exec string
 	Args []string
 }
 
@@ -132,7 +130,7 @@ func ScanServeUnits(dir, bin string) ([]UnitExecStart, error) {
 		if err != nil || len(args) == 0 || args[0] != "serve" || !sameExecutable(exec, bin) {
 			continue
 		}
-		units = append(units, UnitExecStart{Unit: filepath.Base(path), Path: path, Exec: exec, Args: args})
+		units = append(units, UnitExecStart{Unit: filepath.Base(path), Args: args})
 	}
 	return units, nil
 }

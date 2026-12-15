@@ -26,19 +26,19 @@ func ruleMatches(r mcpRule, command Command) bool {
 	return r.Name == "ohya" || (len(r.Command) > 0 && reflect.DeepEqual(r.Command, append([]string{command.Command}, command.Args...)))
 }
 
-func readPolicy(path string) (claudePolicy, bool, error) {
+func readPolicy(path string) (claudePolicy, error) {
 	raw, err := readFollowingSymlinks(path)
 	if os.IsNotExist(err) {
-		return claudePolicy{}, false, nil
+		return claudePolicy{}, nil
 	}
 	if err != nil {
-		return claudePolicy{}, false, err
+		return claudePolicy{}, err
 	}
 	var p claudePolicy
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return p, true, fmt.Errorf("cannot parse policy file %s", path)
+		return p, fmt.Errorf("cannot parse policy file %s", path)
 	}
-	return p, true, nil
+	return p, nil
 }
 
 func CheckClaudePolicy(paths []string, managed string, command Command) error {
@@ -47,13 +47,13 @@ func CheckClaudePolicy(paths []string, managed string, command Command) error {
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	administrator, _, err := readPolicy(filepath.Join(managed, "managed-settings.json"))
+	administrator, err := readPolicy(filepath.Join(managed, "managed-settings.json"))
 	if err != nil {
 		return err
 	}
 	policies := []claudePolicy{administrator}
 	for _, path := range paths {
-		p, _, err := readPolicy(path)
+		p, err := readPolicy(path)
 		if err != nil {
 			return err
 		}

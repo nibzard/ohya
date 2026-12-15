@@ -11,11 +11,11 @@ import (
 )
 
 type Client struct {
-	Name       string `json:"name"`
-	Executable string `json:"executable,omitempty"`
-	Config     string `json:"config,omitempty"`
-	Status     string `json:"status"`
-	Detail     string `json:"detail,omitempty"`
+	Name       string
+	Executable string
+	Config     string
+	Status     string
+	Detail     string
 }
 
 type ClientOptions struct {

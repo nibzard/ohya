@@ -142,7 +142,7 @@ func TestScanServeUnits(t *testing.T) {
 		t.Fatalf("units = %+v; want only the matching serve unit", units)
 	}
 	u := units[0]
-	if u.Unit != "ohya-hub.service" || u.Exec != self || !reflect.DeepEqual(u.Args, []string{"serve", "--db", filepath.Join(dir, "hub.db")}) {
+	if u.Unit != "ohya-hub.service" || !reflect.DeepEqual(u.Args, []string{"serve", "--db", filepath.Join(dir, "hub.db")}) {
 		t.Fatalf("unit = %+v", u)
 	}
 
