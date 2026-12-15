@@ -389,7 +389,7 @@ This audit describes the code at `c5ae9c1`. The findings and line numbers refer 
 
 ## 4. Rejected False Positives
 
-1. [`internal/memory/statement.go`](../internal/memory/statement.go#L8-L80) (`singleStatement` / `mark`): Pure single-call lexical scanner over a query string, not a persistent component lifecycle (edge note: `(false, true, false)` rejects `; SELECT 1` as `ErrMultipleStatements`).
+1. [`internal/memory/statement.go`](../internal/memory/statement.go#L8-L80) (`CheckStatement` / `mark`): Pure single-call lexical scanner over a query string, not a persistent component lifecycle (edge note: `(false, true, false)` rejects `; SELECT 1` as `ErrMultipleStatements`).
 2. [`internal/workspace/config.go`](../internal/workspace/config.go#L10-L128) (`parseRemotes` / `parseSection` / `parseValue`): Stateless git INI config parser.
 3. [`internal/buildinfo/buildinfo.go`](../internal/buildinfo/buildinfo.go#L8-L37) (`Identity`) & [`cmd/ohya/doctor_mcp.go`](../cmd/ohya/doctor_mcp.go#L12-L90) (`buildIdentity` / `checkMCPBuilds`): Stateless sentinel string evaluation (`"unknown"`, `"devel"`).
 

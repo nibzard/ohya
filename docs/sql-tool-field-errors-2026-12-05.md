@@ -238,9 +238,11 @@ The limit also applies to values that the hub already stores. Ingest keeps
 records up to 32 MiB (`DefaultMaxRecordBytes`, ADR 0004, amendment of
 2026-11-15). So the hub stores records that the `sql` tool cannot read.
 
-When a query reads such a value, SQLite stops the whole query with
-`SQLITE_TOOBIG`. The text is "query failed: string or blob too big". The
-error names no limit, no column, and no event. No hint is attached.
+Before commit `9d04425`, when a query read such a value, SQLite stopped
+the whole query with `SQLITE_TOOBIG`. The text was "query failed: string
+or blob too big". The error named no limit, no column, and no event. No
+hint was attached. The commit added the hint (candidate A below): the
+error now names the limit and the remedies.
 
 ### Evidence
 
@@ -302,10 +304,13 @@ big" on a source that holds a record above 4 MiB, because the sort must
 evaluate `length` for every row. Verified on 2026-12-05 with the source of
 event 1503835. The same cause applies to the other 12 sources.
 
-### What is not documented
+### What was not documented
 
-`docs/reference.md:474` documents the deadline, the 500 rows, the 256 KiB,
-and the truncation. It does not document the limit of 4 MiB for one value.
+Before commit `9d04425`, `docs/reference.md` documented the deadline, the
+500 rows, the 256 KiB, and the truncation, and not the limit of 4 MiB for
+one value. The commit added the limit to `docs/reference.md`; the
+document now names the limit, its cause, and the remedies
+(`octet_length(raw_json)`, `substr(text, 1, 4000)`).
 
 ## Class 3: query errors (23 errors)
 

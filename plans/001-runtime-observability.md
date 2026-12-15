@@ -174,7 +174,7 @@ Each process writes a bounded asynchronous queue (capacity 256) to its own 8 MiB
 
 Application logs are the portable canonical source for `ohya logs`. Preserve systemd journal stderr output for startup failures. On macOS setup configures a private stderr startup file and safe bounded rotation using the owned installer/service lifecycle; do not introduce an unbounded stdout file. Application log writing failures remain visible on stderr. MCP stdout is exclusively protocol traffic. Redirect or sanitize third-party logging before enabling it; third-party debug modes are not included in default diagnostics.
 
-Source-specific troubleshooting is a separate local `status --sources --limit N` view (default 20, maximum 100) selecting worst known blocked/pending Sources from an in-memory bounded top-N sample. Output Source IDs, safe reason codes, offsets and byte counts, never transcript excerpts or full paths. Return total counts, detail coverage and truncation. Do not retain all Source details indefinitely solely for telemetry.
+Not implemented (checked 2026-12-15): `ohya status` has no `--sources` or `--limit` flag (`cmd/ohya/status.go`). The rest of this paragraph keeps the design. Source-specific troubleshooting is a separate local `status --sources --limit N` view (default 20, maximum 100) selecting worst known blocked/pending Sources from an in-memory bounded top-N sample. Output Source IDs, safe reason codes, offsets and byte counts, never transcript excerpts or full paths. Return total counts, detail coverage and truncation. Do not retain all Source details indefinitely solely for telemetry.
 
 ## Remote inspection and authorization
 

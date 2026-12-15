@@ -117,6 +117,8 @@ One compiled Go binary handles ingestion, synchronization, SQLite storage, and M
 
 No Docker. No PostgreSQL. No cloud account. No vector infrastructure. No background LLM required.
 
+One exception is optional: Ohya Cloud, the managed hub of [ADR 0025](docs/adr/0025-hosted-hub-contracts.md). `ohya cloud enroll` and `ohya cloud migrate` move a self-hosted hub there, and `ohya cloud export` brings it back. An operator who does not run these commands needs no cloud account.
+
 ## Product principles
 
 **Local-first by design.** Your session history stays in your own SQLite database, with encrypted device communication and explicitly authorized access.
@@ -143,7 +145,10 @@ ohya commits to four differences:
 
 1. **Operator-owned shared hub, no third-party server.** Devices pair with
    one-time invitations and sync to a hub the operator runs; nothing
-   outside that hub ever holds the transcripts. Atuin threads are
+   outside that hub ever holds the transcripts. The one exception is
+   Ohya Cloud ([ADR 0025](docs/adr/0025-hosted-hub-contracts.md)): after
+   `ohya cloud migrate`, the managed hub holds the transcripts in place of
+   the hub of the operator. Atuin threads are
    single-user, and its live teams beta is hosted-hub-only, uploading
    shared threads in plaintext to the hosted hub.
 2. **Lossless raw records.** Every original JSONL record is stored byte
