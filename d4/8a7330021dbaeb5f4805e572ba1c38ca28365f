@@ -1,0 +1,17 @@
+Audit entry L130, follow-up F21 of the fix log of 2026-12-12.
+Decision: the loaded target fails on a timeout; no new threshold.
+TestFreshnessSmoke relaxed its assertion on the visibility budget
+when a load was set. Since 6af5db9, `make freshness-load` runs the
+loaded configuration, so a pass said little about freshness.
+The loaded run now fails on the conditions of the default run (a
+sample not visible in OHYA_FRESH_TIMEOUT, a poll query that fails, a
+record that never arrives) and also when a loaded query fails or
+reaches the deadline of OHYA_FRESH_QUERY_TIMEOUT (5 s).
+Proof by hand, five runs of the loaded configuration on this host:
+with the test of the commit before, OHYA_FRESH_TIMEOUT=1ms passes
+(5 samples timed out, 95 overdue) and OHYA_FRESH_QUERY_TIMEOUT=1ns
+passes (22 timeouts per pattern); with the change both fail with the
+new assertions; the default knobs pass (lag max 2.26 s against the
+30 s budget, loaded query max 28 ms against 5 s). The logs are in
+/tmp/ohya-fix/checks/f21.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
