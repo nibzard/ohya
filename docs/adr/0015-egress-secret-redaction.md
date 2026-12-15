@@ -21,7 +21,8 @@ the raw record is the product. The correct boundary for ohya is egress.
 ## Decision
 
 **One fixed, deterministic pattern table in `internal/secrets` runs over
-every string cell of a `sql` result inside the mcpserver Engine, before
+every string cell of a `sql` result inside the `memory.Engine`
+(`internal/memory`), before
 the result is returned.** Matches are replaced by kind-labeled markers
 (`[redacted:github-token]`), and the result carries one additive
 `redactions` count. The local stdio tool and the remote hubsync query and

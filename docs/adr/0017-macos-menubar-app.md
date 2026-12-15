@@ -94,7 +94,7 @@ and script users):
   60 seconds if the clipboard's `changeCount` has not changed.
 - **Egress redaction stays intact.** All search and session previews flow
   through `ohya search --json` and `ohya show --json`, which execute inside
-  `internal/mcpserver`'s read-only engine and apply the ADR 0015 redaction
+  `internal/memory`'s read-only engine and apply the ADR 0015 redaction
   table before bytes leave `ohya`.
 - **Owner-decided destructive actions only.** Revoking a device and applying an
   agent-marked purge (`ohya purge --marked tags.garbage --apply`) require an

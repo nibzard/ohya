@@ -161,4 +161,5 @@ and `net.Conn` values.
 
 The interfaces are removed. The pairing code declares a one-method
 `hubDialer` interface where it consumes it. Tailcat stays isolated in
-`internal/transport/address`; no other package imports it.
+`internal/transport/address`; `cmd/ohya` is the only package that imports
+it.

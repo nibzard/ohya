@@ -74,8 +74,10 @@ this rule.
 - `ohya setup --hub` reports the relay region, the hub's public node key,
   the code expiry, and the device command. In JSON, the code is in one field
   marked secret.
-- Device setup reports pairing, hub version and protocol, the path type
+- Device setup reports pairing, the sync protocol version, the path type
   (direct or relay), the round-trip time, and the upload backlog in bytes.
+  `ohya join` prints these lines and no hub version; `ohya status --remote`
+  reports the version of the hub in its `remote_hub` section.
 - `ohya doctor` on a device reports whether the hub answers, the path type,
   the relay region, the round-trip time, and the compatibility of versions.
   It reads the path from `tailcat.Client.DiscoPing`. It never invents a

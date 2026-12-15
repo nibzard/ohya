@@ -17,10 +17,14 @@ The commands that report facts take a `--json` flag. Text stays the default;
 nothing about the text output changes.
 
 - Covered commands: `ingest --once`, `service status|start|stop|restart`,
-  `search`, `show`, `sessions`, `devices list`, `devices invite`,
-  `devices invite-status`, `devices grant-invite`, `devices revoke-invite`,
-  `devices revoke`, `purge`, `sources reallow`, `rederive`, `doctor`,
-  `usage`, `fleet` (amendment of 2026-12-09), `version` (the observability
+  `search`, `show`, `sessions`, `sql`, `annotate`, `devices list`,
+  `devices invite`, `devices invite-status`, `devices grant-invite`,
+  `devices revoke-invite`, `devices revoke`, `devices reconcile-revocation`,
+  `purge`, `sources reallow`, `sources reconcile-purge`, `rederive`,
+  `doctor`, `usage`, `secrets scan`, `setup`, `uninstall`,
+  `replica enroll|sync|status`,
+  `cloud estimate|enroll|poll|status|export|migrate`,
+  `fleet` (amendment of 2026-12-09), `version` (the observability
   reports `status`, `metrics`, `logs`, and `diagnose` also follow the
   envelope; see their own docs).
 - Not covered, deliberately: `serve`, `mcp`, `join`, and the polling `ingest`
@@ -77,7 +81,9 @@ Timestamps are RFC 3339 UTC strings.
   `--exclude` globs at discovery; it is `{}` when no exclusion is
   configured.
 - `devices list`: `devices` and `invitations`. A device carries `id`,
-  `state`, `paired_at`, `can_invite`, and `revoked_at` (present only on a
+  `state`, `paired_at`, `last_path` and `last_sync_at` (both `null` until
+  the first sync; `last_path` is `direct`, `relay`, or `unknown`),
+  `can_invite`, and `revoked_at` (present only on a
   revoked device).
   An invitation carries `id`, `state`, `used_by` (present only when used),
   `created_at`, `expires_at`, and the derived `expired` flag. Empty
@@ -189,7 +195,7 @@ Every failure maps to exactly one code.
 | `remote_invites_unsupported` | The hub lacks the invitation capability | upgrade ohya on the hub |
 | `invite_permission_required` | A paired device requested an invite without a grant | run `ohya devices grant-invite <device-id>` on the hub |
 | `invite_unavailable` | A device cannot read the requested invitation | check the ID and the device's permission on the hub |
-| `device_already_revoked` | `devices revoke` named an already-revoked identity | revocation is final; re-admission needs a new identity |
+| `device_already_revoked` | `devices revoke`, `devices grant-invite`, or `devices revoke-invite` named an already-revoked identity | revocation is final; re-admission needs a new identity |
 | `service_not_configured` | `service start|stop|restart` found no owned setup receipt | run `ohya setup` (or `ohya setup --hub` for the hub service) first |
 | `service_unit_missing` | the setup receipt exists, but its unit file is missing on disk | run `ohya setup` to recreate the service unit |
 | `service_control_failed` | the user service manager failed a `service` action | check your user service manager and run `ohya doctor` |
@@ -202,7 +208,7 @@ Every failure maps to exactly one code.
 | `query_read_failed` | `ohya sql -` could not read the query from stdin | — |
 | `query_deadline` / `annotate_deadline` | the execution deadline of the engine ended the call: of the local engine, or over `--remote` of a hub that sends its deadline with its own wire code | — |
 | `server_busy` | every query slot of the engine was taken; over `--remote`, the hub has no free query slot, or it serves its bound of connections in total or for this device | `retry once an active query finishes`; for `annotate`: `retry once an active request finishes`; over `--remote`, both hints add `or a connection to the hub closes` |
-| `annotate_rejected` | `annotate` refused the request: it is empty, it breaks a rule of the tool or of the store, or the hub rejected it; a hub below the deadline change sends its deadline as a rejection | for an empty request: `pass one JSON object matching {"operations":[...]}`; otherwise — |
+| `annotate_rejected` | `annotate` refused the request: it is empty, it breaks a rule of the tool or of the store, or the hub rejected it; a hub below the deadline change sends its deadline as a rejection; a hub in `--read-only` mode sends its read-only code ([ADR 0025](0025-hosted-hub-contracts.md)) | for an empty request: `pass one JSON object matching {"operations":[...]}`; when the hub is in read-only mode: `the hub is in read-only mode; retry when the hub accepts writes again`; otherwise — |
 | `annotate_too_large` | the annotate request holds more than 1 MiB; the device refuses it before it connects, and the hub refuses it too | keep the annotate request to at most 1 MiB |
 | `annotate_read_failed` | `ohya annotate -` could not read the request from stdin | — |
 | `annotate_failed` | `annotate` failed with no class above | — |
@@ -213,10 +219,11 @@ Every failure maps to exactly one code.
 
 Classification is by sentinel (`errors.Is`), never by matching message text:
 `watch.ErrStateLost` and `device.ErrUnusable` map to `state_recovery_failed`,
-`registry.ErrDeviceUnknown` and `registry.ErrAlreadyRevoked` to their codes,
+`registry.ErrDeviceUnknown`, `registry.ErrAlreadyRevoked`, and
+`registry.ErrDeviceRevoked` to their codes,
 `hubsync.ErrTransport` to `hub_unreachable` and `annotate_unreachable`.
-Four sentinels of `migrate`, `ErrDiskSpace`, `ErrSyncInProgress`, and
-`ErrStalled` of `replica` map to their codes in the same way. An interrupt
+Six sentinels of `migrate`, `ErrDiskSpace`, `ErrSyncInProgress`, `ErrStalled`,
+and `ErrSeedPending` of `replica` map to their codes in the same way. An interrupt
 wraps `context.Canceled` at the call site of each command that runs once,
 because the hint names that command.
 Failures whose class only the failing call site knows are wrapped there;
