@@ -52,8 +52,8 @@ func TestReadUsageRecordsFailsOnAnUnreadableRecord(t *testing.T) {
 	if err := os.MkdirAll(instanceDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	valid := usageServerLine(t, 1794786000000, "sql", "ok", 1, 1, nil, nil, false, nil)
-	oversized := usageServerLine(t, 1794786100000, "sql", "ok", 1, 1, []string{strings.Repeat("x", 2<<20)}, nil, false, nil)
+	valid := usageServerLine(t, 1794786000000, "sql", "ok", 1, 1, nil, nil, false)
+	oversized := usageServerLine(t, 1794786100000, "sql", "ok", 1, 1, []string{strings.Repeat("x", 2<<20)}, nil, false)
 	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl"), []byte(valid+"\n"+oversized+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

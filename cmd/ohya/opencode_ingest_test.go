@@ -165,10 +165,6 @@ func TestIngestOpenCodeMirrorLossWithoutCheckpointLossHasNoDuplicates(t *testing
 	if err := os.RemoveAll(filepath.Join(f.state, "opencode")); err != nil {
 		t.Fatal(err)
 	}
-	filler := filepath.Join(t.TempDir(), "filler")
-	if err := os.WriteFile(filler, []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	f.message(2, "idle", `{"time":{"created":1011},"outcome":"completed"}`)
 	f.ingest()
 	var settled, sessionCount, hits int

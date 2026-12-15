@@ -126,12 +126,10 @@ func runFleet(t *testing.T, extra ...string) (string, string, int) {
 func decodeFleetJSON(t *testing.T, out string) (fleetReport, map[string]any) {
 	t.Helper()
 	var env struct {
-		SchemaVersion int             `json:"schema_version"`
-		Command       string          `json:"command"`
-		Data          json.RawMessage `json:"data"`
-		Error         *struct {
-			Code string `json:"code"`
-		} `json:"error"`
+		SchemaVersion int              `json:"schema_version"`
+		Command       string           `json:"command"`
+		Data          json.RawMessage  `json:"data"`
+		Error         *json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal([]byte(out), &env); err != nil {
 		t.Fatalf("decode %q: %v", out, err)

@@ -73,7 +73,6 @@ type freshnessSample struct {
 	marker        string
 	appendedAt    time.Time
 	lag           time.Duration
-	queryDur      time.Duration
 	visible       bool
 	timedOut      bool
 	overdue       bool
@@ -1088,7 +1087,6 @@ func measureFreshness(t *testing.T, st *freshnessStack, opts freshnessOptions) *
 			if !s.visible && !s.appendedAt.IsZero() {
 				s.visible = true
 				s.lag = seenAt.Sub(s.appendedAt)
-				s.queryDur = dur
 				s.overdue = s.lag > opts.timeout
 				visibleCount++
 			}

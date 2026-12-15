@@ -206,10 +206,9 @@ func runUsage(t *testing.T, dbPath, stateDir string, extra ...string) (string, s
 func decodeUsageJSON(t *testing.T, output string) usageReport {
 	t.Helper()
 	var envelope struct {
-		SchemaVersion int              `json:"schema_version"`
-		Command       string           `json:"command"`
-		Data          usageReport      `json:"data"`
-		Error         *json.RawMessage `json:"error"`
+		Command string           `json:"command"`
+		Data    usageReport      `json:"data"`
+		Error   *json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal([]byte(output), &envelope); err != nil {
 		t.Fatalf("decode envelope: %v\n%s", err, output)
@@ -451,13 +450,13 @@ func TestUsageReportServerRecords(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := []string{
-		usageServerLine(t, 1794786000000, "sql", "ok", 100, 2048, []string{"events.id", "events.raw_json"}, []string{"count"}, false, nil),
-		usageServerLine(t, 1794786100000, "sql", "timeout", 0, 0, []string{"events.text"}, nil, true, nil),
+		usageServerLine(t, 1794786000000, "sql", "ok", 100, 2048, []string{"events.id", "events.raw_json"}, []string{"count"}, false),
+		usageServerLine(t, 1794786100000, "sql", "timeout", 0, 0, []string{"events.text"}, nil, true),
 	}
 	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	outOfWindow := usageServerLine(t, 1500000000000, "sql", "ok", 1, 2, nil, nil, false, nil)
+	outOfWindow := usageServerLine(t, 1500000000000, "sql", "ok", 1, 2, nil, nil, false)
 	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl.1"), []byte(outOfWindow+"\nnot json at all\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -506,13 +505,13 @@ func TestUsageReportKeepsRecordsBeforeAnUnreadableFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := []string{
-		usageServerLine(t, 1794786000000, "sql", "ok", 100, 2048, nil, nil, false, nil),
-		usageServerLine(t, 1794786100000, "sql", "timeout", 0, 0, nil, nil, false, nil),
+		usageServerLine(t, 1794786000000, "sql", "ok", 100, 2048, nil, nil, false),
+		usageServerLine(t, 1794786100000, "sql", "timeout", 0, 0, nil, nil, false),
 	}
 	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	oversized := usageServerLine(t, 1794786200000, "sql", "ok", 1, 2, []string{strings.Repeat("x", 2<<20)}, nil, false, nil)
+	oversized := usageServerLine(t, 1794786200000, "sql", "ok", 1, 2, []string{strings.Repeat("x", 2<<20)}, nil, false)
 	if err := os.WriteFile(filepath.Join(instanceDir, "usage.jsonl.1"), []byte(oversized+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -764,7 +763,7 @@ func TestParseUsageSince(t *testing.T) {
 	}
 }
 
-func usageServerLine(t *testing.T, ms int64, tool, outcome string, rows, resultBytes int64, reads, functions []string, fts bool, annotateOps map[string]int64) string {
+func usageServerLine(t *testing.T, ms int64, tool, outcome string, rows, resultBytes int64, reads, functions []string, fts bool) string {
 	t.Helper()
 	record := map[string]any{
 		"schema_version": 1,
@@ -785,9 +784,6 @@ func usageServerLine(t *testing.T, ms int64, tool, outcome string, rows, resultB
 		"reads":          reads,
 		"functions":      functions,
 		"fts":            fts,
-	}
-	if annotateOps != nil {
-		record["annotate_ops"] = annotateOps
 	}
 	encoded, err := json.Marshal(record)
 	if err != nil {

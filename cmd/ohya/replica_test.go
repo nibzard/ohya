@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,7 +62,6 @@ type cliFakeReplica struct {
 	committedMS int64
 	deltaStatus int
 	deltaCode   string
-	seedStatus  int
 	stallSeed   bool
 	seedStarted chan struct{}
 }
@@ -175,11 +173,6 @@ func (f *cliFakeReplica) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if r.URL.Path == "/v1/replica/"+f.hubID+"/seed" {
-		if f.seedStatus != 0 {
-			w.Header().Set("Retry-After", "30")
-			w.WriteHeader(f.seedStatus)
-			return
-		}
 		w.Header().Set("X-Hub-ID", f.hubID)
 		w.Header().Set("X-Generation", "1")
 		w.Header().Set("X-Format-Version", "1")
@@ -278,7 +271,7 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 		t.Fatalf("expected search hit %s, got %q", wantSessID, stdout.String())
 	}
 
-	var fbOut, fbErr bytes.Buffer
+	var fbErr bytes.Buffer
 	res, err := recallQueryWithFallback(context.Background(), failingTransportBackend{}, recallTarget{
 		remote:     true,
 		replicaDir: repDir,
@@ -293,7 +286,6 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	if !strings.Contains(fbErr.String(), "falling back to local read-only replica") {
 		t.Fatalf("expected fallback warning on stderr, got %q", fbErr.String())
 	}
-	_ = fbOut
 
 	joinDir := t.TempDir()
 	b, closeB, err := openReplicaMCPBackend(repDir, joinDir, nil, memory.Options{})
@@ -321,8 +313,6 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	if _, err := b.AnnotateAs(context.Background(), "w1", json.RawMessage(`{"operations":[]}`)); err == nil || !strings.Contains(err.Error(), "primary hub unreachable") {
 		t.Fatalf("expected explicit offline annotate error, got %v", err)
 	}
-	_ = time.Second
-	_ = io.Discard
 }
 
 func TestReplicaReadersServeTheFunctionsOfTheStore(t *testing.T) {
