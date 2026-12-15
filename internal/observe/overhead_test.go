@@ -25,7 +25,7 @@ func TestRecorderHotPathAllocations(t *testing.T) {
 	if allocs > 6 {
 		t.Fatalf("recorder hot path allocates %.0f times per pass-shaped call set, want at most 6 (docs/performance.md overhead baseline)", allocs)
 	}
-	if got := rec.DroppedMetrics(); got != 0 {
+	if got := rec.droppedMetrics(); got != 0 {
 		t.Fatalf("hot-path calls dropped %d samples, want 0", got)
 	}
 }

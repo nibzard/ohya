@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+func (w *LogWriter) instanceDir() string { return w.dir }
+
+func (w *LogWriter) droppedCount() uint64 { return w.dropped.Load() }
+
+func (w *LogWriter) coalescedCount() uint64 { return w.coalesced.Load() }
+
 func testLogWriter(t *testing.T, dir string, mutate func(*LogWriterConfig)) (*LogWriter, *Recorder, *SystemClock) {
 	t.Helper()
 	clock := NewSystemClock()
@@ -144,7 +150,7 @@ func TestLogWriterCoalescesBurstWarningsIntoQueuedEntry(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if got := w.Coalesced(); got < 20 {
+	if got := w.coalescedCount(); got < 20 {
 		t.Fatalf("coalesced = %d, want at least 20 of the 31 identical warnings", got)
 	}
 	if got := recorder.Snapshot().Counters["instrumentation_log_coalesced"]; got < 20 {
@@ -196,7 +202,7 @@ func TestLogWriterRotationUnderConcurrentReaders(t *testing.T) {
 	w, _, _ := testLogWriter(t, dir, func(cfg *LogWriterConfig) {
 		cfg.MaxFileBytes = 512
 	})
-	instanceDir := w.Dir()
+	instanceDir := w.instanceDir()
 	var wg sync.WaitGroup
 	stop := make(chan struct{})
 	for r := 0; r < 3; r++ {
@@ -260,7 +266,7 @@ func TestLogWriterDropsWhenQueueIsFull(t *testing.T) {
 	for i := 0; i < 8; i++ {
 		w.Event("ingest", LevelInfo, EventStartup, "", map[string]int64{"i": int64(i)})
 	}
-	if w.Dropped() == 0 {
+	if w.droppedCount() == 0 {
 		t.Fatal("a full queue must drop entries without blocking producers")
 	}
 	close(release)
@@ -287,8 +293,8 @@ func TestLogWriterRejectsInvalidCodesAndOversizeLines(t *testing.T) {
 	}
 	_ = recorder
 	_ = w.Close()
-	if w.Dropped() != 2 {
-		t.Fatalf("dropped = %d, want 2 (invalid code, oversize line)", w.Dropped())
+	if w.droppedCount() != 2 {
+		t.Fatalf("dropped = %d, want 2 (invalid code, oversize line)", w.droppedCount())
 	}
 	entries := readLogLines(t, filepath.Join(dir, w.cfg.Instance.InstanceID, logsFileName))
 	if len(entries) != 1 || entries[0].EventCode != string(EventSummary) || entries[0].Outcome != "final" {
@@ -302,7 +308,7 @@ func TestLogWriterStderrFallbackIsBoundedAndRateLimited(t *testing.T) {
 	w, recorder, _ := testLogWriter(t, dir, func(cfg *LogWriterConfig) {
 		cfg.Stderr = &stderr
 	})
-	instanceDir := w.Dir()
+	instanceDir := w.instanceDir()
 	if err := os.Mkdir(filepath.Join(instanceDir, logsFileName), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +341,7 @@ func TestLogWriterEmitsSummaryWhenActiveAndHeartbeatWhenIdle(t *testing.T) {
 		cfg.HeartbeatInterval = 90 * time.Millisecond
 	})
 	recorder.Add("ingest_events", 1, "inserted")
-	path := filepath.Join(w.Dir(), logsFileName)
+	path := filepath.Join(w.instanceDir(), logsFileName)
 	deadline := time.Now().Add(3 * time.Second)
 	var summary, heartbeat int
 	for time.Now().Before(deadline) {

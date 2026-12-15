@@ -85,27 +85,6 @@ type LogEntry struct {
 	CorrelationID string           `json:"correlation_id,omitempty"`
 }
 
-func NewLogEntry(clock Clock, instanceID, component string, level Level, code EventCode) (LogEntry, error) {
-	if clock == nil {
-		return LogEntry{}, errors.New("observe: log entry needs a clock")
-	}
-	if _, err := code.Curated(); err != nil {
-		return LogEntry{}, err
-	}
-	entry := LogEntry{
-		FormatVersion: LogFormatVersion,
-		TimeMS:        clock.WallMS(),
-		InstanceID:    instanceID,
-		Component:     component,
-		Level:         level,
-		EventCode:     string(code),
-	}
-	if err := entry.Validate(); err != nil {
-		return LogEntry{}, err
-	}
-	return entry, nil
-}
-
 func (e LogEntry) Validate() error {
 	if e.FormatVersion != LogFormatVersion {
 		return fmt.Errorf("observe: log format version %d is unsupported, want %d", e.FormatVersion, LogFormatVersion)

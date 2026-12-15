@@ -174,8 +174,6 @@ func NewPublisher(cfg PublisherConfig) (*Publisher, error) {
 	return p, nil
 }
 
-func (p *Publisher) Dir() string { return p.dir }
-
 func (p *Publisher) run() {
 	defer close(p.done)
 	ticker := time.NewTicker(p.cfg.Interval)

@@ -106,10 +106,6 @@ func (w *UsageWriter) Record(r UsageRecord) bool {
 	}
 }
 
-func (w *UsageWriter) Dropped() uint64 { return w.dropped.Load() }
-
-func (w *UsageWriter) Failed() uint64 { return w.failed.Load() }
-
 func (w *UsageWriter) Close() error {
 	w.mu.Lock()
 	if !w.closed {

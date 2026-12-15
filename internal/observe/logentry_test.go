@@ -38,40 +38,16 @@ func TestEveryEventCodeHasCuratedMessage(t *testing.T) {
 	}
 }
 
-func TestNewLogEntry(t *testing.T) {
-	clock := NewFakeClock(1794840423123)
-	entry, err := NewLogEntry(clock, "3f9b2c1d8e4a7f60b5d3c2a19e8f7b6d", "ingest", LevelWarn, EventCheckpointFailed)
-	if err != nil {
-		t.Fatalf("NewLogEntry: %v", err)
-	}
-	if entry.FormatVersion != LogFormatVersion {
-		t.Errorf("format version = %d", entry.FormatVersion)
-	}
-	if entry.TimeMS != 1794840423123 {
-		t.Errorf("timestamp = %d, want the wall clock value", entry.TimeMS)
-	}
-	if err := entry.Validate(); err != nil {
-		t.Fatalf("validate: %v", err)
-	}
-}
-
-func TestNewLogEntryRejectsUnknownCode(t *testing.T) {
-	clock := NewFakeClock(1794840423123)
-	if _, err := NewLogEntry(clock, "3f9b2c1d8e4a7f60b5d3c2a19e8f7b6d", "ingest", LevelInfo, EventCode("freeform")); err == nil {
-		t.Fatal("unknown event code must be refused at construction")
-	}
-	if _, err := NewLogEntry(nil, "i", "ingest", LevelInfo, EventStartup); err == nil {
-		t.Fatal("missing clock must be refused")
-	}
-}
-
 func TestLogEntryValidateRejectsDegradedShapes(t *testing.T) {
 	base := func() LogEntry {
-		entry, err := NewLogEntry(NewFakeClock(1794840423123), "3f9b2c1d8e4a7f60b5d3c2a19e8f7b6d", "ingest", LevelWarn, EventQueryTimeout)
-		if err != nil {
-			t.Fatalf("NewLogEntry: %v", err)
+		return LogEntry{
+			FormatVersion: LogFormatVersion,
+			TimeMS:        1794840423123,
+			InstanceID:    "3f9b2c1d8e4a7f60b5d3c2a19e8f7b6d",
+			Component:     "ingest",
+			Level:         LevelWarn,
+			EventCode:     string(EventQueryTimeout),
 		}
-		return entry
 	}
 	cases := []struct {
 		name   string
@@ -132,7 +108,7 @@ func TestLogEntryCarriesNoErrorText(t *testing.T) {
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	raw, err := os.ReadFile(filepath.Join(w.Dir(), logsFileName))
+	raw, err := os.ReadFile(filepath.Join(w.instanceDir(), logsFileName))
 	if err != nil {
 		t.Fatalf("read events.jsonl: %v", err)
 	}
@@ -190,23 +166,5 @@ func TestSystemClockIsUsable(t *testing.T) {
 	time.Sleep(2 * time.Millisecond)
 	if clock.Monotonic() <= 0 {
 		t.Error("monotonic time must advance")
-	}
-}
-
-func TestFakeClockAdvancesIndependently(t *testing.T) {
-	clock := NewFakeClock(1794837600000)
-	if clock.Monotonic() != 0 || clock.WallMS() != 1794837600000 {
-		t.Fatalf("fake clock must start at zero monotonic and the given wall time")
-	}
-	clock.Advance(1500 * time.Millisecond)
-	if clock.Monotonic() != 1500*time.Millisecond {
-		t.Errorf("monotonic = %v", clock.Monotonic())
-	}
-	if clock.WallMS() != 1794837601500 {
-		t.Errorf("wall = %d", clock.WallMS())
-	}
-	clock.SetWallMS(1794830000000)
-	if clock.Monotonic() != 1500*time.Millisecond {
-		t.Errorf("a wall change must not move monotonic time: %v", clock.Monotonic())
 	}
 }

@@ -48,7 +48,7 @@ func TestDeltaIsExactWithinOneInstance(t *testing.T) {
 
 func TestDeltaAcrossInstancesIsUnavailable(t *testing.T) {
 	first := testInstance(t)
-	second, err := NewInstance("/home/example/.ohya", "d63898e", false, NewFakeClock(1794837600000), RoleIngest)
+	second, err := NewInstance("/home/example/.ohya", "d63898e", false, newFakeClock(1794837600000), RoleIngest)
 	if err != nil {
 		t.Fatalf("NewInstance: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestDeltaMonotonicRegressionYieldsNoElapsed(t *testing.T) {
 }
 
 func TestRecorderSurvivesBackwardWallClockJump(t *testing.T) {
-	clock := NewFakeClock(1794837600000)
+	clock := newFakeClock(1794837600000)
 	recorder, err := NewRecorder(testInstance(t), clock)
 	if err != nil {
 		t.Fatalf("NewRecorder: %v", err)

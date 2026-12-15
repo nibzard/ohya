@@ -134,12 +134,6 @@ func (r *Recorder) Resource(name string, reading Reading) {
 	r.resources[name] = reading
 }
 
-func (r *Recorder) DroppedMetrics() uint64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.dropped
-}
-
 func (r *Recorder) Snapshot() Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()

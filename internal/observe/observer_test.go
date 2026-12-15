@@ -41,7 +41,7 @@ func TestCatalogCoversPassAndCheckpointIO(t *testing.T) {
 			t.Errorf("metric %s missing from the catalogue", name)
 		}
 	}
-	set, ok := LabelSet("failure_kind")
+	set, ok := labelSet("failure_kind")
 	if !ok {
 		t.Fatal("failure_kind label set missing")
 	}
@@ -70,7 +70,7 @@ func observerRecordingSnapshot(t *testing.T, observer Observer) Snapshot {
 }
 
 func TestGaugeGroupSumsPerSlotWatchGauges(t *testing.T) {
-	clock := NewFakeClock(1_000_000)
+	clock := newFakeClock(1_000_000)
 	clock.Advance(250 * time.Millisecond)
 	inst, err := NewInstance("group-test", "", false, clock, RoleJoin)
 	if err != nil {

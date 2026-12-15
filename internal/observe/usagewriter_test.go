@@ -9,12 +9,16 @@ import (
 	"testing"
 )
 
+func (w *UsageWriter) droppedCount() uint64 { return w.dropped.Load() }
+
+func (w *UsageWriter) failedCount() uint64 { return w.failed.Load() }
+
 func newUsageWriter(t *testing.T, dir string, mutate func(*UsageWriterConfig)) *UsageWriter {
 	t.Helper()
 	cfg := UsageWriterConfig{
 		Dir:      dir,
 		Instance: validUsageInstance(),
-		Clock:    NewFakeClock(1794840423123),
+		Clock:    newFakeClock(1794840423123),
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -134,8 +138,8 @@ func TestUsageWriterDropsInvalidRecords(t *testing.T) {
 	if w.Record(record) {
 		t.Fatal("invalid record accepted")
 	}
-	if w.Dropped() != 1 {
-		t.Fatalf("dropped = %d, want 1", w.Dropped())
+	if w.droppedCount() != 1 {
+		t.Fatalf("dropped = %d, want 1", w.droppedCount())
 	}
 	if err := w.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
@@ -154,8 +158,8 @@ func TestUsageWriterRejectsRecordAfterClose(t *testing.T) {
 	if w.Record(usageTestRecord(1)) {
 		t.Fatal("record accepted after close")
 	}
-	if w.Dropped() != 1 {
-		t.Fatalf("dropped = %d, want 1", w.Dropped())
+	if w.droppedCount() != 1 {
+		t.Fatalf("dropped = %d, want 1", w.droppedCount())
 	}
 }
 
@@ -217,7 +221,7 @@ func TestUsageWriterCountsWriteFailures(t *testing.T) {
 	if err := w.Close(); err == nil {
 		t.Fatal("Close must report the write failure")
 	}
-	if w.Failed() == 0 {
+	if w.failedCount() == 0 {
 		t.Error("write failures not counted")
 	}
 }
@@ -231,7 +235,7 @@ func TestUsageWriterRejectsSymlinkedInstanceDir(t *testing.T) {
 	if _, err := NewUsageWriter(UsageWriterConfig{
 		Dir:      dir,
 		Instance: validUsageInstance(),
-		Clock:    NewFakeClock(1),
+		Clock:    newFakeClock(1),
 	}); err == nil {
 		t.Fatal("symlinked instance directory accepted")
 	}
@@ -254,7 +258,7 @@ func TestUsageWriterRejectsSymlinkedFile(t *testing.T) {
 	if err := w.Close(); err == nil {
 		t.Fatal("symlinked usage file accepted")
 	}
-	if w.Failed() == 0 {
+	if w.failedCount() == 0 {
 		t.Error("write failures not counted")
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
@@ -263,7 +267,7 @@ func TestUsageWriterRejectsSymlinkedFile(t *testing.T) {
 }
 
 func TestUsageWriterConfigValidation(t *testing.T) {
-	clock := NewFakeClock(1)
+	clock := newFakeClock(1)
 	cases := []struct {
 		name string
 		cfg  UsageWriterConfig

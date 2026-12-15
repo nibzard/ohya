@@ -18,6 +18,8 @@ import (
 	"time"
 )
 
+func (p *Publisher) instanceDir() string { return p.dir }
+
 func testPublisherConfig(t *testing.T, dir string) PublisherConfig {
 	t.Helper()
 	clock := NewSystemClock()
@@ -56,7 +58,7 @@ func TestPublisherWritesStartupPeriodicAndFinalSnapshots(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)
 	}
-	instanceDir := publisher.Dir()
+	instanceDir := publisher.instanceDir()
 	first := readSnapshotFile(t, instanceDir)
 	if first.Counters["discovery_scans"] != 0 {
 		t.Fatalf("startup snapshot must decode: %+v", first)
@@ -101,14 +103,14 @@ func TestPublisherFilePermissionsArePrivate(t *testing.T) {
 		t.Fatalf("NewPublisher: %v", err)
 	}
 	defer publisher.Close()
-	info, err := os.Stat(publisher.Dir())
+	info, err := os.Stat(publisher.instanceDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	if info.Mode().Perm() != 0o700 {
 		t.Errorf("instance dir mode = %o, want 0700", info.Mode().Perm())
 	}
-	snapshot, err := os.Stat(filepath.Join(publisher.Dir(), snapshotFileName))
+	snapshot, err := os.Stat(filepath.Join(publisher.instanceDir(), snapshotFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +135,7 @@ func TestPublisherSnapshotBoundTruncatesDetailsAndKeepsCounters(t *testing.T) {
 		t.Fatalf("NewPublisher: %v", err)
 	}
 	defer publisher.Close()
-	raw, err := os.ReadFile(filepath.Join(publisher.Dir(), snapshotFileName))
+	raw, err := os.ReadFile(filepath.Join(publisher.instanceDir(), snapshotFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +168,7 @@ func TestPublisherHistoryAppendsPerIntervalAndPrunesByBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewPublisher: %v", err)
 	}
-	path := filepath.Join(publisher.Dir(), historyFileName)
+	path := filepath.Join(publisher.instanceDir(), historyFileName)
 	var lines []string
 	deadline := time.Now().Add(5 * time.Second)
 	for {
@@ -344,14 +346,14 @@ func TestPublisherPutsTheFirstWriteErrorCodeIntoTheNextSnapshot(t *testing.T) {
 	if !reflect.DeepEqual(final.WriteErrors, want) {
 		t.Fatalf("in-memory write errors = %+v, want %+v", final.WriteErrors, want)
 	}
-	raw, err := os.ReadFile(filepath.Join(publisher.Dir(), snapshotFileName))
+	raw, err := os.ReadFile(filepath.Join(publisher.instanceDir(), snapshotFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if bytes.Contains(raw, []byte(secret)) {
 		t.Fatalf("the snapshot holds the text of the failed write: %s", raw)
 	}
-	snapshot := readSnapshotFile(t, publisher.Dir())
+	snapshot := readSnapshotFile(t, publisher.instanceDir())
 	if !reflect.DeepEqual(snapshot.WriteErrors, want) {
 		t.Fatalf("published write errors = %+v, want %+v", snapshot.WriteErrors, want)
 	}
@@ -372,7 +374,7 @@ func TestPublisherOmitsWriteErrorsWhileEveryWriteSucceeds(t *testing.T) {
 		t.Fatalf("NewPublisher: %v", err)
 	}
 	t.Cleanup(func() { _ = publisher.Close() })
-	raw, err := os.ReadFile(filepath.Join(publisher.Dir(), snapshotFileName))
+	raw, err := os.ReadFile(filepath.Join(publisher.instanceDir(), snapshotFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -556,7 +558,7 @@ func TestConcurrentPublishersAndRecordersStayConsistent(t *testing.T) {
 	}
 	wg.Wait()
 	publisher.Close()
-	snapshot := readSnapshotFile(t, publisher.Dir())
+	snapshot := readSnapshotFile(t, publisher.instanceDir())
 	if snapshot.Counters["parse_records{parse_result=normalized}"] != 800 {
 		t.Errorf("counter = %d, want 800", snapshot.Counters["parse_records{parse_result=normalized}"])
 	}
@@ -658,7 +660,7 @@ func TestPublisherPeriodicallyCleansStaleInstances(t *testing.T) {
 
 func TestPublisherHistoryCadenceDoesNotSlipOnTickJitter(t *testing.T) {
 	dir := t.TempDir()
-	clock := NewFakeClock(1_000_000)
+	clock := newFakeClock(1_000_000)
 	inst, err := NewInstance(dir, "d63898e", false, clock, RoleJoin)
 	if err != nil {
 		t.Fatal(err)
@@ -690,7 +692,7 @@ func TestPublisherHistoryCadenceDoesNotSlipOnTickJitter(t *testing.T) {
 		p.tick()
 	}
 
-	raw, err := os.ReadFile(filepath.Join(p.Dir(), historyFileName))
+	raw, err := os.ReadFile(filepath.Join(p.instanceDir(), historyFileName))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -702,7 +704,7 @@ func TestPublisherHistoryCadenceDoesNotSlipOnTickJitter(t *testing.T) {
 
 func TestPublisherCloseAppendsFinalHistorySampleWhenElapsed(t *testing.T) {
 	dir := t.TempDir()
-	clock := NewFakeClock(2_000_000)
+	clock := newFakeClock(2_000_000)
 	inst, err := NewInstance(dir, "d63898e", false, clock, RoleMCP)
 	if err != nil {
 		t.Fatal(err)
@@ -727,7 +729,7 @@ func TestPublisherCloseAppendsFinalHistorySampleWhenElapsed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	raw, err := os.ReadFile(filepath.Join(p.Dir(), historyFileName))
+	raw, err := os.ReadFile(filepath.Join(p.instanceDir(), historyFileName))
 	if err != nil {
 		t.Fatal(err)
 	}

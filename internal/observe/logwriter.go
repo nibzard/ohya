@@ -123,8 +123,6 @@ func NewLogWriter(cfg LogWriterConfig) (*LogWriter, error) {
 	return w, nil
 }
 
-func (w *LogWriter) Dir() string { return w.dir }
-
 func (w *LogWriter) Event(component string, level Level, code EventCode, outcome string, counts map[string]int64) bool {
 	entry := LogEntry{
 		FormatVersion: LogFormatVersion,
@@ -200,9 +198,6 @@ func (w *LogWriter) drop() {
 		w.cfg.Recorder.Add("instrumentation_log_dropped", 1)
 	}
 }
-
-func (w *LogWriter) Dropped() uint64   { return w.dropped.Load() }
-func (w *LogWriter) Coalesced() uint64 { return w.coalesced.Load() }
 
 func (w *LogWriter) Close() error {
 	w.closeOnce.Do(func() {

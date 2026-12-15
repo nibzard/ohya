@@ -9,9 +9,15 @@ import (
 	"time"
 )
 
+func (r *Recorder) droppedMetrics() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.dropped
+}
+
 func testInstance(t *testing.T) Instance {
 	t.Helper()
-	instance, err := NewInstance("/home/example/.ohya", "d63898e", false, NewFakeClock(1794837600000), RoleIngest)
+	instance, err := NewInstance("/home/example/.ohya", "d63898e", false, newFakeClock(1794837600000), RoleIngest)
 	if err != nil {
 		t.Fatalf("NewInstance: %v", err)
 	}
@@ -20,7 +26,7 @@ func testInstance(t *testing.T) Instance {
 
 func testRecorder(t *testing.T) *Recorder {
 	t.Helper()
-	recorder, err := NewRecorder(testInstance(t), NewFakeClock(1794837600000))
+	recorder, err := NewRecorder(testInstance(t), newFakeClock(1794837600000))
 	if err != nil {
 		t.Fatalf("NewRecorder: %v", err)
 	}
@@ -45,7 +51,7 @@ func TestNewInstanceIDIsUniqueHex(t *testing.T) {
 }
 
 func TestNewInstanceRejectsUnknownRole(t *testing.T) {
-	clock := NewFakeClock(1794837600000)
+	clock := newFakeClock(1794837600000)
 	if _, err := NewInstance("", "", false, clock, Role("scheduler")); err == nil {
 		t.Fatal("unknown role must be rejected")
 	}
@@ -107,7 +113,7 @@ func TestRecorderDropsInvalidCalls(t *testing.T) {
 	recorder.Set("ingest_events", 5, "inserted")
 	recorder.Add("ingest_events", 5, "inserted", "extra")
 	recorder.Observe("parse_duration", -time.Second, "codex")
-	if got := recorder.DroppedMetrics(); got != 4 {
+	if got := recorder.droppedMetrics(); got != 4 {
 		t.Fatalf("dropped = %d, want 4", got)
 	}
 	snapshot := recorder.Snapshot()
@@ -166,8 +172,8 @@ func TestRecorderMapsUnknownLabelValueToFallback(t *testing.T) {
 	if snapshot.Counters["ingest_events{event_result=other}"] != 1 {
 		t.Errorf("unknown result must fold into the fallback label value: %v", snapshot.Counters)
 	}
-	if recorder.DroppedMetrics() != 0 {
-		t.Errorf("fallback mapping must not count as dropped: %d", recorder.DroppedMetrics())
+	if recorder.droppedMetrics() != 0 {
+		t.Errorf("fallback mapping must not count as dropped: %d", recorder.droppedMetrics())
 	}
 }
 
@@ -197,8 +203,8 @@ func TestRecorderSeriesBoundExact(t *testing.T) {
 	}
 	snapshot := recorder.Snapshot()
 	series := len(snapshot.Counters) + len(snapshot.Gauges) + len(snapshot.Durations)
-	if series != SeriesBound() {
-		t.Fatalf("series = %d, want catalogue bound %d", series, SeriesBound())
+	if series != seriesBound() {
+		t.Fatalf("series = %d, want catalogue bound %d", series, seriesBound())
 	}
 }
 
@@ -223,8 +229,8 @@ func TestRecorderJunkLabelsStayBounded(t *testing.T) {
 	}
 	snapshot := recorder.Snapshot()
 	series := len(snapshot.Counters) + len(snapshot.Gauges) + len(snapshot.Durations)
-	if series > SeriesBound() {
-		t.Fatalf("series = %d exceeds catalogue bound %d", series, SeriesBound())
+	if series > seriesBound() {
+		t.Fatalf("series = %d exceeds catalogue bound %d", series, seriesBound())
 	}
 }
 
@@ -358,7 +364,7 @@ func TestResolveDropsMetricWithUndeclaredLabel(t *testing.T) {
 	defer delete(catalogIndex, "test_undeclared_label")
 	recorder := testRecorder(t)
 	recorder.Add("test_undeclared_label", 1, "any")
-	if recorder.DroppedMetrics() != 1 {
+	if recorder.droppedMetrics() != 1 {
 		t.Fatal("an undeclared catalogue label must drop the call, not panic")
 	}
 	if got := recorder.Snapshot().Counters["instrumentation_metrics_dropped"]; got != 1 {
@@ -371,7 +377,7 @@ func TestResolveDropsMetricWithUndeclaredLabel(t *testing.T) {
 
 func TestRecorderRejectsInvalidInstance(t *testing.T) {
 	bad := Instance{InstanceID: "nothex", PID: 1, Roles: []string{"ingest"}, StartWallMS: 1}
-	if _, err := NewRecorder(bad, NewFakeClock(1)); err == nil {
+	if _, err := NewRecorder(bad, newFakeClock(1)); err == nil {
 		t.Fatal("invalid instance must be rejected")
 	}
 	if _, err := NewRecorder(testInstance(t), nil); err == nil {

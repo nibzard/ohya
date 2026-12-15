@@ -150,24 +150,3 @@ func SeriesKey(name string, labelValues ...string) string {
 	}
 	return name + "{" + strings.Join(rendered, ",") + "}"
 }
-
-func LabelSet(name string) (LabelValues, bool) {
-	set, ok := labelSets[name]
-	return set, ok
-}
-
-func SeriesBound() int {
-	total := 0
-	for _, m := range Catalog {
-		series := 1
-		for _, name := range m.Labels {
-			set, ok := labelSets[name]
-			if !ok {
-				continue
-			}
-			series *= len(set.Values)
-		}
-		total += series
-	}
-	return total
-}

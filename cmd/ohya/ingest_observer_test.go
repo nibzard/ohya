@@ -257,7 +257,7 @@ func TestJoinDiscoverRecordsScanMetrics(t *testing.T) {
 	if err := os.WriteFile(session, []byte("{}\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	clock := observe.NewFakeClock(1_000_000)
+	clock := observertest.NewFakeClock(1_000_000)
 	clock.Advance(42 * time.Millisecond)
 	inst, err := observe.NewInstance(dir, "rev", false, clock, observe.RoleJoin)
 	if err != nil {

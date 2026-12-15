@@ -6,6 +6,27 @@ import (
 	"time"
 )
 
+func labelSet(name string) (LabelValues, bool) {
+	set, ok := labelSets[name]
+	return set, ok
+}
+
+func seriesBound() int {
+	total := 0
+	for _, m := range Catalog {
+		series := 1
+		for _, name := range m.Labels {
+			set, ok := labelSets[name]
+			if !ok {
+				continue
+			}
+			series *= len(set.Values)
+		}
+		total += series
+	}
+	return total
+}
+
 func TestCatalogNamesAreUnique(t *testing.T) {
 	seen := make(map[string]bool, len(Catalog))
 	for _, metric := range Catalog {
@@ -82,8 +103,8 @@ func TestSeriesBoundMatchesCatalogue(t *testing.T) {
 		}
 		want += series
 	}
-	if SeriesBound() != want {
-		t.Fatalf("SeriesBound = %d, want %d", SeriesBound(), want)
+	if seriesBound() != want {
+		t.Fatalf("SeriesBound = %d, want %d", seriesBound(), want)
 	}
 	if want > 4096 {
 		t.Fatalf("catalogue series bound %d exceeds the fixed catalogue ceiling", want)
