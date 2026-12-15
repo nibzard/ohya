@@ -142,7 +142,7 @@ func (r *rowsFailingAfterTheFirst) Next(dest []driver.Value) error {
 type rowsConnector struct{ rows driver.Rows }
 
 func (c rowsConnector) Connect(context.Context) (driver.Conn, error) {
-	return rowsConn{c.rows}, nil
+	return rowsConn(c), nil
 }
 func (c rowsConnector) Driver() driver.Driver { return rowsDriver{} }
 

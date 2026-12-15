@@ -563,17 +563,13 @@ func TestNoSourceHoldsTwoRealSessions(t *testing.T) {
 	main, _ := parseFixture(t, "main-session.jsonl", "src-cl-main")
 	mustRegisterAs(t, hub, "src-cl-main", deviceHex, "claude-code", "/home/claude/main-session.jsonl")
 	b := Batch{SourceID: "src-cl-main", DeviceID: deviceHex}
-	for i := range main {
-		b.Events = append(b.Events, main[i])
-	}
+	b.Events = append(b.Events, main...)
 	mustIngest(t, hub, b)
 
 	sub, _ := parseFixture(t, "subagent-session.jsonl", "src-cl-sub")
 	mustRegisterAs(t, hub, "src-cl-sub", deviceHex, "claude-code", "/home/claude/subagent-session.jsonl")
 	b = Batch{SourceID: "src-cl-sub", DeviceID: deviceHex}
-	for i := range sub {
-		b.Events = append(b.Events, sub[i])
-	}
+	b.Events = append(b.Events, sub...)
 	mustIngest(t, hub, b)
 
 	mustRegisterAs(t, hub, "src-cx-1", otherDeviceHex, "codex", "/home/codex/rollout.jsonl")
@@ -632,9 +628,7 @@ func TestPurgeSyntheticCompanionFollowsSource(t *testing.T) {
 	mixed, _ := parseFixture(t, "subagent-session.jsonl", "src-mixed")
 	mustRegisterAs(t, hub, "src-mixed", deviceHex, "claude-code", "/home/claude/subagent-session.jsonl")
 	b := Batch{SourceID: "src-mixed", DeviceID: deviceHex}
-	for i := range mixed {
-		b.Events = append(b.Events, mixed[i])
-	}
+	b.Events = append(b.Events, mixed...)
 	mustIngest(t, hub, b)
 	var realSession string
 	if err := hub.Writer().QueryRow(
