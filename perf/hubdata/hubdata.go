@@ -44,13 +44,12 @@ func OpenReadOnly(path string) (*sql.DB, error) {
 type Session struct {
 	ID         string
 	DeviceID   string
-	Agent      string
 	EventCount int64
 }
 
 func LargestSessions(db *sql.DB, limit int) ([]Session, error) {
 	rows, err := db.Query(`
-		SELECT id, device_id, agent, event_count
+		SELECT id, device_id, event_count
 		FROM sessions
 		WHERE event_count > 0
 		ORDER BY event_count DESC, id
@@ -62,7 +61,7 @@ func LargestSessions(db *sql.DB, limit int) ([]Session, error) {
 	var out []Session
 	for rows.Next() {
 		var s Session
-		if err := rows.Scan(&s.ID, &s.DeviceID, &s.Agent, &s.EventCount); err != nil {
+		if err := rows.Scan(&s.ID, &s.DeviceID, &s.EventCount); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -72,7 +71,7 @@ func LargestSessions(db *sql.DB, limit int) ([]Session, error) {
 
 func AllSessions(db *sql.DB) ([]Session, error) {
 	rows, err := db.Query(`
-		SELECT id, device_id, agent, event_count
+		SELECT id, device_id, event_count
 		FROM sessions
 		ORDER BY id`)
 	if err != nil {
@@ -82,29 +81,7 @@ func AllSessions(db *sql.DB) ([]Session, error) {
 	var out []Session
 	for rows.Next() {
 		var s Session
-		if err := rows.Scan(&s.ID, &s.DeviceID, &s.Agent, &s.EventCount); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
-}
-
-func AgentSessions(db *sql.DB, agent string, limit int) ([]Session, error) {
-	rows, err := db.Query(`
-		SELECT id, device_id, agent, event_count
-		FROM sessions
-		WHERE agent = ? AND event_count > 0
-		ORDER BY event_count DESC, id
-		LIMIT ?`, agent, limit)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Session
-	for rows.Next() {
-		var s Session
-		if err := rows.Scan(&s.ID, &s.DeviceID, &s.Agent, &s.EventCount); err != nil {
+		if err := rows.Scan(&s.ID, &s.DeviceID, &s.EventCount); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -125,7 +102,7 @@ func SampleAgentSessions(db *sql.DB, agent string, stride int) ([]Session, error
 		stride = 1
 	}
 	rows, err := db.Query(`
-		SELECT id, device_id, agent, event_count
+		SELECT id, device_id, event_count
 		FROM sessions
 		WHERE agent = ? AND event_count > 0
 		ORDER BY id`, agent)
@@ -137,7 +114,7 @@ func SampleAgentSessions(db *sql.DB, agent string, stride int) ([]Session, error
 	i := 0
 	for rows.Next() {
 		var s Session
-		if err := rows.Scan(&s.ID, &s.DeviceID, &s.Agent, &s.EventCount); err != nil {
+		if err := rows.Scan(&s.ID, &s.DeviceID, &s.EventCount); err != nil {
 			return nil, err
 		}
 		if i%stride == 0 {
