@@ -1452,17 +1452,21 @@ the raw counters, gauges, duration histograms, resources, and
 `write_errors` cause codes from the snapshot. Findings carry a stable
 code, severity, evidence, and hint:
 `instance_terminated`, `instance_stale`, `instance_unreadable`,
-`instance_unsupported_version`, `not_set_up` (no owned service and no
+`instance_unsupported_version`, `instance_no_snapshot` (an instance
+directory holds no snapshot yet), `not_set_up` (no owned service and no
 running instance), `no_instances`, `instance_not_found` (the id of
 `--instance` names no instance directory), `no_matching_instance` (the
 `--role` filter matches no instance that publishes there),
 `multiple_instances`,
 `pending_backlog`, `upload_backlog`, `sources_stopped`,
+`source_refresh_failed` (the evidence names the instance and the agent),
 `discovery_truncated`, `telemetry_write_failed` (the evidence names
 each failed target with its count and cause code),
 `device_identity_unusable` (error),
 `device_identity_mismatch` (error), `remote_status_unsupported`,
-`remote_status_failed`. Instances are never merged; a null value and a
+`remote_status_failed`. The report adds `observation_current` (ok) when
+the findings so far hold no warning and no error: every selected
+instance published a fresh snapshot. Instances are never merged; a null value and a
 zero value stay distinct. `--remote` opens one short-lived authenticated
 connection to the hub (negotiating `CapRemoteStatus` via
 `caps`/`welcome`), fetches cached hub aggregates (hub identity and device ID,
