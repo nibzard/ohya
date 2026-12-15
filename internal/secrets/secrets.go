@@ -46,7 +46,7 @@ var table = []Pattern{
 		re:        regexp.MustCompile("[\u200B\u2060\u202A-\u202E\u2066-\u2069]+"),
 		invisible: true},
 	{ID: "env-assignment",
-		re:      regexp.MustCompile(`(^|[^A-Za-z0-9_])((?:[A-Z][A-Z0-9_]*)?(?:API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|PASSWD)=)("[^"\n]{8,}"|'[^'\n]{8,}'|[^"'\s\[{),;{$][^"'\s\[{),;]{7,})`),
+		re:      regexp.MustCompile(`(^|[^A-Za-z0-9_])((?:[A-Z][A-Z0-9_]*)?(?:API_KEY|ACCESS_KEY|SECRET_KEY|PRIVATE_KEY|TOKEN|SECRET|PASSWORD|PASSPHRASE|PASSWD)=)("[^"\n]{8,}"|\\"(?:[^"\\\n\[]|\\(?:\\\\"|[^"n\n]))(?:[^"\\\n]|\\(?:\\\\"|[^"n\n])){7,}\\"|'[^'\n]{8,}'|[^"'\s\[{),;{$][^"'\s\[{),;]{7,})`),
 		keep:    []int{1, 2},
 		anchors: []string{"KEY=", "TOKEN=", "SECRET=", "PASSWORD=", "PASSPHRASE=", "PASSWD="}},
 }

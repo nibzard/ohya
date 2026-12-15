@@ -70,6 +70,12 @@ func TestRedactMatchesRealShapedSecrets(t *testing.T) {
 			"env-assignment", "correct-horse-battery"},
 		{"quoted env assignment", `SERVICE_API_KEY="` + repeat("m", 20) + `"`,
 			"env-assignment", repeat("m", 20)},
+		{"json-escaped quoted env assignment", `{"cmd":"export API_KEY=\"supersecret123\""}`,
+			"env-assignment", "supersecret123"},
+		{"json-escaped quoted env assignment with spaces and escaped quote", `{"cmd":"PASSPHRASE=\"correct \\\"horse\\\" battery\""}`,
+			"env-assignment", "battery"},
+		{"json-escaped quoted env assignment with literal backslash", `{"cmd":"DB_PASSWORD=\"pass1234\\\\\""}`,
+			"env-assignment", "pass1234"},
 		{"bare token name", "SECRET=nineteen-characters-long",
 			"env-assignment", "nineteen-characters-long"},
 		{"prefixed secret name", "MY_CLIENT_SECRET=" + repeat("n", 12),
@@ -120,6 +126,11 @@ func TestRedactLeavesNearMissesAlone(t *testing.T) {
 		"API_KEY=",
 		"API_KEY=short",
 		`API_KEY="short"`,
+		`API_KEY=\"short\"`,
+		`{"cmd":"API_KEY=\"\" && echo \"hello world\""}`,
+		`{"cmd":"API_KEY=\"1234567\" && OTHER=\"hello world\""}`,
+		`{"cmd":"API_KEY=\"foo\\n\" && OTHER=\"hello world\""}`,
+		`{"cmd":"API_KEY=\"unclosed\nOTHER=\"hello world\""}`,
 		"API_KEY=${OTHER_VAR}",
 		"-----BEGIN PUBLIC KEY-----\n" + publicBody + "\n-----END PUBLIC KEY-----",
 		"-----BEGIN PRIVATE KEY-----\n" + repeat("h", 64),
@@ -168,6 +179,16 @@ func TestRedactPrefersPreciseTokenKindInsideAssignment(t *testing.T) {
 	want := "ANTHROPIC_API_KEY=" + Marker("anthropic-api-key")
 	if out != want {
 		t.Fatalf("output = %q; want %q", out, want)
+	}
+
+	jsonIn := `{"cmd":"export ANTHROPIC_API_KEY=\"` + token + `\""}`
+	jsonOut, jsonN := Redact(jsonIn)
+	if jsonN != 1 {
+		t.Fatalf("json matches = %d; want the token match only in %q", jsonN, jsonOut)
+	}
+	wantJSON := `{"cmd":"export ANTHROPIC_API_KEY=\"` + Marker("anthropic-api-key") + `\""}`
+	if jsonOut != wantJSON {
+		t.Fatalf("json output = %q; want %q", jsonOut, wantJSON)
 	}
 }
 
