@@ -1,0 +1,4 @@
+The review of the unit cmd-setup-cloud in wave 3 found that the
+documents promise one next step for each failure, while the row of
+L52 (commit b98e5fc) names two remedies. The product code and the
+message of the hint are correct. No test reads the two sentences.
