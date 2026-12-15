@@ -1,0 +1,7 @@
+Follow-up F30 of the fix log of 2026-12-12, from the report of unit
+docs.
+Document only. The reference lists the finding codes of ohya status.
+Three were missing: instance_no_snapshot, source_refresh_failed, and
+observation_current (cmd/ohya/status.go:511, :844, :882). The list
+names them now. No test pins the list against the code.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
