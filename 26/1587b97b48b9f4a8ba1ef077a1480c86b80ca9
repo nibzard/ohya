@@ -1,0 +1,8 @@
+staticcheck 2026.2.2 reports SA1019 at
+internal/transport/address/path.go:159. The module tailscale.com
+v1.104.4 deprecates Raw32 of a node key.
+
+AppendTo returns the same 32 bytes, so the address of a peer keeps
+its bytes. The pin test passes with the old line and with the new
+one. It fails when the key bytes shift by one and when one bit of
+the prefix changes. The proof logs are in /tmp/ohya-fix/checks/f31/.
