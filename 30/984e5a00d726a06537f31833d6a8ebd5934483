@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M9 (fix): fixed. Commit: cd4016e. Test: TestCodexRootFlags (cmd/ohya/roots_test.go), TestIngestCodexArchivedRootFlag (codex_ingest_test.go), TestSetupServicePassesTheCodexArchivedRoot and TestSetupServiceOmitsTheDefaultCodexArchivedRoot (setup_test.go), TestPreferencesKeepTheCodexArchivedRoot (internal/setup). New flag --codex-archived-root defaults to CODEX_HOME/archived_sessions or ~/.codex/archived_sessions, empty watches none, setup saves it and writes it into the unit only when it differs from ~/.codex/archived_sessions; proof: with the archived directory entry and the service argument removed, the four tests fail (dirs lack the archived directory; the unit lacks --codex-archived-root).
