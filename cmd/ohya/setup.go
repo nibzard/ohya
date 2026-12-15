@@ -369,7 +369,8 @@ const (
 
 func printSetupResult(stdout io.Writer, r setup.Result) {
 	s := styleFor(stdout)
-	mark, status := s.dim("·"), r.Status
+	mark := s.dim("·")
+	var status string
 	switch r.Status {
 	case "configured", "created", "started", "restarted", "removed", "updated", "running", "ready", "saved":
 		mark, status = s.boldGreen("✓"), s.green(r.Status)
