@@ -81,6 +81,13 @@ the replacement writer.
   source files automatically. Annotations created after the restore point and
   events from expired/deleted source files have no automatic replay path and
   define the published recovery point objective (RPO).
+- `tla/HostedHub.tla` models the loss window. A restore from a backup that
+  is behind the acknowledged cursor opens it, `ReplayLostRange` replays one
+  acknowledged record per step while no write commits, and the replay closes
+  the window. `NoAckBeyondDurableCommit` holds outside a window.
+  `tla/README.md` states the assumptions: the devices keep the acknowledged
+  range, and events from expired or deleted source files have no replay path
+  in the model.
 
 ### 5. Quota and read-only enforcement
 
@@ -193,5 +200,9 @@ they need no check.
 - `tla/HostedHub.tla` formally verifies single active writer, stale-generation
   fencing, cross-tenant isolation, acknowledgment durability, and post-backup
   decision reconciliation under crashes, partitions, and host-loss restores.
+  The properties are `AtMostOneAuthorizedWriter`, `HandoffAdvancesGeneration`,
+  `NoCrossTenantAccess`, `NoAckBeyondDurableCommit`, and
+  `RestorePreservesDecisions`, in that order. `tla/README.md` states the
+  assumptions that bound each one.
 - Existing self-hosted installations continue to operate unchanged without any
   account service or cloud connectivity.
