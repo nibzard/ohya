@@ -1,0 +1,14 @@
+Audit entry M14, follow-up F20 of the fix log of 2026-12-12: the risk
+that stayed after the fix of M14 (ed8f2fa).
+`ohya mcp --replica` closed the database of the earlier publish when
+one query saw the new file. A second query that had the engine before
+the publish then failed with `sql: database is closed`.
+Decision: fix the lifetime of the reader, not only document the risk.
+The backend holds one reader per file with the count of its queries. A
+new file retires the old reader, and the retired reader closes its
+database when its last query ends. A mutex around the whole query was
+rejected: it would serialize the queries of the server.
+Proof by hand: with the old close in reopen, the new test fails with
+`acquire reader: sql: database is closed`. With the change the test
+passes 10 times under the race detector.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
