@@ -21,8 +21,6 @@ type cwdGroup struct {
 	cwd    string
 	sess   int64
 	events int64
-	newest int64
-	oldest int64
 }
 
 type sample struct {
@@ -213,7 +211,7 @@ func measure(ctx context.Context, dbPath string, runs int) {
 }
 
 func readGroups(ctx context.Context, readers *sql.DB) []cwdGroup {
-	rows, err := readers.QueryContext(ctx, `SELECT s.cwd, count(*), sum(s.event_count), max(s.last_event_at_ms), min(s.started_at_ms)
+	rows, err := readers.QueryContext(ctx, `SELECT s.cwd, count(*), sum(s.event_count)
 		FROM sessions s WHERE s.cwd IS NOT NULL GROUP BY s.cwd ORDER BY sum(s.event_count) DESC`)
 	if err != nil {
 		panic(err)
@@ -222,11 +220,9 @@ func readGroups(ctx context.Context, readers *sql.DB) []cwdGroup {
 	var out []cwdGroup
 	for rows.Next() {
 		var g cwdGroup
-		var newest, oldest sql.NullInt64
-		if err := rows.Scan(&g.cwd, &g.sess, &g.events, &newest, &oldest); err != nil {
+		if err := rows.Scan(&g.cwd, &g.sess, &g.events); err != nil {
 			panic(err)
 		}
-		g.newest, g.oldest = newest.Int64, oldest.Int64
 		out = append(out, g)
 	}
 	if err := rows.Err(); err != nil {
