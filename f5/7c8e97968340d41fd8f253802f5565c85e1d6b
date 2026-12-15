@@ -1,0 +1,7 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud-tests.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Repair after the review in wave 3b (L124). The two mcp cases of the
+bridge fixture name an absent database, and TestMain gives the test
+binary an mcp role that runs the real CLI. The guard test fails without
+the role and without the scratch arguments. Under the mutation of L124
+the oversized case fails and nothing is written under a scratch HOME.
