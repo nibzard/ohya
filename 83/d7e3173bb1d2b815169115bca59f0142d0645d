@@ -1,0 +1,5 @@
+staticcheck 2026.2.2 reports S1011 at
+perf/uploadbench/main_test.go:34. The loop appends each line of the
+test data. One call of append with the split lines gives the same
+slice. The test of the package passes. The proof logs are in
+/tmp/ohya-fix/checks/f31/.
