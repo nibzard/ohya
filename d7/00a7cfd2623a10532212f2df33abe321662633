@@ -1,0 +1,8 @@
+Follow-up F25 of the fix log of 2026-12-12: staticcheck SA1019 in
+cmd/ohya/jsoncodes_test.go:22 (parser.ParseDir is deprecated since
+Go 1.25). The finding was in the staticcheck run of session ohya-3e
+on 2dc2df4 (/tmp/ohya-merge-all/staticcheck.log).
+Test only. The test needs no package: it now lists the files with
+filepath.Glob and parses each one with parser.ParseFile.
+Proof: staticcheck on ./cmd/ohya no longer reports the line.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
