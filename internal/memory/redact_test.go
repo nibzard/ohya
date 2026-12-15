@@ -133,7 +133,7 @@ func TestQueryOutputBudgetHoldsAfterRedaction(t *testing.T) {
 	r := mustQuery(t, e, `WITH RECURSIVE c(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM c WHERE n < 400)
 		SELECT '`+cell+`' AS text FROM c`)
 
-	limit := e.Options().MaxOutputBytes
+	limit := e.options.MaxOutputBytes
 	if raw := 400 * (len(cell) + 2); raw >= limit {
 		t.Fatalf("the test needs %d unredacted bytes below the limit of %d", raw, limit)
 	}

@@ -342,7 +342,7 @@ func FuzzFTSTermHint(f *testing.F) {
 		if strings.Contains(hint, "\n") {
 			t.Fatalf("hint must stay one line: %q", hint)
 		}
-		wrapped := queryError(errors.New(errMsg), q, time.Second, newQueryTrace())
+		wrapped := queryErrorWithSchema(errors.New(errMsg), q, time.Second, newQueryTrace(), nil)
 		if !strings.Contains(wrapped.Error(), errMsg) {
 			t.Fatalf("wrapped error %q lost original text %q", wrapped.Error(), errMsg)
 		}

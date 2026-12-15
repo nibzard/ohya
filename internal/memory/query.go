@@ -156,8 +156,6 @@ func New(readers *sql.DB, hub *store.DB, o Options) *Engine {
 	}
 }
 
-func (e *Engine) Options() Options { return e.options }
-
 func (e *Engine) Query(ctx context.Context, query string) (Result, error) {
 	origin := OriginFromContext(ctx)
 	trace := newQueryTrace()
@@ -518,10 +516,6 @@ func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, limit int, plan
 		return schema, true
 	}
 	return queryErrorWithSchema(err, query, e.options.Deadline, trace, loadSchema)
-}
-
-func queryError(err error, query string, deadline time.Duration, trace *queryTrace) error {
-	return queryErrorWithSchema(err, query, deadline, trace, nil)
 }
 
 func queryErrorWithSchema(err error, query string, deadline time.Duration, trace *queryTrace, loadSchema func() (queryableSchema, bool)) error {
