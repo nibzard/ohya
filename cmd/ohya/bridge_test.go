@@ -20,6 +20,7 @@ func mcpArgsWithoutADatabase(dir string) []string {
 }
 
 func TestBridgeFixtureCommandStopsAtItsMissingDatabase(t *testing.T) {
+	t.Setenv("OHYA_TEST_FIXTURE_CHILD", "1")
 	dir := t.TempDir()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -41,6 +42,7 @@ func TestBridgeFixtureCommandStopsAtItsMissingDatabase(t *testing.T) {
 }
 
 func TestBridgeRejectsUnsafeCommandsAndRequests(t *testing.T) {
+	t.Setenv("OHYA_TEST_FIXTURE_CHILD", "1")
 	dir := t.TempDir()
 	path := filepath.Join(dir, "bridge.json")
 	oversized := fmt.Sprintf(`{"tool":"sql","arguments":{"query":"SELECT '%s'"}}`, strings.Repeat("x", 1<<20))

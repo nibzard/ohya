@@ -189,7 +189,9 @@ The gate (`cmd/memory-e2e`) works as follows:
   `ohya mcp`, so the test framework writes nothing to the protocol stream.
   A first argument of `mcp` runs the full CLI too. The bridge accepts only
   that argument, so its test passes the scratch database of the fixture in
-  the arguments.
+  the arguments and sets `OHYA_TEST_FIXTURE_CHILD` for it. With that
+  variable set, the binary refuses to run the suite, so a fixture command
+  that loses the `mcp` role stops at once.
 
 ## Code comments
 

@@ -69,6 +69,10 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if os.Getenv("OHYA_TEST_FIXTURE_CHILD") != "" {
+		fmt.Fprintln(os.Stderr, "ohya test child: a fixture command started the test suite")
+		os.Exit(2)
+	}
 	os.Exit(m.Run())
 }
 
