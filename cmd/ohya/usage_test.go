@@ -767,7 +767,7 @@ func usageServerLine(t *testing.T, ms int64, tool, outcome string, rows, resultB
 	t.Helper()
 	record := map[string]any{
 		"schema_version": 1,
-		"time_bucket":    fmt.Sprintf("%s", time.UnixMilli(ms).UTC().Truncate(time.Hour).Format("2006-01-02T15:00Z")),
+		"time_bucket":    time.UnixMilli(ms).UTC().Truncate(time.Hour).Format("2006-01-02T15:00Z"),
 		"time_ms":        ms,
 		"instance_id":    "0123456789abcdef0123456789abcdef",
 		"tool":           tool,
