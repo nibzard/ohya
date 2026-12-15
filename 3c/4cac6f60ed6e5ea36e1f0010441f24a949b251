@@ -1,0 +1,6 @@
+Fix of the bug audit of 2026-12-11, unit orphans-c (wave 3b).
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Review in wave 3b: accept. The internal tests of observe cannot import
+observertest (import cycle), so the package keeps an unexported
+fakeClock; the test of cmd/ohya that needs a clock reads
+observertest.FakeClock.
