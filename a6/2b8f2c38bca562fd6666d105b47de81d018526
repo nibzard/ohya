@@ -1,0 +1,4 @@
+The review of the unit synthetic-prefix in wave 3 flagged the
+exported name with one caller in its own package. The parsers
+cannot import it, so no package needs the name. The tests of
+internal/store pass after the rename.
