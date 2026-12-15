@@ -14,6 +14,7 @@ import (
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/memory/memorytest"
+	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -318,5 +319,44 @@ func TestReplicaRecallHoldsNoIngestState(t *testing.T) {
 	}
 	if strings.Contains(stderr.String(), "ingest") {
 		t.Fatalf("a replica reader warns about the ingest (stderr %q)", stderr.String())
+	}
+}
+
+func TestEmptyRecallReportsIngestRecovery(t *testing.T) {
+	db := seedRecallDatabase(t)
+	state := filepath.Dir(db)
+	completed := time.Now().Add(-time.Second).UnixMilli()
+	for _, tc := range []struct {
+		name     string
+		progress observe.IngestProgress
+		warning  string
+	}{
+		{"restart", observe.IngestProgress{}, "yet to complete its first pass"},
+		{"idle pass", observe.IngestProgress{LastCompletedAtMS: completed}, ""},
+		{"degraded pass", observe.IngestProgress{LastCompletedAtMS: completed, StoppedSources: 1}, "0 failed and 1 stopped sources"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			writeStatusFixture(t, state, strings.Repeat("a", 32), os.Getpid(), time.Second, func(s *observe.Snapshot) {
+				s.IngestProgress = &tc.progress
+			})
+			code, out, stderr := runRecallCLI(t, "sessions", "--db", db, "--cwd", "/home/agent/wal", "--json")
+			if code != 0 {
+				t.Fatalf("exit %d, stderr %q", code, stderr)
+			}
+			var got sessionsJSONData
+			if err := json.Unmarshal(decodeEnvelope(t, out).Data, &got); err != nil {
+				t.Fatal(err)
+			}
+			if got.Ingest == nil || got.Ingest.Progress == nil || *got.Ingest.Progress != tc.progress {
+				t.Fatalf("ingest = %+v, want progress %+v", got.Ingest, tc.progress)
+			}
+			if tc.warning == "" {
+				if stderr != "" {
+					t.Fatalf("unexpected warning: %q", stderr)
+				}
+			} else {
+				assertOneStderrLine(t, tc.name, stderr, tc.warning)
+			}
+		})
 	}
 }

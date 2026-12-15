@@ -103,7 +103,7 @@ Current writer ID (for event_annotations.writer_id): %s
 
 Tables:
 - sessions(id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, metadata): id = agent:device_id:native_id; repo = host/path across devices
-- sessions_settled: sessions idle >= 10 min, no ohya-synthetic rows (list sessions from it)
+- sessions_settled: sessions idle >= 10 min, no ohya-synthetic rows (broad recall)
 - workspaces(device_id, path, repo, observed_at_ms): device-observed repo for cwd (NULL = none)
 - sources(id, device_id, agent, path, cursor_bytes, updated_at_ms, first_native_id, workspace_path): watched file cursor
 - events(id, session_id, source_id, source_offset, time_ms, kind, role, tool_name, text, raw_json, metadata, ordinal, duplicate_of, parser_version): filter duplicate_of IS NULL to skip replays

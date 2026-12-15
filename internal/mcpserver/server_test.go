@@ -328,6 +328,7 @@ func TestSQLToolResultCarriesTheIngestState(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
+	progress := observe.IngestProgress{LastCompletedAtMS: now.UnixMilli(), FailedSources: 1}
 	snapshot := observe.Snapshot{
 		FormatVersion: observe.SnapshotFormatVersion,
 		Instance: observe.Instance{
@@ -336,9 +337,10 @@ func TestSQLToolResultCarriesTheIngestState(t *testing.T) {
 			Roles:       []string{string(observe.RoleIngest)},
 			StartWallMS: now.Add(-time.Minute).UnixMilli(),
 		},
-		UptimeMS:      int64(time.Minute / time.Millisecond),
-		SampledWallMS: now.UnixMilli(),
-		Counters:      map[string]uint64{},
+		UptimeMS:       int64(time.Minute / time.Millisecond),
+		SampledWallMS:  now.UnixMilli(),
+		Counters:       map[string]uint64{},
+		IngestProgress: &progress,
 	}
 	raw, err := json.Marshal(snapshot)
 	if err != nil {
@@ -363,13 +365,20 @@ func TestSQLToolResultCarriesTheIngestState(t *testing.T) {
 	if !ok {
 		t.Fatalf("mcp content[0] = %T, want *mcp.TextContent", res.Content[0])
 	}
-	var obj map[string]any
-	if err := json.Unmarshal([]byte(tc.Text), &obj); err != nil {
-		t.Fatalf("decode mcp text content %q: %v", tc.Text, err)
+	for label, ingest := range map[string]*observe.Ingest{"structured": payload.Ingest, "text": decodeTextIngest(t, tc.Text)} {
+		if ingest == nil || ingest.State != observe.IngestFresh || ingest.Progress == nil || *ingest.Progress != progress {
+			t.Fatalf("MCP %s content holds ingest %+v, want fresh with progress %+v", label, ingest, progress)
+		}
 	}
-	if ingest, ok := obj["ingest"].(map[string]any); !ok || ingest["state"] != string(observe.IngestFresh) {
-		t.Fatalf("mcp text content holds ingest %v; want state %s", obj["ingest"], observe.IngestFresh)
+}
+
+func decodeTextIngest(t *testing.T, text string) *observe.Ingest {
+	t.Helper()
+	var result memory.Result
+	if err := json.Unmarshal([]byte(text), &result); err != nil {
+		t.Fatalf("decode MCP text content: %v", err)
 	}
+	return result.Ingest
 }
 
 func TestQueryRedactionServesThroughTheMcpTool(t *testing.T) {

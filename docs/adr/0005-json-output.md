@@ -520,8 +520,8 @@ query, which the hub fills from its own tree. `state` is one of:
 
 - `fresh`: the newest snapshot is at most thirty seconds old and its
   process runs, or the command cannot probe that process. This is
-  evidence of a recent pass, not proof that every session is in the
-  database.
+  evidence of a recent snapshot. The progress field reports completed
+  passes separately.
 - `stale`: the snapshot is older than thirty seconds and its process
   runs or cannot be probed. The limit is the one of `ohya status`, and
   both commands read the same snapshot with the same rule.
@@ -550,3 +550,20 @@ amendment; and an `observe/` tree that the command cannot read. The field
 describes the one ingest instance of the hub host. The ingest of a joined
 device uploads to the hub and publishes under the state directory of that
 device, so the hub does not report it.
+
+
+### Ingest pass progress
+
+A snapshot from a local ingest instance includes `ingest_progress`.
+Recall exposes the same data in `ingest.progress`. If this object has no
+`last_completed_at_ms`, the instance has yet to complete its first pass.
+After each completed pass, including an idle pass, the object records the
+completion time as Unix milliseconds and the counts in `failed_sources`
+and `stopped_sources`. Interrupted passes keep the previous progress.
+Old snapshots can omit the object.
+
+`ohya status` shows this progress for the ingest instance. When recall
+returns no rows and the ingest snapshot is fresh, the CLI warns if the
+first pass has yet to complete or the last pass reported source failures
+or stops. Hub progress covers the hub's ingest process. It cannot verify
+progress on paired devices.

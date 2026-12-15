@@ -128,6 +128,8 @@ type statusInstance struct {
 	Stopped       bool                             `json:"stopped,omitempty"`
 	Retained      bool                             `json:"retained,omitempty"`
 	DecodeError   string                           `json:"decode_error,omitempty"`
+
+	IngestProgress *observe.IngestProgress `json:"ingest_progress,omitempty"`
 }
 
 type statusRetained struct {
@@ -742,6 +744,7 @@ func buildStatusInstance(view observe.InstanceView, nowMS int64, probe func(int)
 	instance.SampleAgeMS = &liveness.AgeMS
 	instance.Fresh = liveness.Fresh
 	instance.Stopped = snapshot.Stopped
+	instance.IngestProgress = snapshot.IngestProgress
 	instance.Counters = snapshot.Counters
 	instance.Gauges = snapshot.Gauges
 	instance.Durations = snapshot.Durations
@@ -1235,6 +1238,18 @@ func formatRetainedSummary(retained *statusRetained) string {
 
 func formatInstanceDetails(s cliStyle, instance statusInstance) string {
 	var items []string
+	if progress := instance.IngestProgress; progress != nil {
+		switch {
+		case progress.LastCompletedAtMS == 0:
+			items = append(items, "no completed ingest pass")
+		case instance.SampledWallMS != nil && instance.SampleAgeMS != nil:
+			age := max(*instance.SampledWallMS+*instance.SampleAgeMS-progress.LastCompletedAtMS, 0)
+			items = append(items, "ingest pass "+ageText(age)+" ago")
+		}
+		if progress.FailedSources > 0 {
+			items = append(items, s.yellow(fmt.Sprintf("%d failed in last pass", progress.FailedSources)))
+		}
+	}
 	sources := instance.Sources
 	if sources.Active != nil {
 		items = append(items, fmt.Sprintf("%.0f active", *sources.Active))

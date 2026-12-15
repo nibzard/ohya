@@ -466,7 +466,9 @@ of the ingest that feeds the database it read: `fresh`, `stale`, `stopped`,
 or `unknown`, with `age_seconds` when a snapshot exists ([ADR 0005](adr/0005-json-output.md),
 amendment of 2026-12-15). The local server reads the `observe/` tree of its
 state directory, `--remote` returns the object that the hub fills from its
-own tree, and a result from a replica holds no `ingest`.
+own tree, and a result from a replica holds no `ingest`. When available,
+`ingest.progress` gives the last completed ingest pass and its source failure
+counts. A fresh snapshot can arrive before the first pass completes.
 
 The MCP server also publishes progressive-disclosure slash prompts
 (`resume-project`, `recall-topic`, `garbage-audit`) so multi-step recall and
@@ -1067,7 +1069,7 @@ the same snapshot with the same limit of thirty seconds. A `stale` or
 `stopped` ingest prints one line on stderr, in the text mode and in the
 JSON mode, and the exit code stays 0: the answer about the stored
 sessions is correct, and a consumer that needs the state reads
-`ingest` in `data`:
+`ingest` in `data`.
 
 ```
 warning: ingest stopped; its last snapshot is 2h0m old, so recent sessions may be missing
@@ -1075,6 +1077,13 @@ warning: ingest stopped; its last snapshot is 2h0m old, so recent sessions may b
 
 `ohya show` prints the line also when it finds no session with the given
 id, because the ingest can be the cause; that command still exits 1.
+
+When the snapshot includes `ingest.progress`, its `last_completed_at_ms`
+is the last completed pass time in Unix milliseconds. The field is absent
+until the first pass completes. `failed_sources` and `stopped_sources`
+give the counts from that pass. A fresh snapshot with a pending or degraded
+pass produces a warning when recall returns no rows. `ohya status` shows
+the same progress for the ingest instance.
 
 With `--remote`, the hub fills `ingest` from its own `observe/` tree, and
 the MCP tool `sql` returns the same object in its structured content. A

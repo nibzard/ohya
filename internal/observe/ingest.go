@@ -10,8 +10,15 @@ const (
 )
 
 type Ingest struct {
-	State      IngestState `json:"state"`
-	AgeSeconds *int64      `json:"age_seconds,omitempty"`
+	State      IngestState     `json:"state"`
+	AgeSeconds *int64          `json:"age_seconds,omitempty"`
+	Progress   *IngestProgress `json:"progress,omitempty"`
+}
+
+type IngestProgress struct {
+	LastCompletedAtMS int64 `json:"last_completed_at_ms,omitempty"`
+	FailedSources     int   `json:"failed_sources"`
+	StoppedSources    int   `json:"stopped_sources"`
 }
 
 const (
@@ -64,5 +71,5 @@ func ReadIngest(dir string, clock Clock, probe func(int) string) *Ingest {
 		state = IngestStale
 	}
 	age := l.AgeMS / 1000
-	return &Ingest{State: state, AgeSeconds: &age}
+	return &Ingest{State: state, AgeSeconds: &age, Progress: newest.IngestProgress}
 }

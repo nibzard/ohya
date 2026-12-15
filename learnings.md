@@ -1,5 +1,15 @@
 # Project learnings
 
+## 2026-12-15 · Recent recall and ingest progress
+
+- A fresh ingest snapshot proves recent publication. A completed pass
+  separately confirms that the instance processed its configured sources,
+  including idle passes with no new records. Pass failures and stops
+  qualify that result. See [ADR 0005](docs/adr/0005-json-output.md).
+- For the latest session in a directory, scope recall by exact working
+  directory and agent and include active sessions. Use the settled view
+  for broad recall. See [the command reference](docs/reference.md).
+
 ## 2026-12-15 · Fix campaign of the audit
 
 - Give each unit of a fix campaign its own worktree and branch. A fix

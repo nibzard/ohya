@@ -251,6 +251,40 @@ func TestMultiAgentIngestSumsWatchGaugesAcrossAgents(t *testing.T) {
 	}
 }
 
+func TestIngestPublishesCompletedIdlePass(t *testing.T) {
+	dir := t.TempDir()
+	clock := observertest.NewFakeClock(1_000_000)
+	inst, err := observe.NewInstance(dir, "rev", false, clock, observe.RoleIngest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorder, err := observe.NewRecorder(inst, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := recorder.Snapshot()
+	if before.IngestProgress == nil || before.IngestProgress.LastCompletedAtMS != 0 {
+		t.Fatalf("startup snapshot progress = %+v", before.IngestProgress)
+	}
+	clock.Advance(time.Second)
+	if err := runIngest(t.Context(), ingestOptions{
+		dbPath: filepath.Join(dir, "hub.db"), stateDir: dir,
+		roots:      []agentRoot{{agent: claudecode.AgentName, dirs: []agentDir{{dir: dir}}}},
+		allowEmpty: true, once: true, maxRecordBytes: claudecode.DefaultMaxRecordBytes,
+		stdout: io.Discard, stderr: io.Discard, observer: recorder,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := observe.IngestProgress{LastCompletedAtMS: clock.WallMS()}
+	after := recorder.Snapshot()
+	if after.IngestProgress == nil || *after.IngestProgress != want {
+		t.Fatalf("idle pass progress = %+v, want %+v", after.IngestProgress, want)
+	}
+	if before.IngestProgress.LastCompletedAtMS != 0 {
+		t.Fatal("recording a pass changed the previous snapshot")
+	}
+}
+
 func TestJoinDiscoverRecordsScanMetrics(t *testing.T) {
 	dir := t.TempDir()
 	session := filepath.Join(dir, "s.jsonl")

@@ -3,6 +3,7 @@ package observe
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,8 @@ type Snapshot struct {
 	WriteErrors   map[string]WriteError    `json:"write_errors,omitempty"`
 	Truncated     bool                     `json:"truncated,omitempty"`
 	Stopped       bool                     `json:"stopped,omitempty"`
+
+	IngestProgress *IngestProgress `json:"ingest_progress,omitempty"`
 }
 
 type Recorder struct {
@@ -62,6 +65,8 @@ type Recorder struct {
 	durations map[string]*histogram
 	resources map[string]Reading
 	dropped   uint64
+
+	ingestProgress *IngestProgress
 }
 
 func NewRecorder(instance Instance, clock Clock) (*Recorder, error) {
@@ -71,14 +76,18 @@ func NewRecorder(instance Instance, clock Clock) (*Recorder, error) {
 	if clock == nil {
 		return nil, errors.New("observe: recorder needs a clock")
 	}
-	return &Recorder{
+	r := &Recorder{
 		instance:  instance,
 		clock:     clock,
 		counters:  make(map[string]uint64),
 		gauges:    make(map[string]float64),
 		durations: make(map[string]*histogram),
 		resources: make(map[string]Reading),
-	}, nil
+	}
+	if slices.Contains(instance.Roles, string(RoleIngest)) {
+		r.ingestProgress = &IngestProgress{}
+	}
+	return r, nil
 }
 
 func (r *Recorder) Instance() Instance {
@@ -134,6 +143,18 @@ func (r *Recorder) Resource(name string, reading Reading) {
 	r.resources[name] = reading
 }
 
+func (r *Recorder) CompleteIngestPass(failed, stopped int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.ingestProgress != nil {
+		r.ingestProgress = &IngestProgress{
+			LastCompletedAtMS: r.clock.WallMS(),
+			FailedSources:     failed,
+			StoppedSources:    stopped,
+		}
+	}
+}
+
 func (r *Recorder) Snapshot() Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -156,15 +177,21 @@ func (r *Recorder) Snapshot() Snapshot {
 	for name, reading := range r.resources {
 		resources[name] = reading
 	}
+	var ingestProgress *IngestProgress
+	if r.ingestProgress != nil {
+		progress := *r.ingestProgress
+		ingestProgress = &progress
+	}
 	return Snapshot{
-		FormatVersion: SnapshotFormatVersion,
-		Instance:      r.instance,
-		UptimeMS:      r.clock.Monotonic().Milliseconds(),
-		SampledWallMS: r.clock.WallMS(),
-		Counters:      counters,
-		Gauges:        gauges,
-		Durations:     durations,
-		Resources:     resources,
+		FormatVersion:  SnapshotFormatVersion,
+		Instance:       r.instance,
+		UptimeMS:       r.clock.Monotonic().Milliseconds(),
+		SampledWallMS:  r.clock.WallMS(),
+		Counters:       counters,
+		Gauges:         gauges,
+		Durations:      durations,
+		Resources:      resources,
+		IngestProgress: ingestProgress,
 	}
 }
 

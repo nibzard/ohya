@@ -92,7 +92,10 @@ func TestStatusHealthyInstanceExitsZero(t *testing.T) {
 	if err := os.WriteFile(dbPath, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	writeStatusFixture(t, dir, strings.Repeat("1", 32), os.Getpid(), time.Second, nil)
+	progress := observe.IngestProgress{LastCompletedAtMS: time.Now().Add(-2 * time.Second).UnixMilli()}
+	writeStatusFixture(t, dir, strings.Repeat("1", 32), os.Getpid(), time.Second, func(s *observe.Snapshot) {
+		s.IngestProgress = &progress
+	})
 	envelope, raw, err := runStatusForTest(t, statusArgs(dir, dbPath)...)
 	if err != nil {
 		t.Fatalf("healthy status must exit zero: %v (%s)", err, raw)
@@ -107,6 +110,9 @@ func TestStatusHealthyInstanceExitsZero(t *testing.T) {
 		t.Fatalf("instances = %d, want 1", len(envelope.Data.Instances))
 	}
 	instance := envelope.Data.Instances[0]
+	if instance.IngestProgress == nil || *instance.IngestProgress != progress {
+		t.Fatalf("status progress = %+v, want %+v", instance.IngestProgress, progress)
+	}
 	if !instance.Fresh || instance.Process != "running" {
 		t.Errorf("instance must be fresh and running: %+v", instance)
 	}

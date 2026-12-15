@@ -720,7 +720,22 @@ func printIngestWarning(w io.Writer, results ...memory.Result) {
 	}
 	for _, res := range results {
 		ingest := res.Ingest
-		if ingest == nil || (ingest.State != observe.IngestStopped && ingest.State != observe.IngestStale) {
+		if ingest == nil {
+			continue
+		}
+		if ingest.State == observe.IngestFresh && ingest.Progress != nil && len(res.Rows) == 0 {
+			progress := ingest.Progress
+			switch {
+			case progress.LastCompletedAtMS == 0:
+				fmt.Fprintln(w, "warning: ingest has yet to complete its first pass; recent sessions may be missing")
+				return
+			case progress.FailedSources > 0 || progress.StoppedSources > 0:
+				fmt.Fprintf(w, "warning: the last ingest pass had %d failed and %d stopped sources; recent sessions may be missing\n",
+					progress.FailedSources, progress.StoppedSources)
+				return
+			}
+		}
+		if ingest.State != observe.IngestStopped && ingest.State != observe.IngestStale {
 			continue
 		}
 		age := "of an unknown age"

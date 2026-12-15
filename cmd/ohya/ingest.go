@@ -176,6 +176,7 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 		}
 	}
 
+	recorder, _ := o.observer.(*observe.Recorder)
 	for pass := 1; ; pass++ {
 		var stats passStats
 		passStart := time.Now()
@@ -200,7 +201,12 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 				break
 			}
 		}
-		o.observer.Add("ingest_passes", 1)
+		if !cut && ctx.Err() == nil {
+			o.observer.Add("ingest_passes", 1)
+			if recorder != nil {
+				recorder.CompleteIngestPass(stats.failed, stats.stopped)
+			}
+		}
 		o.observer.Observe("ingest_pass_duration", time.Since(passStart))
 		if cut && o.jsonOut {
 			return o.interrupted(ctx)
