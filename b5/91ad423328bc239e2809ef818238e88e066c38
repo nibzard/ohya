@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit orphans-c (wave 3b).
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Repair of the rebase before the merge: the unit ingest-field reached
+main first and its new test read the exported fake clock. The tests of
+the twelve packages of the unit pass on main after the change.
