@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M37 (fix): fixed. Commit: aa186f5. Test: TestReconcileCLICommands (cmd/ohya/reconcile_test.go). The test opens the registry and the hub after each command (device revoked at the given time, credential and new pairing refused, tombstone at the kept cursor, events and source row gone); proof: with reg.ReconcileRevocation removed the device stays active, with hub.ReconcilePurgedSource removed the command reports no tombstone.
+L24 (fix): fixed. Commit: aa186f5. Test: TestReconcileCLICommands (cmd/ohya/reconcile_test.go). The command reads the tombstone back through store.ListPurgedSources and prints the cursor the hub keeps; proof: with main's sources.go the JSON printed cursor_bytes 10 (the flag) where the hub kept the stored cursor.
