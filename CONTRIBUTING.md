@@ -187,6 +187,9 @@ The gate (`cmd/memory-e2e`) works as follows:
   `child-serve`, `child-join`, and `child-mcp` run those commands for the
   end-to-end sync test. With `OHYA_MCP_TEST_DB` set, the binary serves
   `ohya mcp`, so the test framework writes nothing to the protocol stream.
+  A first argument of `mcp` runs the full CLI too. The bridge accepts only
+  that argument, so its test passes the scratch database of the fixture in
+  the arguments.
 
 ## Code comments
 
