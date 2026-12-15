@@ -1,0 +1,11 @@
+Fix of the bug audit of 2026-12-11, unit tla (wave 3b).
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Repair after the review in wave 3b (L103). The review proved with the
+real TLC 1.8.0 that -cleanup removes the whole states directory of the
+working directory before each model, whatever -metadir says. The runner
+passes no -cleanup and removes the content of states/<configuration>
+itself; the stand-in of scripts/test_run_tlc.py behaves like TLC. Real
+TLC with the eleven state directories as links: ten models pass with
+each link intact. SyncLiveness needs more heap than the 1500 MB of the
+review rules. The flag was on main from 699faba (2026-12-14) to this
+commit.
