@@ -1,0 +1,10 @@
+Follow-up F46 of the fix campaign of the bug audit of 2026-12-11. The
+review of the unit cmd-setup-cloud-tests in wave 3b made a remark
+without a repair: childRunWrapper repeats the wrapper script that
+setup_remote_test.go writes inline.
+
+The helper takes the directory of the script now. The three older
+copies (setup_remote_test.go, setup_mcp_test.go, and
+setup_hub_e2e_test.go) call it; the harness keeps its script in a
+directory of its own, so no path of a test changes. The tests of the
+setup commands pass, and the tests of ./cmd/ohya pass after the merge.
