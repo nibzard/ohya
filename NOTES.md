@@ -49,48 +49,28 @@ How to use this file:
   Keep bulk JSON analysis separate (3 Sessions made 85% of
   explicit raw queries in 30d). See `/notes/2026-12-14-ohya-hub-storage.md`.
 
-- Recall during an ingest outage (2026-12-11). A host memory shortage
-  killed the ingest service and systemd reached its restart limit. Recall
-  still returned older sessions without an ingest warning. See
-  `/notes/2026-12-11-ohya-walnut-recall.md`.
-
-
 - Bug and orphan audit (2026-12-12). The audit of `6f52f2a` and
-  `24543c0` is complete in four parts. It lists 228 defects (3 high,
-  42 medium, 183 low). It also lists 125 dead symbols and values. 51
-  functions and fields are test support, and 11 test hooks are set by
-  tests only. The report with its evidence is
+  `24543c0` lists 228 defects (3 high, 42 medium, 183 low) and 125 dead
+  symbols and values. The report with its evidence is
   `/notes/2026-12-11-ohya-bug-and-orphan-audit.md` on the hub host,
-  outside the repository. The three defects of high severity (H1, H2,
-  H3) and M28 are fixed on `main` (2026-12-12 and 2026-12-13). The
-  installed binary on the hub host is still v0.10.0. The fix log is
-  `/notes/2026-12-12-ohya-fix-log.md`. Open items by value:
-  - A hub in `--read-only` mode makes the uploader block each source
-    for the rest of the process (`internal/uploader/uploader.go:887`).
-  - `applyPageDelta` multiplies the page count by the page size with no
-    check for an overflow (`internal/replica/applier.go:141`). A hostile
-    hub bypasses the disk guard.
-  - `ohya mcp --replica` keeps the old database after a later sync and
-    reports a fresh age (`cmd/ohya/mcp.go:210`).
-  - `device.LoadOrCreate` (`internal/device/device.go:38`) lets two
-    processes that start together on a fresh state directory hold two
-    identities.
-  - The unit template gives up after 5 starts in 60 seconds
-    (`internal/setup/service.go:63`). On the hub host, a memory shortage
-    of 3.5 minutes left `ohya.service` and `ohya-serve.service` in the
-    state `failed` for more than 7 hours. They are active again since
-    2026-12-11 22:47 CET.
-  - `ohya sessions` and `ohya show` print session fields with raw control
-    bytes (`cmd/ohya/recall.go:1002`, `:1055`). A record can inject a
-    terminal escape sequence.
-  - `ohya cloud migrate` deletes `registry.db` and reports success when
-    `--staging-dir` is the state directory
-    (`internal/migrate/migrate.go:231`).
-  - `ohya usage` prints `none found` and exits 0 when `usage.jsonl` is
-    unreadable (`cmd/ohya/usage_server.go:34`).
-  - Recall reports success while the ingest of a device is down. The
-    report answers the question of 2026-12-11 (M30). I recommend an
-    `ingest` field in each result and one warning line on stderr.
+  outside the repository. The fix log is
+  `/notes/2026-12-12-ohya-fix-log.md`: one row for each defect, each
+  follow-up, and each commit, with its tests. On 2026-12-15, 220
+  defects are fixed on `main`. Five wait for a Swift toolchain (M27,
+  L81, L155 to L157), two are fixed in part (L65, L75), and L176 stays
+  open by decision.
+  The fixes are not installed. The hub host still runs v0.10.0
+  (`b14b0a2`, schema 16), the code with H1, H2, and H3. An outage like
+  that of 2026-12-11 (`/notes/2026-12-11-ohya-walnut-recall.md`) can
+  recur until the install. Open items:
+  - Install the fixed binary on the hub host. Then run the `ohya
+    setup` command of that host once more: the two unit files still
+    hold `StartLimitIntervalSec=60` and `StartLimitBurst=5` until
+    `ohya setup` writes them again (M15). The new binary moves the hub
+    database to schema 19, and v0.10.0 then refuses that database
+    (`pendingMigrations` in `internal/store/migrate.go`).
+  - Name schema 19 in the release notes and in
+    `docs/release-operations.md` at the next release (F6).
   - The memory budget of `sql` cannot see the text of an event.
     `snippet()` takes 52 s on an event with 100,000 instances of a
     term, and a full-text match with 512 terms adds 127 MiB on one
@@ -99,17 +79,22 @@ How to use this file:
     bytes of `text`. That needs a decision on N and a rebuild of the
     index of each hub. Until then, the deadline ends these statements
     when the function returns.
-  - Nine tests cannot fail, or they pass for the wrong reason (M31 to
-    M39). The report holds 53 test defects of low severity (L105 to
-    L157).
-  - A failed write of an observe snapshot is counted. Its cause is lost
-    while the process runs (`internal/observe/publisher.go:334`).
-    Six MCP instances on the hub host hold 14 such failures.
-  - `ohya status` exits 3 with `sources_stopped` for 2 sources on the
-    hub host (2026-12-12). The hint of the status names `ohya doctor`.
-  The other defects are in the report. Each entry names the line,
-  the cause, and a fix. The fixed binary is not installed on the hub
-  host: the live services still run the code with H1, H2, and H3.
+  - `ohya status` of the installed binary exits 3 with
+    `sources_stopped`: one instance observes 2 stopped sources on the
+    hub host (2026-12-15).
+  - Run `xcrun swift test` on a Mac. The five changes of Swift (M27,
+    L81, L155 to L157) are not compiled here, and the macOS read of
+    the resident size (L65) did not run.
+  - L75: add a curated question with more than 10 candidates to
+    `testdata/recall/`. The recall guard asserts the rank of each
+    answer now, and no curated question has more than three.
+  - L176: `AGENTS.md:19` prescribes `go run ./cmd/commentcheck` for a
+    change of Swift files only. The tool reads `.go` files only, so
+    the command cannot fail for a Swift file. Let the tool read Swift
+    files, or remove the command from that line.
+  - A hub in `--read-only` mode pairs a device that holds a valid
+    invitation, then refuses its registration (F39). Decide whether
+    the hub must refuse the pairing.
 
 - Remote invites (2026-12-08). The Linux end-to-end test covers the
   grant, remote invite, new device pairing, status, and withdrawal.
@@ -920,10 +905,13 @@ How to use this file:
   everystate keeps all states in memory; TLC needs 11 min 55 s and 3,435 MB.
   Version 0.4.1 gives a wrong result on four small specs (upstream issues
   #18, #10, #15, #3; reproduced), so it cannot be the only gate.
-  Recommendation: no change to `make tla`. Open for the owner: `make tla`
-  is the last step of the CI `check` job and takes 21 to 80 minutes of each
-  push (AuthWide is 59 of 75 minutes on the 3-core image), so the Go and
-  Swift results show late; a smaller AuthWide constant set is untested.
+  Recommendation: no change to `make tla`. The time of `AuthWide` is no
+  longer a problem: `AuthWide.cfg` checks the model under a symmetry over
+  the devices since `1a24efb` (2026-12-14), and the model passes in 3 to 5
+  minutes on this host (before: 59 of 75 minutes on the 3-core image).
+  `make tla` still runs as the last step of the CI `check` job, for about
+  20 minutes on this host with its 11 models, so the Go and Swift results
+  show late.
   Full study: /notes/2026-11-29-everystate-vs-tlc.md.
 
 - Plan 006 progress (2026-11-29): R1 recipes (T154), C1 content policy
@@ -941,9 +929,10 @@ How to use this file:
   `part`) are outside the source contract in ADR 0021.
 
 - Device-side exclude globs landed 2026-11-20 (T147): one repeatable
-  `--exclude GLOB` flag on ingest, join, and setup; one enforcement point
-  (discoverSessionFiles in cmd/ohya/ingest.go — an excluded path is never
-  registered, read, or sent); visible accounting (pass summary clause,
+  `--exclude GLOB` flag on ingest, join, and setup; one enforcement
+  point (`discoverAgentSessionFiles` in `cmd/ohya/discovery.go` — an
+  excluded path is never registered, read, or sent); visible accounting
+  (pass summary clause,
   `excluded` map in ingest --once --json, `discovery_excluded{agent}`
   gauge rendered by `ohya status`, startup line naming the globs, join
   logs each agent's skip count on change). Facts worth keeping:
@@ -2135,7 +2124,8 @@ How to use this file:
   milestone 1 + plans/002 usage record): `internal/observe` holds the fixed
   metric catalogue (families from plan 001's measurement dictionary; label
   values are closed sets with a fallback, so series are bounded by
-  `SeriesBound` and junk values fold into the fallback, never a new series),
+  the catalogue (`seriesBound` in `internal/observe/catalog_test.go`)
+  and junk values fold into the fallback, never a new series),
   fixed duration histogram bounds (0.1 ms … 60 s, +Inf; quantiles are bucket
   estimates and return unavailable below 20 observations), the snapshot
   payload (format 1, also the history.jsonl sample payload), the structured
@@ -2818,10 +2808,12 @@ How to use this file:
     observe/ plus the stderr log. Native launchd smoke remains unrun —
     no macOS machine was available; systemd user-session smoke passed:
     a failing unit surfaces its usage error in the journal and stops at
-    StartLimitBurst=5 (no restart loop), a healthy unit's startup,
-    shutdown, and final summary are visible through `ohya logs`, and
-    `ohya diagnose` exports a 7.7 KB artifact. Units and state were
-    torn down through the registered idempotent cleanup.
+    StartLimitBurst=5 (no restart loop at that time; the unit template
+    has no start limit since `2f8439f` of 2026-12-14, see
+    [ADR 0008](docs/adr/0008-integrated-setup.md)), a healthy unit's
+    startup, shutdown, and final summary are visible through `ohya
+    logs`, and `ohya diagnose` exports a 7.7 KB artifact. Units and
+    state were torn down through the registered idempotent cleanup.
   - Boundary proven by construction and TestDiagnoseNeverExportsSeededSecrets:
     logs/diagnose read only the already-sanitized observe/ files, so
     secrets seeded in transcript text, SQL literals, annotation values,
@@ -3285,7 +3277,7 @@ How to use this file:
     through the real in-process endpoint, compressed then plain, fresh hub
     per side; -mode dict: speed-class ratios plus `zstd --train` dictionary
     on a fixture or on a hub DB sample — hubdata gained
-    AgentSessions/CountAgentSessions/SampleAgentSessions);
+    `CountAgentSessions` and `SampleAgentSessions`);
     `OHYA_BENCH_UPLOAD=1 go test ./cmd/ohya -run TestUploadBackfillBench`
     (child serve+join over the real transport; OHYA_BENCH_UPLOAD_SCALE
     grows the corpus; per-side CPU from /proc, wire/payload from the join
@@ -3324,7 +3316,7 @@ How to use this file:
   p95 1740.6 ms):
   - Skip unchanged cold historical subtrees via directory mtimes or
     `fsnotify`/kqueue hints with periodic fallback sweeps to cut idle
-    `discoverSessionFiles` + `Poll` CPU near zero.
+    `discoverAgentSessionFiles` + `Poll` CPU near zero.
   - Storage & FTS write tail: execute `plans/004-storage-efficiency.md`
     D1/D2 (cold `raw_json` compression) and O6 (selective FTS5 indexing)
     once the plan 002 usage gate is met.
