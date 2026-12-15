@@ -1,0 +1,9 @@
+Follow-up F29 of the fix log of 2026-12-12, after audit entries L182
+and L183 (unit tla, 2dc2df4).
+Document only. ADR 0025 section 4 now says what tla/HostedHub.tla
+models after a restore with lag: the restore opens the loss window,
+ReplayLostRange replays one acknowledged record per step while
+WriteCommit is refused, and the replay closes the window. The
+consequences name the five properties in the order of the five
+guarantees and point to the assumptions in tla/README.md.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
