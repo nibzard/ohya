@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit orphans-b (wave 3b).
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Review in wave 3b: accept. No reader of AgentSessions or of
+Session.Agent stays outside NOTES.md.
