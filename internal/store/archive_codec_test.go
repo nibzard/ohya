@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
+	"github.com/mattn/go-sqlite3"
 	"github.com/nibzard/ohya/internal/claudecode"
 )
 
@@ -509,5 +510,100 @@ func TestEncodeArchiveBlockMaxSizeBoundary(t *testing.T) {
 	halfSlot := ArchiveSlot{RawJSON: `{"p":"` + halfRaw + `"}`, Metadata: meta}
 	if _, err := EncodeArchiveBlock([]ArchiveSlot{halfSlot, halfSlot}); err == nil || errors.Is(err, ErrArchiveBlockCorrupt) {
 		t.Fatalf("EncodeArchiveBlock multi-slot over limit err = %v, want non-corrupt size error", err)
+	}
+}
+
+func TestCleanupArchiveDecoderPreservesReusedAddress(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegister(t, hub, "src-1", "/tmp/sa2.jsonl")
+	d := claudeDeriver(claudecode.OutputVersion, nil)
+	ev, err := d.Derive(DeriveInput{
+		Agent:        "claude-code",
+		SourceID:     "src-1",
+		SourceOffset: 0,
+		RawJSON:      rawUser(strings.Repeat("decoder reuse check ", 10)),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustIngest(t, hub, Batch{SourceID: "src-1", Events: []Event{ev}})
+	if err := hub.EnableArchiveStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	res, err := hub.PackArchive(ctx, ArchivePackOptions{KeepTailEvents: 0})
+	if err != nil || res.BlocksPublished != 1 {
+		t.Fatalf("PackArchive = (%+v, %v)", res, err)
+	}
+
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readers.Close()
+
+	conn, err := readers.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	var text string
+	if err := conn.QueryRowContext(ctx, `SELECT text FROM events WHERE id = 1`).Scan(&text); err != nil {
+		t.Fatalf("initial query: %v", err)
+	}
+
+	var sqliteConn *sqlite3.SQLiteConn
+	if err := conn.Raw(func(driverConn any) error {
+		var ok bool
+		sqliteConn, ok = driverConn.(*sqlite3.SQLiteConn)
+		if !ok {
+			return fmt.Errorf("unexpected driver conn %T", driverConn)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	key := reflect.ValueOf(sqliteConn).Pointer()
+	activeVal, ok := archiveDecoders.Load(key)
+	if !ok {
+		t.Fatal("missing active decoder in archiveDecoders")
+	}
+	activeDecoder := activeVal.(*archiveConnDecoder)
+
+	staleZstd, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(archiveDecoderMaxMemory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	staleDecoder := &archiveConnDecoder{decoder: staleZstd}
+	cleanupArchiveDecoder(archiveDecoderCleanup{key: key, decoder: staleDecoder})
+
+	gotVal, ok := archiveDecoders.Load(key)
+	if !ok || gotVal.(*archiveConnDecoder) != activeDecoder {
+		t.Fatalf("stale cleanup modified active decoder entry: ok=%t same=%t", ok, ok && gotVal.(*archiveConnDecoder) == activeDecoder)
+	}
+
+	ResetArchiveDecodeBudget(sqliteConn, 16)
+	var ignored string
+	if err := conn.QueryRowContext(ctx, `SELECT text FROM events WHERE id = 1`).Scan(&ignored); err == nil || !strings.Contains(err.Error(), ErrArchiveDecodeBudget.Error()) {
+		t.Fatalf("expected ErrArchiveDecodeBudget after stale cleanup, got %v", err)
+	}
+
+	ResetArchiveDecodeBudget(sqliteConn, 64<<20)
+	if err := conn.QueryRowContext(ctx, `SELECT text FROM events WHERE id = 1`).Scan(&ignored); err != nil {
+		t.Fatalf("expected active decoder to remain usable after stale cleanup: %v", err)
+	}
+
+	const syntheticKey uintptr = 0xdeadbeef
+	syntheticZstd, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(archiveDecoderMaxMemory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	syntheticDecoder := &archiveConnDecoder{decoder: syntheticZstd}
+	archiveDecoders.Store(syntheticKey, syntheticDecoder)
+	cleanupArchiveDecoder(archiveDecoderCleanup{key: syntheticKey, decoder: syntheticDecoder})
+	if _, exists := archiveDecoders.Load(syntheticKey); exists {
+		t.Fatal("matching cleanup did not delete decoder entry")
 	}
 }

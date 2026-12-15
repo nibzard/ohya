@@ -221,12 +221,15 @@ type archiveConnDecoder struct {
 	decodedBytes int64
 }
 
-func cleanupArchiveDecoder(key uintptr) {
-	if v, ok := archiveDecoders.LoadAndDelete(key); ok {
-		d := v.(*archiveConnDecoder)
-		if d.decoder != nil {
-			d.decoder.Close()
-		}
+type archiveDecoderCleanup struct {
+	key     uintptr
+	decoder *archiveConnDecoder
+}
+
+func cleanupArchiveDecoder(arg archiveDecoderCleanup) {
+	archiveDecoders.CompareAndDelete(arg.key, arg.decoder)
+	if arg.decoder.decoder != nil {
+		arg.decoder.decoder.Close()
 	}
 }
 
@@ -234,10 +237,14 @@ func registerArchiveDecoder(conn *sqlite3.SQLiteConn) error {
 	d := &archiveConnDecoder{}
 	key := reflect.ValueOf(conn).Pointer()
 	archiveDecoders.Store(key, d)
-	runtime.AddCleanup(conn, cleanupArchiveDecoder, key)
-	return conn.RegisterFunc(archiveFieldFunc, func(blockID, slot, col int64) (any, error) {
+	runtime.AddCleanup(conn, cleanupArchiveDecoder, archiveDecoderCleanup{key: key, decoder: d})
+	if err := conn.RegisterFunc(archiveFieldFunc, func(blockID, slot, col int64) (any, error) {
 		return d.field(conn, blockID, slot, col)
-	}, false)
+	}, false); err != nil {
+		archiveDecoders.CompareAndDelete(key, d)
+		return err
+	}
+	return nil
 }
 
 func ResetArchiveDecodeBudget(conn *sqlite3.SQLiteConn, limitBytes int64) {
