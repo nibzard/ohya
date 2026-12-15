@@ -50,7 +50,6 @@ type EnrollmentRequest struct {
 	Plan       string `json:"plan"`
 	Region     string `json:"region,omitempty"`
 	LocalBytes int64  `json:"local_bytes,omitempty"`
-	SuccessURL string `json:"success_url,omitempty"`
 }
 
 type EnrollmentResponse struct {

@@ -105,12 +105,17 @@ func TestEstimateEnrollAndVerifiedExport(t *testing.T) {
 		t.Fatalf("Estimate = (%+v, %v)", est, err)
 	}
 	enr, err := cl.CreateEnrollment(ctx, EnrollmentRequest{AccountID: "a1", Plan: "standard_monthly"})
-	if err != nil || enr.EnrollmentID != "enr-1" {
-		t.Fatalf("CreateEnrollment = (%+v, %v)", enr, err)
+	if want := (EnrollmentResponse{EnrollmentID: "enr-1", PollToken: "tok-1", CheckoutURL: "https://polar.sh/c/1",
+		Region: "eu-central", Status: "pending_payment"}); err != nil || enr != want {
+		t.Fatalf("CreateEnrollment = (%+v, %v); want %+v", enr, err, want)
 	}
-	st, err := cl.PollEnrollment(ctx, "enr-1", "tok-1")
-	if err != nil || st.Status != "ready" || st.HubID != "hub-1" {
-		t.Fatalf("PollEnrollment = (%+v, %v)", st, err)
+	st, err := cl.PollEnrollment(ctx, enr.EnrollmentID, enr.PollToken)
+	if want := (EnrollmentStatus{EnrollmentID: "enr-1", Status: "ready", HubID: "hub-1", Generation: 1,
+		JoinCode: "ohya1.inv.addr"}); err != nil || st != want {
+		t.Fatalf("PollEnrollment = (%+v, %v); want %+v", st, err, want)
+	}
+	if _, err := cl.PollEnrollment(ctx, "enr-missing", enr.PollToken); err == nil || !strings.Contains(err.Error(), "status 404") {
+		t.Fatalf("PollEnrollment of an unknown enrollment = %v; want the 404 of the server", err)
 	}
 	outDir := filepath.Join(t.TempDir(), "exported")
 	exp, err := cl.ExportAndVerify(ctx, "hub-1", "tok-1", outDir)
@@ -234,6 +239,22 @@ func TestExportSendsTheBearerTokenToTheHubOriginOnly(t *testing.T) {
 				t.Fatalf("the other origin received Authorization %q", got)
 			}
 		})
+	}
+}
+
+func TestExportReportsAMissingDownload(t *testing.T) {
+	archive, sum := writeArchive(t, exportMembers("hub.db", sqliteFile(t), "manifest.json", manifestFor(map[string][]byte{})))
+	s := &exportServer{archive: archive, sha: sum,
+		downloadURL: func(string) string { return "/v1/hubs/hub-1/exports/expired" }}
+	cl := s.start(t)
+	outDir := filepath.Join(t.TempDir(), "export")
+
+	_, err := cl.ExportAndVerify(context.Background(), "hub-1", "tok-1", outDir)
+	if err == nil || !strings.Contains(err.Error(), "download export status 404") {
+		t.Fatalf("ExportAndVerify with a missing download = %v; want the 404 of the server", err)
+	}
+	if entries, _ := os.ReadDir(outDir); len(entries) != 0 {
+		t.Fatalf("the output directory holds %d entries after the failed download; want none", len(entries))
 	}
 }
 
