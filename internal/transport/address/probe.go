@@ -82,14 +82,6 @@ func loadHubForProbe(stateDir string) (HubInfo, []hostPort, string, error) {
 	}, relays, string(ci.Addr()), nil
 }
 
-func relayEndpoint(region *tailcfg.DERPRegion) (hostPort, error) {
-	relays, err := relayEndpoints(region)
-	if err != nil {
-		return hostPort{}, err
-	}
-	return relays[0], nil
-}
-
 func relayEndpoints(region *tailcfg.DERPRegion) ([]hostPort, error) {
 	if region == nil {
 		return nil, errors.New("address: the hub identity names no relay region")

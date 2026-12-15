@@ -146,6 +146,14 @@ func TestProbeHubNamesSilentHub(t *testing.T) {
 	}
 }
 
+func relayEndpoint(region *tailcfg.DERPRegion) (hostPort, error) {
+	relays, err := relayEndpoints(region)
+	if err != nil {
+		return hostPort{}, err
+	}
+	return relays[0], nil
+}
+
 func TestRelayEndpointDefaultsToHTTPS(t *testing.T) {
 	relay, err := relayEndpoint(&tailcfg.DERPRegion{Nodes: []*tailcfg.DERPNode{{HostName: "relay.example"}}})
 	if err != nil {
