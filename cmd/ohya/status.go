@@ -371,7 +371,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 		}
 		inst := buildStatusInstance(view, nowMS, o.probePID)
 		allInstances = append(allInstances, inst)
-		if inst.DecodeError == "" && inst.SampledWallMS != nil && inst.Process == "running" {
+		if inst.DecodeError == "" && inst.SampledWallMS != nil && inst.Process == observe.ProcessRunning {
 			for _, role := range inst.Roles {
 				liveByRole[role] = append(liveByRole[role], inst.InstanceID)
 			}
@@ -516,7 +516,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 }
 
 func isTerminatedStatus(inst statusInstance) bool {
-	return inst.DecodeError == "" && inst.SampledWallMS != nil && (inst.Process == "dead" || inst.Process == "stopped")
+	return inst.DecodeError == "" && inst.SampledWallMS != nil && (inst.Process == observe.ProcessDead || inst.Process == observe.ProcessStopped)
 }
 
 func isEphemeralRoles(roles []string) bool {
@@ -845,7 +845,7 @@ func instanceFindings(instances []statusInstance) []statusFinding {
 				Evidence: fmt.Sprintf("instance %s published no snapshot yet", shortID(instance.InstanceID)),
 				Hint:     "the first snapshot appears at startup; a directory that never gains one belongs to a crashed or foreign process",
 			})
-		case instance.Process == "dead" || instance.Process == "stopped":
+		case instance.Process == observe.ProcessDead || instance.Process == observe.ProcessStopped:
 			age := fmt.Sprintf("%s old", ageText(*instance.SampleAgeMS))
 			verb := "has no running process"
 			if instance.Stopped {
@@ -1126,7 +1126,7 @@ func formatRemoteHubRows(s cliStyle, remote statusRemoteHub) [][2]string {
 func writeStatusInstancesSection(w io.Writer, s cliStyle, active []statusInstance, retained *statusRetained, showingAll bool) {
 	running, attention := 0, 0
 	for _, inst := range active {
-		if inst.DecodeError == "" && inst.Process == "running" && inst.Fresh {
+		if inst.DecodeError == "" && inst.Process == observe.ProcessRunning && inst.Fresh {
 			running++
 		} else {
 			attention++
