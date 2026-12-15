@@ -1,0 +1,7 @@
+Audit entry L140, follow-up F17 of the fix log of 2026-12-12.
+The doctor sample of TestJSONSharedEnvelopeDecoder now runs through
+doctorCLI (a scratch home). The test puts a unit file that starts the
+test binary with a removed flag into HOME; the doctor must still exit
+0. With runCLI in its place, the doctor reads that unit, reports the
+error hub_unit, and exits 1.
+By hand. Test-only change. Report: /notes/2026-12-12-ohya-fix-log.md
