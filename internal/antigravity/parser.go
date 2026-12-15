@@ -45,7 +45,6 @@ type Record struct {
 	End       int64
 	Raw       string
 	Native    string
-	Synthetic bool
 	Kind      string
 	Role      string
 	ToolName  string
@@ -96,17 +95,17 @@ func ConversationIDFromPath(sourcePath string) string {
 	return ""
 }
 
-func resolveNative(o Options, base int64) (native string, synthetic bool, err error) {
+func resolveNative(o Options, base int64) (string, error) {
 	if base > 0 && o.Native != "" {
-		return o.Native, strings.HasPrefix(o.Native, SyntheticNativeIDPrefix), nil
+		return o.Native, nil
 	}
 	if id := ConversationIDFromPath(o.SourcePath); id != "" {
-		return id, false, nil
+		return id, nil
 	}
 	if o.SourceScope != "" {
-		return SyntheticNativeIDPrefix + o.SourceScope, true, nil
+		return SyntheticNativeIDPrefix + o.SourceScope, nil
 	}
-	return "", false, ErrNoNative
+	return "", ErrNoNative
 }
 
 func Parse(data []byte, base int64, o Options) (Result, error) {
@@ -115,7 +114,7 @@ func Parse(data []byte, base int64, o Options) (Result, error) {
 		limit = DefaultMaxRecordBytes
 	}
 	res := Result{Cursor: base}
-	native, synthetic, nerr := resolveNative(o, base)
+	native, nerr := resolveNative(o, base)
 	if nerr != nil && len(data) > 0 {
 		return res, nerr
 	}
@@ -142,7 +141,7 @@ func Parse(data []byte, base int64, o Options) (Result, error) {
 				RecordTooLarge: true,
 			}
 		}
-		rec, err := parseRecord(line, offset, native, synthetic)
+		rec, err := parseRecord(line, offset, native)
 		if err != nil {
 			return res, err
 		}
@@ -176,16 +175,15 @@ func decodeObject(line []byte, offset int64) (map[string]any, error) {
 	return obj, nil
 }
 
-func parseRecord(line []byte, offset int64, native string, synthetic bool) (Record, error) {
+func parseRecord(line []byte, offset int64, native string) (Record, error) {
 	obj, err := decodeObject(line, offset)
 	if err != nil {
 		return Record{}, err
 	}
 	rec := Record{
-		Offset:    offset,
-		Raw:       string(line),
-		Native:    native,
-		Synthetic: synthetic,
+		Offset: offset,
+		Raw:    string(line),
+		Native: native,
 	}
 	md := map[string]any{}
 

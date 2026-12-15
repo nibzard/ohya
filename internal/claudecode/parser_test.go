@@ -125,8 +125,8 @@ func TestParseMainSession(t *testing.T) {
 		if got.HasTime != want.hasTime || got.TimeMS != want.timeMS {
 			t.Errorf("record %d time = (%t, %d), want (%t, %d)", i, got.HasTime, got.TimeMS, want.hasTime, want.timeMS)
 		}
-		if got.Native != native || got.Synthetic {
-			t.Errorf("record %d native = %q (synthetic %t), want %q", i, got.Native, got.Synthetic, native)
+		if got.Native != native {
+			t.Errorf("record %d native = %q, want %q", i, got.Native, native)
 		}
 	}
 
@@ -202,12 +202,12 @@ func TestParseSubagentSession(t *testing.T) {
 	checkInvariants(t, fixture(t, "subagent-session.jsonl"), 0, res)
 
 	for _, i := range []int{0, 5} {
-		if got := res.Records[i]; got.Native != SyntheticNativeIDPrefix+scope || !got.Synthetic {
-			t.Errorf("record %d native = %q (synthetic %t), want %q", i, got.Native, got.Synthetic, SyntheticNativeIDPrefix+scope)
+		if got := res.Records[i]; got.Native != SyntheticNativeIDPrefix+scope {
+			t.Errorf("record %d native = %q, want %q", i, got.Native, SyntheticNativeIDPrefix+scope)
 		}
 	}
 	for i := 1; i <= 4; i++ {
-		if got := res.Records[i]; got.Native != parent || got.Synthetic {
+		if got := res.Records[i]; got.Native != parent {
 			t.Errorf("record %d native = %q, want parent %q", i, got.Native, parent)
 		}
 	}
@@ -308,7 +308,7 @@ func TestParseSyntheticNativeID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.Records[0].Synthetic || a.Records[0].Native != SyntheticNativeIDPrefix+"scope-a" {
+	if a.Records[0].Native != SyntheticNativeIDPrefix+"scope-a" {
 		t.Errorf("synthetic native = %q", a.Records[0].Native)
 	}
 	if a.Records[0].Native == b.Records[0].Native {
@@ -332,8 +332,8 @@ func TestParseSyntheticNativeID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Records[0].Synthetic {
-		t.Errorf("non-string sessionId must be synthetic, got %q", res.Records[0].Native)
+	if !strings.HasPrefix(res.Records[0].Native, SyntheticNativeIDPrefix) {
+		t.Errorf("non-string sessionId must yield a synthetic native ID, got %q", res.Records[0].Native)
 	}
 }
 
@@ -540,12 +540,12 @@ func TestParseRequestLogRecords(t *testing.T) {
 		if r.Kind != kinds[i] {
 			t.Errorf("record %d kind = %q, want %q", i, r.Kind, kinds[i])
 		}
-		wantNative, wantSynthetic := native, false
+		wantNative := native
 		if i == 11 || i == 12 {
-			wantNative, wantSynthetic = SyntheticNativeIDPrefix+scope, true
+			wantNative = SyntheticNativeIDPrefix + scope
 		}
-		if r.Native != wantNative || r.Synthetic != wantSynthetic {
-			t.Errorf("record %d native = %q (synthetic %t), want %q (%t)", i, r.Native, r.Synthetic, wantNative, wantSynthetic)
+		if r.Native != wantNative {
+			t.Errorf("record %d native = %q, want %q", i, r.Native, wantNative)
 		}
 	}
 
@@ -602,8 +602,8 @@ func TestParseForkContextRef(t *testing.T) {
 	if r.Kind != "fork-context-ref" {
 		t.Errorf("kind = %q, want fork-context-ref", r.Kind)
 	}
-	if !r.Synthetic || r.Native != SyntheticNativeIDPrefix+scope {
-		t.Errorf("native = %q (synthetic %t), want %q", r.Native, r.Synthetic, SyntheticNativeIDPrefix+scope)
+	if r.Native != SyntheticNativeIDPrefix+scope {
+		t.Errorf("native = %q, want %q", r.Native, SyntheticNativeIDPrefix+scope)
 	}
 	if r.Text != "" || r.ContentForm != "" || r.Role != "" || r.ToolName != "" ||
 		r.MessageID != "" || r.Model != "" || r.Usage != nil || r.HasTime || r.TimeMS != 0 {

@@ -113,7 +113,7 @@ func TestParseSyntheticFallbackAndIncompleteTail(t *testing.T) {
 	if len(res.Records) != 1 || res.Cursor != int64(len(line)) {
 		t.Fatalf("got %d records, cursor %d", len(res.Records), res.Cursor)
 	}
-	if !res.Records[0].Synthetic || res.Records[0].Native != SyntheticNativeIDPrefix+"src-9" {
+	if res.Records[0].Native != SyntheticNativeIDPrefix+"src-9" {
 		t.Fatalf("synthetic native = %+v", res.Records[0])
 	}
 	if _, err := Parse([]byte(line), 0, Options{}); !errors.Is(err, ErrNoNative) {
@@ -143,36 +143,35 @@ func TestParseUsesNativeOnlyPastOffsetZero(t *testing.T) {
 	line := []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"hello"}` + "\n")
 	const firstRecord = "thread-named-by-the-first-record"
 	cases := []struct {
-		name      string
-		base      int64
-		opts      Options
-		native    string
-		synthetic bool
+		name   string
+		base   int64
+		opts   Options
+		native string
 	}{
 		{
 			"offset 0 takes the conversation ID of the path over a stale native ID", 0,
 			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: SyntheticNativeIDPrefix + "src-9"},
-			testConversationID, false,
+			testConversationID,
 		},
 		{
 			"offset 0 falls back to the source scope over a stale native ID", 0,
 			Options{SourceScope: "src-9", Native: testConversationID},
-			SyntheticNativeIDPrefix + "src-9", true,
+			SyntheticNativeIDPrefix + "src-9",
 		},
 		{
 			"past offset 0 keeps the native ID of the first record", 48,
 			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: firstRecord},
-			firstRecord, false,
+			firstRecord,
 		},
 		{
 			"past offset 0 takes the conversation ID of the path when no native ID is given", 48,
 			Options{SourceScope: "src-9", SourcePath: testSourcePath()},
-			testConversationID, false,
+			testConversationID,
 		},
 		{
 			"past offset 0 keeps a synthetic native ID of the first record", 48,
 			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: SyntheticNativeIDPrefix + "src-9"},
-			SyntheticNativeIDPrefix + "src-9", true,
+			SyntheticNativeIDPrefix + "src-9",
 		},
 	}
 	for _, tc := range cases {
@@ -180,10 +179,9 @@ func TestParseUsesNativeOnlyPastOffsetZero(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: Parse: %v", tc.name, err)
 		}
-		if len(res.Records) != 1 || res.Native != tc.native || res.Records[0].Native != tc.native ||
-			res.Records[0].Synthetic != tc.synthetic {
-			t.Errorf("%s: native = %q, record = %+v; want native %q with synthetic %t",
-				tc.name, res.Native, res.Records, tc.native, tc.synthetic)
+		if len(res.Records) != 1 || res.Native != tc.native || res.Records[0].Native != tc.native {
+			t.Errorf("%s: native = %q, record = %+v; want native %q",
+				tc.name, res.Native, res.Records, tc.native)
 		}
 	}
 }

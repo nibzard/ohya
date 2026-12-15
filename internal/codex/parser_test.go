@@ -142,8 +142,8 @@ func TestParseMainSession(t *testing.T) {
 		t.Fatalf("cursor/native = %d/%q, want 4780/%q", res.Cursor, res.Native, mainThread)
 	}
 	for i, r := range res.Records {
-		if r.Native != mainThread || r.Synthetic {
-			t.Errorf("record %d native = %q (synthetic %t)", i, r.Native, r.Synthetic)
+		if r.Native != mainThread {
+			t.Errorf("record %d native = %q, want %q", i, r.Native, mainThread)
 		}
 	}
 
@@ -427,22 +427,21 @@ func TestParseNativeIdentity(t *testing.T) {
 	meta := `{"timestamp":"2026-11-13T09:00:00.000Z","type":"session_meta","payload":{"id":"thread-1"}}` + "\n"
 	msg := `{"timestamp":"2026-11-13T09:00:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}` + "\n"
 	tests := []struct {
-		name      string
-		data      string
-		base      int64
-		opts      Options
-		native    string
-		synthetic bool
-		err       error
+		name   string
+		data   string
+		base   int64
+		opts   Options
+		native string
+		err    error
 	}{
-		{"meta names the thread", meta + msg, 0, Options{SourceScope: "s"}, "thread-1", false, nil},
-		{"base 0 ignores a passed native", meta + msg, 0, Options{SourceScope: "s", Native: "other"}, "thread-1", false, nil},
-		{"later bytes use the passed native", msg, 500, Options{SourceScope: "s", Native: "thread-1"}, "thread-1", false, nil},
-		{"first record without meta is synthetic", msg + meta, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", true, nil},
-		{"meta with empty id is synthetic", `{"type":"session_meta","payload":{"id":""}}` + "\n" + msg, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", true, nil},
-		{"meta with numeric id is synthetic", `{"type":"session_meta","payload":{"id":7}}` + "\n", 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", true, nil},
-		{"passed synthetic native stays synthetic", msg, 500, Options{SourceScope: "s", Native: SyntheticNativeIDPrefix + "s"}, SyntheticNativeIDPrefix + "s", true, nil},
-		{"later bytes without native fail", msg, 500, Options{SourceScope: "s"}, "", false, ErrNoNative},
+		{"meta names the thread", meta + msg, 0, Options{SourceScope: "s"}, "thread-1", nil},
+		{"base 0 ignores a passed native", meta + msg, 0, Options{SourceScope: "s", Native: "other"}, "thread-1", nil},
+		{"later bytes use the passed native", msg, 500, Options{SourceScope: "s", Native: "thread-1"}, "thread-1", nil},
+		{"first record without meta is synthetic", msg + meta, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"meta with empty id is synthetic", `{"type":"session_meta","payload":{"id":""}}` + "\n" + msg, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"meta with numeric id is synthetic", `{"type":"session_meta","payload":{"id":7}}` + "\n", 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"passed synthetic native stays synthetic", msg, 500, Options{SourceScope: "s", Native: SyntheticNativeIDPrefix + "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"later bytes without native fail", msg, 500, Options{SourceScope: "s"}, "", ErrNoNative},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -455,8 +454,8 @@ func TestParseNativeIdentity(t *testing.T) {
 			}
 			checkInvariants(t, []byte(tc.data), tc.base, res)
 			for i, r := range res.Records {
-				if r.Native != tc.native || r.Synthetic != tc.synthetic {
-					t.Errorf("record %d native = %q (synthetic %t), want %q (%t)", i, r.Native, r.Synthetic, tc.native, tc.synthetic)
+				if r.Native != tc.native {
+					t.Errorf("record %d native = %q, want %q", i, r.Native, tc.native)
 				}
 			}
 		})

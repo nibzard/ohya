@@ -131,8 +131,8 @@ func TestParseMainSession(t *testing.T) {
 		t.Fatalf("cursor/native = %d/%q, want 2953/%q", res.Cursor, res.Native, mainSession)
 	}
 	for i, r := range res.Records {
-		if r.Native != mainSession || r.Synthetic {
-			t.Errorf("record %d native = %q (synthetic %t)", i, r.Native, r.Synthetic)
+		if r.Native != mainSession {
+			t.Errorf("record %d native = %q, want %q", i, r.Native, mainSession)
 		}
 	}
 
@@ -288,22 +288,21 @@ func TestParseNativeIdentity(t *testing.T) {
 	header := `{"type":"session","version":3,"id":"sess-1","timestamp":"2026-11-13T09:00:00.000Z","cwd":"/w"}` + "\n"
 	msg := `{"type":"message","id":"ab000001","parentId":null,"timestamp":"2026-11-13T09:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hi"}]}}` + "\n"
 	tests := []struct {
-		name      string
-		data      string
-		base      int64
-		opts      Options
-		native    string
-		synthetic bool
-		err       error
+		name   string
+		data   string
+		base   int64
+		opts   Options
+		native string
+		err    error
 	}{
-		{"header names the session", header + msg, 0, Options{SourceScope: "s"}, "sess-1", false, nil},
-		{"base 0 ignores a passed native", header + msg, 0, Options{SourceScope: "s", Native: "other"}, "sess-1", false, nil},
-		{"later bytes use the passed native", msg, 500, Options{SourceScope: "s", Native: "sess-1"}, "sess-1", false, nil},
-		{"first record without header is synthetic", msg + header, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", true, nil},
-		{"header with empty id is synthetic", `{"type":"session","version":3,"id":"","cwd":"/w"}` + "\n" + msg, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", true, nil},
-		{"header with numeric id is synthetic", `{"type":"session","version":3,"id":7,"cwd":"/w"}` + "\n", 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", true, nil},
-		{"passed synthetic native stays synthetic", msg, 500, Options{SourceScope: "s", Native: SyntheticNativeIDPrefix + "s"}, SyntheticNativeIDPrefix + "s", true, nil},
-		{"later bytes without native fail", msg, 500, Options{SourceScope: "s"}, "", false, ErrNoNative},
+		{"header names the session", header + msg, 0, Options{SourceScope: "s"}, "sess-1", nil},
+		{"base 0 ignores a passed native", header + msg, 0, Options{SourceScope: "s", Native: "other"}, "sess-1", nil},
+		{"later bytes use the passed native", msg, 500, Options{SourceScope: "s", Native: "sess-1"}, "sess-1", nil},
+		{"first record without header is synthetic", msg + header, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"header with empty id is synthetic", `{"type":"session","version":3,"id":"","cwd":"/w"}` + "\n" + msg, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"header with numeric id is synthetic", `{"type":"session","version":3,"id":7,"cwd":"/w"}` + "\n", 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"passed synthetic native stays synthetic", msg, 500, Options{SourceScope: "s", Native: SyntheticNativeIDPrefix + "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"later bytes without native fail", msg, 500, Options{SourceScope: "s"}, "", ErrNoNative},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -316,8 +315,8 @@ func TestParseNativeIdentity(t *testing.T) {
 			}
 			checkInvariants(t, []byte(tc.data), tc.base, res)
 			for i, r := range res.Records {
-				if r.Native != tc.native || r.Synthetic != tc.synthetic {
-					t.Errorf("record %d native = %q (synthetic %t), want %q (%t)", i, r.Native, r.Synthetic, tc.native, tc.synthetic)
+				if r.Native != tc.native {
+					t.Errorf("record %d native = %q, want %q", i, r.Native, tc.native)
 				}
 			}
 		})

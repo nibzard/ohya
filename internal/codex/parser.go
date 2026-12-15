@@ -42,7 +42,6 @@ type Record struct {
 	End        int64
 	Raw        string
 	Native     string
-	Synthetic  bool
 	Kind       string
 	Role       string
 	ToolName   string
@@ -173,15 +172,12 @@ func parseRecord(line []byte, offset int64, native, scope string) (Record, error
 			rec.Native = id
 		} else if scope != "" {
 			rec.Native = SyntheticNativeIDPrefix + scope
-			rec.Synthetic = true
 		} else {
 			return Record{}, &ParseError{
 				Offset: offset,
 				Reason: "the source's first record names no thread and Options.SourceScope is empty, so no synthetic native ID can be assigned",
 			}
 		}
-	} else if strings.HasPrefix(native, SyntheticNativeIDPrefix) {
-		rec.Synthetic = true
 	}
 
 	if ts, ok := stringValue(obj, "timestamp"); ok {

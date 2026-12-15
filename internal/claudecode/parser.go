@@ -53,7 +53,6 @@ type Record struct {
 	End         int64
 	Raw         string
 	Native      string
-	Synthetic   bool
 	Kind        string
 	Role        string
 	ToolName    string
@@ -152,7 +151,6 @@ func parseRecord(line []byte, offset int64, o Options) (Record, error) {
 		rec.Native = sid
 	} else if o.SourceScope != "" {
 		rec.Native = SyntheticNativeIDPrefix + o.SourceScope
-		rec.Synthetic = true
 	} else {
 		return Record{}, &ParseError{
 			Offset: offset,
