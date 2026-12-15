@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M36 (fix): fixed. Commit: 011224b. Test: TestJoinRebindKeepsDevice (cmd/ohya/tailcat_join_test.go). The test appends one record after the first join, compares the checkpoint before and after the rebind, waits for 17 events in one session, and checks the backlog line of the appended bytes; proof: a rebind that deletes the checkpoints fails with 'the rebind moved the checkpoints', and a resume that drops them stores 33 events.
