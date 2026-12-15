@@ -169,6 +169,54 @@ func TestRecallCommandsPrintNoWarningWithoutAnIngestSnapshot(t *testing.T) {
 	}
 }
 
+func TestRecallCommandsWarnInJSONModeWhenTheIngestIsStopped(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	db := seedRecallDatabase(t)
+	seedIngestSnapshot(t, filepath.Dir(db), exitedPID(t), 2*time.Hour)
+	for _, c := range recallCommandCases(db) {
+		t.Run(c.name, func(t *testing.T) {
+			args := append([]string{c.name}, c.args...)
+			code, out, errOut := runRecallCLI(t, append(args, "--json")...)
+			if code != 0 {
+				t.Fatalf("%s exits %d; want 0 (stderr %q)", c.name, code, errOut)
+			}
+			if env := decodeEnvelope(t, out); env.Error != nil {
+				t.Fatalf("%s: error = %+v", c.name, env.Error)
+			}
+			assertOneStderrLine(t, c.name+" json", errOut, "warning: ingest stopped; its last snapshot is 2h0m old")
+		})
+	}
+}
+
+func TestShowOfAMissingSessionNamesTheIngestState(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	db := seedRecallDatabase(t)
+	seedIngestSnapshot(t, filepath.Dir(db), exitedPID(t), 2*time.Hour)
+	for _, mode := range []string{"text", "json"} {
+		t.Run(mode, func(t *testing.T) {
+			args := []string{"show", "--db", db, "claude-code:dev1:missing"}
+			if mode == "json" {
+				args = append(args, "--json")
+			}
+			code, out, errOut := runRecallCLI(t, args...)
+			if code != 1 {
+				t.Fatalf("show of a missing session exits %d; want 1 (stdout %q, stderr %q)", code, out, errOut)
+			}
+			if !strings.Contains(errOut, "warning: ingest stopped; its last snapshot is 2h0m old") {
+				t.Fatalf("show %s prints no ingest warning on stderr: %q", mode, errOut)
+			}
+			if mode == "json" {
+				env := decodeEnvelope(t, out)
+				if env.Error == nil || env.Error.Code != "session_not_found" {
+					t.Fatalf("the envelope holds error %+v; want session_not_found", env.Error)
+				}
+			} else if out != "" || !strings.Contains(errOut, "no session with id") {
+				t.Fatalf("show text prints stdout %q and stderr %q; want the error on stderr", out, errOut)
+			}
+		})
+	}
+}
+
 func TestRecallJSONDataHoldsTheIngestState(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	db := seedRecallDatabase(t)

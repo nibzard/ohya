@@ -1071,6 +1071,9 @@ stored sessions is correct, and a consumer that needs the state reads
 warning: ingest stopped; its last snapshot is 2h0m old, so recent sessions may be missing
 ```
 
+`ohya show` prints the line also when it finds no session with the given
+id, because the ingest can be the cause; that command still exits 1.
+
 With `--remote`, the hub fills `ingest` from its own `observe/` tree, and
 the MCP tool `sql` returns the same object in its structured content. A
 command that answers from a replica holds no `ingest`: a device cannot know

@@ -377,6 +377,7 @@ func runShowWithOpener(args []string, stdout, stderr io.Writer, opener recallBac
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
 	if header.RowCount != 1 {
+		printIngestWarning(stderr, header)
 		err := classify(
 			fmt.Errorf("no session with id %q; find session ids with ohya search", sessionID),
 			"session_not_found",

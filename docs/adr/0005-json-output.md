@@ -537,7 +537,10 @@ so recent sessions may be missing`. The exit code stays 0, because ADR
 0005 makes a non-zero exit a failed command: the answer about the stored
 sessions is correct, and a caller that treats a non-zero exit as a failed
 recall would lose it. A consumer that needs the state reads `ingest` in
-`data`, or the stderr line.
+`data`, or the stderr line. `ohya show` prints the line also when no
+session has the given id, before its error: the session can be missing
+because the ingest stopped. That command keeps exit 1 with
+`session_not_found`.
 
 The field is absent in three cases: a command that answers from a replica
 (`--replica`, or the fallback of a `--remote` command), because a device
