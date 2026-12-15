@@ -177,9 +177,6 @@ func (d *DB) selectPackCandidate(ctx context.Context, opts ArchivePackOptions, a
 			}
 			rowBytes := archiveSlotEncodedBytes(m.slot)
 			if rowBytes > ArchiveMaxBlockBytes {
-				if len(members) > 0 {
-					break
-				}
 				skippedID = m.id
 				continue
 			}

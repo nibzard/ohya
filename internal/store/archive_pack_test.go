@@ -574,7 +574,7 @@ func TestPackArchiveDiscardsAlreadyPackedCandidate(t *testing.T) {
 	}
 }
 
-func TestPackAndRebuildKeepOversizedSingleRecordLive(t *testing.T) {
+func TestArchivePackAndRebuildKeepOversizedSingleRecordLive(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 	srcPath := filepath.Join(tmp, "src.db")
