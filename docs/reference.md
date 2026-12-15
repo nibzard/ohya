@@ -1537,7 +1537,10 @@ severity and above), `--component`, and `--limit` (default 100, maximum
 and says which bound applied, with the count of the entries it
 dropped; when the limit and the payload bound both cut the report,
 `truncation_reason` names both cuts. Oversize or unreadable lines are
-skipped and counted, never printed. Logs are local only: the command
+skipped and counted, never printed. The text report replaces control
+characters of the component, the event code, the outcome, and the names
+of the counts, except the line break and the tab, with a space. Logs
+are local only: the command
 never contacts the hub. `--instance` takes the id of one instance, 32
 lowercase hex characters (`ohya status --json` lists one per
 instance). A malformed id is a usage error (exit 2). A well-formed id
