@@ -107,7 +107,11 @@ the replacement writer.
   mutating frame outside that rule: a hub in `--read-only` mode installs no
   invitation handler (`cmd/ohya/serve.go`), so the hub answers it with
   `CodeNoRemote` ("remote invitations are disabled"), with or without the
-  capability.
+  capability. The pairing handshake also writes in `--read-only` mode: the
+  hub pairs a device that presents a valid invitation and records the device
+  in its registry. That device then receives `CodeReadOnly` for each frame
+  that writes, like every other device
+  (`cmd/ohya/serve_readonly_test.go`).
 
 ### 6. Post-backup decision reconciliation
 

@@ -372,7 +372,7 @@ directory.
 ohya serve --db /srv/ohya/hub.db --state /srv/ohya
 ```
 
-Hosted primary deployments also accept `--max-db-bytes` (quota enforcement returning sync `quota-exceeded` while pausing uploader checkpoints without advancing them), `--read-only` (serving reads while refusing ingest/annotations), `--hub-id`, `--generation`, and `--derp-region-file` (self-hosted or pilot DERP maps).
+Hosted primary deployments also accept `--max-db-bytes` (quota enforcement returning sync `quota-exceeded` while pausing uploader checkpoints without advancing them), `--read-only` (serving reads while refusing ingest/annotations; a device with a valid invitation still pairs), `--hub-id`, `--generation`, and `--derp-region-file` (self-hosted or pilot DERP maps).
 
 `ohya join --join-code-env NAME` pairs a device and uploads its sessions.
 Set the environment variable named by `NAME` to the code before you run

@@ -332,6 +332,9 @@ of a `probesRes` entry (empty for `unknown` and `known`).
   observations are answered. No row commits, and the connection stays
   open. An invitation request is outside that rule: a hub with
   `--read-only` installs no invitation handler and answers `CodeNoRemote`.
+  The `pair` frame is outside that rule as well: a device that presents a
+  valid invitation pairs with a hub that serves with `--read-only`, and the
+  hub then answers the registration of that device with `CodeReadOnly`.
 - Query and annotate outcomes are always answered in band, and the connection
   stays open. Policy and input rejections map to `CodeRejected`, contention
   to `CodeBusy`, an expired execution deadline to `CodeDeadline`, and other
