@@ -1,0 +1,7 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L21 (fix): fixed. Commit: 729b853. Test: TestCloudMigrateReturnsUsageErrors (cmd/ohya/migrate_test.go). Missing endpoint and --chunk-bytes outside 1..67108864 exit 2 before any file or request, migrate.MaxChunkBytes is exported, and a refused scheme stays an exit-1 JSON failure as the migrate unit's test pins; proof: with main's migrate.go every case exited 1 with internal_error or no message.
+L51 (fix): fixed. Commit: 729b853. Test: TestCloudEstimatePrintsTheTaxDisclosureOfThePlan (cmd/ohya/cloud_test.go). The text prints '(tax inclusive)' only when the plan sets tax_inclusive; proof: with main's cloud.go the gross plan printed the tax text.
+L54 (fix): fixed. Commit: 729b853. Test: TestCloudRejectsAStrayArgument (cloud_test.go), TestReplicaRejectsAStrayArgument (replica_test.go). NArg() is checked after the parse in the six cloud and three replica subcommands; proof: with main's files a stray argument exited 0 for replica enroll and wrote its configuration, and the cloud commands exited 1.
+L55 (fix): fixed. Commit: 729b853. Test: TestCloudHelpListsMigrateAndTheEndpointRule (cmd/ohya/cloud_test.go). The help lists migrate with its synopsis; proof: with main's cloud.go the test fails with 'the help of ohya cloud omits migrate'.
