@@ -102,17 +102,19 @@ authenticated connection, as it does for annotations.
   ([ADR 0013](0013-owner-scoped-session-purge.md)), and the next session there
   observes the directory again.
 - A directory that is missing when observed, for example on an unmounted
-  volume, records no repository for good.
+  volume, records no repository. Only a purge that deletes the row, as
+  above, lets the device look again.
 - The minimal config reader ignores `include` directives and
   `url.<base>.insteadOf` rewrites.
 - An older hub closes the connection when it gets the new frame, because the
   marker is unknown. The uploader then stops workspace exchanges for the rest
   of the process and reports the reason once. Uploads continue.
 - `tla/Auth.tla` models the observation write: only a live, authorized session
-  writes, the writer's device owns the observation, and an observation never
-  changes after its first write. In the model, a purge is the one action
-  that removes an observation: since 2026-12-14, `PurgeSource` may forget an
-  observation of the owner device, and `ObservationForgottenByPurgeOnly`
+  writes, the writer's device owns the observation, and a stored observation
+  keeps its value and its writer while its row exists
+  (`ObservationWriteOnce`). A purge is the one action that removes an
+  observation: `PurgeSource` may forget an observation of the owner device,
+  the next `Observe` stores a new value, and `ObservationForgottenByPurgeOnly`
   states that no other action removes one.
 
 ## Amendment (2026-12-07): sessions without a repository

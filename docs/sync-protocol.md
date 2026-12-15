@@ -150,8 +150,6 @@ probesRes    = 'i' ver(1) count(2) count * [ status(1) cursor(8) msgLen(2) msg ]
   directory on the device goes, and the next session there observes the
   directory again ([ADR 0013](adr/0013-owner-scoped-session-purge.md)).
 - `sourceWorkspace` carries the workspace of one registered source
-  sessions, and rejects the frame when a `repo` is not in normalized form.
-- `sourceWorkspace` carries the workspace of one registered source
   ([ADR 0018](adr/0018-device-observed-source-workspace.md)): the device, the
   source ID, and a path with the bound of a registration path. The hub takes
   the device from the authenticated connection, and the frame must name it.

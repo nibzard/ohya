@@ -1292,8 +1292,8 @@ ORDER BY src.updated_at_ms, src.id;
 **Sessions whose working directory resolved to no repository.** A
 `workspaces` row with a NULL `repo` records that the device looked at
 that `cwd` and found no usable repository — the directory was deleted or
-never was a checkout. Observations are write-once, so re-check the path
-before calling the session garbage:
+never was a checkout. Observations are write-once until a purge deletes
+the row, so re-check the path before calling the session garbage:
 
 ```sql
 SELECT s.id, s.agent, s.device_id, s.cwd, s.last_event_at_ms
