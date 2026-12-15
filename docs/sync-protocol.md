@@ -511,12 +511,10 @@ authenticated connection, serialized like the uploader's exchanges, with a
 60 s timeout per exchange. `hubsync.RemoteSession` backs `ohya mcp --remote`:
 it dials and authenticates on first use, checks with a non-blocking read that
 an idle connection is still open before each call, and replaces a dead
-connection once per call. `ohya mcp --remote` sets no keepalive interval, so
-the hub closes an idle connection after its 5-minute idle timeout and the
-connection is free for other clients; the next call connects again. A caller
-that sets `KeepaliveInterval` gets one `caps` keepalive after that time
-without an exchange (`hubsync.DefaultKeepaliveInterval` is 3 minutes). A
-retry is safe, because a query is read-only and an identical annotate batch
+connection once per call. The session sends no keepalive, so the hub closes
+an idle connection after its 5-minute idle timeout and the connection is
+free for other clients; the next call connects again. A retry is safe,
+because a query is read-only and an identical annotate batch
 converges to a no-op. A protocol rejection is returned as the hub's answer,
 not retried. A refused credential is terminal (`ErrRemoteUnauthorized`). A
 reply that does not decode, and a reply above its bound (`ErrTooLarge`), make
@@ -531,13 +529,11 @@ unread bytes of that reply would desync the next exchange.
   annotate on a connection and a diagnostics request send one `caps`
   frame with `CapRemoteStatus` and `CapReadOnlyCode`, and read the
   `welcome`. A later annotate or a later diagnostics request on the
-  connection sends no second frame. The keepalive is a `caps` frame: it
-  sends the frame and reads the `welcome` each time. A
-  query sends no `caps` frame. A hub without capability frames answers
-  `CodeMalformed` or `CodeVersion` and closes the connection. The session
-  then reconnects without the `caps` frame, repeats the annotate, and
-  sends plain frames for the rest of its life. The keepalive and a
-  diagnostics request on that session are reported as unsupported.
+  connection sends no second frame. A query sends no `caps` frame. A hub
+  without capability frames answers `CodeMalformed` or `CodeVersion` and
+  closes the connection. The session then reconnects without the `caps`
+  frame, repeats the annotate, and sends plain frames for the rest of its
+  life. A diagnostics request on that session is reported as unsupported.
 - The session retries an exchange once when it fails on an open
   connection: it drops the connection, connects again, and repeats the
   exchange. When the retry fails too, the returned error names the first

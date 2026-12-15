@@ -17,10 +17,6 @@ import (
 
 const DefaultRemoteTimeout = 60 * time.Second
 
-const DefaultKeepaliveInterval = 3 * time.Minute
-
-var ErrKeepaliveUnsupported = errors.New("hubsync: hub does not accept keepalive capability frames")
-
 var ErrTransport = errors.New("hubsync: transport failed")
 
 var errNoCapabilityFrames = errors.New("hubsync: hub does not accept capability frames")
@@ -129,18 +125,6 @@ func (c *RemoteClient) negotiate(ctx context.Context) error {
 	return err
 }
 
-func (c *RemoteClient) Keepalive(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.negotiate(ctx); err != nil {
-		if errors.Is(err, errNoCapabilityFrames) {
-			return ErrKeepaliveUnsupported
-		}
-		return fmt.Errorf("hubsync: remote keepalive: %w", err)
-	}
-	return nil
-}
-
 func (c *RemoteClient) Query(ctx context.Context, query string) (memory.Result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -221,10 +205,6 @@ func (c *RemoteClient) Diagnostics(ctx context.Context) (RemoteStatus, error) {
 		return RemoteStatus{}, perr
 	}
 	return status, nil
-}
-
-func IsUnsupportedDiagnostics(err error) bool {
-	return errors.Is(err, ErrRemoteStatusUnsupported)
 }
 
 type hubDeadline struct {

@@ -10,7 +10,7 @@ import (
 
 func TestRemoteCallsReportEngineMetricsOnTheHub(t *testing.T) {
 	obs := observertest.New()
-	s, _, _ := remoteFixtureHub(t, memory.Options{Observer: obs})
+	s, _ := remoteFixtureHub(t, memory.Options{Observer: obs})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
 	ctx := context.Background()

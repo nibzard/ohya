@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/memory"
-	"github.com/nibzard/ohya/internal/observe/observertest"
 )
 
 type helloAuth struct {
@@ -190,46 +189,7 @@ func TestRemoteClientCancelsDuringRead(t *testing.T) {
 	}
 }
 
-func TestRemoteSessionKeepalivePreventsIdleDisconnect(t *testing.T) {
-	db := newTestDB(t)
-	readers, err := db.Reader()
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { readers.Close() })
-	engine := memory.New(readers, db, memory.Options{WriterID: "hub"})
-	auth := &helloAuth{secret: "cred-1", device: deviceB}
-	const idleTimeout = 600 * time.Millisecond
-	const interval = 100 * time.Millisecond
-	obs := observertest.New()
-	s := startEndpoint(t, db, auth, Options{Remote: engine, IdleTimeout: idleTimeout, Observer: obs})
-
-	var dials atomic.Int32
-	session := NewRemoteSession(
-		func(ctx context.Context) (net.Conn, error) {
-			dials.Add(1)
-			var d net.Dialer
-			return d.DialContext(ctx, "tcp", s.addr)
-		}, "cred-1", RemoteSessionOptions{KeepaliveInterval: interval})
-	t.Cleanup(func() { session.Close() })
-
-	if _, err := session.Query(context.Background(), "SELECT 1"); err != nil {
-		t.Fatalf("initial query: %v", err)
-	}
-	keepalives := int(2*idleTimeout/interval) + 1
-	awaitCondition(t, fmt.Sprintf("the hub to authorize %d keepalives, which need two idle timeouts", keepalives), func() bool {
-		return obs.Counter("hub_authorization", "ok") >= uint64(1+keepalives)
-	})
-	s.awaitDeviceSessions(deviceB, 1)
-	if _, err := session.Query(context.Background(), "SELECT 1"); err != nil {
-		t.Fatalf("query after two idle timeouts: %v", err)
-	}
-	if got := dials.Load(); got != 1 {
-		t.Fatalf("session dialed %d times; want 1 warm connection kept alive", got)
-	}
-}
-
-func TestRemoteSessionWithoutKeepaliveReleasesAnIdleConnection(t *testing.T) {
+func TestRemoteSessionReleasesAnIdleConnection(t *testing.T) {
 	db := newTestDB(t)
 	readers, err := db.Reader()
 	if err != nil {

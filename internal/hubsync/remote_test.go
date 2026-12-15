@@ -16,7 +16,7 @@ import (
 	"github.com/nibzard/ohya/internal/store"
 )
 
-func remoteFixtureHub(t *testing.T, engineOpts memory.Options) (*server, *store.DB, *memory.Engine) {
+func remoteFixtureHub(t *testing.T, engineOpts memory.Options) (*server, *store.DB) {
 	t.Helper()
 	db := newTestDB(t)
 	readers, err := db.Reader()
@@ -32,7 +32,7 @@ func remoteFixtureHub(t *testing.T, engineOpts memory.Options) (*server, *store.
 	mustRegisterVia(t, a, deviceA, "src-1", "/a.jsonl")
 	a.send(fixtureBatch(deviceA, "src-1", fixtureRecords(t)))
 	a.mustAck(Ack{Cursor: 6528, Inserted: 16})
-	return s, db, engine
+	return s, db
 }
 
 func dialDevice(t *testing.T, s *server, auth *peerAuth, deviceID string) *RemoteClient {
@@ -87,7 +87,7 @@ func remoteError(t *testing.T, err error, code ErrorCode, sub string) *Error {
 }
 
 func TestRemoteQueryServesSharedHistory(t *testing.T) {
-	s, db, _ := remoteFixtureHub(t, memory.Options{})
+	s, db := remoteFixtureHub(t, memory.Options{})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
 	ctx := context.Background()
@@ -129,7 +129,7 @@ func TestRemoteQueryServesSharedHistory(t *testing.T) {
 }
 
 func TestRemoteQueryBoundsSurviveTheWire(t *testing.T) {
-	s, _, _ := remoteFixtureHub(t, memory.Options{
+	s, _ := remoteFixtureHub(t, memory.Options{
 		MaxRows: 100, MaxOutputBytes: 2048, Deadline: 300 * time.Millisecond})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
@@ -199,7 +199,7 @@ func TestRemoteQueryBoundsSurviveTheWire(t *testing.T) {
 }
 
 func TestRemoteQueryRedactsSecretShapedValues(t *testing.T) {
-	s, _, _ := remoteFixtureHub(t, memory.Options{})
+	s, _ := remoteFixtureHub(t, memory.Options{})
 	auth := s.ep.auth.(*peerAuth)
 	a := dial(t, s.addr)
 	auth.assign(a.conn, deviceA)
@@ -239,7 +239,7 @@ func TestRemoteQueryRedactsSecretShapedValues(t *testing.T) {
 }
 
 func TestRemoteQueryResultFrameBound(t *testing.T) {
-	s, _, _ := remoteFixtureHub(t, memory.Options{
+	s, _ := remoteFixtureHub(t, memory.Options{
 		MaxOutputBytes: 8 << 20, Deadline: 30 * time.Second})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
@@ -251,7 +251,7 @@ func TestRemoteQueryResultFrameBound(t *testing.T) {
 }
 
 func TestRemoteAnnotateDerivesWriter(t *testing.T) {
-	s, db, _ := remoteFixtureHub(t, memory.Options{})
+	s, db := remoteFixtureHub(t, memory.Options{})
 	auth := s.ep.auth.(*peerAuth)
 	a := dialDevice(t, s, auth, deviceA)
 	b := dialDevice(t, s, auth, deviceB)
@@ -332,7 +332,7 @@ func TestRemoteFramesWithoutEngine(t *testing.T) {
 }
 
 func TestRemoteClientSequentialExchanges(t *testing.T) {
-	s, _, _ := remoteFixtureHub(t, memory.Options{})
+	s, _ := remoteFixtureHub(t, memory.Options{})
 	auth := s.ep.auth.(*peerAuth)
 	b := dialDevice(t, s, auth, deviceB)
 	ctx := context.Background()
@@ -437,7 +437,7 @@ func TestRemoteResultMeterAndWireCompatibility(t *testing.T) {
 	})
 
 	t.Run("remote query round-trips elapsed_ms and output_bytes", func(t *testing.T) {
-		s, _, _ := remoteFixtureHub(t, memory.Options{MaxOutputBytes: 2048})
+		s, _ := remoteFixtureHub(t, memory.Options{MaxOutputBytes: 2048})
 		auth := s.ep.auth.(*peerAuth)
 		b := dialDevice(t, s, auth, deviceB)
 		ctx := context.Background()

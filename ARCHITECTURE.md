@@ -484,7 +484,7 @@ address in its join state next to `credential.json`, and runs one
 uploader per agent from a state directory dedicated to the hub.
 `ohya mcp --remote` speaks the same MCP stdio surface through
 `hubsync.RemoteSession` (`internal/hubsync/session.go`): one authenticated
-connection dialed on demand without keepalives (`KeepaliveInterval: 0`) so
+connection dialed on demand without keepalives so
 idle sessions close after the hub's 5-minute idle timeout and reconnect on the
 next tool call, the writer derived from the paired credential, reconnect and
 one retry on transport failure, and a terminal error on a refused

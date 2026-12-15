@@ -230,7 +230,7 @@ func capsSession(t *testing.T, hub *capsHub, opts RemoteSessionOptions) (*remote
 
 func TestRemoteSessionNegotiatesBeforeItsFirstAnnotateOnAConnection(t *testing.T) {
 	hub := startCapsHub(t, 0)
-	_, session := capsSession(t, hub, RemoteSessionOptions{KeepaliveInterval: time.Minute})
+	_, session := capsSession(t, hub, RemoteSessionOptions{})
 
 	if _, err := session.Query(clientContext(), `SELECT 1`); err != nil {
 		t.Fatalf("query before the negotiation: %v", err)
@@ -247,21 +247,10 @@ func TestRemoteSessionNegotiatesBeforeItsFirstAnnotateOnAConnection(t *testing.T
 	if _, err := session.Diagnostics(clientContext()); err != nil {
 		t.Fatalf("diagnostics after the negotiation: %v", err)
 	}
-	session.mu.Lock()
-	session.lastUsed = time.Now().Add(-2 * time.Minute)
-	session.mu.Unlock()
-	session.stepKeepalive()
 
 	offers := hub.offered()
-	want := CapRemoteStatus | CapReadOnlyCode
-	if len(offers) != 2 {
-		t.Fatalf("capability frames = %d, want 2: the negotiation of the first annotate and one keepalive", len(offers))
-	}
-	for i, offered := range offers {
-		if offered != want {
-			t.Fatalf("capability frame %d offers %#x, want %#x: the negotiation and the keepalive offer the same capabilities",
-				i, uint16(offered), uint16(want))
-		}
+	if want := CapRemoteStatus | CapReadOnlyCode; len(offers) != 1 || offers[0] != want {
+		t.Fatalf("capability frames = %#x, want one offer of %#x: the negotiation of the first annotate", offers, want)
 	}
 	if got := hub.annotates.Load(); got != 2 {
 		t.Fatalf("annotate frames = %d, want 2", got)

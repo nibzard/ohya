@@ -13,8 +13,6 @@ type Probes struct {
 	SourceIDs []string
 }
 
-type ProbeStatus = store.SourceProbeStatus
-
 const (
 	ProbeUnknown   = store.SourceProbeUnknown
 	ProbeKnown     = store.SourceProbeKnown
