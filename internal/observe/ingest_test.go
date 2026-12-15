@@ -46,7 +46,7 @@ func TestReadIngestClassifiesTheNewestIngestSnapshot(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			observeDir := filepath.Join(t.TempDir(), "observe")
 			writeIngestSnapshot(t, observeDir, instanceName(1), tc.sampledMS, tc.mutate)
-			got := ReadIngest(observeDir, NewFakeClock(ingestWallMS), ingestProbe(tc.probe))
+			got := ReadIngest(observeDir, newFakeClock(ingestWallMS), ingestProbe(tc.probe))
 			if got == nil || got.State != tc.want {
 				t.Fatalf("ReadIngest = %+v, want state %s", got, tc.want)
 			}
@@ -90,7 +90,7 @@ func TestReadIngestIsUnknownWithoutAnIngestSnapshot(t *testing.T) {
 			if tc.seed != nil {
 				tc.seed(t, observeDir)
 			}
-			got := ReadIngest(observeDir, NewFakeClock(ingestWallMS), ingestProbe(ProcessRunning))
+			got := ReadIngest(observeDir, newFakeClock(ingestWallMS), ingestProbe(ProcessRunning))
 			if got == nil || got.State != IngestUnknown || got.AgeSeconds != nil {
 				t.Fatalf("ReadIngest = %+v, want state %s without an age", got, IngestUnknown)
 			}
@@ -104,7 +104,7 @@ func TestReadIngestIsAbsentWhenTheTreeCannotBeRead(t *testing.T) {
 	if err := os.WriteFile(blocked, []byte("not a directory"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := ReadIngest(blocked, NewFakeClock(ingestWallMS), ingestProbe(ProcessRunning)); got != nil {
+	if got := ReadIngest(blocked, newFakeClock(ingestWallMS), ingestProbe(ProcessRunning)); got != nil {
 		t.Fatalf("ReadIngest = %+v, want nil for an unreadable tree", got)
 	}
 }
@@ -114,7 +114,7 @@ func TestReadIngestReadsTheNewestIngestInstance(t *testing.T) {
 		observeDir := filepath.Join(t.TempDir(), "observe")
 		writeIngestSnapshot(t, observeDir, instanceName(1), ingestWallMS-3*time.Hour.Milliseconds(), func(s *Snapshot) { s.Instance.PID = os.Getpid() + 1 })
 		writeIngestSnapshot(t, observeDir, instanceName(2), ingestWallMS, nil)
-		got := ReadIngest(observeDir, NewFakeClock(ingestWallMS), func(pid int) string {
+		got := ReadIngest(observeDir, newFakeClock(ingestWallMS), func(pid int) string {
 			if pid == os.Getpid() {
 				return ProcessRunning
 			}
@@ -128,7 +128,7 @@ func TestReadIngestReadsTheNewestIngestInstance(t *testing.T) {
 		observeDir := filepath.Join(t.TempDir(), "observe")
 		writeIngestSnapshot(t, observeDir, instanceName(1), ingestWallMS-5000, nil)
 		writeIngestSnapshot(t, observeDir, instanceName(2), ingestWallMS-3000, func(s *Snapshot) { s.Instance.PID = os.Getpid() + 1 })
-		got := ReadIngest(observeDir, NewFakeClock(ingestWallMS), func(pid int) string {
+		got := ReadIngest(observeDir, newFakeClock(ingestWallMS), func(pid int) string {
 			if pid == os.Getpid() {
 				return ProcessRunning
 			}
