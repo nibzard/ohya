@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/url"
 	"os"
@@ -502,7 +503,11 @@ func (s *session) handoffBody(ctx context.Context) ([]byte, error) {
 		IdentityJSONB64 string `json:"identity_json_b64"`
 	}
 	registryPath := filepath.Join(s.opts.StateDir, "registry.db")
-	if _, err := os.Stat(registryPath); err == nil {
+	_, err := os.Stat(registryPath)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("migrate: stat %s: %w", registryPath, err)
+	}
+	if err == nil {
 		snap := filepath.Join(s.opts.StagingDir, registrySnapName)
 		os.Remove(snap)
 		if err := store.Backup(ctx, registryPath, snap, nil); err != nil {
@@ -518,13 +523,24 @@ func (s *session) handoffBody(ctx context.Context) ([]byte, error) {
 		}
 		files.RegistryDBB64 = base64.StdEncoding.EncodeToString(raw)
 	}
-	if b, err := os.ReadFile(filepath.Join(s.opts.StateDir, "device.json")); err == nil {
-		files.DeviceJSONB64 = base64.StdEncoding.EncodeToString(b)
+	if files.DeviceJSONB64, err = readOptionalBase64(filepath.Join(s.opts.StateDir, "device.json")); err != nil {
+		return nil, err
 	}
-	if b, err := os.ReadFile(filepath.Join(s.opts.StateDir, "tailcat-hub", "identity.json")); err == nil {
-		files.IdentityJSONB64 = base64.StdEncoding.EncodeToString(b)
+	if files.IdentityJSONB64, err = readOptionalBase64(filepath.Join(s.opts.StateDir, "tailcat-hub", "identity.json")); err != nil {
+		return nil, err
 	}
 	return json.Marshal(files)
+}
+
+func readOptionalBase64(path string) (string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		return "", fmt.Errorf("migrate: read %s: %w", path, err)
+	}
+	return base64.StdEncoding.EncodeToString(b), nil
 }
 
 func (s *session) do(req *http.Request, what string) error {

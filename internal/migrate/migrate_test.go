@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1188,4 +1189,143 @@ func TestMigrationStreamsAHubWithLargeBlobs(t *testing.T) {
 	if growth := int64(peaks[1]) - int64(peaks[0]); growth >= 16<<20 {
 		t.Fatalf("the heap grows with the size of the hub: %d MiB for 16 MiB and %d MiB for 64 MiB", peaks[0]>>20, peaks[1]>>20)
 	}
+}
+
+func TestHandoffBodyReturnsReadAndStatErrorsWhileKeepingMissingFilesOptional(t *testing.T) {
+	ctx := context.Background()
+
+	t.Run("missing optional files succeed", func(t *testing.T) {
+		stateDir := t.TempDir()
+		stagingDir := t.TempDir()
+		s := &session{opts: Options{StateDir: stateDir, StagingDir: stagingDir}}
+		raw, err := s.handoffBody(ctx)
+		if err != nil {
+			t.Fatalf("handoffBody with missing files = %v; want nil", err)
+		}
+		var payload struct {
+			RegistryDBB64   string `json:"registry_db_b64"`
+			DeviceJSONB64   string `json:"device_json_b64"`
+			IdentityJSONB64 string `json:"identity_json_b64"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.RegistryDBB64 != "" || payload.DeviceJSONB64 != "" || payload.IdentityJSONB64 != "" {
+			t.Fatalf("payload = %+v; want empty optional fields", payload)
+		}
+	})
+
+	t.Run("present optional files are included", func(t *testing.T) {
+		stateDir := t.TempDir()
+		stagingDir := t.TempDir()
+		reg, err := registry.Open(filepath.Join(stateDir, registry.FileName))
+		if err != nil {
+			t.Fatal(err)
+		}
+		reg.Close()
+		if err := os.WriteFile(filepath.Join(stateDir, "device.json"), []byte(`{"id":"dev-1"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(stateDir, "tailcat-hub"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(stateDir, "tailcat-hub", "identity.json"), []byte(`{"node":"n-1"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		s := &session{opts: Options{StateDir: stateDir, StagingDir: stagingDir}}
+		raw, err := s.handoffBody(ctx)
+		if err != nil {
+			t.Fatalf("handoffBody = %v; want nil", err)
+		}
+		var payload struct {
+			RegistryDBB64   string `json:"registry_db_b64"`
+			DeviceJSONB64   string `json:"device_json_b64"`
+			IdentityJSONB64 string `json:"identity_json_b64"`
+		}
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if payload.RegistryDBB64 == "" || payload.DeviceJSONB64 == "" || payload.IdentityJSONB64 == "" {
+			t.Fatalf("payload = %+v; want all three optional files populated", payload)
+		}
+	})
+
+	t.Run("registry stat error fails handoff", func(t *testing.T) {
+		stateDir := t.TempDir()
+		stagingDir := t.TempDir()
+		regPath := filepath.Join(stateDir, "registry.db")
+		if err := os.Symlink(regPath, regPath); err != nil {
+			t.Fatal(err)
+		}
+		s := &session{opts: Options{StateDir: stateDir, StagingDir: stagingDir}}
+		if _, err := s.handoffBody(ctx); err == nil {
+			t.Fatal("handoffBody with broken registry symlink loop = nil; want error")
+		}
+	})
+
+	t.Run("permission errors fail handoff", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores file permission bits")
+		}
+		for _, tc := range []struct {
+			name string
+			rel  string
+		}{
+			{name: "device.json", rel: "device.json"},
+			{name: "tailcat-hub identity.json", rel: filepath.Join("tailcat-hub", "identity.json")},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				stateDir := t.TempDir()
+				stagingDir := t.TempDir()
+				target := filepath.Join(stateDir, tc.rel)
+				if err := os.MkdirAll(filepath.Dir(target), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(target, []byte(`{"secret":1}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(target, 0); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = os.Chmod(target, 0o600) })
+
+				s := &session{opts: Options{StateDir: stateDir, StagingDir: stagingDir}}
+				_, err := s.handoffBody(ctx)
+				if !errors.Is(err, fs.ErrPermission) {
+					t.Fatalf("handoffBody(%s) error = %v; want fs.ErrPermission", tc.rel, err)
+				}
+			})
+		}
+	})
+
+	t.Run("unreadable device.json fails Run before handoff", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root ignores file permission bits")
+		}
+		localDir := t.TempDir()
+		dbPath := newHub(t, localDir)
+		addEvents(t, dbPath, "handoff permission regression")
+		devicePath := filepath.Join(localDir, "device.json")
+		if err := os.WriteFile(devicePath, []byte(`{"id":"dev-1"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(devicePath, 0); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(devicePath, 0o600) })
+
+		mock, srv := newMockServer(t)
+		opts := Options{
+			Endpoint: srv.URL, HubID: "hub-1", Token: "tok-1", DBPath: dbPath, StateDir: localDir,
+			ChunkBytes: 64 << 10, HTTP: srv.Client(),
+		}
+		_, err := Run(ctx, opts)
+		if !errors.Is(err, fs.ErrPermission) {
+			t.Fatalf("Run error = %v; want fs.ErrPermission", err)
+		}
+		installs, _, _ := mock.counters()
+		if installs != 0 {
+			t.Fatalf("mock installs = %d; want 0 when handoffBody fails", installs)
+		}
+	})
 }
