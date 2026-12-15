@@ -119,6 +119,58 @@ final class OhyaMenuBarCoreTests: XCTestCase {
         XCTAssertEqual(failed.activeSources, 12)
     }
 
+    func testStatusEvaluatorPausedIgnoresMCPAndServeInstances() throws {
+        let pausedJSON = """
+        {
+          "topology": {
+            "mode": "local",
+            "state_dir": "/Users/dev/.ohya",
+            "agent_roots": [],
+            "services": [
+              {"name": "service", "loaded": false, "running": false},
+              {"name": "hub-service", "loaded": true, "running": true}
+            ]
+          },
+          "storage": {"location": "local"},
+          "instances": [
+            {"instance_id": "mcp-1", "roles": ["mcp"], "process": "running", "sources": {}},
+            {"instance_id": "serve-1", "roles": ["serve"], "process": "running", "sources": {}},
+            {"instance_id": "ingest-1", "roles": ["ingest"], "process": "stopped", "sources": {}}
+          ],
+          "findings": [
+            {"code": "instance_terminated", "severity": "warn", "evidence": "terminated"}
+          ]
+        }
+        """
+        let pausedData = try decoder.decode(StatusData.self, from: Data(pausedJSON.utf8))
+        let pausedSummary = StatusEvaluator.evaluate(status: pausedData, error: nil)
+        XCTAssertTrue(pausedSummary.isPaused)
+        XCTAssertEqual(pausedSummary.iconState, .paused)
+
+        let manualCaptureJSON = """
+        {
+          "topology": {
+            "mode": "remote",
+            "state_dir": "/Users/dev/.ohya/join",
+            "agent_roots": [],
+            "services": [
+              {"name": "service", "loaded": false, "running": false}
+            ]
+          },
+          "storage": {"location": "remote-hub"},
+          "instances": [
+            {"instance_id": "mcp-1", "roles": ["mcp"], "process": "running", "sources": {}},
+            {"instance_id": "join-1", "roles": ["join"], "process": "running", "sources": {}}
+          ],
+          "findings": []
+        }
+        """
+        let manualData = try decoder.decode(StatusData.self, from: Data(manualCaptureJSON.utf8))
+        let manualSummary = StatusEvaluator.evaluate(status: manualData, error: nil)
+        XCTAssertTrue(manualSummary.isPaused)
+        XCTAssertEqual(manualSummary.iconState, .caughtUp)
+    }
+
     func testDecodeServiceSearchShowAndSessionsEnvelopes() throws {
         let serviceJSON = """
         {"schema_version":1,"command":"ohya service stop","data":{"service":"service","action":"stop","installed":true,"edited":false,"loaded":false,"running":false,"changed":true,"path":"/Users/dev/Library/LaunchAgents/com.nibzard.ohya.plist"},"error":null}

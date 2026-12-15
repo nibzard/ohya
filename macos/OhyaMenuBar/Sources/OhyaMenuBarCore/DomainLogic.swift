@@ -177,11 +177,14 @@ public enum StatusEvaluator {
         let servicePaused = status.topology.services?.contains(where: {
             $0.name == "service" && $0.loaded == false && $0.running == false
         }) ?? false
+        let captureRunning = status.instances.contains(where: {
+            ($0.roles.contains("ingest") || $0.roles.contains("join")) && $0.process == "running"
+        })
 
         let iconState: MenuBarIconState
         if error != nil {
             iconState = .unavailable
-        } else if servicePaused && status.instances.allSatisfy({ $0.process != "running" }) {
+        } else if servicePaused && !captureRunning {
             iconState = .paused
         } else if warnings.contains(where: { !backlogFindingCodes.contains($0.code) }) || stopped > 0 {
             iconState = .degraded
