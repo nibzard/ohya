@@ -1,0 +1,11 @@
+Audit entry L23, follow-up F19 of the fix log of 2026-12-12.
+The device_identity check of doctor fell back to device.json when
+credential.json existed but could not be read. The finding then said
+"device.json holds device <id>" with the severity ok, and the state
+directory is paired, so the ID was the wrong one. The check now reports
+an error with the cause and no device ID, the rule of ohya status.
+The join_state check and this check print one remedy,
+credentialRemedy.
+Proof by hand: the new test fails on the code before the commit with
+the finding of severity ok. It passes with the change.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
