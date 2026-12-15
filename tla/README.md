@@ -802,6 +802,10 @@ generation grew.
   is a replay, so `WriteCommit` is disabled. The model cannot show new
   records of one device that commit while another device has not
   replayed, nor a range that only a revoked device holds.
+- **A purge is final.** `WriteCommit` and `ReplayLostRange` refuse a
+  purged hub, and a restore replays the purge decisions. A loss window
+  on a purged hub stays open, and the hub commits nothing from its
+  purge on.
 
 ## Models
 
