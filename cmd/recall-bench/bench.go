@@ -226,7 +226,7 @@ func bench(ctx context.Context, opts benchOptions) error {
 		}
 	}
 
-	if err := writeMCPConfigs(opts, ohya); err != nil {
+	if err := writeEmptyMCPConfig(opts); err != nil {
 		return err
 	}
 	skillPath, err := writeBashSkill(opts.out)
@@ -360,31 +360,9 @@ func regrade(ctx context.Context, opts benchOptions) error {
 	return nil
 }
 
-func writeMCPConfigs(opts benchOptions, ohya string) error {
+func writeEmptyMCPConfig(opts benchOptions) error {
 	empty := map[string]any{"mcpServers": map[string]any{}}
-	if err := writeJSON(filepath.Join(opts.out, "mcp-empty.json"), empty); err != nil {
-		return err
-	}
-	ohyaCfg := map[string]any{
-		"mcpServers": map[string]any{
-			"ohya": map[string]any{
-				"command": ohya,
-				"args":    []string{"mcp", "--slim-schema=false", "--db", opts.hubDB, "--state", opts.state},
-			},
-		},
-	}
-	if err := writeJSON(filepath.Join(opts.out, "mcp-ohya.json"), ohyaCfg); err != nil {
-		return err
-	}
-	slimCfg := map[string]any{
-		"mcpServers": map[string]any{
-			"ohya": map[string]any{
-				"command": ohya,
-				"args":    []string{"mcp", "--slim-schema", "--db", opts.hubDB, "--state", opts.state},
-			},
-		},
-	}
-	return writeJSON(filepath.Join(opts.out, "mcp-ohya-slim.json"), slimCfg)
+	return writeJSON(filepath.Join(opts.out, "mcp-empty.json"), empty)
 }
 
 func writeBashSkill(outDir string) (string, error) {

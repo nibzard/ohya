@@ -80,8 +80,8 @@ func TestParseClaudeStreamDropsDeniedCalls(t *testing.T) {
 	if len(m.ToolCalls) != 1 || m.ToolCalls[0] != "mcp__ohya__sql" {
 		t.Fatalf("denied call must be dropped: %v", m.ToolCalls)
 	}
-	if m.DeniedCalls != 1 {
-		t.Fatalf("denied count: %d", m.DeniedCalls)
+	if m.deniedCalls != 1 {
+		t.Fatalf("denied count: %d", m.deniedCalls)
 	}
 }
 

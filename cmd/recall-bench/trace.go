@@ -20,7 +20,7 @@ type traceMetrics struct {
 	ToolResultBytes int64
 	EmptyResults    int
 	ErrorResults    int
-	DeniedCalls     int
+	deniedCalls     int
 	DurationMS      int64
 	NumTurns        int
 	CostUSD         float64
@@ -175,7 +175,7 @@ func parseClaudeStream(path string) traceMetrics {
 					}
 				}
 				m.ToolCalls = kept
-				m.DeniedCalls = len(callIDs) - len(kept)
+				m.deniedCalls = len(callIDs) - len(kept)
 			}
 			if !m.OK {
 				m.Problems = append(m.Problems, "claude result subtype "+ev.Subtype+": "+truncate(ev.Result, 200))

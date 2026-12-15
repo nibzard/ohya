@@ -288,7 +288,30 @@ func TestHubParserStateCountsRowsAndSourcesPerVersion(t *testing.T) {
 	}
 }
 
-func TestWriteMCPConfigsUsesAbsolutePathsForChildDir(t *testing.T) {
+func writeMCPConfigs(opts benchOptions, ohya string) error {
+	ohyaCfg := map[string]any{
+		"mcpServers": map[string]any{
+			"ohya": map[string]any{
+				"command": ohya,
+				"args":    []string{"mcp", "--slim-schema=false", "--db", opts.hubDB, "--state", opts.state},
+			},
+		},
+	}
+	if err := writeJSON(filepath.Join(opts.out, "mcp-ohya.json"), ohyaCfg); err != nil {
+		return err
+	}
+	slimCfg := map[string]any{
+		"mcpServers": map[string]any{
+			"ohya": map[string]any{
+				"command": ohya,
+				"args":    []string{"mcp", "--slim-schema", "--db", opts.hubDB, "--state", opts.state},
+			},
+		},
+	}
+	return writeJSON(filepath.Join(opts.out, "mcp-ohya-slim.json"), slimCfg)
+}
+
+func TestBenchOutputFilesUseAbsolutePathsForChildDir(t *testing.T) {
 	wd := t.TempDir()
 	prev, err := os.Getwd()
 	if err != nil {
@@ -307,28 +330,36 @@ func TestWriteMCPConfigsUsesAbsolutePathsForChildDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := benchOptions{out: absOut, hubDB: filepath.Join(absOut, "hub.db"), state: filepath.Join(absOut, "state")}
+	opts := benchOptions{out: relOut, hubDB: filepath.Join(absOut, "hub.db"), state: filepath.Join(absOut, "state"),
+		roots: []string{"/r/claude", "/r/codex", "/r/pi"}}
+	if err := writeEmptyMCPConfig(opts); err != nil {
+		t.Fatal(err)
+	}
 	if err := writeMCPConfigs(opts, "/bin/ohya"); err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"mcp-empty.json", "mcp-ohya.json", "mcp-ohya-slim.json"} {
-		if _, err := os.Stat(filepath.Join(absOut, name)); err != nil {
-			t.Fatalf("missing %s: %v", name, err)
+	q := Question{Key: "q1", Tier: "needle", Prompt: "Find x"}
+	for arm, want := range map[string]string{
+		armOhya:     `"--slim-schema=false"`,
+		armOhyaSlim: `"--slim-schema"`,
+		armRaw:      `"mcpServers": {}`,
+	} {
+		args, _ := claudeArmArgs(opts, q, arm, "/bin/ohya", "/run/SKILL.md")
+		i := slices.Index(args, "--mcp-config")
+		if i < 0 || i+1 >= len(args) {
+			t.Fatalf("%s args name no mcp config: %v", arm, args)
 		}
-	}
-	fullCfg, err := os.ReadFile(filepath.Join(absOut, "mcp-ohya.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(fullCfg), "--slim-schema=false") {
-		t.Fatalf("mcp-ohya.json must pass --slim-schema=false: %s", fullCfg)
-	}
-	slimCfg, err := os.ReadFile(filepath.Join(absOut, "mcp-ohya-slim.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(slimCfg), "--slim-schema") || strings.Contains(string(slimCfg), "--slim-schema=false") {
-		t.Fatalf("mcp-ohya-slim.json must pass --slim-schema: %s", slimCfg)
+		path := args[i+1]
+		if filepath.Dir(path) != absOut {
+			t.Fatalf("%s reads its mcp config from %s; want a file under %s", arm, path, absOut)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("%s: %v", arm, err)
+		}
+		if !strings.Contains(string(raw), want) {
+			t.Fatalf("%s mcp config %s must hold %s: %s", arm, path, want, raw)
+		}
 	}
 	skillPath, err := writeBashSkill(absOut)
 	if err != nil {
