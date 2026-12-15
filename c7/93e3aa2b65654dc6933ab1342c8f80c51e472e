@@ -1,0 +1,7 @@
+Follow-up F44 of the fix campaign of the bug audit of 2026-12-11, the
+last finding of F31 in cmd/ohya. A helper of the usage test wrapped a
+string in fmt.Sprintf with the verb %s; staticcheck reports S1025. The
+call returns the same string.
+
+staticcheck 2026.2.2 reports no finding for ./cmd/ohya and
+./cmd/recall-bench after this commit.
