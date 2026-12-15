@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M38 (fix): fixed. Commit: 9857a2c. Test: TestSetupVerifiesRealMemoryTools (cmd/ohya/setup_verify_test.go). New child role child-mcp-fail (one case in cmd/ohya/mcp_test.go) serves the tools and fails the setup query; proof: with verifySetupQuery removed from VerifyCommand the test fails (verification = <nil>).
