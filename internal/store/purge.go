@@ -13,7 +13,7 @@ const syntheticNativePrefix = "ohya-synthetic:"
 
 const SyntheticNativeIDGLOB = "'" + syntheticNativePrefix + "*'"
 
-func IsSyntheticNativeID(nativeID string) bool {
+func isSyntheticNativeID(nativeID string) bool {
 	return strings.HasPrefix(nativeID, syntheticNativePrefix)
 }
 
@@ -295,7 +295,7 @@ func checkSourceSessionsSelected(ctx context.Context, q purgeQuerier, sourceID s
 		if err := rows.Scan(&sid, &native); err != nil {
 			return fmt.Errorf("store: purge source %s: check session: %w", sourceID, err)
 		}
-		if !IsSyntheticNativeID(native) && !selected[sid] {
+		if !isSyntheticNativeID(native) && !selected[sid] {
 			return fmt.Errorf("store: purge source %s: source also holds unselected session %s; refusing to evict it: %w",
 				sourceID, sid, ErrBatchRejected)
 		}

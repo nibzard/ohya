@@ -509,7 +509,7 @@ same literal through `store.SyntheticNativeIDGLOB`: the purge planner,
 `ohya sessions`, `ohya usage`, `ohya fleet`, the earlier-runs,
 empty-session, and current-session recipes of the guides, and the manifest
 of `recall-bench`. The guard of the purge planner in Go uses
-`store.IsSyntheticNativeID`, a prefix comparison with the same prefix. A
+`store.isSyntheticNativeID`, a prefix comparison with the same prefix. A
 test of the store runs both rules over the same native IDs and fails when
 they disagree. Do not write `NOT LIKE 'ohya-synthetic:%'` in a statement:
 `LIKE` ignores the case of ASCII letters and hides a real session whose

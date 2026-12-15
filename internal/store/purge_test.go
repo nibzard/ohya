@@ -738,8 +738,8 @@ func TestSyntheticNativeIDRuleAgreesInSQLAndGo(t *testing.T) {
 		if err := hub.Writer().QueryRow(`SELECT ? GLOB `+SyntheticNativeIDGLOB, native).Scan(&inSQL); err != nil {
 			t.Fatal(err)
 		}
-		if inSQL == 1 != IsSyntheticNativeID(native) {
-			t.Errorf("native ID %q: GLOB %s answers %d in SQL and the Go rule answers %t; the two sides of one rule disagree", native, SyntheticNativeIDGLOB, inSQL, IsSyntheticNativeID(native))
+		if inSQL == 1 != isSyntheticNativeID(native) {
+			t.Errorf("native ID %q: GLOB %s answers %d in SQL and the Go rule answers %t; the two sides of one rule disagree", native, SyntheticNativeIDGLOB, inSQL, isSyntheticNativeID(native))
 		}
 	}
 }
