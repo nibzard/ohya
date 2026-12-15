@@ -430,7 +430,10 @@ of them read only stored rows. An observation fills `repo` only where it is
 NULL. A record-carried URL arrives with the `cwd` in the same Codex
 `session_meta`, so the two orders cannot disagree. Observations are
 write-once: the first one for a `(device_id, path)` wins, and the hub stores
-one only for a path that is the `cwd` of a session on that device.
+one only for a path that is the `cwd` of a session on that device. A purge
+deletes the row of a path when the last session of that `cwd` on the device
+goes, so a later observation of the path stores a new value
+([ADR 0013](docs/adr/0013-owner-scoped-session-purge.md)).
 `store.PendingWorkspaces` lists, per device and agent, the `cwd` values of
 sessions with a NULL `repo` and no observation yet.
 

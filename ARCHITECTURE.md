@@ -444,7 +444,9 @@ filesystem, so the device observes instead: the hub names the session
 `cwd` values of that device that still lack a repository, the device
 resolves each one from `.git` with `internal/workspace` (no git process,
 only normalized URLs leave the device), and the hub stores the result
-write-once in `workspaces` and fills the NULL `sessions.repo` values.
+write-once in `workspaces` and fills the NULL `sessions.repo` values. A
+purge deletes an observation when the last session of its `cwd` on the
+device goes ([ADR 0013](docs/adr/0013-owner-scoped-session-purge.md)).
 `ohya join` runs the exchange over the `workspaces` frame; `ohya ingest`
 runs the same `workspace.Sync` loop against its own database.
 Re-derivation reads the stored observations, so it stays file-free.

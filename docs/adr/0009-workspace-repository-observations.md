@@ -96,7 +96,11 @@ authenticated connection, as it does for annotations.
   `WHERE repo = 'github.com/nibzard/dioclet'`. The MCP guidance teaches this.
 - Observations are write-once. A later remote rename or a directory reused for
   another project does not change an existing observation. To refresh it, an
-  operator must delete the row and let it be observed again.
+  operator must delete the row and let it be observed again. A source purge
+  does that on its own: when the last session of a `cwd` on a device goes, the
+  purge deletes the observation of that directory
+  ([ADR 0013](0013-owner-scoped-session-purge.md)), and the next session there
+  observes the directory again.
 - A directory that is missing when observed, for example on an unmounted
   volume, records no repository for good.
 - The minimal config reader ignores `include` directives and
@@ -106,7 +110,10 @@ authenticated connection, as it does for annotations.
   of the process and reports the reason once. Uploads continue.
 - `tla/Auth.tla` models the observation write: only a live, authorized session
   writes, the writer's device owns the observation, and an observation never
-  changes after its first write.
+  changes after its first write. In the model, a purge is the one action
+  that removes an observation: since 2026-12-14, `PurgeSource` may forget an
+  observation of the owner device, and `ObservationForgottenByPurgeOnly`
+  states that no other action removes one.
 
 ## Amendment (2026-12-07): sessions without a repository
 
