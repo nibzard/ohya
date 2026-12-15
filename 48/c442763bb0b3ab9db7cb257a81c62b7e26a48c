@@ -1,0 +1,5 @@
+The review of the unit orphans-a in wave 3 found that the clause on
+the client that stays non-nil fits no call site of exchange(). The
+code drops the client since 22f6019 (2026-11-27), and roundTrip
+clears the deadline since the same commit. The note described the
+state before that commit. No test reads the note.
