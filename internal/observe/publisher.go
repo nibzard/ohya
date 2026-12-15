@@ -226,16 +226,6 @@ func (p *Publisher) Close() error {
 	return p.lastErr
 }
 
-func (p *Publisher) WriteErrors() map[string]uint64 {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	out := make(map[string]uint64, len(p.writeErrs))
-	for target, count := range p.writeErrs {
-		out[target] = count
-	}
-	return out
-}
-
 func (p *Publisher) publish(stopped bool) Snapshot {
 	start := time.Now()
 	snapshot := p.cfg.Recorder.Snapshot()

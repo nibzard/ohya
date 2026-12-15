@@ -3,7 +3,6 @@ package observe
 import "sort"
 
 type Window struct {
-	InstanceID          string            `json:"instance_id"`
 	SameInstance        bool              `json:"same_instance"`
 	ElapsedMS           *int64            `json:"elapsed_ms"`
 	Counters            map[string]uint64 `json:"counters"`
@@ -12,9 +11,9 @@ type Window struct {
 
 func Delta(after, before *Snapshot) Window {
 	if after.Instance.InstanceID != before.Instance.InstanceID {
-		return Window{InstanceID: after.Instance.InstanceID, SameInstance: false}
+		return Window{SameInstance: false}
 	}
-	window := Window{InstanceID: after.Instance.InstanceID, SameInstance: true}
+	window := Window{SameInstance: true}
 	elapsed := after.UptimeMS - before.UptimeMS
 	if elapsed >= 0 {
 		window.ElapsedMS = &elapsed
