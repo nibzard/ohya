@@ -1,0 +1,8 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud-tests.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Repair after the review in wave 3b (L124). With OHYA_TEST_FIXTURE_CHILD
+set, the test binary refuses to run the suite (exit 2). A child that
+lost the mcp role ran the whole package: the first proof run of the
+repair agent started a chain of 24 child suites under a scratch HOME,
+which ended at its next compile.
+=====
