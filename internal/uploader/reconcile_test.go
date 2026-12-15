@@ -1,14 +1,21 @@
 package uploader
 
 import (
+	"bufio"
+	"context"
+	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/store"
 )
 
 func skipForRoot(t *testing.T) {
@@ -114,11 +121,11 @@ func TestReconcileReportsAFailureAgainAfterItClears(t *testing.T) {
 	hub := int64(len(one))
 
 	makeUnreadable(t, a)
-	if cursor, ok := f.up.reconcile(o, hub); ok || cursor != 0 {
-		t.Fatalf("reconcile over an unreadable file = %d, %v; want no cursor and no upload", cursor, ok)
+	if cursor, ok, err := f.up.reconcile(context.Background(), o, hub); err != nil || ok || cursor != 0 {
+		t.Fatalf("reconcile over an unreadable file = %d, %v, %v; want no cursor and no upload", cursor, ok, err)
 	}
-	if cursor, ok := f.up.reconcile(o, hub); ok || cursor != 0 {
-		t.Fatalf("reconcile over the unreadable file again = %d, %v; want no cursor and no upload", cursor, ok)
+	if cursor, ok, err := f.up.reconcile(context.Background(), o, hub); err != nil || ok || cursor != 0 {
+		t.Fatalf("reconcile over the unreadable file again = %d, %v, %v; want no cursor and no upload", cursor, ok, err)
 	}
 	wantOneReport(t, f, "cannot be acknowledged")
 	wantCheckpointFailures(t, events, 1)
@@ -126,11 +133,11 @@ func TestReconcileReportsAFailureAgainAfterItClears(t *testing.T) {
 		t.Fatalf("checkpoint failures after two passes with the same cause = %d, want 2, one for each pass", got)
 	}
 
-	if cursor, ok := f.up.reconcile(o, o.Cursor); !ok || cursor != o.Cursor {
-		t.Fatalf("reconcile of an equal cursor = %d, %v; want the cursor", cursor, ok)
+	if cursor, ok, err := f.up.reconcile(context.Background(), o, o.Cursor); err != nil || !ok || cursor != o.Cursor {
+		t.Fatalf("reconcile of an equal cursor = %d, %v, %v; want the cursor", cursor, ok, err)
 	}
-	if cursor, ok := f.up.reconcile(o, hub); ok || cursor != 0 {
-		t.Fatalf("reconcile over the unreadable file after a pass cleared the cause = %d, %v; want no cursor and no upload", cursor, ok)
+	if cursor, ok, err := f.up.reconcile(context.Background(), o, hub); err != nil || ok || cursor != 0 {
+		t.Fatalf("reconcile over the unreadable file after a pass cleared the cause = %d, %v, %v; want no cursor and no upload", cursor, ok, err)
 	}
 	if got := strings.Count(f.log.String(), "cannot be acknowledged"); got != 2 {
 		t.Fatalf("the log reports the failure %d times; want 2, one for each failure after a pass cleared it:\n%s", got, f.log)
@@ -209,9 +216,9 @@ func TestReconcileBlocksAFileThatNoLongerHoldsTheAcknowledgedBytes(t *testing.T)
 	o := outcomes[0]
 
 	writeFile(t, a, line(sessA, "other")+line(sessA, "bytes"))
-	cursor, ok := f.up.reconcile(o, int64(len(one)))
-	if ok || cursor != 0 {
-		t.Fatalf("reconcile over rewritten bytes = %d, %v; want no cursor and no upload", cursor, ok)
+	cursor, ok, err := f.up.reconcile(context.Background(), o, int64(len(one)))
+	if err != nil || ok || cursor != 0 {
+		t.Fatalf("reconcile over rewritten bytes = %d, %v, %v; want no cursor and no upload", cursor, ok, err)
 	}
 	if got := len(f.up.blocked); got != 1 {
 		t.Fatalf("blocked sources after a rewind over rewritten bytes = %d; want 1:\n%s", got, f.log)
@@ -220,4 +227,205 @@ func TestReconcileBlocksAFileThatNoLongerHoldsTheAcknowledgedBytes(t *testing.T)
 	if !strings.Contains(f.log.String(), gap) {
 		t.Fatalf("log lacks %q:\n%s", gap, f.log)
 	}
+}
+
+type badCursorHub struct {
+	t           *testing.T
+	ln          net.Listener
+	caps        hubsync.Capabilities
+	ackCursor   atomic.Int64
+	probeCursor atomic.Int64
+}
+
+func serveBadCursorHub(t *testing.T, caps hubsync.Capabilities) *badCursorHub {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := &badCursorHub{t: t, ln: ln, caps: caps}
+	h.ackCursor.Store(-1)
+	h.probeCursor.Store(-1)
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go h.serve(c)
+		}
+	}()
+	return h
+}
+
+func (h *badCursorHub) serve(c net.Conn) {
+	defer c.Close()
+	br := bufio.NewReader(c)
+	hello, _, err := hubsync.ReadAuthFrame(br)
+	if err != nil || hello == nil {
+		return
+	}
+	_ = c.SetDeadline(time.Now().Add(30 * time.Second))
+	for {
+		frame, err := hubsync.ReadFrame(br)
+		if err != nil {
+			return
+		}
+		switch {
+		case frame.Capabilities != nil:
+			_ = hubsync.WriteWelcome(c, *frame.Capabilities&h.caps)
+		case frame.Registration != nil:
+			_ = hubsync.WriteAck(c, hubsync.Ack{})
+		case frame.Probes != nil:
+			entries := make([]store.SourceProbe, len(frame.Probes.SourceIDs))
+			cur := h.probeCursor.Load()
+			for i := range entries {
+				if cur >= 0 {
+					entries[i] = store.SourceProbe{Status: hubsync.ProbeKnown, Cursor: cur}
+				} else {
+					entries[i] = store.SourceProbe{Status: hubsync.ProbeKnown}
+				}
+			}
+			_ = hubsync.WriteProbesReply(c, hubsync.ProbesReply{Entries: entries})
+		case frame.Batch != nil:
+			b := frame.Batch
+			if len(b.Records) == 0 {
+				cur := b.Start
+				if override := h.probeCursor.Load(); override >= 0 {
+					cur = override
+				}
+				_ = hubsync.WriteAck(c, hubsync.Ack{Cursor: cur})
+				continue
+			}
+			cur := b.End
+			if override := h.ackCursor.Load(); override >= 0 {
+				cur = override
+			}
+			_ = hubsync.WriteAck(c, hubsync.Ack{Cursor: cur, Inserted: int64(len(b.Records))})
+		case frame.Workspaces != nil:
+			_ = hubsync.WriteWorkspacesReply(c, hubsync.WorkspacesReply{})
+		default:
+			return
+		}
+	}
+}
+
+func TestSyncSourceRejectsAckBeyondBatchEnd(t *testing.T) {
+	f := newFixture(t, Options{})
+	h := serveBadCursorHub(t, 0)
+	f.dialer.point(h.ln.Addr().String())
+	a := filepath.Join(f.dir, "a.jsonl")
+	one := line(sessA, "one")
+	two := line(sessA, "two")
+	incomplete := strings.TrimSuffix(two, "\n")
+	writeFile(t, a, one+incomplete)
+	h.ackCursor.Store(int64(len(one) + len(incomplete)))
+
+	_, err := f.sync()
+	if !errors.Is(err, ErrDisconnected) || !strings.Contains(err.Error(), "exceeds batch end") {
+		t.Fatalf("Sync error = %v; want ErrDisconnected reporting out-of-range ack cursor", err)
+	}
+	if got := f.checkpoint(a); got != 0 {
+		t.Fatalf("checkpoint = %d; want 0 when hub ack cursor exceeds batch end", got)
+	}
+	if f.up.conn != nil {
+		t.Fatal("connection remained open after out-of-range ack cursor")
+	}
+	if got := f.obs.Counter("upload_failures", "read"); got != 1 {
+		t.Fatalf("read failures = %d; want 1", got)
+	}
+	if got := f.obs.Counter("upload_batches", "successful"); got != 0 {
+		t.Fatalf("successful batches = %d; want 0", got)
+	}
+
+	h.ackCursor.Store(-1)
+	if stats := f.mustSync(); stats.Inserted != 1 || stats.Acknowledged != int64(len(one)) {
+		t.Fatalf("recovery stats = %+v; want 1 record (%d bytes)", stats, len(one))
+	}
+	if got, want := f.checkpoint(a), int64(len(one)); got != want {
+		t.Fatalf("checkpoint after valid ack = %d; want %d", got, want)
+	}
+	appendFile(t, a, "\n")
+	if stats := f.mustSync(); stats.Inserted != 1 || stats.Acknowledged != int64(len(two)) {
+		t.Fatalf("trailing record stats = %+v; want 1 record (%d bytes)", stats, len(two))
+	}
+	if got, want := f.checkpoint(a), size(t, a); got != want {
+		t.Fatalf("final checkpoint = %d; want %d", got, want)
+	}
+}
+
+func TestReconcileRejectsProbeCursorBeyondPolledEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		caps hubsync.Capabilities
+	}{
+		{name: "single probe", caps: 0},
+		{name: "batch probes", caps: hubsync.CapBatchProbes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, Options{})
+			h := serveBadCursorHub(t, tc.caps)
+			f.dialer.point(h.ln.Addr().String())
+			a := filepath.Join(f.dir, "a.jsonl")
+			one := line(sessA, "one")
+			two := line(sessA, "two")
+			writeFile(t, a, one)
+			f.mustSync()
+			if err := f.up.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			f.up = f.newUploader(Options{})
+			appendFile(t, a, two)
+			polledEnd := size(t, a)
+			h.probeCursor.Store(polledEnd + 1)
+
+			_, err := f.sync()
+			if !errors.Is(err, ErrDisconnected) || !strings.Contains(err.Error(), "outside [0,") {
+				t.Fatalf("Sync error = %v; want ErrDisconnected reporting out-of-range probe cursor", err)
+			}
+			if got, want := f.checkpoint(a), int64(len(one)); got != want {
+				t.Fatalf("checkpoint = %d; want %d without advancing past polled end", got, want)
+			}
+			if f.up.conn != nil {
+				t.Fatal("connection remained open after out-of-range probe cursor")
+			}
+			if got := f.obs.Counter("upload_failures", "read"); got != 1 {
+				t.Fatalf("read failures = %d; want 1", got)
+			}
+			if len(f.up.ready) != 0 {
+				t.Fatalf("ready map = %+v; want empty after rejected probe cursor", f.up.ready)
+			}
+
+			h.probeCursor.Store(int64(len(one)))
+			if stats := f.mustSync(); stats.Inserted != 1 {
+				t.Fatalf("recovery stats = %+v; want 1 event", stats)
+			}
+			if got, want := f.checkpoint(a), polledEnd; got != want {
+				t.Fatalf("checkpoint after recovery = %d; want %d", got, want)
+			}
+		})
+	}
+
+	t.Run("direct reconcile bounds", func(t *testing.T) {
+		f := newFixture(t, Options{})
+		a := filepath.Join(f.dir, "a.jsonl")
+		one := line(sessA, "one")
+		writeFile(t, a, one)
+		outcomes, err := f.up.watcher.Poll([]string{a})
+		if err != nil || len(outcomes) != 1 {
+			t.Fatalf("Poll = %+v, %v; want one outcome", outcomes, err)
+		}
+		o := outcomes[0]
+		for _, bad := range []int64{-1, o.End + 1} {
+			cursor, ok, err := f.up.reconcile(context.Background(), o, bad)
+			if ok || cursor != 0 || !errors.Is(err, ErrDisconnected) {
+				t.Fatalf("reconcile(%d) = %d, %v, %v; want 0, false, ErrDisconnected", bad, cursor, ok, err)
+			}
+		}
+		if got := f.checkpoint(a); got != 0 {
+			t.Fatalf("checkpoint = %d; want 0", got)
+		}
+	})
 }

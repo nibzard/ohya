@@ -502,12 +502,16 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 			}
 			continue
 		}
+		if ack.Cursor > b.End {
+			return u.protocolReadError(ctx, fmt.Errorf("hubsync: ack cursor %d exceeds batch end %d for source %s",
+				ack.Cursor, b.End, o.SourceID))
+		}
 		u.observer.Add("upload_batches", 1, "successful")
 		delete(u.paused, o.SourceID)
 		if ack.Cursor < o.Cursor {
-			cursor, ok := u.reconcile(o, ack.Cursor)
-			if !ok {
-				return nil
+			cursor, ok, err := u.reconcile(ctx, o, ack.Cursor)
+			if err != nil || !ok {
+				return err
 			}
 			o.Cursor = cursor
 			if err := u.sendSourceWorkspace(ctx, o); err != nil {
@@ -572,8 +576,7 @@ func (u *Uploader) prepare(ctx context.Context, o watch.Outcome) (int64, bool, e
 	if perr != nil {
 		return 0, false, u.sourceRefused(o, perr)
 	}
-	cursor, ok := u.reconcile(o, hub)
-	return cursor, ok, nil
+	return u.reconcile(ctx, o, hub)
 }
 
 func (u *Uploader) register(ctx context.Context, o watch.Outcome) (bool, error) {
@@ -592,9 +595,9 @@ func (u *Uploader) register(ctx context.Context, o watch.Outcome) (bool, error) 
 }
 
 func (u *Uploader) resume(ctx context.Context, o watch.Outcome, hub int64) (int64, bool, error) {
-	cursor, ok := u.reconcile(o, hub)
-	if !ok {
-		return cursor, ok, nil
+	cursor, ok, err := u.reconcile(ctx, o, hub)
+	if err != nil || !ok {
+		return cursor, ok, err
 	}
 	if err := u.sendSourceWorkspace(ctx, o); err != nil {
 		return 0, false, err
@@ -705,9 +708,7 @@ func (u *Uploader) probeSources(ctx context.Context, outcomes []watch.Outcome) e
 			}
 		}
 		if len(reply.Entries) != len(chunk) {
-			u.Close()
-			u.observer.Add("upload_failures", 1, "read")
-			return u.disconnected(ctx, fmt.Errorf("hubsync: probes reply holds %d entries for %d sources", len(reply.Entries), len(chunk)))
+			return u.protocolReadError(ctx, fmt.Errorf("hubsync: probes reply holds %d entries for %d sources", len(reply.Entries), len(chunk)))
 		}
 		for i, idx := range chunk {
 			o := outcomes[idx]
@@ -758,13 +759,17 @@ func (u *Uploader) recordMissingGap(o watch.Outcome, hub int64) {
 	}
 }
 
-func (u *Uploader) reconcile(o watch.Outcome, hub int64) (int64, bool) {
+func (u *Uploader) reconcile(ctx context.Context, o watch.Outcome, hub int64) (int64, bool, error) {
+	if hub < 0 || hub > o.End {
+		return 0, false, u.protocolReadError(ctx, fmt.Errorf("hubsync: hub cursor %d is outside [0, %d] for source %s",
+			hub, o.End, o.SourceID))
+	}
 	switch {
 	case hub > o.Cursor:
 		if err := u.watcher.Acknowledge(o.Path, o.SourceID, hub); err != nil {
 			u.checkpointFailure(o, fmt.Sprintf("hub cursor %d is ahead of the checkpoint %d but cannot be acknowledged: %v",
 				hub, o.Cursor, err))
-			return 0, false
+			return 0, false, nil
 		}
 		delete(u.stops, o.SourceID)
 		delete(u.idle, o.SourceID)
@@ -776,11 +781,11 @@ func (u *Uploader) reconcile(o watch.Outcome, hub int64) (int64, bool) {
 			if errors.Is(err, watch.ErrReplayLost) {
 				u.block(o, hubsync.CodeRejected, fmt.Sprintf("unrecoverable gap: the hub lost bytes [%d, %d) and the retained file cannot replay them: %v",
 					hub, o.Cursor, err))
-				return 0, false
+				return 0, false, nil
 			}
 			u.checkpointFailure(o, fmt.Sprintf("the hub cursor regressed from %d to %d (hub restored from a backup?) and the retained file cannot be read to replay it: %v",
 				o.Cursor, hub, err))
-			return 0, false
+			return 0, false, nil
 		}
 		u.logf("%s: hub cursor of source %s regressed from %d to %d (hub restored from a backup?); replaying the retained file",
 			o.Path, o.SourceID, o.Cursor, hub)
@@ -791,7 +796,7 @@ func (u *Uploader) reconcile(o watch.Outcome, hub int64) (int64, bool) {
 	delete(u.checkpointFail, o.SourceID)
 	delete(u.purged, o.SourceID)
 	u.ready[o.SourceID] = true
-	return hub, true
+	return hub, true, nil
 }
 
 func (u *Uploader) checkpointFailure(o watch.Outcome, reason string) {
@@ -836,8 +841,7 @@ func (u *Uploader) batchRefused(ctx context.Context, o watch.Outcome, perr *hubs
 			return 0, false, err
 		}
 		if perr2 == nil && hub != o.Cursor {
-			cursor, ok := u.reconcile(o, hub)
-			return cursor, ok, nil
+			return u.reconcile(ctx, o, hub)
 		}
 		if isPurgeError(o.SourceID, perr2) {
 			return 0, false, u.sourceRefused(o, perr2)
@@ -1218,9 +1222,7 @@ func (u *Uploader) roundTrip(ctx context.Context, write func(io.Writer) error, r
 	}
 	perr, err := read(c.br)
 	if err != nil {
-		u.Close()
-		u.observer.Add("upload_failures", 1, "read")
-		return nil, u.disconnected(ctx, err)
+		return nil, u.protocolReadError(ctx, err)
 	}
 	c.lastUsed = time.Now()
 	if perr != nil {
@@ -1233,6 +1235,12 @@ func (u *Uploader) roundTrip(ctx context.Context, write func(io.Writer) error, r
 	}
 	u.noteOnline()
 	return perr, nil
+}
+
+func (u *Uploader) protocolReadError(ctx context.Context, err error) error {
+	u.Close()
+	u.observer.Add("upload_failures", 1, "read")
+	return u.disconnected(ctx, err)
 }
 
 func (u *Uploader) noteOnline() {
