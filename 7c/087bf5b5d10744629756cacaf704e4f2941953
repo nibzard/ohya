@@ -2,3 +2,5 @@ Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
 Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
 
 M38 (fix): fixed. Commit: 9857a2c. Test: TestSetupVerifiesRealMemoryTools (cmd/ohya/setup_verify_test.go). New child role child-mcp-fail (one case in cmd/ohya/mcp_test.go) serves the tools and fails the setup query; proof: with verifySetupQuery removed from VerifyCommand the test fails (verification = <nil>).
+
+Conflict of the rebase onto main resolved by hand (session ohya-3e, 2026-12-14): cmd/ohya/setup_verify_test.go:53 uses `err =` because main declares `hub, err` earlier in the function. This is the only commit of the unit whose content differs from its version before the rebase. The coordinator checked the function.
