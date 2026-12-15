@@ -1,0 +1,10 @@
+Audit entry L22, follow-up F18 of the fix log of 2026-12-12.
+`ohya doctor --state <setup>/join` and `ohya diagnose --state
+<setup>/join` took the join directory as its setup state. Doctor then
+warned about a missing hub database and left out the hub identity and
+the findings of the owned integrations of the parent; diagnose
+reported the topology `local`. Both commands now call
+resolveObserveStateDir, the rule of `ohya status`.
+Proof by hand: with the two product files of main, the two new tests
+fail with the findings of the old rule. They pass with the change.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
