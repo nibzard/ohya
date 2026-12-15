@@ -168,8 +168,10 @@ replica.
 - `replica.StatDBFile` returns the device and the inode of the published
   database. Before each query, `ohya mcp --replica` compares them with
   the identity of the file it serves. A difference opens the new file
-  and closes the reader of the old one, so the process does not keep the
-  earlier file open.
+  and retires the reader of the old one. A retired reader closes when
+  the last query that uses it ends, so the process does not keep the
+  earlier file open, and a query that runs during a publish does not
+  fail on a closed database.
 - The check is one `stat` call per query. A query that sees no new file
   costs nothing else.
 - A reader holds the file it serves open, and the file system cannot

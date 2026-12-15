@@ -425,6 +425,79 @@ func TestReplicaMCPBackendServesTheFileOfTheLastPublish(t *testing.T) {
 	}
 }
 
+type gatedBackend struct {
+	recallBackend
+	entered chan struct{}
+	proceed chan struct{}
+}
+
+func (g gatedBackend) Query(ctx context.Context, query string) (memory.Result, error) {
+	close(g.entered)
+	<-g.proceed
+	return g.recallBackend.Query(ctx, query)
+}
+
+func TestReplicaMCPBackendKeepsTheEarlierFileForARunningQuery(t *testing.T) {
+	fake, srv := setupCLIFakeReplica(t, "hub-cli-running", "ohya_rep_cli")
+	repDir := t.TempDir()
+	var stdout, stderr bytes.Buffer
+	if err := run([]string{"replica", "enroll", "--endpoint", srv.URL, "--hub-id", "hub-cli-running", "--token", "ohya_rep_cli", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("replica enroll: %v (%s)", err, stdout.String())
+	}
+	if err := run([]string{"replica", "sync", "--state", repDir}, &stdout, &stderr); err != nil {
+		t.Fatalf("first replica sync: %v (%s)", err, stdout.String())
+	}
+	backend, closeBackend, err := openReplicaMCPBackend(repDir, t.TempDir(), nil, memory.Options{})
+	if err != nil {
+		t.Fatalf("openReplicaMCPBackend: %v", err)
+	}
+	defer closeBackend()
+
+	entered, proceed := make(chan struct{}), make(chan struct{})
+	backend.mu.Lock()
+	backend.reader.engine = gatedBackend{backend.reader.engine, entered, proceed}
+	backend.mu.Unlock()
+	type answer struct {
+		res memory.Result
+		err error
+	}
+	first := make(chan answer, 1)
+	go func() {
+		res, err := backend.Query(context.Background(), "SELECT count(*) FROM events")
+		first <- answer{res, err}
+	}()
+	select {
+	case <-entered:
+	case got := <-first:
+		t.Fatalf("the first query ended before it read the file: %v", got.err)
+	case <-time.After(time.Minute):
+		t.Fatal("the first query did not reach the reader")
+	}
+
+	fake.addEvent(t, 3, "the event of the second publish")
+	fake.publish(t)
+	fake.setCommitted(time.Now().UnixMilli())
+	fake.setDeltas(http.StatusGone, "delta_history_expired")
+	stdout.Reset()
+	if err := run([]string{"replica", "sync", "--state", repDir}, &stdout, &stderr); err != nil || !strings.HasPrefix(stdout.String(), "action=reseeded") {
+		t.Fatalf("second replica sync: %v (%s)", err, stdout.String())
+	}
+	second, err := backend.Query(context.Background(), "SELECT count(*) FROM events")
+	if err != nil || second.RowCount != 1 || second.Rows[0][0] != int64(2) {
+		t.Fatalf("the query after the publish = (%+v, %v), want the 2 events of the new file", second, err)
+	}
+	close(proceed)
+	got := <-first
+	if got.err != nil || got.res.RowCount != 1 || got.res.Rows[0][0] != int64(1) {
+		t.Fatalf("the query that ran during the publish = (%+v, %v), want the 1 event of the file it started with", got.res, got.err)
+	}
+	if runtime.GOOS == "linux" {
+		if links := openDeletedReplicaFiles(repDir); len(links) != 0 {
+			t.Fatalf("the server keeps the file of the earlier publish open after its last query: %v", links)
+		}
+	}
+}
+
 func TestReplicaMCPBackendRecordsTheAnnotateOfTheDevice(t *testing.T) {
 	repDir := t.TempDir()
 	seed, err := store.Open(t.Context(), filepath.Join(repDir, "replica.db"))

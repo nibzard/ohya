@@ -206,14 +206,26 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 	return err
 }
 
+type replicaReader struct {
+	engine    recallBackend
+	database  *sql.DB
+	published replica.DBFileID
+	queries   int
+	retired   bool
+}
+
+func (r *replicaReader) closeIfIdle() {
+	if r.retired && r.queries == 0 {
+		_ = r.database.Close()
+	}
+}
+
 type replicaMCPBackend struct {
 	replicaDir string
 	options    memory.Options
 
-	mu        sync.Mutex
-	engine    recallBackend
-	database  *sql.DB
-	published replica.DBFileID
+	mu     sync.Mutex
+	reader *replicaReader
 
 	writerID string
 	joinDir  string
@@ -248,7 +260,7 @@ func openReplicaMCPBackend(replicaDir, joinDir string, dialOverride func(hubAddr
 		}
 		b.mu.Lock()
 		defer b.mu.Unlock()
-		_ = b.database.Close()
+		_ = b.reader.database.Close()
 	}
 	return b, closeAll, nil
 }
@@ -262,36 +274,45 @@ func (b *replicaMCPBackend) reopen() error {
 	if err != nil {
 		return err
 	}
-	engine := memory.New(database, nil, b.options)
-	if b.database != nil {
-		_ = b.database.Close()
+	if old := b.reader; old != nil {
+		old.retired = true
+		old.closeIfIdle()
 	}
-	b.engine, b.database, b.published = engine, database, published
+	b.reader = &replicaReader{engine: memory.New(database, nil, b.options), database: database, published: published}
 	return nil
 }
 
-func (b *replicaMCPBackend) engineForThePublishedFile() (recallBackend, error) {
+func (b *replicaMCPBackend) readerForThePublishedFile() (*replicaReader, error) {
 	published, err := replica.StatDBFile(b.replicaDir)
 	if err != nil {
 		return nil, err
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if published != b.published {
+	if published != b.reader.published {
 		if err := b.reopen(); err != nil {
 			return nil, err
 		}
 	}
-	return b.engine, nil
+	b.reader.queries++
+	return b.reader, nil
+}
+
+func (b *replicaMCPBackend) releaseReader(r *replicaReader) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	r.queries--
+	r.closeIfIdle()
 }
 
 func (b *replicaMCPBackend) Query(ctx context.Context, query string) (memory.Result, error) {
 	st, stateErr := replica.LoadState(b.replicaDir)
-	engine, err := b.engineForThePublishedFile()
+	reader, err := b.readerForThePublishedFile()
 	if err != nil {
 		return memory.Result{}, err
 	}
-	res, err := engine.Query(ctx, query)
+	defer b.releaseReader(reader)
+	res, err := reader.engine.Query(ctx, query)
 	if err != nil {
 		return res, err
 	}

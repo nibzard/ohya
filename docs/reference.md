@@ -454,9 +454,11 @@ cannot choose it.
 primary hub (failing explicitly when offline or unpaired), and annotates query
 results with `source: "replica"` and `replica_age_seconds`. Before each query,
 the server checks whether `ohya replica sync` published another `replica.db`
-since the last query (one `stat` call). It then opens the new file and closes
-the old one, so a query always reads the published database and
-`replica_age_seconds` is never fresher than the rows. An `annotate` call
+since the last query (one `stat` call). It then opens the new file. The old
+file closes when the last query that reads it ends, so a query always reads
+the published database, a query that runs during a publish ends on the file
+it started with, and `replica_age_seconds` is never fresher than the rows.
+An `annotate` call
 writes one device-side usage record under the replica directory's `observe/`
 tree, with the same fields as a call of `ohya mcp --remote`; the hub stores
 the matching record.
