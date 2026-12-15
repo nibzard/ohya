@@ -34,15 +34,24 @@ checkout cannot break when upstream rebuilds a release tag
 ([ADR 0007](../docs/adr/0007-vendored-tlc-jar.md)). TLC output ends with
 `Model checking completed. No error has been found.` per model.
 
-Each model runs with `-metadir states/<configuration>` and `-cleanup`.
-TLC keeps the index files of a run under `tla/states/<configuration>/`
-and removes them when the check ends without an error; the runner then
-removes the empty directory. A run that stops on an error, an interrupt,
-or a kill leaves the index files there. The next run of the same
-configuration removes every directory under `tla/states/<configuration>/`
-and nothing else. Run one `run-tlc.sh` at a time in one checkout: a
-second run removes the directory that the first run of the same
-configuration is using.
+Each model runs with `-metadir states/<configuration>`. TLC makes a
+dated directory under `tla/states/<configuration>/` for the index files
+of the run, and removes it when the check ends without an error; the
+runner then removes the empty directory. A run that stops on an error,
+an interrupt, or a kill leaves the dated directory there; a violation
+also writes the files `<module>_TTrace_*.tla` and `.bin` under `tla/`.
+Before each model, the runner removes every entry under
+`tla/states/<configuration>/` and nothing else: a directory of another
+name, a loose file, and a link at the top of `tla/states/` stay. When
+`tla/states/<configuration>` is a link, the runner removes the content
+behind the link and keeps the link. Run one `run-tlc.sh` at a time in
+one checkout: the run of a configuration removes the files that a run
+of the same configuration writes. The runner passes no `-cleanup`: with
+it, TLC 1.8.0 removes the whole `states` directory of `tla/` before
+each model, whatever `-metadir` says, and the content behind each link
+in it. The directories at the top of `tla/states/` that the runner
+wrote before 2026-12-14 (`states/<date>/`) belong to no configuration;
+remove them by hand.
 
 To upgrade TLC, download the new release jar out of band, place it at
 `tla/vendor/tla2tools-<version>.jar`, update `TLA_VERSION` and `TLA_SHA256`

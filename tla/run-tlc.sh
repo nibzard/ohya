@@ -35,8 +35,9 @@ check() {
     for cfg in "$@"; do
         echo ""
         echo "=== $cfg ==="
+        find -H "states/$cfg" -mindepth 1 -delete 2>/dev/null || :
         java -XX:+UseParallelGC -XX:MaxRAMPercentage=75 \
-            -cp "$JAR" tlc2.TLC -workers auto -deadlock -cleanup \
+            -cp "$JAR" tlc2.TLC -workers auto -deadlock \
             -metadir "states/$cfg" -config "${cfg}.cfg" "$module.tla"
         rmdir "states/$cfg" 2>/dev/null || :
     done

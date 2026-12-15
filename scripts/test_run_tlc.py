@@ -13,18 +13,17 @@ from pathlib import Path
 import os
 import shutil
 import sys
+import tempfile
+import time
 
 args = sys.argv[1:]
-parent = Path("states")
-if "-metadir" in args:
-    parent = Path(args[args.index("-metadir") + 1])
-parent.mkdir(parents=True, exist_ok=True)
 if "-cleanup" in args:
-    for entry in parent.iterdir():
-        if entry.is_dir():
-            shutil.rmtree(entry)
-run = parent / f"run-{os.getpid()}"
-run.mkdir()
+    shutil.rmtree("states", ignore_errors=True)
+metadir = Path("states")
+if "-metadir" in args:
+    metadir = Path(args[args.index("-metadir") + 1])
+metadir.mkdir(parents=True, exist_ok=True)
+run = Path(tempfile.mkdtemp(prefix=time.strftime("%y-%m-%d-%H-%M-%S."), dir=metadir))
 (run / "index.fp").write_bytes(b"\0" * 4096)
 ending = os.environ.get("FAKE_TLC_ENDING", "pass")
 if ending == "kill":
@@ -53,28 +52,54 @@ class RunTlcTest(unittest.TestCase):
         env = dict(self.env, FAKE_TLC_ENDING=ending)
         return subprocess.run(["./run-tlc.sh"], cwd=self.root, env=env, capture_output=True, text=True)
 
-    def directories(self):
+    def state_link(self, name):
+        target = self.root / "disk" / name
+        target.mkdir(parents=True)
+        (self.root / "states").mkdir(exist_ok=True)
+        (self.root / "states" / name).symlink_to(target, target_is_directory=True)
+        return target
+
+    def entries(self, keep):
         states = self.root / "states"
         if not states.exists():
             return []
-        return sorted(path.relative_to(states).as_posix() for path in states.rglob("*") if path.is_dir())
+        return sorted(path.relative_to(states).as_posix() for path in states.rglob("*") if keep(path))
 
     def files(self):
-        states = self.root / "states"
-        if not states.exists():
-            return []
-        return sorted(path.relative_to(states).as_posix() for path in states.rglob("*") if path.is_file())
+        return self.entries(lambda path: path.is_file() and not path.is_symlink())
+
+    def directories(self):
+        return self.entries(lambda path: path.is_dir() and not path.is_symlink())
+
+    def links(self):
+        return self.entries(lambda path: path.is_symlink())
 
     def test_passing_run_leaves_only_what_it_did_not_make(self):
         foreign = self.root / "states" / "Other"
         foreign.mkdir(parents=True)
         (foreign / "index.fp").write_bytes(b"\0")
         (self.root / "states" / "loose.bin").write_bytes(b"\0")
+        retired = self.state_link("Retired")
+        (retired / "keep.bin").write_bytes(b"\0")
         result = self.run_tlc()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("All models checked: no errors.", result.stdout)
         self.assertEqual(self.files(), ["Other/index.fp", "loose.bin"])
         self.assertEqual(self.directories(), ["Other"])
+        self.assertEqual(self.links(), ["Retired"])
+        self.assertEqual([path.name for path in retired.iterdir()], ["keep.bin"])
+
+    def test_passing_run_keeps_the_link_of_a_configuration(self):
+        target = self.state_link("SyncConcurrent")
+        leftover = target / "26-12-09-06-09-00.000"
+        leftover.mkdir()
+        (leftover / "index.fp").write_bytes(b"\0")
+        result = self.run_tlc()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.links(), ["SyncConcurrent"])
+        self.assertEqual(self.directories(), [])
+        self.assertEqual(self.files(), [])
+        self.assertEqual(list(target.iterdir()), [])
 
     def test_next_run_removes_what_a_killed_run_left(self):
         result = self.run_tlc("kill")
@@ -86,7 +111,7 @@ class RunTlcTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.files(), [])
         self.assertEqual(self.directories(), [])
-        self.assertRegex(leftovers[0], r"^SyncConcurrent/run-[^/]+/index\.fp$")
+        self.assertRegex(leftovers[0], r"^SyncConcurrent/[^/]+/index\.fp$")
 
     def test_next_run_removes_what_a_failing_run_left(self):
         result = self.run_tlc("fail")
