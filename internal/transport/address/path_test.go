@@ -2,11 +2,15 @@ package address
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
+
+	"tailscale.com/types/key"
 )
 
 func TestPathInfoReportsMeasuredPath(t *testing.T) {
@@ -118,5 +122,21 @@ func TestPathInfoRejectsSecondHub(t *testing.T) {
 
 	if _, err := device.PathInfo(ctx, other.Addr()); !errors.Is(err, ErrDeviceBound) {
 		t.Fatalf("PathInfo for a second hub on one device = %v, want ErrDeviceBound", err)
+	}
+}
+
+func TestPeerTunnelAddrTakesTheFirstTenBytesOfTheKey(t *testing.T) {
+	t.Parallel()
+	raw := make([]byte, 32)
+	for i := range raw {
+		raw[i] = byte(i + 1)
+	}
+	var peer key.NodePublic
+	if err := peer.UnmarshalText([]byte("nodekey:" + hex.EncodeToString(raw))); err != nil {
+		t.Fatalf("parse the test key: %v", err)
+	}
+	want := netip.MustParseAddr("fd7a:115c:a1e0:102:304:506:708:90a")
+	if got := netip.AddrFrom16(peerTunnelAddr(peer)); got != want {
+		t.Fatalf("peerTunnelAddr = %s, want %s", got, want)
 	}
 }

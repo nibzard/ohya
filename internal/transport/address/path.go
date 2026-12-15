@@ -156,7 +156,6 @@ func peerTunnelAddr(k key.NodePublic) [16]byte {
 	a[3] = 0x5c
 	a[4] = 0xa1
 	a[5] = 0xe0
-	raw := k.Raw32()
-	copy(a[6:], raw[:10])
+	copy(a[6:], k.AppendTo(nil))
 	return a
 }
