@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/klauspost/compress/zstd"
@@ -605,5 +606,110 @@ func TestCleanupArchiveDecoderPreservesReusedAddress(t *testing.T) {
 	cleanupArchiveDecoder(archiveDecoderCleanup{key: syntheticKey, decoder: syntheticDecoder})
 	if _, exists := archiveDecoders.Load(syntheticKey); exists {
 		t.Fatal("matching cleanup did not delete decoder entry")
+	}
+}
+
+func TestEnableArchiveStorageConcurrentWriters(t *testing.T) {
+	ctx := context.Background()
+	d := claudeDeriver(claudecode.OutputVersion, nil)
+
+	for iter := range 10 {
+		hub, err := Open(ctx, filepath.Join(t.TempDir(), fmt.Sprintf("sa3-%d.db", iter)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		const writers = 4
+		for w := range writers {
+			mustRegister(t, hub, fmt.Sprintf("src-%d", w), fmt.Sprintf("/tmp/sa3-%d-%d.jsonl", iter, w))
+		}
+		mustRegister(t, hub, "src-purge", fmt.Sprintf("/tmp/sa3-purge-%d.jsonl", iter))
+		purgeEv, err := d.Derive(DeriveInput{
+			Agent:        "claude-code",
+			SourceID:     "src-purge",
+			SourceOffset: 0,
+			RawJSON:      `{"type":"user","sessionId":"sess-purge","message":{"role":"user","content":"purge target"}}`,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustIngest(t, hub, Batch{SourceID: "src-purge", Events: []Event{purgeEv}})
+
+		start := make(chan struct{})
+		errs := make(chan error, writers+3)
+		var wg sync.WaitGroup
+
+		for w := range writers {
+			srcID := fmt.Sprintf("src-%d", w)
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				var offset int64
+				for j := range 12 {
+					ev, err := d.Derive(DeriveInput{
+						Agent:        "claude-code",
+						SourceID:     srcID,
+						SourceOffset: offset,
+						RawJSON:      rawUser(fmt.Sprintf("iter %d writer %d msg %d", iter, w, j)),
+					})
+					if err != nil {
+						errs <- err
+						return
+					}
+					if _, err := hub.Ingest(ctx, Batch{SourceID: srcID, DeviceID: deviceHex, Events: []Event{ev}}); err != nil {
+						errs <- fmt.Errorf("ingest %s #%d: %w", srcID, j, err)
+						return
+					}
+					offset = ev.End
+				}
+			}()
+		}
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if err := hub.EnableArchiveStorage(ctx); err != nil {
+				errs <- fmt.Errorf("enable archive: %w", err)
+			}
+		}()
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, _, err := hub.ApplyPurge(ctx, PurgeSelector{Session: "sess-purge"}); err != nil {
+				errs <- fmt.Errorf("apply purge: %w", err)
+			}
+		}()
+
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			if _, err := hub.ReDerive(ctx, []ParserDeriver{claudeDeriver(claudecode.OutputVersion+1, nil)}); err != nil {
+				errs <- fmt.Errorf("rederive: %w", err)
+			}
+		}()
+
+		close(start)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			_ = hub.Close()
+			t.Fatalf("iter %d: %v", iter, err)
+		}
+		if !hub.ArchiveEnabled() {
+			_ = hub.Close()
+			t.Fatalf("iter %d: ArchiveEnabled() = false", iter)
+		}
+		var count int
+		if err := hub.Writer().QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&count); err != nil || count != writers*12 {
+			_ = hub.Close()
+			t.Fatalf("iter %d: event count = (%d, %v), want %d", iter, count, err, writers*12)
+		}
+		if err := hub.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

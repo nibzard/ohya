@@ -173,7 +173,13 @@ func (d *DB) EnableArchiveStorage(ctx context.Context) error {
 		return fmt.Errorf("store: enable archive storage: database is read-only")
 	}
 	err := d.retryWriteLock(ctx, func() error {
-		hasArchive, err := detectArchiveSchema(ctx, d.writer)
+		conn, err := d.writer.Conn(ctx)
+		if err != nil {
+			return fmt.Errorf("store: enable archive storage: conn: %w", err)
+		}
+		defer conn.Close()
+
+		hasArchive, err := detectArchiveSchema(ctx, conn)
 		if err != nil {
 			return err
 		}
@@ -182,20 +188,11 @@ func (d *DB) EnableArchiveStorage(ctx context.Context) error {
 			invalidateArchiveCache()
 			return nil
 		}
-		tx, err := d.writer.BeginTx(ctx, nil)
+		tx, err := conn.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("store: enable archive storage: begin: %w", err)
 		}
 		defer tx.Rollback()
-		hasArchive, err = detectArchiveSchema(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if hasArchive {
-			d.archive.Store(true)
-			invalidateArchiveCache()
-			return nil
-		}
 		if err := convertToArchiveSchemaTx(ctx, tx, true); err != nil {
 			return err
 		}

@@ -424,9 +424,17 @@ func (d *DB) planReDerive(ctx context.Context, byAgent map[string]ParserDeriver)
 	}
 	defer tx.Rollback()
 
+	hasArchive, err := detectArchiveSchema(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	table := "events"
+	if hasArchive {
+		table = "event_records"
+	}
 	query := fmt.Sprintf(
 		`SELECT source_id, min(parser_version), max(parser_version), count(*) FROM %s INDEXED BY events_source_parser_version GROUP BY source_id`,
-		d.eventTable())
+		table)
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
 		return nil, fmt.Errorf("store: re-derive: read parser versions: %w", err)
