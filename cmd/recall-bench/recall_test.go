@@ -288,6 +288,10 @@ func TestHubParserStateCountsRowsAndSourcesPerVersion(t *testing.T) {
 	}
 }
 
+func claudeArmArgs(opts benchOptions, q Question, arm, ohya, skillPath string) ([]string, []string) {
+	return claudeArmArgsWithMCP(opts, q, arm, ohya, skillPath, "")
+}
+
 func writeMCPConfigs(opts benchOptions, ohya string) error {
 	ohyaCfg := map[string]any{
 		"mcpServers": map[string]any{

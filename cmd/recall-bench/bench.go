@@ -504,10 +504,6 @@ func parseUsageJSONL(path string) ([]observe.UsageRecord, error) {
 	return records, nil
 }
 
-func claudeArmArgs(opts benchOptions, q Question, arm, ohya, skillPath string) ([]string, []string) {
-	return claudeArmArgsWithMCP(opts, q, arm, ohya, skillPath, "")
-}
-
 func claudeArmArgsWithMCP(opts benchOptions, q Question, arm, ohya, skillPath, mcpConfigOverride string) ([]string, []string) {
 	prompt := armPromptFor(q, arm, armPromptConfig{
 		roots:     opts.roots,
