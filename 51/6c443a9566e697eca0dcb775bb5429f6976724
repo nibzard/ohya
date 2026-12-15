@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit tla.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L180 (fix): fixed. Commit: 516c443. Test: TLC: Auth.cfg and AuthWide.cfg pass; four mutants of PurgeSource and Observe violate ObservationWriteOnce, ObservationHasWriter, or ObservationForgottenByPurgeOnly; the former property text is violated at PurgeSource. PurgeSource now forgets any observation of the owner device, a superset of the hub (internal/store/purge.go); ADR 0009 lines 107-108 ("an observation never changes after its first write") and the "write-once" sentences of DB.md (432, 1267), ARCHITECTURE.md (447), and docs/sync-protocol.md (134) must add "until a purge deletes the row".
