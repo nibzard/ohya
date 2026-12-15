@@ -83,8 +83,10 @@ Local state files:
   target directory must exist, and the file is owner-only.
   `internal/durablefile.WriteMode` is the same replace with the mode of
   the caller: `ohya setup` passes the permission bits of the file that it
-  rewrites (`internal/setup/ownedfile.go`). Every local state file uses
-  one of the two.
+  rewrites (`internal/setup/ownedfile.go`). Most local state files use
+  one of the two. The instance files of `internal/observe` have their
+  own replace, which refuses a symlink at the target and does not flush
+  the directory.
 - `internal/durablefile.CreateExclusive` creates a file that keeps one
   writer: it writes the same complete temporary file and links it to the
   final name, so a concurrent starter loses and reads what the winner
