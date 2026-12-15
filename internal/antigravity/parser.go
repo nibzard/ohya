@@ -75,24 +75,22 @@ func (e *ParseError) Error() string {
 	return fmt.Sprintf("antigravity: source stops at offset %d: %s", e.Offset, e.Reason)
 }
 
+const transcriptSuffix = "/.system_generated/logs/" + transcriptFileName
+
 func ConversationIDFromPath(sourcePath string) string {
 	if sourcePath == "" {
 		return ""
 	}
-	slashed := filepath.ToSlash(sourcePath)
-	slashed = path.Clean(slashed)
-	for _, suffix := range []string{
-		"/.system_generated/logs/transcript_full.jsonl",
-		"/.system_generated/logs/transcript.jsonl",
-	} {
-		if prefix, ok := strings.CutSuffix(slashed, suffix); ok {
-			base := path.Base(prefix)
-			if base != "" && base != "." && base != "/" && base != ".." {
-				return base
-			}
-		}
+	slashed := path.Clean(filepath.ToSlash(sourcePath))
+	prefix, ok := strings.CutSuffix(slashed, transcriptSuffix)
+	if !ok {
+		return ""
 	}
-	return ""
+	base := path.Base(prefix)
+	if base == "" || base == "." || base == "/" || base == ".." {
+		return ""
+	}
+	return base
 }
 
 func resolveNative(o Options, base int64) (string, error) {

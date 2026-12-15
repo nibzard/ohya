@@ -21,7 +21,7 @@ func TestConversationIDFromPath(t *testing.T) {
 		want string
 	}{
 		{testSourcePath(), testConversationID},
-		{"/tmp/brain/abc-123/.system_generated/logs/transcript.jsonl", "abc-123"},
+		{"/tmp/brain/abc-123/.system_generated/logs/transcript.jsonl", ""},
 		{"/tmp/brain/abc-123/.system_generated/logs/chunks/transcript_full/00000000.jsonl", ""},
 		{"/tmp/other/session.jsonl", ""},
 		{"", ""},
