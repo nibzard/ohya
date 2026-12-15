@@ -402,6 +402,39 @@ func TestFleetTaskFlagKeepsOneTaskID(t *testing.T) {
 	}
 }
 
+func TestFleetCountsARunThatDiffersFromTheSyntheticPrefixInCaseOnly(t *testing.T) {
+	fixture := buildFleetHub(t)
+	hub, err := store.Open(t.Context(), fixture.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	const ms = "strftime('%s', ?) * 1000"
+	if _, err := hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,first_prompt,started_at_ms,last_event_at_ms)
+		VALUES('cased','claude-code',?, 'OHYA-Synthetic:login-done', ?, 'Complete task T7: Fix the login form.', `+ms+`, `+ms+`)`,
+		fixture.deviceID, fixture.projectA, "2026-12-08T10:00:00Z", "2026-12-08T10:00:00Z"); err != nil {
+		t.Fatal(err)
+	}
+
+	out, _, code := runFleet(t, "--db", fixture.dbPath, "--json")
+	if code != 0 {
+		t.Fatalf("exit %d, stdout:\n%s", code, out)
+	}
+	report, _ := decodeFleetJSON(t, out)
+	if report.Runs != 12 || report.NoCloseOut != 3 {
+		t.Fatalf("totals = runs %d, %+v; want 12 runs with 3 without a close-out: a native ID that differs from the companion prefix in case belongs to a real session", report.Runs, report.fleetCounts)
+	}
+	var login *fleetTask
+	for i := range report.Tasks {
+		if report.Tasks[i].Task == "T7" && report.Tasks[i].Project == fixture.projectA {
+			login = &report.Tasks[i]
+		}
+	}
+	if login == nil || login.Runs != 4 || login.NoCloseOut != 2 {
+		t.Fatalf("the login task = %+v; want 4 runs with 2 without a close-out", login)
+	}
+}
+
 func TestFleetOnAnEmptyHub(t *testing.T) {
 	dir := t.TempDir()
 	dbPath := filepath.Join(dir, "hub.db")

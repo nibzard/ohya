@@ -2,7 +2,10 @@ package store
 
 import (
 	"database/sql"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 type taskRunEvent struct {
@@ -126,5 +129,38 @@ func TestTaskRunCloseOutJoinFindsTheNewestCloseOutInTheTail(t *testing.T) {
 	}
 	if len(got) != len(want) {
 		t.Fatalf("join returned %d sessions, want %d", len(got), len(want))
+	}
+}
+
+func TestTaskRunEarlierSQLKeepsARunThatDiffersFromTheSyntheticPrefixInCaseOnly(t *testing.T) {
+	hub := ingestHub(t)
+	last := time.Now().Add(-time.Hour).UnixMilli()
+	const prompt = "Complete task T123: Ship the export.\nShip it now."
+	for _, native := range []string{"OHYA-Synthetic:real", "ohya-synthetic:src-companion"} {
+		if _, err := hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,first_prompt,started_at_ms,last_event_at_ms)
+			VALUES(?, 'claude-code', ?, ?, '/workspace/runtime/worktrees/task-123', ?, ?, ?)`,
+			SessionID(deviceHex, "claude-code", native), deviceHex, native, prompt, last, last); err != nil {
+			t.Fatalf("seed %s: %v", native, err)
+		}
+	}
+	rows, err := hub.Writer().Query(strings.ReplaceAll(TaskRunEarlierSQL, "'<current-device-id>'", "'"+deviceHex+"'"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id, agent, firstPrompt string
+		var status, blockers, unblockWhen, lastUTC sql.NullString
+		if err := rows.Scan(&id, &agent, &firstPrompt, &status, &blockers, &unblockWhen, &lastUTC); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{SessionID(deviceHex, "claude-code", "OHYA-Synthetic:real")}; !slices.Equal(ids, want) {
+		t.Fatalf("earlier task runs = %v, want %v: a native ID that differs from the companion prefix in case belongs to a real session", ids, want)
 	}
 }

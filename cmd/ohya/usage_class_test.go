@@ -256,3 +256,38 @@ func TestUsageOmitClassesWhenCallEvidenceIsCapped(t *testing.T) {
 		t.Fatalf("capped usage report = %+v", report)
 	}
 }
+
+func TestUsageSessionStartsKeepASessionThatDiffersFromTheSyntheticPrefixInCaseOnly(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "hub.db")
+	hub, err := store.Open(context.Background(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	start := time.Date(2026, 11, 3, 12, 0, 0, 0, time.UTC).UnixMilli()
+	const casedID = "claude-code:dev1:OHYA-Synthetic:real"
+	const companionID = "claude-code:dev1:ohya-synthetic:real"
+	for _, row := range []struct{ id, native string }{{casedID, "OHYA-Synthetic:real"}, {companionID, "ohya-synthetic:real"}} {
+		if _, err := hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,first_prompt,started_at_ms,last_event_at_ms,event_count)
+			VALUES(?, 'claude-code', 'dev1', ?, '/proj/a', 'fix the login bug', ?, ?, 0)`, row.id, row.native, start, start); err != nil {
+			t.Fatalf("seed %s: %v", row.id, err)
+		}
+	}
+	readers, err := hub.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readers.Close()
+	starts, err := collectSessionStarts(context.Background(), readers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, session := range starts {
+		ids = append(ids, session.ID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{casedID}) {
+		t.Fatalf("session starts = %v, want only %s: a native ID that differs from the companion prefix in case belongs to a real session", ids, casedID)
+	}
+}

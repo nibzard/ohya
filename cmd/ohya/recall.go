@@ -852,7 +852,7 @@ func sessionsQuerySettledBy(settled, repo, agent string, limit int) string {
 	query := "SELECT s.id, s.agent, s.device_id, s.native_id, s.repo, s.cwd, s.branch, s.model, " +
 		"substr(s.first_prompt, 1, " + strconv.Itoa(recallExcerptChars) + ") AS first_prompt, " +
 		"s.started_at_ms, s.last_event_at_ms, s.event_count, " + settled + " AS settled " +
-		"FROM sessions s WHERE s.native_id NOT LIKE 'ohya-synthetic:%'"
+		"FROM sessions s WHERE s.native_id NOT GLOB " + store.SyntheticNativeIDGLOB
 	if repo != "" {
 		query += " AND s.repo = '" + sqlString(repo) + "'"
 	}

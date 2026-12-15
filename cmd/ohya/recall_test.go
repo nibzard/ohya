@@ -545,6 +545,47 @@ func TestSessionsListsRecentExcludesSyntheticRedactsAndTracksSettled(t *testing.
 	}
 }
 
+func TestSessionsQueriesKeepASessionThatDiffersFromTheSyntheticPrefixInCaseOnly(t *testing.T) {
+	db := seedRecallDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	const casedID = "codex:dev1:OHYA-Synthetic:real"
+	const companionID = "codex:dev1:ohya-synthetic:real"
+	for _, row := range []struct{ id, native string }{{casedID, "OHYA-Synthetic:real"}, {companionID, "ohya-synthetic:real"}} {
+		if _, err := hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,first_prompt,started_at_ms,last_event_at_ms,event_count)
+			VALUES(?, 'codex', 'dev1', ?, '/home/dev/app', 'a prompt', 1763000050000, 1763000050000, 0)`, row.id, row.native); err != nil {
+			t.Fatalf("seed %s: %v", row.id, err)
+		}
+	}
+	queries := map[string]func(repo, agent string, limit int) string{
+		"settled view":       sessionsQuery,
+		"hub without a view": sessionsQueryOnHubWithoutSettledView,
+	}
+	for name, query := range queries {
+		rows, err := hub.Writer().Query(query("", "", 20))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var ids []string
+		for rows.Next() {
+			var id string
+			var agent, device, native, repo, cwd, branch, model, prompt, started, last, count, settled any
+			if err := rows.Scan(&id, &agent, &device, &native, &repo, &cwd, &branch, &model, &prompt, &started, &last, &count, &settled); err != nil {
+				rows.Close()
+				t.Fatalf("%s: scan: %v", name, err)
+			}
+			ids = append(ids, id)
+		}
+		rows.Close()
+		if !slices.Contains(ids, casedID) || slices.Contains(ids, companionID) {
+			t.Errorf("%s: sessions = %v; want %s among them and %s left out: a native ID that differs from the companion prefix in case belongs to a real session", name, ids, casedID, companionID)
+		}
+	}
+}
+
 func TestSessionsReadsTheSettledViewAndFallsBackOnASchema15Hub(t *testing.T) {
 	type listed struct {
 		id         string

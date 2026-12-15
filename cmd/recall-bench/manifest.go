@@ -55,7 +55,7 @@ const hubParserRowsQuery = `SELECT s.agent, e.parser_version, count(*), count(DI
 	ORDER BY s.agent, e.parser_version`
 
 const hubSessionsWithoutPromptQuery = `SELECT agent, count(*) FROM sessions
-	WHERE first_prompt IS NULL AND native_id NOT LIKE 'ohya-synthetic:%'
+	WHERE first_prompt IS NULL AND native_id NOT GLOB ` + store.SyntheticNativeIDGLOB + `
 	GROUP BY agent ORDER BY agent`
 
 type manifestQuestion struct {

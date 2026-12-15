@@ -183,6 +183,33 @@ func TestReconcilePurgedSourceRefusesToLoseAnUnselectedSession(t *testing.T) {
 	}
 }
 
+func TestReconcilePurgeRemovesASessionThatDiffersFromTheSyntheticPrefixInCaseOnlyAsAUnit(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	const cased = "OHYA-Synthetic:thread-x"
+	mustRegisterAs(t, hub, "src-page-1", deviceHex, "codex", "/home/a/rollout.jsonl")
+	mustIngest(t, hub, batchOf("src-page-1", deviceHex, cased, "page one", "page two"))
+	mustRegisterAs(t, hub, "src-page-2", deviceHex, "codex", "/home/a/rollout-resumed.jsonl")
+	pageThree := batchOf("src-page-2", deviceHex, cased, "page three")
+	mustIngest(t, hub, pageThree)
+
+	info := PurgedSourceInfo{SourceID: "src-page-1", DeviceID: deviceHex, Agent: "codex",
+		Path: "/home/a/rollout.jsonl", Cursor: 512, Scope: "session=" + cased, PurgedAtMS: 2000}
+	if err := hub.ReconcilePurgedSource(ctx, info); err != nil {
+		t.Fatalf("reconcile the purge of src-page-1: %v", err)
+	}
+
+	if n := hubCount(t, hub, `SELECT count(*) FROM events WHERE session_id = ?`, SessionID(deviceHex, "codex", cased)); n != 0 {
+		t.Fatalf("the cased session keeps %d events after the reconcile of src-page-1; a purge removes a session as a unit", n)
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM sources WHERE id IN ('src-page-1', 'src-page-2')`); n != 0 {
+		t.Fatalf("%d of the two sources of the cased session stay registered, want none: a native ID that differs from the companion prefix in case belongs to a real session", n)
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM purged_sources WHERE source_id = 'src-page-2'`); n != 1 {
+		t.Fatalf("src-page-2 has %d tombstones, want one for the source that shared the cased session", n)
+	}
+}
+
 func TestReconcilePurgedSourceRejectsACursorBelowZero(t *testing.T) {
 	ctx := context.Background()
 	hub := ingestHub(t)

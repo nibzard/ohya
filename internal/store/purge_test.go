@@ -693,6 +693,53 @@ func TestASessionThatDiffersFromTheSyntheticPrefixInCaseOnlyIsReal(t *testing.T)
 	}
 }
 
+func TestPurgeTombstonesTheCasedRealSessionOfASourceWithACompanion(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	const cased = "OHYA-Synthetic:real"
+	mustRegisterAs(t, hub, "src-cased", deviceHex, "codex", "/home/a/rollout.jsonl")
+	real := batchOf("src-cased", deviceHex, cased, "page one")
+	companion := batchOf("src-cased", deviceHex, "ohya-synthetic:src-cased", "a record without a session")
+	companion.Events[0].Offset = real.Events[0].End
+	companion.Events[0].End = companion.Events[0].Offset + int64(len(companion.Events[0].RawJSON)) + 1
+	mustIngest(t, hub, Batch{SourceID: "src-cased", DeviceID: deviceHex, Events: append(real.Events, companion.Events...)})
+
+	plan, err := hub.PlanPurge(ctx, PurgeSelector{Session: cased})
+	if err != nil {
+		t.Fatalf("plan the purge of %s: %v", cased, err)
+	}
+	if len(plan.Sessions) != 1 || len(plan.Sources) != 1 || plan.Sources[0].ID != "src-cased" || plan.Sources[0].NativeID != cased {
+		t.Fatalf("the purge plan for %s selects sessions %+v and sources %+v; want the cased session and its source, whose native ID is the one of the real session", cased, plan.Sessions, plan.Sources)
+	}
+	if _, _, err := hub.ApplyPurge(ctx, PurgeSelector{Session: cased}); err != nil {
+		t.Fatalf("purge the cased session: %v", err)
+	}
+	tombstones, err := hub.ListPurgedSources(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tombstones) != 1 || tombstones[0].SourceID != "src-cased" || tombstones[0].NativeID != cased {
+		t.Fatalf("tombstones = %+v; want one of src-cased that names the real session %s", tombstones, cased)
+	}
+	if got := hubCount(t, hub, `SELECT count(*) FROM sessions WHERE native_id = 'ohya-synthetic:src-cased'`); got != 0 {
+		t.Fatalf("the companion session survives the purge of its source: %d rows", got)
+	}
+}
+
+func TestSyntheticNativeIDRuleAgreesInSQLAndGo(t *testing.T) {
+	hub := ingestHub(t)
+	for _, native := range []string{"", "ohya-synthetic:", "ohya-synthetic:src-1", "OHYA-Synthetic:src-1",
+		"ohya-Synthetic:", "OHYA-SYNTHETIC:x", "xohya-synthetic:", "thread-9", "0123456789"} {
+		var inSQL int
+		if err := hub.Writer().QueryRow(`SELECT ? GLOB `+SyntheticNativeIDGLOB, native).Scan(&inSQL); err != nil {
+			t.Fatal(err)
+		}
+		if inSQL == 1 != IsSyntheticNativeID(native) {
+			t.Errorf("native ID %q: GLOB %s answers %d in SQL and the Go rule answers %t; the two sides of one rule disagree", native, SyntheticNativeIDGLOB, inSQL, IsSyntheticNativeID(native))
+		}
+	}
+}
+
 func realSessionNative(t *testing.T, hub *DB, sid string) string {
 	t.Helper()
 	var native string

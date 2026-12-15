@@ -102,7 +102,7 @@ ORDER BY bytes DESC;
 Empty or single-record sessions — aborted starts and failed first calls. sessions.event_count is the maintained total, so this reads only the sessions table; synthetic ohya-synthetic companions follow their source and are never selectable:
 SELECT s.id, s.agent, s.device_id, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc, s.event_count
 FROM sessions s
-WHERE s.native_id NOT LIKE 'ohya-synthetic:%' AND s.event_count <= 1
+WHERE s.native_id NOT GLOB ` + store.SyntheticNativeIDGLOB + ` AND s.event_count <= 1
 ORDER BY s.event_count, s.last_event_at_ms DESC, s.id LIMIT 50;
 
 Replay copies inside one session you now suspect (byte-identical re-pages; 0 means none):
@@ -233,7 +233,7 @@ ORDER BY last_event_at_ms DESC, id DESC LIMIT 1;
 
 The current session and its newest event. Replace the example with the current session ID from your client. If the client supplies the native ID, use agent:device_id:native_id with your agent and the current writer ID from the sql tool description. If you cannot establish that identity or no row returns, skip the note.
 SELECT s.id, (SELECT e.id FROM events e WHERE e.session_id = s.id ORDER BY e.time_ms DESC, e.id DESC LIMIT 1) AS event_id
-FROM sessions s WHERE s.id = 'claude-code:dev1:s-path' AND s.native_id NOT LIKE 'ohya-synthetic:%%';
+FROM sessions s WHERE s.id = 'claude-code:dev1:s-path' AND s.native_id NOT GLOB `+store.SyntheticNativeIDGLOB+`;
 
 The ledger of Looper task runs: one row per run in a window. A run is a session whose first prompt starts with "Complete task ". The close-out of a run follows the rule of ohya fleet: the newest StructuredOutput call among the last 12 events of the run, or else the final assistant text there when it holds one JSON object. The outcome is done, blocked, no_close_out, or in_progress (no close-out, and the last event is less than 10 minutes old). The close-out can be a plain JSON object or one fenced JSON object. The window is 14 days. The tool returns 500 rows at most and 44 KiB of row JSON by default. A row is about 150 bytes, so about 300 rows fit. When truncated is set, narrow the window. Read a longer ledger with ohya fleet --since:
 WITH runs AS (

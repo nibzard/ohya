@@ -46,7 +46,7 @@ FROM events e WHERE e.source_id = 'src-3' AND octet_length(e.raw_json) > 65536
 ORDER BY bytes DESC`},
 	{"empty sessions", `SELECT s.id, s.agent, s.device_id, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc, s.event_count
 FROM sessions s
-WHERE s.native_id NOT LIKE 'ohya-synthetic:%' AND s.event_count <= 1
+WHERE s.native_id NOT GLOB ` + store.SyntheticNativeIDGLOB + ` AND s.event_count <= 1
 ORDER BY s.event_count, s.last_event_at_ms DESC, s.id LIMIT 50`},
 	{"replay copies", `SELECT count(*) AS replay_copies FROM events e
 WHERE e.session_id = 'claude-code:dev1:s2' AND e.duplicate_of IS NOT NULL`},
@@ -125,7 +125,7 @@ WHERE repo = 'github.com/owner/name' AND length(first_prompt) BETWEEN 1 AND 200
   AND first_prompt NOT LIKE 'Plan execution for Looper%'
 ORDER BY last_event_at_ms DESC, id DESC LIMIT 1`},
 	{"current session", `SELECT s.id, (SELECT e.id FROM events e WHERE e.session_id = s.id ORDER BY e.time_ms DESC, e.id DESC LIMIT 1) AS event_id
-FROM sessions s WHERE s.id = 'claude-code:dev1:s-path' AND s.native_id NOT LIKE 'ohya-synthetic:%'`},
+FROM sessions s WHERE s.id = 'claude-code:dev1:s-path' AND s.native_id NOT GLOB ` + store.SyntheticNativeIDGLOB},
 	{"task run ledger", "WITH runs AS (SELECT s.id, s.agent, s.first_prompt, s.last_event_at_ms, " + store.TaskRunResultSQL + " AS result FROM sessions s " +
 		store.TaskRunCloseOutJoin + " WHERE s.first_prompt LIKE 'Complete task %' AND s.last_event_at_ms >= (CAST(strftime('%s','now') AS INTEGER) - 14*86400) * 1000)" +
 		" SELECT id, agent, CASE WHEN instr(substr(first_prompt, 15), ':') > 0 THEN substr(first_prompt, 15, instr(substr(first_prompt, 15), ':') - 1) END AS task," +

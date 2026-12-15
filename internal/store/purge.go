@@ -11,6 +11,12 @@ import (
 
 const syntheticNativePrefix = "ohya-synthetic:"
 
+const SyntheticNativeIDGLOB = "'" + syntheticNativePrefix + "*'"
+
+func IsSyntheticNativeID(nativeID string) bool {
+	return strings.HasPrefix(nativeID, syntheticNativePrefix)
+}
+
 var ErrSourcePurged = errors.New("store: source was purged by the owner")
 
 var ErrNotPurged = errors.New("store: source is not purged")
@@ -80,8 +86,8 @@ func (s PurgeSelector) Scope() string {
 }
 
 func (s PurgeSelector) sessionFilter() (string, []any) {
-	conds := []string{"s.native_id NOT GLOB ? || '*'"}
-	args := []any{syntheticNativePrefix}
+	conds := []string{"s.native_id NOT GLOB " + SyntheticNativeIDGLOB}
+	var args []any
 	if s.Session != "" {
 		conds = append(conds, "s.native_id = ?")
 		args = append(args, s.Session)
@@ -231,15 +237,12 @@ func planPurgeWhere(ctx context.Context, q purgeQuerier, filter string, args []a
 		return plan, nil
 	}
 
-	sourceArgs := make([]any, 0, len(args)+1)
-	sourceArgs = append(sourceArgs, syntheticNativePrefix)
-	sourceArgs = append(sourceArgs, args...)
 	sourceRows, err := q.QueryContext(ctx,
 		`SELECT src.id, src.device_id, src.agent, src.path, src.cursor_bytes,
 		        (SELECT count(*) FROM events e WHERE e.source_id = src.id),
 		        (SELECT s.native_id FROM sessions s
 		         WHERE s.id IN (SELECT DISTINCT e.session_id FROM events e WHERE e.source_id = src.id)
-		         ORDER BY (s.native_id GLOB ? || '*'), s.native_id LIMIT 1)
+		         ORDER BY (s.native_id GLOB `+SyntheticNativeIDGLOB+`), s.native_id LIMIT 1)
 		 FROM sources src
 		 WHERE src.id IN (
 		   SELECT DISTINCT e.source_id FROM events e
@@ -247,7 +250,7 @@ func planPurgeWhere(ctx context.Context, q purgeQuerier, filter string, args []a
 		   WHERE `+filter+`
 		 )
 		 ORDER BY src.id`,
-		sourceArgs...)
+		args...)
 	if err != nil {
 		return PurgePlan{}, fmt.Errorf("store: plan purge: read sources: %w", err)
 	}
@@ -292,7 +295,7 @@ func checkSourceSessionsSelected(ctx context.Context, q purgeQuerier, sourceID s
 		if err := rows.Scan(&sid, &native); err != nil {
 			return fmt.Errorf("store: purge source %s: check session: %w", sourceID, err)
 		}
-		if !strings.HasPrefix(native, syntheticNativePrefix) && !selected[sid] {
+		if !IsSyntheticNativeID(native) && !selected[sid] {
 			return fmt.Errorf("store: purge source %s: source also holds unselected session %s; refusing to evict it: %w",
 				sourceID, sid, ErrBatchRejected)
 		}
@@ -661,7 +664,7 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 func purgeSourcesSharingSessionsTx(ctx context.Context, tx *sql.Tx, info PurgedSourceInfo, archive bool) error {
 	rows, err := tx.QueryContext(ctx,
 		`SELECT DISTINCT s.id FROM events e JOIN sessions s ON s.id = e.session_id
-		 WHERE e.source_id = ? AND s.native_id NOT GLOB ? || '*'`, info.SourceID, syntheticNativePrefix)
+		 WHERE e.source_id = ? AND s.native_id NOT GLOB `+SyntheticNativeIDGLOB, info.SourceID)
 	if err != nil {
 		return fmt.Errorf("store: reconcile purged source %s: read sessions: %w", info.SourceID, err)
 	}

@@ -993,7 +993,8 @@ stay hidden. The session id is the `agent:device:native` value that
 `ohya search` prints; an unknown id exits 1 and points at `ohya search`.
 
 `ohya sessions` lists the most recently active non-synthetic sessions
-(`native_id NOT LIKE 'ohya-synthetic:%'`), newest first, with their agent,
+(`native_id NOT GLOB 'ohya-synthetic:*'`, compared with case as in
+`sessions_settled`), newest first, with their agent,
 device, repository, working directory, branch, model, timing, event count,
 settled state (`settled` when idle at least 10 minutes, `active` otherwise,
 matching `events_settled`), and excerpted first prompt. `--limit` defaults to

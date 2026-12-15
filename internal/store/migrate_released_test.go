@@ -304,8 +304,8 @@ func assertReleasedRowsSurviveUpgrade(t *testing.T, db *sql.DB, fromSchema, toSc
 	}
 	if toSchema >= 19 {
 		definition := viewDefinition(t, db, "sessions_settled")
-		if !strings.HasSuffix(definition, "AND native_id NOT GLOB 'ohya-synthetic:*'") {
-			t.Fatalf("the definition of sessions_settled after the upgrade does not hide the exact prefix of a companion session:\n%s", definition)
+		if !strings.HasSuffix(definition, "AND native_id NOT GLOB "+SyntheticNativeIDGLOB) {
+			t.Fatalf("the definition of sessions_settled after the upgrade does not hide the exact prefix of a companion session with %s:\n%s", SyntheticNativeIDGLOB, definition)
 		}
 	}
 }

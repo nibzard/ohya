@@ -196,7 +196,7 @@ func fleetRunsQuery(filtered bool) string {
 		       ` + store.TaskRunResultSQL + ` AS result
 		FROM sessions s
 		` + store.TaskRunCloseOutJoin + `
-		WHERE s.first_prompt LIKE ? AND s.native_id NOT LIKE 'ohya-synthetic:%'
+		WHERE s.first_prompt LIKE ? AND s.native_id NOT GLOB ` + store.SyntheticNativeIDGLOB + `
 		  AND s.last_event_at_ms >= ? AND s.last_event_at_ms <= ?`
 	if filtered {
 		query += `

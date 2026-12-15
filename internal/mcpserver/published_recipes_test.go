@@ -282,6 +282,28 @@ func TestPublishedRecipesRunVerbatim(t *testing.T) {
 	assertFullTextRecipesSkipALiveRecord(t, e, hub, r)
 }
 
+func TestPublishedRecipesKeepASessionThatDiffersFromTheSyntheticPrefixInCaseOnly(t *testing.T) {
+	e, hub := openPublishedRecipesHub(t)
+	const casedID = "claude-code:dev1:OHYA-Synthetic:cased"
+	const companionID = "claude-code:dev1:ohya-synthetic:src-1"
+	if _, err := hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,event_count) VALUES (?, 'claude-code', 'dev1', 'OHYA-Synthetic:cased', '/repo', 0)`, casedID); err != nil {
+		t.Fatal(err)
+	}
+
+	empty := firstColumnStrings(t, runPublishedRecipe(t, e,
+		publishedBlockWith(t, GuideGarbageAuditURI, GarbageAuditGuide(), garbageGuideSQLBlockCount, "AND s.event_count <= 1")))
+	if !slices.Contains(empty, casedID) || slices.Contains(empty, companionID) {
+		t.Errorf("the empty-sessions recipe = %v; want %s among the sessions and %s left out: a native ID that differs from the companion prefix in case belongs to a real session", empty, casedID, companionID)
+	}
+
+	current := publishedBlockWith(t, GuideAnalyticsReviewURI, AnalyticsReviewGuide("'dev1'"), analyticsGuideSQLBlockCount, "AS event_id")
+	for target, want := range map[string]int{"'" + casedID + "'": 1, "'" + companionID + "'": 0} {
+		if rows := runPublishedRecipe(t, e, strings.Replace(current, "'claude-code:dev1:s-path'", target, 1)).RowCount; rows != want {
+			t.Errorf("the current-session recipe for %s = %d rows, want %d", target, rows, want)
+		}
+	}
+}
+
 func assertHandoffGuideGivesGitReadableTimes(t *testing.T, e *memory.Engine, guide string, r publishedRecipes) {
 	t.Helper()
 	handoff := r.find(t, "AS last_user_prompt")

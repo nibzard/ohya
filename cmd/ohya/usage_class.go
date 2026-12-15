@@ -61,7 +61,7 @@ func collectSessionStarts(ctx context.Context, reader *sql.DB) ([]usageSession, 
 		SELECT s.id, s.agent, coalesce(s.repo, ''), coalesce(s.cwd, ''),
 		       coalesce(s.started_at_ms, 0), coalesce(s.last_event_at_ms, 0), substr(coalesce(s.first_prompt, ''), 1, ?)
 		FROM sessions s
-		WHERE s.native_id NOT LIKE 'ohya-synthetic:%'
+		WHERE s.native_id NOT GLOB `+store.SyntheticNativeIDGLOB+`
 		  AND s.last_event_at_ms IS NOT NULL AND length(s.first_prompt) BETWEEN 1 AND ?
 		  AND s.first_prompt NOT LIKE 'Complete task %'
 		  AND s.first_prompt NOT LIKE 'You are running in a deterministic RALF loop%'

@@ -502,6 +502,19 @@ of the one session it names from the cutoff in the command, because the
 view has no row for a companion session. Read `sessions` itself for
 totals, for audits, and for one session that you name by id.
 
+One rule decides what a companion session is, and it compares with case on
+each side. The view uses the literal `native_id NOT GLOB 'ohya-synthetic:*'`.
+Each statement that filters companion sessions outside the view uses the
+same literal through `store.SyntheticNativeIDGLOB`: the purge planner,
+`ohya sessions`, `ohya usage`, `ohya fleet`, the earlier-runs,
+empty-session, and current-session recipes of the guides, and the manifest
+of `recall-bench`. The guard of the purge planner in Go uses
+`store.IsSyntheticNativeID`, a prefix comparison with the same prefix. A
+test of the store runs both rules over the same native IDs and fails when
+they disagree. Do not write `NOT LIKE 'ohya-synthetic:%'` in a statement:
+`LIKE` ignores the case of ASCII letters and hides a real session whose
+native ID differs from the prefix in case only.
+
 `events_settled` keeps the records of companion sessions. On the full copy
 of the deployed hub on 2026-12-07 they were 19,005 of 3,461,702 records
 (0.55%), and none had text, so no full-text search shows them. A filter

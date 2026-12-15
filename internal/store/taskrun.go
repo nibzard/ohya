@@ -55,7 +55,7 @@ var TaskRunEarlierSQL = `WITH scope(device, workspace, cutoff, identity, heading
 ), picked AS (
   SELECT id, agent, first_prompt, last_event_at_ms FROM sessions, scope
   WHERE device_id = scope.device AND substr(cwd, 1, length(scope.workspace)) = scope.workspace
-    AND native_id NOT LIKE 'ohya-synthetic:%'
+    AND native_id NOT GLOB ` + SyntheticNativeIDGLOB + `
     AND substr(first_prompt, 1, 14) = 'Complete task '
     AND last_event_at_ms < scope.cutoff
     AND (substr(first_prompt, instr(first_prompt, char(10)) + 1, length(scope.identity) + 1) = scope.identity || char(10)

@@ -264,8 +264,9 @@ func TestHubParserStateCountsRowsAndSourcesPerVersion(t *testing.T) {
 	ingest("c2", "s-new", 3, "find the parser state")
 	ingest("c2", "s-new", 3, "")
 	ingest("x1", "s-codex", 4, "")
-	if _, err := hub.Writer().Exec(`INSERT INTO sessions (id, agent, device_id, native_id) VALUES (?, ?, ?, ?)`,
-		store.SessionID(device, "claude-code", "ohya-synthetic:c1"), "claude-code", device, "ohya-synthetic:c1"); err != nil {
+	if _, err := hub.Writer().Exec(`INSERT INTO sessions (id, agent, device_id, native_id) VALUES (?, ?, ?, ?), (?, ?, ?, ?)`,
+		store.SessionID(device, "claude-code", "ohya-synthetic:c1"), "claude-code", device, "ohya-synthetic:c1",
+		store.SessionID(device, "claude-code", "OHYA-Synthetic:c1"), "claude-code", device, "OHYA-Synthetic:c1"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -275,12 +276,12 @@ func TestHubParserStateCountsRowsAndSourcesPerVersion(t *testing.T) {
 		{Agent: "claude-code", ParserVersion: 3, Events: 2, Sources: 1},
 		{Agent: "codex", ParserVersion: 4, Events: 1, Sources: 1},
 	}
-	wantPrompts := []manifestAgentCount{{Agent: "claude-code", Sessions: 1}, {Agent: "codex", Sessions: 1}}
+	wantPrompts := []manifestAgentCount{{Agent: "claude-code", Sessions: 2}, {Agent: "codex", Sessions: 1}}
 	if !slices.Equal(rows, wantRows) {
 		t.Fatalf("hub parser rows = %+v, want %+v", rows, wantRows)
 	}
 	if !slices.Equal(prompts, wantPrompts) {
-		t.Fatalf("sessions without a first prompt = %+v, want %+v (the synthetic session stays out)", prompts, wantPrompts)
+		t.Fatalf("sessions without a first prompt = %+v, want %+v (the synthetic companion stays out, and the session whose native ID differs from the prefix in case counts)", prompts, wantPrompts)
 	}
 	if rows, prompts := hubParserState(ctx, filepath.Join(t.TempDir(), "absent.db")); rows != nil || prompts != nil {
 		t.Fatalf("hubParserState on an absent database = %+v, %+v; want nothing", rows, prompts)
