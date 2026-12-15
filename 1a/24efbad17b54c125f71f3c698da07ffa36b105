@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit tla.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L172 (fix): fixed. Commit: 1a24efb. Test: TLC: AuthWide.cfg passes under the symmetry (9,143,235 distinct states, about 4 minutes) and catches the ten README mutations again; Auth.cfg passes without symmetry (18,286,389 distinct states). AuthWide.cfg now declares the model values d1, d2, d3 and the operator Symmetry of Auth.tla; NOTES.md can record that the wide model takes about 4 minutes instead of 59 minutes.
