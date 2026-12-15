@@ -1,0 +1,10 @@
+Follow-up F43 of the fix campaign of the bug audit of 2026-12-11. A
+search for the literals of the process state found three more
+comparisons with the result of observe.ProbePID: two in
+cmd/ohya/metrics.go and one in cmd/ohya/doctor_mcp.go. F43 (ed2373b)
+had changed the four places of status.go.
+
+The three places read observe.ProcessRunning and observe.ProcessDead.
+No value changes. style.go keeps its literals: processState styles
+the word that a report prints. The tests of ./cmd/ohya pass after the
+merge.
