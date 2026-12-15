@@ -115,20 +115,9 @@ func runDiagnoseCommand(args []string, stdout, stderr io.Writer) error {
 	if *state != "" && !dbFlagExplicit(c) {
 		*db = filepath.Join(*state, "hub.db")
 	}
-	stateDir := *state
-	setupState := stateDir
-	if stateDir == "" {
-		setupState = filepath.Dir(*db)
-	}
-	connection, err := setup.LoadConnection(setupState)
+	stateDir, setupState, err := resolveObserveStateDir(*state, *db)
 	if err != nil {
 		return err
-	}
-	if stateDir == "" && connection.Mode == "remote" {
-		stateDir = filepath.Join(setupState, "join")
-	}
-	if stateDir == "" {
-		stateDir = setupState
 	}
 	o := diagnoseOptions{
 		stateDir:   stateDir,

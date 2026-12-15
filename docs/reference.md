@@ -178,7 +178,11 @@ alone do not fail. It takes the same `--db` and `--state` flags as
 ingestion last ran with. The bound is at most 1073741824 (1 GiB),
 because the check reads up to the bound plus one byte of each source
 with pending bytes into memory; a larger value is a usage error.
-Check a joined device's own state with `--state ~/.ohya/join`.
+Check a joined device's own state with `--state ~/.ohya/join`. When the
+parent of that directory selects remote memory, doctor takes the parent
+as the setup state, as `ohya status` does: the hub identity and the
+owned integrations are those of the parent, and the local database is
+not checked, because the memory of a joined device is on the paired hub.
 
 The stop check parses the first pending record at each source's
 acknowledged cursor with the given bound and reports a stop only when the
@@ -1569,7 +1573,10 @@ remote gap or an unreadable local section).
 sections; without it, the directory of `--db` is the state directory.
 As for `ohya status`, `--state` alone also selects `hub.db` in that
 directory for the storage sizes of the status section. Pass `--db` to
-report another database.
+report another database. A directory named `join` whose parent selects
+remote memory takes that parent as the setup state, as for `ohya
+status`: the status section then reports the topology `remote` and reads
+the connection and the service receipts from the parent.
 
 ## Setup and installer
 

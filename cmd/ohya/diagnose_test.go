@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/setup"
 )
 
 func runDiagnoseForTest(t *testing.T, args ...string) (string, error) {
@@ -64,6 +65,27 @@ func TestDiagnoseStateDirectorySelectsItsHubDatabase(t *testing.T) {
 	data = runDiagnoseInto(t, output, "--state", stateDir, "--db", homeDB)
 	if data.Status.Storage.Path == nil || *data.Status.Storage.Path != homeDB || data.Status.Storage.Files["db"] != 4096 {
 		t.Fatalf("storage = %+v; want the sizes of the --db database", data.Status.Storage)
+	}
+}
+
+func TestDiagnoseExplicitJoinStateTakesTheParentAsTheSetupState(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	root := filepath.Join(t.TempDir(), ".ohya")
+	join := filepath.Join(root, "join")
+	if err := setup.SaveConnection(root, setup.Connection{Mode: "remote"}); err != nil {
+		t.Fatal(err)
+	}
+	writeStatusFixture(t, join, strings.Repeat("b", 32), os.Getpid(), time.Second, func(s *observe.Snapshot) {
+		s.Instance.Roles = []string{"join"}
+	})
+
+	data := runDiagnoseInto(t, filepath.Join(t.TempDir(), "diagnose.json"), "--state", join)
+	if data.Status == nil {
+		t.Fatal("status section missing")
+	}
+	if data.Status.Topology.Mode != "remote" || data.Status.Storage.Location != "remote-hub" {
+		t.Fatalf("topology = %+v, storage = %+v; want a joined device, because the parent of the join state is a remote setup",
+			data.Status.Topology, data.Status.Storage)
 	}
 }
 

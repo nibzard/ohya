@@ -105,26 +105,21 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 	if *maxRecordBytes > doctorMaxRecordBytes {
 		return c.usageErrorf("--max-record-bytes must be at most %d", int64(doctorMaxRecordBytes))
 	}
-	explicitState := *state != ""
-	stateDir := *state
-	if stateDir == "" {
-		stateDir = filepath.Dir(*db)
-	}
-	setupState := stateDir
-	connection, err := setup.LoadConnection(setupState)
-	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, doctorSpec.name, err)
-	}
 	explicitDB := false
 	c.fs.Visit(func(f *flag.Flag) {
 		if f.Name == "db" {
 			explicitDB = true
 		}
 	})
-	remote := connection.Mode == "remote" && !explicitDB
-	if !explicitState && connection.Mode == "remote" {
-		stateDir = filepath.Join(setupState, "join")
+	stateDir, setupState, err := resolveObserveStateDir(*state, *db)
+	if err != nil {
+		return jsonFailurePrint(*asJSON, stdout, doctorSpec.name, err)
 	}
+	connection, err := setup.LoadConnection(setupState)
+	if err != nil {
+		return jsonFailurePrint(*asJSON, stdout, doctorSpec.name, err)
+	}
+	remote := connection.Mode == "remote" && !explicitDB
 	findings, transport, err := runDoctor(context.Background(), doctorOptions{
 		remote:         remote,
 		dbPath:         *db,
