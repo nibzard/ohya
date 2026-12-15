@@ -1,0 +1,11 @@
+Follow-up F40 of the fix campaign of the bug audit of 2026-12-11. The
+review of the unit ingest-field in wave 3b observed that the warning of
+the ingest state reached the text mode only: in the JSON mode the four
+recall commands and ohya show printed nothing, and a missing session
+hid its cause.
+
+Two tests pin the behavior. In the JSON mode each command writes
+exactly one line of warning to stderr and exits 0. ohya show prints
+the line for a missing session before its error, and keeps exit 1 with
+session_not_found. Two mutations fail the tests: one drops the call of
+printIngestWarning, one limits it to the text mode.
