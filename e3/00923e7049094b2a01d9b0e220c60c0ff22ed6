@@ -1,0 +1,12 @@
+Audit entry L180, follow-up F23 of the fix log of 2026-12-12.
+Documents only. The hub deletes the row of a workspace observation
+when a purge removes the last session of that cwd on the device
+(ADR 0013, internal/store/purge.go). ADR 0009 said that an operator
+must delete the row to refresh an observation and said nothing about
+the purge. Five sentences that call an observation write-once now name
+the purge and its condition: two in ADR 0009, one each in DB.md,
+ARCHITECTURE.md, and docs/sync-protocol.md.
+DB.md line 1267 ("Observations are write-once, so re-check the path")
+stays as it was: its recipe joins sessions and observations, and the
+sentence is true without the purge.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
