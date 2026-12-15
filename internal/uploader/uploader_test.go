@@ -1241,7 +1241,6 @@ func TestCompressionDisabledUploadsPlainFrames(t *testing.T) {
 }
 
 type oldHub struct {
-	t                 *testing.T
 	caps              hubsync.Capabilities
 	refuseWorkspace   atomic.Bool
 	readOnly          atomic.Bool
@@ -1261,7 +1260,7 @@ func serveOldHub(t *testing.T, caps hubsync.Capabilities) *oldHub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &oldHub{t: t, caps: caps, ln: ln, conns: map[net.Conn]struct{}{}}
+	h := &oldHub{caps: caps, ln: ln, conns: map[net.Conn]struct{}{}}
 	t.Cleanup(func() { ln.Close() })
 	go func() {
 		for {
@@ -1581,20 +1580,14 @@ func TestReconnectProbesExistingSourceWithoutReRegistering(t *testing.T) {
 	}
 }
 
-type recordedEvent struct {
-	level   observe.Level
-	code    observe.EventCode
-	outcome string
-}
-
 type eventCollector struct {
 	mu     sync.Mutex
-	events []recordedEvent
+	events []observe.EventCode
 }
 
-func (c *eventCollector) Event(_ string, level observe.Level, code observe.EventCode, outcome string, _ map[string]int64) bool {
+func (c *eventCollector) Event(_ string, _ observe.Level, code observe.EventCode, _ string, _ map[string]int64) bool {
 	c.mu.Lock()
-	c.events = append(c.events, recordedEvent{level: level, code: code, outcome: outcome})
+	c.events = append(c.events, code)
 	c.mu.Unlock()
 	return true
 }
@@ -1602,11 +1595,7 @@ func (c *eventCollector) Event(_ string, level observe.Level, code observe.Event
 func (c *eventCollector) codes() []observe.EventCode {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	out := make([]observe.EventCode, len(c.events))
-	for i, e := range c.events {
-		out[i] = e.code
-	}
-	return out
+	return append([]observe.EventCode(nil), c.events...)
 }
 
 func TestHalfOpenAcceptDoesNotPrematurelyEmitTransportOnline(t *testing.T) {
