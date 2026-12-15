@@ -16,7 +16,7 @@ import (
 	"github.com/nibzard/ohya/internal/setup"
 )
 
-func installServiceHookStub(t *testing.T, initialLoaded, initialRunning bool) (*bool, *bool) {
+func installServiceHookStub(t *testing.T, initialLoaded, initialRunning bool) {
 	t.Helper()
 	loaded := initialLoaded
 	running := initialRunning
@@ -52,7 +52,6 @@ func installServiceHookStub(t *testing.T, initialLoaded, initialRunning bool) (*
 		return nil
 	}
 	t.Cleanup(func() { serviceControlHooks = prev })
-	return &loaded, &running
 }
 
 func seedCLIOwnedService(t *testing.T, hub bool) (state, unit string) {
@@ -172,6 +171,62 @@ func TestServiceCLIPrintsEachNoteOfAnEditedUnitOnce(t *testing.T) {
 	code, out, stderr = runCLI("service", "stop", "--state", state)
 	if code != 0 || stderr != "" || out != "memory service  stopped  (already stopped, edited)\n" {
 		t.Fatalf("stop exit=%d text=%q stderr=%q; want the note of the edited unit file after the no-op note", code, out, stderr)
+	}
+}
+
+func TestServiceCLIControlsTheHubService(t *testing.T) {
+	state, unit := seedCLIOwnedService(t, true)
+	installServiceHookStub(t, true, true)
+	if filepath.Base(unit) != "ohya-serve.service" {
+		t.Fatalf("hub unit = %q; want ohya-serve.service on this platform", unit)
+	}
+
+	code, out, stderr := runCLI("service", "status", "--state", state, "--hub", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("status exit=%d stderr=%q", code, stderr)
+	}
+	env := decodeEnvelope(t, out)
+	if env.Command != "ohya service status" || env.Error != nil {
+		t.Fatalf("unexpected envelope: %+v", env)
+	}
+	var st setup.ServiceStatus
+	if err := json.Unmarshal(env.Data, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Service != "hub-service" || !st.Installed || !st.Loaded || !st.Running || st.Changed || st.Path != unit {
+		t.Fatalf("hub status data = %+v", st)
+	}
+
+	code, out, stderr = runCLI("service", "status", "--state", state, "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("status of the memory service exit=%d stderr=%q", code, stderr)
+	}
+	env = decodeEnvelope(t, out)
+	if err := json.Unmarshal(env.Data, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Service != "service" || st.Installed {
+		t.Fatalf("the state holds a hub receipt only, so the memory service must report not configured: %+v", st)
+	}
+
+	code, out, stderr = runCLI("service", "stop", "--state", state, "--hub", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("stop exit=%d stderr=%q", code, stderr)
+	}
+	env = decodeEnvelope(t, out)
+	if err := json.Unmarshal(env.Data, &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.Service != "hub-service" || !st.Changed || st.Loaded || st.Running {
+		t.Fatalf("hub stop data = %+v", st)
+	}
+
+	code, out, stderr = runCLI("service", "start", "--state", state, "--hub")
+	if code != 0 || stderr != "" {
+		t.Fatalf("start exit=%d stderr=%q", code, stderr)
+	}
+	if out != "hub service  running  (started)\n" {
+		t.Fatalf("start text = %q", out)
 	}
 }
 
