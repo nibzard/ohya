@@ -1703,7 +1703,7 @@ code is a usage error. Agents use the same two flags with
 
 ### Join failures
 
-Each device-side failure names its cause and one next step:
+Each device-side failure names its cause and its next steps:
 
 - Expired or used invitation — ask the hub for a fresh code from
   `ohya devices invite`.

@@ -88,7 +88,7 @@ this rule.
 
 ### Failures
 
-Each failure names the cause and one next step. The required cases:
+Each failure names the cause and its next steps. The required cases:
 
 | Cause | Message names |
 | --- | --- |
