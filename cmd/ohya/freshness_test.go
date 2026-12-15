@@ -1190,19 +1190,23 @@ func TestFreshnessSmoke(t *testing.T) {
 		assertRemoteUsageRecords(t, st, rep)
 	}
 	visible, timedOut, overdue, outstanding := rep.counts()
-	loaded := opts.backlogBPS > 0 || opts.devices > 1 || opts.queriesEvery > 0
 	if rep.queryErrors > 0 {
 		t.Errorf("freshness smoke: %d of %d poll queries failed", rep.queryErrors, rep.queries)
 	}
-	if !loaded && (timedOut != 0 || overdue != 0) {
-		t.Errorf("freshness smoke: %d samples timed out and %d exceeded the %s budget on the default configuration",
-			timedOut, overdue, opts.timeout)
+	if timedOut != 0 || overdue != 0 {
+		t.Errorf("freshness smoke: %d samples timed out and %d exceeded the %s budget", timedOut, overdue, opts.timeout)
 	}
 	if rep.neverDelivered != 0 {
 		t.Errorf("freshness smoke: %d of %d outstanding records never reached the hub",
 			rep.neverDelivered, outstanding)
 	}
-	if rep.queryErrors > 0 || rep.neverDelivered != 0 {
+	for _, q := range rep.loadedQueries {
+		if q.errors != 0 || q.timeouts != 0 {
+			t.Errorf("freshness smoke: loaded query %s: %d errors and %d timeouts in %d calls (deadline %s)",
+				q.name, q.errors, q.timeouts, len(q.durs)+q.errors, opts.queryTimeout)
+		}
+	}
+	if rep.queryErrors > 0 || rep.neverDelivered != 0 || timedOut+overdue > 0 {
 		t.Logf("freshness smoke: serve stderr tail:\n%s", tailLines(st.serveLog.String(), 15))
 		t.Logf("freshness smoke: join stderr tail:\n%s", tailLines(st.joinLog.String(), 15))
 	}

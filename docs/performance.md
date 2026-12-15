@@ -218,6 +218,16 @@ the same test with a light loaded configuration — a second device of
 backlog writer, and the loaded query session) run only with the knobs
 below, so run that target after a change to them.
 
+Both configurations fail on the same conditions: a poll query that
+fails, a record that never reaches the hub, and a sample that is not
+visible within the `OHYA_FRESH_TIMEOUT` budget. The loaded run also
+fails when a loaded query fails or takes longer than the query deadline
+of 5 s. These two bounds are not latency thresholds: the test asserts
+nothing below them, and the log holds the lag distribution of the run.
+A run of 2026-12-15 on a Linux development host had, under the light
+load, a maximum lag of 2.26 s against the 30 s budget and a maximum
+loaded query of 28 ms against the deadline.
+
 The test skips under `-short` and on macOS, like the serve end-to-end
 tests. Knobs, all optional environment variables:
 
