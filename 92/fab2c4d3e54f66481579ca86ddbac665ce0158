@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit ingest-field.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+M30 (fix): fixed. Commit: 92fab2c. Test: TestRecallCommandsWarnOnceWhenTheIngestIsStopped, TestRecallCommandsWarnOnceWhenTheIngestIsStale, TestRecallJSONDataHoldsTheIngestState, TestRemoteRecallGetsTheIngestStateOfTheHub (cmd/ohya); TestSQLToolResultCarriesTheIngestState (internal/mcpserver); TestQueryResultCarriesTheIngestState (internal/memory); TestReadIngestClassifiesTheNewestIngestSnapshot (internal/observe). Each result of sql/search/show/sessions, of the MCP sql tool, and of a query reply now holds `ingest` {state, age_seconds} with states fresh/stale/stopped/unknown; the text mode prints one stderr warning for stale or stopped and exits 0; the field is absent for a replica reader, an older hub, or an unreadable observe tree; a wire change that another unit must know: the queryResult JSON of the hub grows one optional object, and docs/adr/0005, docs/reference.md, and docs/sync-protocol.md are updated in this commit.
+M30: repaired on dc03895
