@@ -1,0 +1,8 @@
+Fix of the bug audit of 2026-12-11, unit orphans-b (wave 3b).
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Review in wave 3b: accept. A reader that also sends each line to an
+unread channel makes TestDrainServeOutputKeepsEveryLineAndEndsAtEOF
+fail; without the write to the log both new tests fail. The new tests
+and TestHubRestartReconnect pass under the race detector. The merge
+resolved one conflict: cmd/ohya/workload_import_test.go keeps the
+three-result form.
