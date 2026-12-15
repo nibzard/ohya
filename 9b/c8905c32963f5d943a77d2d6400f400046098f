@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit docs.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L166 (fix): fixed. Commit: e3f792a, 9bc8905. Test: the same three test runs; check L166. Both `go test` commands of docs/performance.md carry `-tags sqlite_fts5`, and the first names `./internal/memory`, where `BenchmarkQuery` lives (`internal/memory/query_bench_test.go:237`); `TestUploadBackfillBench` opens the store (`cmd/ohya/upload_bench_test.go:25`); the header note of the document now counts three places that run the package of today.
