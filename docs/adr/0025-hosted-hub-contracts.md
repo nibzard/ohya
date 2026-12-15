@@ -103,7 +103,11 @@ the replacement writer.
   `workspaces` with observations) fail deterministically with `CodeReadOnly`
   (`16`) for a device that offered the capability `CapReadOnlyCode`, and
   with `CodeRejected` for a device that did not, while read-only queries,
-  cursor probes, and `probes` continue.
+  cursor probes, and `probes` continue. The `invitation` frame is the one
+  mutating frame outside that rule: a hub in `--read-only` mode installs no
+  invitation handler (`cmd/ohya/serve.go`), so the hub answers it with
+  `CodeNoRemote` ("remote invitations are disabled"), with or without the
+  capability.
 
 ### 6. Post-backup decision reconciliation
 
@@ -118,6 +122,15 @@ hub has no decision log. Its restore procedure keeps the list of the
 revocations off the host of the hub and replays it with
 `ohya devices reconcile-revocation` before the hub serves
 (`docs/release-operations.md`).
+
+The purge replay removes a session as a unit, like `ohya purge`
+([ADR 0013](0013-owner-scoped-session-purge.md)). `store.ReconcilePurgedSource`
+runs in one write transaction: it plans each real session that the named
+source holds, refuses with `ErrBatchRejected` when a source also holds an
+unselected real session, evicts every other source that holds one of those
+sessions, and then evicts the named source. Each evicted source gets a
+tombstone. `ohya sources reconcile-purge` is the command that feeds the
+record.
 
 ### 7. Tenant isolation
 
@@ -144,8 +157,10 @@ observations. The connection stays open, no row commits, and no checkpoint
 advances. The uploader treats the answer like the quota refusal: the source
 pauses, tries again after the recheck interval of the quota (30 seconds by
 default) and on each new connection, and never enters its blocked state.
-`ohya annotate --remote` reports `annotate_rejected` with a hint, and the
-device-side usage record counts the call as `rejected`.
+`ohya annotate --remote` reports `annotate_rejected` with a hint and writes
+no device-side usage record: it opens its remote session with no usage sink.
+The device-side usage record of `ohya mcp --remote` and of the `annotate`
+calls of `ohya mcp --replica` counts the call as `rejected`.
 
 The hub sends the code only to a connection that offered the capability
 `CapReadOnlyCode` (bit 5) in a `caps` frame. A device below this change

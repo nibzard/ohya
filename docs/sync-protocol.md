@@ -79,7 +79,9 @@ probesRes    = 'i' ver(1) count(2) count * [ status(1) cursor(8) msgLen(2) msg ]
   record section: `count × 12 ≤ rawLen ≤ min(64 MiB, count × 32 MiB) + count × 12`,
   and a batch with no record declares `rawLen` 0. `compLen` must fit the 64
   MiB batch bound. Decompression allocates exactly `rawLen` and fails
-  deterministically on any expansion past it. The hub then reads each record
+  deterministically on any expansion past it; the hub answers that failure
+  with `CodeTooLarge` and not with `CodeMalformed`, whichever error text the
+  decoder reports. The hub then reads each record
   as a slice of the decoded section, with no copy, and the section passes the
   plain batch's per-record, total, and exact-consumption checks.
 - `caps` offers a 16-bit capability mask as the first request frame after a
@@ -191,7 +193,9 @@ past its bounds cannot be resynchronized, so the connection closes.
 
 The writers refuse to build a frame past these bounds. An engine configured
 past the query result bound gets `CodeInternal` instead of a cut payload.
-String fields with a 2-byte length must not be empty, except `repo` in `workspaces`.
+String fields with a 2-byte length must not be empty, except `repo` in
+`workspaces`, the `stop` of an `ack` (empty when `status` is 0), and the `msg`
+of a `probesRes` entry (empty for `unknown` and `known`).
 
 ## Error codes
 
@@ -200,7 +204,7 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
 | `CodeAuth` | 1 | The registry refused the device (it is not paired, or its pairing was revoked), a frame names another device, or the first frame of the connection is not a valid hello or pairing request | Closes |
 | `CodeVersion` | 2 | Unsupported protocol version | Closes |
 | `CodeMalformed` | 3 | Undecodable frame | Closes |
-| `CodeTooLarge` | 4 | A record or batch above its bound | Closes |
+| `CodeTooLarge` | 4 | A record or batch above its bound, or a compressed batch that expands past its declared length | Closes |
 | `CodeRejected` | 5 | Deterministic rejection: a gap ahead of the cursor, conflicting content, invalid boundaries, a purged source ([ADR 0013](adr/0013-owner-scoped-session-purge.md)), a source workspace that fails its checks, or a denied query | Stays open |
 | `CodeOwnership` | 6 | The source belongs to another device | Stays open |
 | `CodeUnknownSource` | 7 | The hub never registered the source | Stays open |
@@ -339,8 +343,10 @@ String fields with a 2-byte length must not be empty, except `repo` in `workspac
   records that call as `rejected`. An annotate request from a device that
   offered `CapReadOnlyCode` on a hub in read-only mode gets `CodeReadOnly`:
   the session returns it without a retry and keeps the connection, `ohya
-  annotate` reports `annotate_rejected` with a hint, and the device-side
-  record counts the call as `rejected`.
+  annotate --remote` reports `annotate_rejected` with a hint, and the
+  device-side record of `ohya mcp --remote` or `ohya mcp --replica` counts
+  the call as `rejected`. `ohya annotate --remote` writes no device-side
+  record.
 - Cancelling `Serve` closes every connection and waits for the handlers and
   for the pending overload replies. A batch in flight either commits or
   leaves the cursor unchanged.
