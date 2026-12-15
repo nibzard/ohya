@@ -1,0 +1,9 @@
+Follow-up F27 of the fix log of 2026-12-12, from the report of unit
+docs after its fix of audit entry L164.
+Document only. The table of the README gave one bound of 256 KiB for
+the sql(query) tool and for `ohya sql`. The MCP server returns 44 KiB
+of row JSON by default since fd61ec4 (internal/mcpserver/server.go:18);
+`ohya sql` keeps 256 KiB (internal/memory/query.go:24). The reference
+(docs/reference.md, section of the sql tool) says so. The row now
+gives both bounds. No test reads the README.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
