@@ -102,20 +102,6 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch parts[1] {
-	case "status":
-		oldest := f.position
-		if len(f.deltas) > 0 {
-			oldest = f.deltas[0].Pos
-		}
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"hub_id":                f.hubID,
-			"generation":            f.generation,
-			"format_version":        1,
-			"schema_version":        1,
-			"latest_position":       f.position,
-			"oldest_delta_position": oldest,
-			"committed_at_ms":       f.committedMS,
-		})
 	case "seed":
 		f.seedRequests++
 		if f.onSeedHook != nil {

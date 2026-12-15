@@ -34,7 +34,6 @@ var (
 
 type SyncOptions struct {
 	Dir                    string
-	HTTP                   *http.Client
 	HookBeforeStatePublish func() error
 	OnSeedWait             func(wait time.Duration)
 	Now                    func() time.Time
@@ -63,10 +62,7 @@ func Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 	if err != nil {
 		return SyncResult{}, err
 	}
-	client := opts.HTTP
-	if client == nil {
-		client = &http.Client{}
-	}
+	client := &http.Client{}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
