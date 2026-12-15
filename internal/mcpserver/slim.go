@@ -36,10 +36,10 @@ FROM events e WHERE e.id IN (
   ORDER BY ev.time_ms DESC LIMIT 20)
 ORDER BY e.time_ms DESC;
 
-Resume, step 1 — repo's last settled session:
+Resume, step 1 — latest session in the working directory:
 SELECT s.id, s.agent, s.device_id, substr(s.first_prompt,1,160) AS first_prompt, datetime(s.last_event_at_ms/1000,'unixepoch') AS last_utc
-FROM sessions_settled s WHERE s.repo = 'github.com/owner/name'
-ORDER BY s.last_event_at_ms DESC LIMIT 1;
+FROM sessions s WHERE s.cwd = '/path/to/project' AND s.agent = 'antigravity' AND s.native_id NOT GLOB 'ohya-synthetic:*'
+ORDER BY s.last_event_at_ms DESC, s.id DESC LIMIT 5;
 
 Resume, step 2 — newest 50 records oldest-first:
 SELECT e.id, datetime(e.time_ms/1000,'unixepoch') AS utc_time, e.kind, e.role, e.tool_name, substr(e.text,1,400) AS excerpt
@@ -84,7 +84,7 @@ Tables/views (sqlite_master, PRAGMA table_info/index_list, EXPLAIN QUERY PLAN):
 - workspaces, sources, session_token_usage, event_annotations, schema_migrations
 
 Invariants:
-- List sessions from sessions_settled; query events_settled by default; filter duplicate_of IS NULL.
+- For the latest session, query sessions by exact cwd or repo and optional agent; exclude native_id GLOB 'ohya-synthetic:*'. Read its events by session_id. For broad recall use settled views. Filter duplicate_of IS NULL.
 - id = agent:device_id:native_id; repo = host/path (NULL for worktrees, home, /tmp, no origin: try cwd/time window); *_ms = epoch ms via datetime(col/1000,'unixepoch').
 - Quote punctuation in MATCH (e.g. '"auth-refresh"'). Limit FTS ids before joins, sorts, or LIKE. For substrings, scope to a session and time range. For totals, use sum(event_count) in place of count(*) on events.
 - Keep results compact (<44 KiB): project substr() on text, first_prompt, and raw_json, and use small LIMIT.

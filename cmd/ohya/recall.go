@@ -103,7 +103,7 @@ var sessionsSpec = commandSpec{
 		"The result names the state of the ingest in ingest; a stale or stopped ingest prints one warning line on stderr (docs/adr/0005).",
 	examples: []string{
 		"ohya sessions",
-		"ohya sessions --limit 10 --agent claude-code",
+		"ohya sessions --cwd /home/agent/wal --agent antigravity --limit 1",
 		"ohya sessions --repo github.com/owner/name --json",
 		"ohya sessions --remote --json",
 	},
@@ -418,6 +418,7 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 		"query the joined hub through the tailcat transport instead of a local database")
 	useReplica := c.fs.Bool("replica", false,
 		"query the local read-only replica database instead of the hub")
+	cwd := c.fs.String("cwd", "", "only sessions with this exact working directory")
 	repo := c.fs.String("repo", "",
 		"only sessions of this `repo` (host/path, as stored in sessions.repo)")
 	agent := c.fs.String("agent", "",
@@ -451,7 +452,7 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 	if target.replica && !*asJSON {
 		printReplicaBanner(stderr, target.replicaDir)
 	}
-	res, err := listSessionsWithFallback(ctx, backend, target, *repo, *agent, *limit)
+	res, err := listSessionsWithFallback(ctx, backend, target, *repo, *cwd, *agent, *limit)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
 	}
@@ -464,10 +465,10 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 	return nil
 }
 
-func listSessionsWithFallback(ctx context.Context, backend recallBackend, target recallTarget, repo, agent string, limit int) (memory.Result, error) {
-	res, err := recallQueryWithFallback(ctx, backend, target, sessionsQuery(repo, agent, limit))
+func listSessionsWithFallback(ctx context.Context, backend recallBackend, target recallTarget, repo, cwd, agent string, limit int) (memory.Result, error) {
+	res, err := recallQueryWithFallback(ctx, backend, target, sessionsQuery(repo, cwd, agent, limit))
 	if err != nil && strings.Contains(err.Error(), "no such table: sessions_settled") {
-		res, err = recallQueryWithFallback(ctx, backend, target, sessionsQueryOnHubWithoutSettledView(repo, agent, limit))
+		res, err = recallQueryWithFallback(ctx, backend, target, sessionsQueryOnHubWithoutSettledView(repo, cwd, agent, limit))
 	}
 	return res, err
 }
@@ -876,21 +877,24 @@ func showEventsQuery(sessionID string, last int) string {
 		"ORDER BY e.time_ms DESC, e.id DESC LIMIT " + strconv.Itoa(last)
 }
 
-func sessionsQuery(repo, agent string, limit int) string {
-	return sessionsQuerySettledBy(settledViewClause, repo, agent, limit)
+func sessionsQuery(repo, cwd, agent string, limit int) string {
+	return sessionsQuerySettledBy(settledViewClause, repo, cwd, agent, limit)
 }
 
-func sessionsQueryOnHubWithoutSettledView(repo, agent string, limit int) string {
-	return sessionsQuerySettledBy(settledWindowClause, repo, agent, limit)
+func sessionsQueryOnHubWithoutSettledView(repo, cwd, agent string, limit int) string {
+	return sessionsQuerySettledBy(settledWindowClause, repo, cwd, agent, limit)
 }
 
-func sessionsQuerySettledBy(settled, repo, agent string, limit int) string {
+func sessionsQuerySettledBy(settled, repo, cwd, agent string, limit int) string {
 	query := "SELECT s.id, s.agent, s.device_id, s.native_id, s.repo, s.cwd, s.branch, s.model, " +
 		"substr(s.first_prompt, 1, " + strconv.Itoa(recallExcerptChars) + ") AS first_prompt, " +
 		"s.started_at_ms, s.last_event_at_ms, s.event_count, " + settled + " AS settled " +
 		"FROM sessions s WHERE s.native_id NOT GLOB " + store.SyntheticNativeIDGLOB
 	if repo != "" {
 		query += " AND s.repo = '" + sqlString(repo) + "'"
+	}
+	if cwd != "" {
+		query += " AND s.cwd = '" + sqlString(cwd) + "'"
 	}
 	if agent != "" {
 		query += " AND s.agent = '" + sqlString(agent) + "'"

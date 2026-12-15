@@ -52,13 +52,14 @@ func TestPromptRegistrationAndProgressiveDisclosure(t *testing.T) {
 
 	resResume, err := session.GetPrompt(ctx, &mcp.GetPromptParams{
 		Name:      "resume-project",
-		Arguments: map[string]string{"repo": "github.com/acme/app"},
+		Arguments: map[string]string{"repo": "github.com/acme/app", "cwd": "/home/agent/wal's", "agent": "antigravity"},
 	})
 	if err != nil || len(resResume.Messages) != 1 {
 		t.Fatalf("GetPrompt(resume-project) = (%+v, %v)", resResume, err)
 	}
 	resumeText := resResume.Messages[0].Content.(*mcp.TextContent).Text
-	if !strings.Contains(resumeText, "github.com/acme/app") || !strings.Contains(resumeText, "sessions_settled") {
+	if !strings.Contains(resumeText, "github.com/acme/app") || !strings.Contains(resumeText, "FROM sessions s WHERE") ||
+		!strings.Contains(resumeText, "s.cwd = '/home/agent/wal''s'") || !strings.Contains(resumeText, "s.agent = 'antigravity'") {
 		t.Fatalf("resume prompt missing expected SQL: %s", resumeText)
 	}
 

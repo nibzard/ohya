@@ -184,8 +184,9 @@ policy, and hub-derived `writer_id` as the MCP tools.
 an agent does not read its own live transcript through this view. For an
 immediate handoff from an active session, the receiving agent can query
 `events` explicitly; settled recall becomes available after 10 minutes idle.
-Session listings read `sessions_settled`, which applies the same rule and
-also leaves out the internal `ohya-synthetic:` companion sessions.
+For the latest session in a directory, use `ohya sessions --cwd /path/to/project`
+or query `sessions` by exact `cwd`. The command includes active sessions,
+marks their settled state, and excludes internal companion sessions.
 
 `sessions.repo` names the project as `host/path`, for example
 `github.com/nibzard/ohya`, and it matches across devices even when the

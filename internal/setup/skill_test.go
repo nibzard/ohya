@@ -348,7 +348,7 @@ func cell(t *testing.T, res memory.Result, row int, column string) any {
 	return res.Rows[row][i]
 }
 
-const skillSQLBlockCount = 8
+const skillSQLBlockCount = 9
 
 func fencedSQLBlocks(text string) (blocks []string, stray []string) {
 	var current []string
@@ -382,7 +382,7 @@ func skillSQLBlocks(t *testing.T) []string {
 	return blocks
 }
 
-func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
+func TestSkillSQLBlocksApplySessionScope(t *testing.T) {
 	hub, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "hub.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -395,6 +395,9 @@ func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
 		 ('claude-code:dev1:s1','claude-code','dev1','s1','github.com/owner/name','/repo','settled session',%d,3),
 		 ('claude-code:dev1:s2','claude-code','dev1','s2','github.com/owner/name','/repo','live session',%d,1),
 		 ('claude-code:dev1:ohya-synthetic:src-1','claude-code','dev1','ohya-synthetic:src-1','github.com/owner/name','/repo','synthetic',%d,1)`, settled, now, settled),
+		fmt.Sprintf(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,last_event_at_ms,event_count) VALUES
+		 ('antigravity:dev1:walnut','antigravity','dev1','walnut','/path/to/project',%d,1),
+		 ('antigravity:dev1:ohya-synthetic:test','antigravity','dev1','ohya-synthetic:test','/path/to/project',%d,1)`, now, now),
 		`INSERT INTO sources(id,device_id,agent,path) VALUES('src-1','dev1','claude-code','/repo/1.jsonl'),('src-2','dev1','claude-code','/repo/2.jsonl')`,
 		fmt.Sprintf(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json,duplicate_of) VALUES
 		 (1,'claude-code:dev1:s1','src-1',10,%d,'message','user','first record','{}',NULL),
@@ -452,6 +455,11 @@ func TestSkillSQLBlocksReadSettledRealSessionsOnly(t *testing.T) {
 			t.Fatalf("marker %q matched %d skill blocks, want exactly 1", marker, len(found))
 		}
 		return found[0]
+	}
+
+	byCWD := one("WHERE cwd = '/path/to/project'")
+	if got := column(byCWD, 0); !slices.Equal(got, []string{"antigravity:dev1:walnut"}) {
+		t.Fatalf("working directory sessions of the skill = %v, want the live Antigravity session", got)
 	}
 
 	byRepo := one("WHERE repo = 'github.com/owner/name'")

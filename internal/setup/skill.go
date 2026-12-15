@@ -80,6 +80,16 @@ At the end of a session that changed files, made a decision, or left work open, 
 
 ## Core Recall Recipes
 
+For "last session here", use the exact working directory and include active sessions. Add an agent filter when the user names one. Exclude your own live session when choosing a handoff, then read the chosen session by exact session ID from events. Check ingest health before concluding that history is missing.
+
+` + "```sql" + `
+SELECT id, device_id, agent, cwd, datetime(last_event_at_ms/1000, 'unixepoch') AS last_utc,
+       EXISTS (SELECT 1 FROM sessions_settled WHERE id = s.id) AS settled
+FROM sessions s WHERE cwd = '/path/to/project' AND agent = 'antigravity'
+  AND native_id NOT GLOB 'ohya-synthetic:*'
+ORDER BY last_event_at_ms DESC, id DESC LIMIT 5;
+` + "```" + `
+
 Find this project's sessions across all devices (settled sessions only: idle at least 10 minutes, without the internal ` + "`ohya-synthetic:`" + ` companions):
 
 ` + "```sql" + `
@@ -88,7 +98,7 @@ FROM sessions_settled WHERE repo = 'github.com/owner/name'
 ORDER BY last_event_at_ms DESC LIMIT 10;
 ` + "```" + `
 
-A repo filter skips every session whose ` + "`repo`" + ` is NULL. That is normal for ephemeral worktrees, for sessions in the home directory or under ` + "`/tmp`" + `, and for local repositories without an ` + "`origin`" + ` remote. When the results look thin, also try a ` + "`cwd`" + ` filter or the agent and time window recipe below. Read ` + "`sessions`" + ` itself only for totals, for audits, or for one session that you name by id.
+A repo filter skips every session whose ` + "`repo`" + ` is NULL. That is normal for ephemeral worktrees, for sessions in the home directory or under ` + "`/tmp`" + `, and for local repositories without an ` + "`origin`" + ` remote. When the results look thin, also try a ` + "`cwd`" + ` filter or the agent and time window recipe below. Read ` + "`sessions`" + ` itself for recent scoped lookups, totals, audits, or a session you name by ID.
 
 Find settled sessions by agent and time window (` + "`claude-code`" + `, ` + "`codex`" + `, ` + "`pi`" + `, ` + "`opencode`" + `, ` + "`antigravity`" + `):
 

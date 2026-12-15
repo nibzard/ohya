@@ -1005,7 +1005,8 @@ stay hidden. The session id is the `agent:device:native` value that
 device, repository, working directory, branch, model, timing, event count,
 settled state (`settled` when idle at least 10 minutes, `active` otherwise,
 matching `events_settled`), and excerpted first prompt. `--limit` defaults to
-20 (1–500); `--repo` and `--agent` filter as in `ohya search`. The command
+20 (1–500); `--repo` and `--agent` filter as in `ohya search`. Use
+`--cwd` to match the exact stored working directory. The command
 reads the settled state from the `sessions_settled` view (schema 16). A
 database or a hub below schema 16 has no view: the first query fails there,
 and the command then evaluates the same 10-minute cutoff itself and lists

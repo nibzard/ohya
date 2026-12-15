@@ -545,6 +545,36 @@ func TestSessionsListsRecentExcludesSyntheticRedactsAndTracksSettled(t *testing.
 	}
 }
 
+func TestSessionsFindsRecentAntigravitySessionWithoutRepo(t *testing.T) {
+	db := seedRecallDatabase(t)
+	hub, err := store.Open(t.Context(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ agent, native, cwd string }{
+		{"antigravity", "walnut", "/home/agent/wal"},
+		{"antigravity", "other", "/home/agent/walnut"},
+		{"codex", "other", "/home/agent/wal"},
+	} {
+		if _, err := hub.Writer().Exec(`INSERT INTO sessions(id,agent,device_id,native_id,cwd,last_event_at_ms,event_count)
+			VALUES(?, ?, 'dev1', ?, ?, ?, 0)`, row.agent+":dev1:"+row.native, row.agent, row.native, row.cwd, time.Now().UnixMilli()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	hub.Close()
+	code, out, stderr := runRecallCLI(t, "sessions", "--db", db, "--cwd", "/home/agent/wal", "--agent", "antigravity", "--json")
+	if code != 0 || stderr != "" {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	var got sessionsJSONData
+	if err := json.Unmarshal(decodeEnvelope(t, out).Data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Sessions) != 1 || got.Sessions[0].ID != "antigravity:dev1:walnut" || got.Sessions[0].Settled == nil || *got.Sessions[0].Settled {
+		t.Fatalf("sessions = %+v, want the active Walnut session only", got.Sessions)
+	}
+}
+
 func TestSessionsQueriesKeepASessionThatDiffersFromTheSyntheticPrefixInCaseOnly(t *testing.T) {
 	db := seedRecallDatabase(t)
 	hub, err := store.Open(t.Context(), db)
@@ -560,12 +590,12 @@ func TestSessionsQueriesKeepASessionThatDiffersFromTheSyntheticPrefixInCaseOnly(
 			t.Fatalf("seed %s: %v", row.id, err)
 		}
 	}
-	queries := map[string]func(repo, agent string, limit int) string{
+	queries := map[string]func(repo, cwd, agent string, limit int) string{
 		"settled view":       sessionsQuery,
 		"hub without a view": sessionsQueryOnHubWithoutSettledView,
 	}
 	for name, query := range queries {
-		rows, err := hub.Writer().Query(query("", "", 20))
+		rows, err := hub.Writer().Query(query("", "", "", 20))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -1141,14 +1171,14 @@ func TestSessionsQueryWalksTheRecencyIndex(t *testing.T) {
 		"one repository": {"github.com/example/app", "", []string{"sessions_repo_recent"}},
 		"repo and agent": {"github.com/example/app", "pi", []string{"sessions_repo_recent", "sessions_agent_recent"}},
 	}
-	queries := map[string]func(repo, agent string, limit int) string{
+	queries := map[string]func(repo, cwd, agent string, limit int) string{
 		"settled view":       sessionsQuery,
 		"hub without a view": sessionsQueryOnHubWithoutSettledView,
 	}
 	for queryName, query := range queries {
 		for name, tc := range cases {
 			t.Run(queryName+"/"+name, func(t *testing.T) {
-				assertWalksTheRecencyIndex(t, hub, query(tc.repo, tc.agent, 20), tc.indexes)
+				assertWalksTheRecencyIndex(t, hub, query(tc.repo, "", tc.agent, 20), tc.indexes)
 			})
 		}
 	}

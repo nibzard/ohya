@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nibzard/ohya/internal/store"
+
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -13,7 +15,7 @@ func addPrompts(server *mcp.Server) {
 	server.AddPrompt(&mcp.Prompt{
 		Name:        "resume-project",
 		Title:       "Resume project work from shared memory",
-		Description: "Two-step workflow to locate the project's last settled session, read its newest events, and check git drift before acting.",
+		Description: "Two-step workflow to locate the project's latest session, read its newest events, and check git drift before acting.",
 		Arguments: []*mcp.PromptArgument{
 			{
 				Name:        "repo",
@@ -21,20 +23,25 @@ func addPrompts(server *mcp.Server) {
 				Description: "Optional sessions.repo value such as github.com/owner/repo; omit to inspect recent sessions across projects.",
 				Required:    false,
 			},
+			{Name: "cwd", Title: "Exact working directory"},
+			{Name: "agent", Title: "Agent name, for example antigravity"},
 		},
 	}, func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
-		repo := ""
+		scope := "SELECT s.id, s.agent, s.device_id, s.repo, s.cwd, substr(s.first_prompt,1,160) AS first_prompt, " +
+			"datetime(s.last_event_at_ms/1000,'unixepoch') AS last_utc, " +
+			"EXISTS (SELECT 1 FROM sessions_settled WHERE id=s.id) AS settled " +
+			"FROM sessions s WHERE s.native_id NOT GLOB " + store.SyntheticNativeIDGLOB
 		if req != nil && req.Params != nil {
-			repo = strings.TrimSpace(req.Params.Arguments["repo"])
+			for _, column := range []string{"repo", "cwd", "agent"} {
+				if value := req.Params.Arguments[column]; value != "" {
+					scope += " AND s." + column + " = '" + strings.ReplaceAll(value, "'", "''") + "'"
+				}
+			}
 		}
-		scope := "SELECT id, agent, device_id, repo, cwd, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc FROM sessions_settled ORDER BY last_event_at_ms DESC LIMIT 5;"
-		if repo != "" {
-			escaped := strings.ReplaceAll(repo, "'", "''")
-			scope = fmt.Sprintf("SELECT id, agent, device_id, cwd, substr(first_prompt,1,160) AS first_prompt, datetime(last_event_at_ms/1000,'unixepoch') AS last_utc FROM sessions_settled WHERE repo = '%s' ORDER BY last_event_at_ms DESC LIMIT 5;", escaped)
-		}
+		scope += " ORDER BY s.last_event_at_ms DESC, s.id DESC LIMIT 5;"
 		text := fmt.Sprintf(`Resume prior work using the sql tool in two steps:
 
-1. Find the latest settled session (if repo returns 0 rows, retry by cwd):
+1. Find the latest session, including recent sessions. For "here", set cwd to the exact working directory. If a repo filter returns no matches, retry with cwd in place of repo. Exclude your current session when choosing a handoff. Check the ingest status before concluding that history is missing.
 %s
 
 2. Read the newest 50 events oldest-first for the chosen <SESSION_ID>:
