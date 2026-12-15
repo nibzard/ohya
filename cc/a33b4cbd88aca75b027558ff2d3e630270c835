@@ -1,0 +1,6 @@
+Fix of the bug audit of 2026-12-11, unit tla (wave 3b).
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Repair after the review in wave 3b (L180). On a temporary configuration
+with the former property, TLC reports ObservationWriteOnceFormer
+violated at PurgeSource one step after Observe (12,056 states), so the
+old sentence of ADR 0009 was false on the merged model.
