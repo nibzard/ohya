@@ -76,7 +76,7 @@ func TestServeObserveOffCreatesNoInstanceDirectory(t *testing.T) {
 	hubDB := filepath.Join(dir, "hub", "hub.db")
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
 
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile, "--observe", "off")
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile, "--observe", "off")
 	stopChild(t, serveCmd, serveLog, 30*time.Second)
 	if observeTreeExists(t, hubState) {
 		t.Fatalf("serve with --observe off created an observe tree under %s", hubState)

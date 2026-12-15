@@ -581,7 +581,7 @@ func TestMCPReplicaAnnotateWritesADeviceSideUsageRecord(t *testing.T) {
 	const wantEvents = 16
 
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	_, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	_, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	_, joinLog := startJoinChild(t, devState, claudeRoot, code)
 	waitForEvents(t, hubDB, wantEvents, serveLog, joinLog)

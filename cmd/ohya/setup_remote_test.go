@@ -67,7 +67,7 @@ func TestRemoteSetupPairsAndResumes(t *testing.T) {
 	hubState := filepath.Join(dir, "hub-state")
 	hubDB := filepath.Join(dir, "hub.db")
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, _, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, _, _ := startServeChild(t, hubDB, hubState, regionFile)
 	defer func() {
 		if serveCmd.ProcessState == nil {
 			_ = serveCmd.Process.Kill()

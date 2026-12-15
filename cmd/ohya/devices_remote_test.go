@@ -18,7 +18,7 @@ func TestRemoteInvitationEndToEnd(t *testing.T) {
 	macState := filepath.Join(dir, "mac")
 	vmState := filepath.Join(dir, "vm")
 	region := writeDERPRegionFile(t, startLocalDERP(t))
-	serve, log, _, _ := startServeChild(t, filepath.Join(hubState, "hub.db"), hubState, region)
+	serve, log, _ := startServeChild(t, filepath.Join(hubState, "hub.db"), hubState, region)
 	if err := runPairOnly(t, macState, inviteCode(t, hubState)); err != nil {
 		t.Fatal(err)
 	}

@@ -52,7 +52,7 @@ func TestNeverDialedDeviceExitsCleanly(t *testing.T) {
 	const wantEvents = 16
 
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startJoinChild(t, devState, claudeRoot, code)
 	waitForEvents(t, hubDB, wantEvents, serveLog, joinLog)

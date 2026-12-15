@@ -53,7 +53,7 @@ func TestServeJoinCarriesTheSourceWorkspace(t *testing.T) {
 	writeConversationIndex(t, filepath.Join(dir, "agy", antigravity.ConversationIndexFile), [2]any{agyConversation, `["` + fileURI(app) + `"]`})
 
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startAntigravityJoinChild(t, devState, brain, code)
 	waitForEvents(t, hubDB, 2, serveLog, joinLog)

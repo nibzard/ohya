@@ -91,7 +91,7 @@ func runUploadBenchSide(t *testing.T, side *uploadBenchSide, dir string, index i
 	hubState := filepath.Join(sideDir, "hub-state")
 	devState := filepath.Join(sideDir, "dev-state")
 
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	sampler := startResourceSampler(hubDB, 200*time.Millisecond)
 	sampler.track("serve", serveCmd)
 

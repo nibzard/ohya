@@ -41,7 +41,7 @@ func TestHubRestartReconnect(t *testing.T) {
 	const wantEvents = 16
 
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, firstReady := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, firstReady := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	firstNodeKey := readyNodeKey(t, firstReady)
 
@@ -87,7 +87,7 @@ func TestHubRestartReconnect(t *testing.T) {
 	t.Log("hub stopped; restarting")
 	appendMarker("hubrestart-marker")
 
-	serveCmd, serveLog, _, secondReady := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, secondReady := startServeChild(t, hubDB, hubState, regionFile)
 	if key := readyNodeKey(t, secondReady); key != firstNodeKey {
 		t.Fatalf("restarted hub reports node key %q; want the saved %q", key, firstNodeKey)
 	}
@@ -119,7 +119,7 @@ func TestHubRestartReconnect(t *testing.T) {
 	stopChild(t, serveCmd, serveLog, 30*time.Second)
 	t.Log("second hub stop; restarting again")
 	appendMarker("hubrestart-again")
-	serveCmd, serveLog, _, _ = startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ = startServeChild(t, hubDB, hubState, regionFile)
 	restartStart = time.Now()
 	waitForMarker("hubrestart-again", restartStart)
 	if strings.Contains(serveLog.String(), "panic") {

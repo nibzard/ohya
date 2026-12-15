@@ -96,7 +96,7 @@ func TestJoinExpiredInvitationNamesRemedy(t *testing.T) {
 	hubDB := filepath.Join(dir, "hub", "hub.db")
 	devState := filepath.Join(dir, "dev-state")
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	defer stopChild(t, serveCmd, serveLog, 30*time.Second)
 
 	var out bytes.Buffer
@@ -126,7 +126,7 @@ func TestJoinUsedInvitationNamesRemedy(t *testing.T) {
 	firstState := filepath.Join(dir, "first-state")
 	secondState := filepath.Join(dir, "second-state")
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	defer stopChild(t, serveCmd, serveLog, 30*time.Second)
 
 	code := inviteCode(t, hubState)
@@ -166,7 +166,7 @@ func TestJoinRebindKeepsDevice(t *testing.T) {
 	const wantEvents = 16
 
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startJoinChild(t, devState, claudeRoot, code)
 	waitForEvents(t, hubDB, wantEvents, serveLog, joinLog)
@@ -259,7 +259,7 @@ func TestJoinRebindRevokedRejected(t *testing.T) {
 	hubDB := filepath.Join(dir, "hub", "hub.db")
 	devState := filepath.Join(dir, "dev-state")
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 
 	if err := runPairOnly(t, devState, code); err != nil {
@@ -309,8 +309,8 @@ func TestJoinRebindDifferentHubRejected(t *testing.T) {
 	hubBDB := filepath.Join(dir, "hub-b", "hub.db")
 	devState := filepath.Join(dir, "dev-state")
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveA, logA, _, _ := startServeChild(t, hubADB, hubAState, regionFile)
-	serveB, logB, _, _ := startServeChild(t, hubBDB, hubBState, regionFile)
+	serveA, logA, _ := startServeChild(t, hubADB, hubAState, regionFile)
+	serveB, logB, _ := startServeChild(t, hubBDB, hubBState, regionFile)
 
 	if err := runPairOnly(t, devState, inviteCode(t, hubAState)); err != nil {
 		t.Fatalf("pair with hub A: %v (serve stderr:\n%s)", err, logA.String())
@@ -369,7 +369,7 @@ func TestTransportReporting(t *testing.T) {
 	const wantEvents = 16
 
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startJoinChild(t, devState, claudeRoot, code)
 	waitForEvents(t, hubDB, wantEvents, serveLog, joinLog)

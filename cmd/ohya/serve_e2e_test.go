@@ -201,24 +201,38 @@ func e2eCall(t *testing.T, ctx context.Context, session *mcp.ClientSession, tool
 
 var serveReadyTimeout = 120 * time.Second
 
-func waitServeReady(t *testing.T, lines <-chan string, serveLog *childLog) string {
+const serveReadyLine = "serving devices on the tailcat transport"
+
+func waitServeReady(t *testing.T, ready <-chan string, serveLog *childLog) string {
 	t.Helper()
 	timer := time.NewTimer(serveReadyTimeout)
 	defer timer.Stop()
 	for {
 		select {
-		case line, ok := <-lines:
+		case line, ok := <-ready:
 			if !ok {
 				t.Fatalf("serve exited before it was ready; stderr:\n%s", serveLog.String())
 			}
-			if strings.Contains(line, "serving devices on the tailcat transport") {
-				t.Logf("serve: %s", line)
-				return line
-			}
+			t.Logf("serve: %s", line)
+			return line
 		case <-timer.C:
 			t.Fatalf("serve never became ready; stderr:\n%s", serveLog.String())
 		}
 	}
+}
+
+func drainServeOutput(out io.Reader, log *childLog, ready chan<- string) {
+	sc := bufio.NewScanner(out)
+	signalled := false
+	for sc.Scan() {
+		line := sc.Text()
+		fmt.Fprintf(log, "%s\n", line)
+		if !signalled && strings.Contains(line, serveReadyLine) {
+			ready <- line
+			signalled = true
+		}
+	}
+	close(ready)
 }
 
 func startLocalDERP(t *testing.T) *tailcfg.DERPRegion {
@@ -303,7 +317,7 @@ func runChildServe(args []string) error {
 	})
 }
 
-func startServeChild(t *testing.T, hubDB, hubState, regionFile string, args ...string) (*exec.Cmd, *childLog, <-chan string, string) {
+func startServeChild(t *testing.T, hubDB, hubState, regionFile string, args ...string) (*exec.Cmd, *childLog, string) {
 	t.Helper()
 	log := &childLog{}
 	cmd := exec.Command(os.Args[0], append([]string{"child-serve",
@@ -323,16 +337,9 @@ func startServeChild(t *testing.T, hubDB, hubState, regionFile string, args ...s
 			cmd.Wait()
 		}
 	})
-	lines := make(chan string, 16)
-	go func() {
-		defer close(lines)
-		sc := bufio.NewScanner(serveOut)
-		for sc.Scan() {
-			lines <- sc.Text()
-		}
-	}()
-	ready := waitServeReady(t, lines, log)
-	return cmd, log, lines, ready
+	ready := make(chan string, 1)
+	go drainServeOutput(serveOut, log, ready)
+	return cmd, log, waitServeReady(t, ready, log)
 }
 
 func inviteCode(t *testing.T, hubState string) string {
@@ -495,6 +502,49 @@ func TestWaitServeReadyReportsAServeChildThatExitsAtStart(t *testing.T) {
 	}
 }
 
+func TestDrainServeOutputKeepsEveryLineAndEndsAtEOF(t *testing.T) {
+	var in strings.Builder
+	fmt.Fprintf(&in, "ohya: %s (relay region 1 test)\n", serveReadyLine)
+	for i := 0; i < 40; i++ {
+		fmt.Fprintf(&in, "line %d\n", i)
+	}
+	log := &childLog{}
+	ready := make(chan string, 1)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		drainServeOutput(strings.NewReader(in.String()), log, ready)
+	}()
+	if line := <-ready; !strings.Contains(line, serveReadyLine) {
+		t.Fatalf("ready line = %q", line)
+	}
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the drain of the serve output did not end at EOF")
+	}
+	if got := log.String(); got != in.String() {
+		t.Fatalf("the serve output in the log = %q, want %q", got, in.String())
+	}
+	if _, ok := <-ready; ok {
+		t.Fatal("the ready channel must close at EOF")
+	}
+}
+
+func TestStartServeChildKeepsItsOutputInTheLog(t *testing.T) {
+	skipUnlessTransportE2E(t)
+	hubState := filepath.Join(transportTestDir(t), "hub")
+	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	serveCmd, serveLog, ready := startServeChild(t, filepath.Join(hubState, "hub.db"), hubState, regionFile)
+	if !strings.Contains(serveLog.String(), ready) {
+		t.Fatalf("the log of the serve child must hold its ready line %q; log:\n%s", ready, serveLog.String())
+	}
+	stopChild(t, serveCmd, serveLog, 30*time.Second)
+	if !strings.Contains(serveLog.String(), ready) {
+		t.Fatalf("the log of the stopped serve child lost its ready line %q; log:\n%s", ready, serveLog.String())
+	}
+}
+
 func TestServeJoinEndToEnd(t *testing.T) {
 	if os.Getenv("CI") != "" && runtime.GOOS == "darwin" {
 		t.Skip("darwin CI: the pinned transport's macOS runtime behavior is unverified (backlog T046)")
@@ -521,7 +571,7 @@ func TestServeJoinEndToEnd(t *testing.T) {
 	const wantEvents = 16
 
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startJoinChild(t, devState, claudeRoot, code)
 	waitForEvents(t, hubDB, wantEvents, serveLog, joinLog)
@@ -717,7 +767,7 @@ func TestServeRefusesReservedDeviceIDs(t *testing.T) {
 	const wantEvents = 16
 
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	ingest := startHubChild(t, exec.Command(os.Args[0], "child-run", "ingest", "--once", "--allow-empty",
 		"--db", hubDB, "--state", ingestState,
 		"--claude-root", ingestRoot, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""))

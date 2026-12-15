@@ -57,7 +57,7 @@ func TestWorkloadImport(t *testing.T) {
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
 
 	sampler := startResourceSampler(hubDB, 200*time.Millisecond)
-	serveCmd, serveLog, _, _ := startServeChild(t, hubDB, hubState, regionFile)
+	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	sampler.track("serve", serveCmd)
 
 	var invOut bytes.Buffer
@@ -207,7 +207,7 @@ func TestWorkloadImport(t *testing.T) {
 	stopChild(t, serveCmd, serveLog, 30*time.Second)
 	appendMarker("ohyarestart-hub")
 	hubRestartStart := time.Now()
-	_, serveLog, _, _ = startServeChild(t, hubDB, hubState, regionFile)
+	_, serveLog, _ = startServeChild(t, hubDB, hubState, regionFile)
 	if waitMarker("ohyarestart-hub", 3*time.Minute) {
 		t.Logf("hub restart: recoveryToVisibility=%s (serve restart, join reconnect with backoff, marker upload; polled at 100ms)",
 			time.Since(hubRestartStart).Round(time.Millisecond))
