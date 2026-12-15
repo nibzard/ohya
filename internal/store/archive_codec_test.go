@@ -476,3 +476,38 @@ func TestEnableArchiveStorageDualLayout(t *testing.T) {
 		t.Fatal("OpenReadOnly payloads mismatch")
 	}
 }
+
+func TestEncodeArchiveBlockMaxSizeBoundary(t *testing.T) {
+	meta := `{}`
+	rawPrefix := `{"pad":"`
+	rawSuffix := `"}`
+	overhead := 1 + uvarintLen(len(meta)) + len(meta) + uvarintLen(ArchiveMaxBlockBytes)
+	exactRawLen := ArchiveMaxBlockBytes - overhead
+	exactRaw := rawPrefix + strings.Repeat("a", exactRawLen-len(rawPrefix)-len(rawSuffix)) + rawSuffix
+	exactSlot := ArchiveSlot{RawJSON: exactRaw, Metadata: meta}
+	if got := archiveSlotEncodedBytes(exactSlot); got != ArchiveMaxBlockBytes {
+		t.Fatalf("archiveSlotEncodedBytes = %d, want %d", got, ArchiveMaxBlockBytes)
+	}
+	blk, err := EncodeArchiveBlock([]ArchiveSlot{exactSlot})
+	if err != nil {
+		t.Fatalf("EncodeArchiveBlock at exact limit: %v", err)
+	}
+	if blk.UncompressedBytes != ArchiveMaxBlockBytes {
+		t.Fatalf("UncompressedBytes = %d, want %d", blk.UncompressedBytes, ArchiveMaxBlockBytes)
+	}
+	decoded, err := DecodeArchiveBlock(blk.FormatVersion, blk.Payload, blk.SHA256, nil)
+	if err != nil || len(decoded) != 1 || len(decoded[0].RawJSON) != exactRawLen {
+		t.Fatalf("DecodeArchiveBlock at exact limit = (%d, %v)", len(decoded), err)
+	}
+
+	overSlot := ArchiveSlot{RawJSON: exactRaw + "x", Metadata: meta}
+	if _, err := EncodeArchiveBlock([]ArchiveSlot{overSlot}); err == nil || errors.Is(err, ErrArchiveBlockCorrupt) {
+		t.Fatalf("EncodeArchiveBlock over limit err = %v, want non-corrupt size error", err)
+	}
+
+	halfRaw := strings.Repeat("b", (33<<20)-16)
+	halfSlot := ArchiveSlot{RawJSON: `{"p":"` + halfRaw + `"}`, Metadata: meta}
+	if _, err := EncodeArchiveBlock([]ArchiveSlot{halfSlot, halfSlot}); err == nil || errors.Is(err, ErrArchiveBlockCorrupt) {
+		t.Fatalf("EncodeArchiveBlock multi-slot over limit err = %v, want non-corrupt size error", err)
+	}
+}

@@ -848,8 +848,11 @@ func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts Archiv
 			tail--
 			return r.insertLive(ctx, insLiveStmt)
 		}
-		size := len(r.rawJSON) + len(r.text.String) + len(r.metadata)
-		if len(chunk) == packOpts.MaxRecordsPerBlock || chunkBytes+size > packOpts.TargetBlockBytes {
+		size := archiveSlotEncodedBytes(ArchiveSlot{RawJSON: r.rawJSON, Text: r.text, Metadata: r.metadata})
+		if size > ArchiveMaxBlockBytes {
+			return r.insertLive(ctx, insLiveStmt)
+		}
+		if len(chunk) > 0 && (len(chunk) == packOpts.MaxRecordsPerBlock || chunkBytes+size > packOpts.TargetBlockBytes) {
 			if err := flush(); err != nil {
 				return err
 			}

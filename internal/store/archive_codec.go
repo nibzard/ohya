@@ -21,7 +21,8 @@ const (
 	ArchiveBlockFormatVersion      = 1
 	ArchiveMaxRecordsPerBlock      = 500
 	ArchiveDefaultTargetBlockBytes = 64 << 10
-	archiveDecoderMaxMemory        = 64 << 20
+	ArchiveMaxBlockBytes           = 64 << 20
+	archiveDecoderMaxMemory        = ArchiveMaxBlockBytes
 	archiveFieldFunc               = "archive_field"
 )
 
@@ -58,6 +59,24 @@ func invalidateArchiveCache() {
 	archiveCacheGeneration.Add(1)
 }
 
+func uvarintLen(n int) int {
+	x := uint64(n)
+	l := 1
+	for x >= 0x80 {
+		x >>= 7
+		l++
+	}
+	return l
+}
+
+func archiveSlotEncodedBytes(s ArchiveSlot) int {
+	n := uvarintLen(len(s.RawJSON)) + len(s.RawJSON) + 1 + uvarintLen(len(s.Metadata)) + len(s.Metadata)
+	if s.Text.Valid {
+		n += uvarintLen(len(s.Text.String)) + len(s.Text.String)
+	}
+	return n
+}
+
 func appendArchiveField(dst, v []byte) []byte {
 	return append(binary.AppendUvarint(dst, uint64(len(v))), v...)
 }
@@ -66,7 +85,7 @@ func EncodeArchiveBlock(slots []ArchiveSlot) (ArchiveBlock, error) {
 	if len(slots) == 0 || len(slots) > ArchiveMaxRecordsPerBlock {
 		return ArchiveBlock{}, fmt.Errorf("store: archive block record count %d out of 1..%d", len(slots), ArchiveMaxRecordsPerBlock)
 	}
-	var plain []byte
+	totalBytes := 0
 	for i, s := range slots {
 		if s.RawJSON == "" {
 			return ArchiveBlock{}, fmt.Errorf("store: archive slot %d has empty raw_json", i)
@@ -74,6 +93,14 @@ func EncodeArchiveBlock(slots []ArchiveSlot) (ArchiveBlock, error) {
 		if s.Metadata == "" {
 			return ArchiveBlock{}, fmt.Errorf("store: archive slot %d has empty metadata", i)
 		}
+		slotBytes := archiveSlotEncodedBytes(s)
+		if slotBytes > ArchiveMaxBlockBytes-totalBytes {
+			return ArchiveBlock{}, fmt.Errorf("store: archive block uncompressed size exceeds %d", ArchiveMaxBlockBytes)
+		}
+		totalBytes += slotBytes
+	}
+	plain := make([]byte, 0, totalBytes)
+	for _, s := range slots {
 		plain = appendArchiveField(plain, []byte(s.RawJSON))
 		if s.Text.Valid {
 			plain = append(plain, 1)

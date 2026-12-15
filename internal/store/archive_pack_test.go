@@ -573,3 +573,96 @@ func TestPackArchiveDiscardsAlreadyPackedCandidate(t *testing.T) {
 		t.Fatalf("stale pack: %+v, %v", result, err)
 	}
 }
+
+func TestPackAndRebuildKeepOversizedSingleRecordLive(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	srcPath := filepath.Join(tmp, "src.db")
+	dstPath := filepath.Join(tmp, "rebuild.db")
+
+	hub, err := Open(ctx, srcPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	mustRegister(t, hub, "src-1", "/tmp/oversized.jsonl")
+
+	d := testArchiveDeriver(claudecode.OutputVersion)
+	bigText := strings.Repeat("x", 33<<20)
+	r1 := rawUser("before oversized record")
+	r2 := fmt.Sprintf(`{"type":"user","sessionId":"sess-1","message":{"role":"user","content":%q}}`, bigText)
+	r3 := rawUser("after oversized record")
+
+	var events []Event
+	offset := int64(0)
+	for _, raw := range []string{r1, r2, r3} {
+		ev := mustDeriveTestEvent(t, d, "src-1", offset, raw)
+		offset = ev.End
+		events = append(events, ev)
+	}
+	mustIngest(t, hub, Batch{SourceID: "src-1", Events: events})
+
+	report, err := CompactRebuildArchive(ctx, srcPath, dstPath, ArchiveRebuildOptions{
+		TargetBlockBytes: ArchiveMaxBlockBytes * 2,
+		KeepTailEvents:   0,
+		FreeBytesFn:      func(string) (uint64, error) { return 1 << 40, nil },
+	})
+	if err != nil {
+		t.Fatalf("CompactRebuildArchive: %v", err)
+	}
+	if report.EventsCopied != 3 || report.EventsPacked != 2 || report.BlocksCreated != 1 {
+		t.Fatalf("unexpected rebuild report: %+v", report)
+	}
+
+	rebuilt, err := OpenReadOnly(dstPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rebuilt.Close()
+	if _, err := VerifyArchiveEquivalence(ctx, hub, rebuilt); err != nil {
+		t.Fatalf("VerifyArchiveEquivalence: %v", err)
+	}
+
+	var rebuiltLive int
+	if err := rebuilt.readerPool().QueryRowContext(ctx,
+		`SELECT count(*) FROM event_records WHERE block_id IS NULL`).Scan(&rebuiltLive); err != nil {
+		t.Fatal(err)
+	}
+	if rebuiltLive != 1 {
+		t.Fatalf("rebuilt live count = %d, want 1", rebuiltLive)
+	}
+
+	if err := hub.EnableArchiveStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	before := collectAllPayloads(t, ctx, hub)
+	res, err := hub.PackArchive(ctx, ArchivePackOptions{
+		TargetBlockBytes: ArchiveMaxBlockBytes * 2,
+		KeepTailEvents:   0,
+	})
+	if err != nil {
+		t.Fatalf("PackArchive: %v", err)
+	}
+	if res.EventsPacked != 2 || res.BlocksPublished != 1 {
+		t.Fatalf("unexpected PackArchive result: %+v", res)
+	}
+
+	var liveCount, packedCount int
+	if err := hub.Writer().QueryRowContext(ctx, `SELECT count(*) FROM event_records WHERE block_id IS NULL`).Scan(&liveCount); err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.Writer().QueryRowContext(ctx, `SELECT count(*) FROM event_records WHERE block_id IS NOT NULL`).Scan(&packedCount); err != nil {
+		t.Fatal(err)
+	}
+	if liveCount != 1 || packedCount != 2 {
+		t.Fatalf("live=%d packed=%d, want 1 live and 2 packed", liveCount, packedCount)
+	}
+
+	after := collectAllPayloads(t, ctx, hub)
+	if !reflect.DeepEqual(after, before) {
+		t.Fatal("ScanEventPayloads mismatch after PackArchive with oversized record")
+	}
+	if err := hub.FTSIndexConsistent(ctx); err != nil {
+		t.Fatalf("FTSIndexConsistent: %v", err)
+	}
+}

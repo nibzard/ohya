@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
@@ -74,8 +75,8 @@ func runStoreRebuild(args []string, out io.Writer) error {
 	if err := c.parse(args, out); err != nil {
 		return err
 	}
-	if c.fs.NArg() != 0 || *outPath == "" || *blockBytes < 1024 || *keepTail < 0 {
-		return usageError{rebuildSpec.name, "expected --out, --block-bytes >= 1024, --keep-tail >= 0, and no positional arguments"}
+	if c.fs.NArg() != 0 || *outPath == "" || *blockBytes < 1024 || *blockBytes > store.ArchiveMaxBlockBytes || *keepTail < 0 {
+		return usageError{rebuildSpec.name, fmt.Sprintf("expected --out, --block-bytes in 1024..%d, --keep-tail >= 0, and no positional arguments", store.ArchiveMaxBlockBytes)}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -159,8 +160,8 @@ func runStorePack(args []string, out io.Writer) error {
 	if err := c.parse(args, out); err != nil {
 		return err
 	}
-	if c.fs.NArg() != 0 || *blockBytes < 1024 || *maxBlocks < 1 || *keepTail < 0 {
-		return usageError{packSpec.name, "expected --block-bytes >= 1024, --max-blocks >= 1, --keep-tail >= 0, and no positional arguments"}
+	if c.fs.NArg() != 0 || *blockBytes < 1024 || *blockBytes > store.ArchiveMaxBlockBytes || *maxBlocks < 1 || *keepTail < 0 {
+		return usageError{packSpec.name, fmt.Sprintf("expected --block-bytes in 1024..%d, --max-blocks >= 1, --keep-tail >= 0, and no positional arguments", store.ArchiveMaxBlockBytes)}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

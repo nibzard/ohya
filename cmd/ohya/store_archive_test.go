@@ -26,6 +26,9 @@ func TestStoreArchiveCLIUsageAndSafety(t *testing.T) {
 	if code, _, _ := runCLI("store", "rebuild", "--out", "/tmp/a.db", "--block-bytes", "100"); code != 2 {
 		t.Fatalf("store rebuild small --block-bytes exit = %d, want 2", code)
 	}
+	if code, _, _ := runCLI("store", "rebuild", "--out", "/tmp/a.db", "--block-bytes", "67108865"); code != 2 {
+		t.Fatalf("store rebuild large --block-bytes exit = %d, want 2", code)
+	}
 	if code, _, _ := runCLI("store", "verify", "--source", "/tmp/a.db"); code != 2 {
 		t.Fatalf("store verify missing --target exit = %d, want 2", code)
 	}
@@ -34,6 +37,9 @@ func TestStoreArchiveCLIUsageAndSafety(t *testing.T) {
 	}
 	if code, _, _ := runCLI("store", "pack", "--max-blocks", "0"); code != 2 {
 		t.Fatalf("store pack invalid --max-blocks exit = %d, want 2", code)
+	}
+	if code, _, _ := runCLI("store", "pack", "--block-bytes", "67108865"); code != 2 {
+		t.Fatalf("store pack large --block-bytes exit = %d, want 2", code)
 	}
 
 	plainPath := filepath.Join(t.TempDir(), "plain.db")

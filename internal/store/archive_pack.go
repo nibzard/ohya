@@ -19,6 +19,9 @@ func (o ArchivePackOptions) withDefaults() ArchivePackOptions {
 	if o.TargetBlockBytes <= 0 {
 		o.TargetBlockBytes = ArchiveDefaultTargetBlockBytes
 	}
+	if o.TargetBlockBytes > ArchiveMaxBlockBytes {
+		o.TargetBlockBytes = ArchiveMaxBlockBytes
+	}
 	if o.MaxRecordsPerBlock <= 0 || o.MaxRecordsPerBlock > ArchiveMaxRecordsPerBlock {
 		o.MaxRecordsPerBlock = ArchiveMaxRecordsPerBlock
 	}
@@ -163,15 +166,22 @@ func (d *DB) selectPackCandidate(ctx context.Context, opts ArchivePackOptions, a
 		var members []packMember
 		var slots []ArchiveSlot
 		approxBytes := 0
+		rowCount := 0
+		var skippedID int64
 		for rows.Next() {
+			rowCount++
 			var m packMember
 			if err := rows.Scan(&m.id, &m.sessionID, &m.sourceID, &m.sourceOffset, &m.parserVersion, &m.slot.Text, &m.slot.RawJSON, &m.slot.Metadata); err != nil {
 				rows.Close()
 				return packCandidate{}, false, fmt.Errorf("store: scan archive candidate row: %w", err)
 			}
-			rowBytes := len(m.slot.RawJSON) + len(m.slot.Metadata)
-			if m.slot.Text.Valid {
-				rowBytes += len(m.slot.Text.String)
+			rowBytes := archiveSlotEncodedBytes(m.slot)
+			if rowBytes > ArchiveMaxBlockBytes {
+				if len(members) > 0 {
+					break
+				}
+				skippedID = m.id
+				continue
 			}
 			if len(members) > 0 && approxBytes+rowBytes > opts.TargetBlockBytes {
 				break
@@ -186,7 +196,11 @@ func (d *DB) selectPackCandidate(ctx context.Context, opts ArchivePackOptions, a
 			return packCandidate{}, false, fmt.Errorf("store: read archive candidate rows: %w", err)
 		}
 		if len(members) == 0 {
-			afterSource, afterSession, afterID = src, sess, math.MaxInt64
+			if rowCount == opts.MaxRecordsPerBlock && skippedID > 0 {
+				afterSource, afterSession, afterID = src, sess, skippedID
+			} else {
+				afterSource, afterSession, afterID = src, sess, math.MaxInt64
+			}
 			continue
 		}
 		blk, err := EncodeArchiveBlock(slots)
