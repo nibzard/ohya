@@ -14,6 +14,7 @@ import (
 )
 
 func TestSetupCommandDryRun(t *testing.T) {
+	t.Setenv("SHELL", "/bin/sh")
 	state := filepath.Join(t.TempDir(), "state")
 	var stdout, stderr bytes.Buffer
 	code := cliMain([]string{"setup", "--dry-run", "--no-agents", "--no-service", "--state", state, "--json"}, &stdout, &stderr)
