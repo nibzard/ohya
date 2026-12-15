@@ -1,0 +1,15 @@
+Follow-up F39 of the fix campaign of the bug audit of 2026-12-11. The
+review of the docs unit in wave 3b observed that ADR 0025 section 5
+calls the invitation frame "the one mutating frame outside that rule",
+while the pairing handshake also writes the registry of a hub that
+serves with --read-only.
+
+Verified end to end with the new test: the join command pairs a device
+with a hub that serves with --read-only; the hub then authenticates
+that device and answers its registration with CodeReadOnly. With a
+writable hub the test fails at the registration.
+
+The change states the behavior in three documents; no product code
+changes. The owner can decide that a read-only hub must refuse the
+pairing; the test and the three sentences change with that decision.
+=====
