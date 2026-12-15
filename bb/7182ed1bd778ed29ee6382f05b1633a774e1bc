@@ -1,0 +1,4 @@
+The review of the unit docs in wave 3 found the overstatement.
+writeInstanceFile in internal/observe/publisher.go writes a
+temporary file, refuses a symlink at the target, and renames. It
+does not flush the directory. No test reads the sentence.
