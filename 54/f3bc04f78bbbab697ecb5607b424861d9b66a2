@@ -1,0 +1,7 @@
+Fix of the bug audit of 2026-12-11, unit orphans-b (wave 3b).
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Review in wave 3b: accept. Without the hub branch of the seed the test
+fails with "hub unit = ... ohya.service"; with HubServicePlan under the
+wrong receipt name it fails with "not configured; run ohya setup --hub".
+The test calls cliMain in process, and the three service hooks replace
+systemctl.
