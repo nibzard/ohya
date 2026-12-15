@@ -1,0 +1,9 @@
+Follow-up F45 of the fix campaign of the bug audit of 2026-12-11. The
+review of the unit tla in wave 3b made a remark without a repair: the
+model refuses the replay of a purged hub, and the README did not say
+so.
+
+Three lines of tla/HostedHub.tla are the base: WriteCommit and
+ReplayLostRange need ~purged[h], and a restore sets purged from the
+backup and the decision log. PurgeData sets both, so a purge never
+ends in the model. The list of assumptions names the behavior now.
