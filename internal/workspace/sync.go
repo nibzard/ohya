@@ -9,7 +9,6 @@ type Exchange func(ctx context.Context, observed []Observation) (pending []strin
 type Resolver func(path string) (Observation, error)
 
 type SyncResult struct {
-	Observed int
 	Failures []error
 }
 
@@ -22,7 +21,6 @@ func Sync(ctx context.Context, exchange Exchange, resolve Resolver) (SyncResult,
 		if err != nil {
 			return res, err
 		}
-		res.Observed += len(observed)
 		observed = nil
 		for _, path := range pending {
 			if tried[path] {
@@ -46,6 +44,5 @@ func Sync(ctx context.Context, exchange Exchange, resolve Resolver) (SyncResult,
 	if _, err := exchange(ctx, observed); err != nil {
 		return res, err
 	}
-	res.Observed += len(observed)
 	return res, nil
 }

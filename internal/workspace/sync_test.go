@@ -42,7 +42,7 @@ func TestSyncObservesEveryPendingPath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Observed != 5 || len(hub.observed) != 5 || hub.observed["/e"] != "github.com/x/e" {
+	if len(hub.observed) != 5 || hub.observed["/e"] != "github.com/x/e" || len(res.Failures) != 0 {
 		t.Fatalf("result %+v, hub %v", res, hub.observed)
 	}
 }
@@ -58,7 +58,7 @@ func TestSyncStopsWhenOnlyFailedPathsRemain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Observed != 2 || len(res.Failures) != 1 || hub.calls > 4 {
+	if len(hub.observed) != 2 || len(res.Failures) != 1 || hub.calls > 4 {
 		t.Fatalf("result %+v after %d calls", res, hub.calls)
 	}
 	if _, ok := hub.observed["/locked"]; ok {
@@ -89,7 +89,7 @@ func TestSyncKeepsAPathWithANulByteOutOfTheBatch(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sync = %v; the hub refused the batch", err)
 	}
-	if res.Observed != 1 || len(res.Failures) != 1 {
+	if len(hub.observed) != 1 || len(res.Failures) != 1 {
 		t.Fatalf("result %+v; want one observed path and one failure", res)
 	}
 	if _, ok := hub.observed[bad]; ok {
@@ -114,8 +114,8 @@ func TestSyncSendsTheLastRoundAtTheRoundLimit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Observed != MaxRounds || len(sent) != MaxRounds || !slices.Contains(sent, "A1") {
-		t.Fatalf("observed %d, sent %d", res.Observed, len(sent))
+	if len(sent) != MaxRounds || !slices.Contains(sent, "A1") || len(res.Failures) != 0 {
+		t.Fatalf("observed %d, want %d", len(sent), MaxRounds)
 	}
 }
 
