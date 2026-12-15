@@ -265,6 +265,19 @@ func TestSetupServicePassesTheCodexArchivedRoot(t *testing.T) {
 	}
 }
 
+func TestSetupServicePassesAnEmptyCodexArchivedRoot(t *testing.T) {
+	t.Setenv("CODEX_HOME", "")
+	run, _ := setupServiceHarness(t)
+	unit := run("--codex-archived-root", "")
+	if !strings.Contains(unit, `"--codex-archived-root" ""`) {
+		t.Fatalf("the unit lacks the empty archived root:\n%s", unit)
+	}
+
+	if rerun := run(); rerun != unit {
+		t.Fatalf("a rerun without the flag lost the saved opt-out:\n%s\n%s", unit, rerun)
+	}
+}
+
 func TestSetupServiceOmitsTheDefaultCodexArchivedRoot(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	run, _ := setupServiceHarness(t)
