@@ -499,10 +499,6 @@ func dropEmptySelectedSessionsTx(ctx context.Context, tx *sql.Tx, plan PurgePlan
 	return nil
 }
 
-func (d *DB) purgedSource(ctx context.Context, id string) (PurgedSourceInfo, error) {
-	return readPurged(ctx, d.writer, id)
-}
-
 func (d *DB) ReallowSource(ctx context.Context, id string) (info PurgedSourceInfo, err error) {
 	if id == "" {
 		return PurgedSourceInfo{}, fmt.Errorf("store: reallow: empty source ID: %w", ErrNotPurged)

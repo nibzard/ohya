@@ -298,6 +298,10 @@ func TestPurgeMarkedSelector(t *testing.T) {
 	}
 }
 
+func (d *DB) purgedSource(ctx context.Context, id string) (PurgedSourceInfo, error) {
+	return readPurged(ctx, d.writer, id)
+}
+
 func TestPurgeRefusesTombstonedSource(t *testing.T) {
 	hub := purgeFixtureHub(t)
 	ctx := context.Background()

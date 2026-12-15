@@ -13,7 +13,6 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/registry"
-	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/watch"
 )
 
@@ -111,5 +110,4 @@ func TestUploaderQuotaExceededPreservesCheckpointAndResumes(t *testing.T) {
 	if stats2.Inserted != 1 || stats2.Acknowledged != int64(len(line)) {
 		t.Fatalf("expected upload to resume, got %+v", stats2)
 	}
-	_ = store.ErrQuotaExceeded
 }

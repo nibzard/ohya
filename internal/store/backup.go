@@ -152,10 +152,6 @@ type backupCopy interface {
 	Close() error
 }
 
-func copyPages(ctx context.Context, copy backupCopy, progress func(copied, total int64)) error {
-	return copyPagesWithOptions(ctx, copy, 0, BackupOptions{}, progress)
-}
-
 func copyPagesWithOptions(ctx context.Context, copy backupCopy, pageSize int64, opts BackupOptions, progress func(copied, total int64)) error {
 	stepPages := opts.StepPages
 	if stepPages <= 0 {

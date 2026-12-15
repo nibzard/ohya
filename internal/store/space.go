@@ -10,8 +10,6 @@ import (
 
 var ErrReDeriveSpace = errors.New("insufficient free space for the re-derive pass")
 
-var ErrQuotaExceeded = errors.New("store: hub storage quota exceeded")
-
 func DatabaseBytes(dbPath string) (int64, error) {
 	if dbPath == "" {
 		return 0, errors.New("store: database path is empty")
