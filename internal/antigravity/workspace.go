@@ -22,10 +22,11 @@ func ConversationWorkspace(brainRoot, sourcePath string) (string, bool, error) {
 	if conversation == "" {
 		return "", false, nil
 	}
-	index, err := filepath.Abs(filepath.Join(filepath.Dir(brainRoot), ConversationIndexFile))
+	absBrain, err := filepath.Abs(brainRoot)
 	if err != nil {
 		return "", false, fmt.Errorf("antigravity: resolve the conversation index: %w", err)
 	}
+	index := filepath.Join(filepath.Dir(absBrain), ConversationIndexFile)
 	db, err := sql.Open("sqlite3", indexDSN(index))
 	if err != nil {
 		return "", false, fmt.Errorf("antigravity: open the conversation index %s: %w", index, err)

@@ -137,3 +137,35 @@ func TestConversationWorkspaceLeavesALiveIndexAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestConversationWorkspaceResolvesUncleanBrainRoot(t *testing.T) {
+	root := t.TempDir()
+	brain := filepath.Join(root, "brain")
+	if err := os.MkdirAll(brain, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	db := createConversationIndex(t, filepath.Join(root, ConversationIndexFile))
+	if _, err := db.Exec(`INSERT INTO conversation_summaries VALUES (?, '["file:///work/app"]')`, indexedConversation); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	source := conversationTranscript(brain, indexedConversation)
+	t.Chdir(root)
+
+	for _, brainArg := range []string{
+		brain + string(filepath.Separator),
+		brain + string(filepath.Separator) + ".",
+		"brain" + string(filepath.Separator),
+		"brain",
+	} {
+		path, found, err := ConversationWorkspace(brainArg, source)
+		if err != nil {
+			t.Fatalf("ConversationWorkspace(%q): %v", brainArg, err)
+		}
+		if !found || path != "/work/app" {
+			t.Fatalf("ConversationWorkspace(%q) = (%q, %v); want (/work/app, true)", brainArg, path, found)
+		}
+	}
+}
