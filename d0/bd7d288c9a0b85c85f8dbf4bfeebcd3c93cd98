@@ -2,3 +2,5 @@ Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
 Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
 
 L53 (fix): fixed. Commit: 65cf863. Test: TestVersionAliasesPrintSameLine (version_test.go), TestVersionJSONGolden (json_test.go). parser.opencode is printed after parser.antigravity in the text line and the JSON object; proof: with main's version.go the line lacks the key and the golden differs.
+
+Conflict of the rebase onto main resolved by hand (session ohya-3e, 2026-12-14): both sides appended amendments to docs/adr/0005-json-output.md. The amendments of main come first; the amendment of this commit comes last. The coordinator checked that the file has 13 amendments: the 12 of main and the one of this commit.
