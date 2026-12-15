@@ -560,7 +560,7 @@ Recall exposes the same data in `ingest.progress`. If this object has no
 After each completed pass, including an idle pass, the object records the
 completion time as Unix milliseconds and the counts in `failed_sources`
 and `stopped_sources`. Interrupted passes keep the previous progress.
-Old snapshots can omit the object.
+Old snapshots and snapshots reduced to fit the size limit can omit the object.
 
 `ohya status` shows this progress for the ingest instance. When recall
 returns no rows and the ingest snapshot is fresh, the CLI warns if the

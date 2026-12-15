@@ -235,6 +235,7 @@ func (p *Publisher) publish(stopped bool) Snapshot {
 		reduced.Gauges = nil
 		reduced.Durations = nil
 		reduced.Resources = nil
+		reduced.IngestProgress = nil
 		reduced.Truncated = true
 		data, err = json.Marshal(reduced)
 	}

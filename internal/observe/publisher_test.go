@@ -152,7 +152,7 @@ func TestPublisherSnapshotBoundTruncatesDetailsAndKeepsCounters(t *testing.T) {
 	if snapshot.Counters["ingest_events{event_result=inserted}"] != 7 {
 		t.Errorf("counters must survive truncation: %+v", snapshot.Counters)
 	}
-	if len(snapshot.Durations) != 0 || len(snapshot.Resources) != 0 || len(snapshot.Gauges) != 0 {
+	if len(snapshot.Durations) != 0 || len(snapshot.Resources) != 0 || len(snapshot.Gauges) != 0 || snapshot.IngestProgress != nil {
 		t.Errorf("details must be dropped from a truncated snapshot: %+v", snapshot)
 	}
 }
