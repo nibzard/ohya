@@ -9,9 +9,10 @@ and the scaling behavior do.
 
 Note of 2026-12-07: commit `f0661b0` moved the query engine from
 `internal/mcpserver/` to `internal/memory/`. Sections that were measured
-before that move name the package `internal/mcpserver`. Two places name the
-package of today: the command under "Query latency at one million events"
-and the regression guards.
+before that move name the package `internal/mcpserver`. Three places run
+the package of today: the command under "Query latency at one million
+events", the regression guards, and the benchmark command of the
+instrumentation overhead baseline (T097).
 
 ## Method
 
