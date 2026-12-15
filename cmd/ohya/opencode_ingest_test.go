@@ -251,7 +251,7 @@ func TestOpenCodeSkippedSessionDegradesIngestAndStatus(t *testing.T) {
 	findings := instanceFindings([]statusInstance{{
 		InstanceID: "review", Process: "running", Fresh: true, SampledWallMS: new(int64),
 		Gauges: map[string]float64{"source_refresh_failures{agent=opencode}": 1},
-	}}, 0)
+	}})
 	if len(findings) != 1 || findings[0].Code != "source_refresh_failed" {
 		t.Fatalf("status findings = %+v", findings)
 	}

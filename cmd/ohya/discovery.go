@@ -14,10 +14,6 @@ import (
 	"github.com/nibzard/ohya/internal/watch"
 )
 
-func discoverSessionFiles(dirs []agentDir, excludes excludeGlobs, allowEmpty bool) ([]string, []string, error) {
-	return discoverAgentSessionFiles("", dirs, excludes, allowEmpty)
-}
-
 func discoverAgentSessionFiles(agent string, dirs []agentDir, excludes excludeGlobs, allowEmpty bool) ([]string, []string, error) {
 	return discoverAgentSessionFilesCached(nil, agent, dirs, excludes, allowEmpty)
 }

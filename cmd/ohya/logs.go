@@ -412,10 +412,6 @@ func readLogLine(reader *bufio.Reader) (line []byte, err error) {
 	}
 }
 
-func entryText(entry observe.LogEntry) string {
-	return entryTextStyled(cliStyle{}, entry)
-}
-
 func entryTextStyled(s cliStyle, entry observe.LogEntry) string {
 	stamp := time.UnixMilli(entry.TimeMS).UTC().Format(time.RFC3339)
 	parts := []string{

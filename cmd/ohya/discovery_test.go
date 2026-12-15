@@ -15,6 +15,10 @@ import (
 	"github.com/nibzard/ohya/internal/watch"
 )
 
+func discoverSessionFiles(dirs []agentDir, excludes excludeGlobs, allowEmpty bool) ([]string, []string, error) {
+	return discoverAgentSessionFiles("", dirs, excludes, allowEmpty)
+}
+
 func TestDiscoverSessionFiles(t *testing.T) {
 	root := t.TempDir()
 	main := filepath.Join(root, "p", "session.jsonl")

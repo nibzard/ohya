@@ -229,7 +229,6 @@ type replicaMCPBackend struct {
 	reader *replicaReader
 
 	writerID string
-	joinDir  string
 	remote   annotateBackend
 	closeRem func()
 }
@@ -242,7 +241,7 @@ func openReplicaMCPBackend(replicaDir, joinDir string, dialOverride func(hubAddr
 		sessionOptions.DeviceID = cred.DeviceID
 	}
 	opts.WriterID = writerID
-	b := &replicaMCPBackend{replicaDir: replicaDir, options: opts, writerID: writerID, joinDir: joinDir}
+	b := &replicaMCPBackend{replicaDir: replicaDir, options: opts, writerID: writerID}
 	if err := b.reopen(); err != nil {
 		return nil, nil, err
 	}

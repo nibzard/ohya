@@ -420,7 +420,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 		data.Coverage.Present = append(data.Coverage.Present, role)
 	}
 	slices.Sort(data.Coverage.Present)
-	data.Findings = append(data.Findings, instanceFindings(data.Instances, nowMS)...)
+	data.Findings = append(data.Findings, instanceFindings(data.Instances)...)
 	data.OtherStates = statusOtherStates(o, data.Topology.Mode)
 	if joined {
 		data.Coverage.Notes = append(data.Coverage.Notes, "joined device: hub-side aggregates are outside this build's local visibility")
@@ -820,7 +820,7 @@ func statusBacklogFromGauges(gauges map[string]float64) *statusBacklog {
 	return backlog
 }
 
-func instanceFindings(instances []statusInstance, nowMS int64) []statusFinding {
+func instanceFindings(instances []statusInstance) []statusFinding {
 	var out []statusFinding
 	for _, instance := range instances {
 		if instance.Retained {
@@ -846,10 +846,7 @@ func instanceFindings(instances []statusInstance, nowMS int64) []statusFinding {
 				Hint:     "the first snapshot appears at startup; a directory that never gains one belongs to a crashed or foreign process",
 			})
 		case instance.Process == "dead" || instance.Process == "stopped":
-			age := "unknown age"
-			if instance.SampleAgeMS != nil {
-				age = fmt.Sprintf("%s old", ageText(*instance.SampleAgeMS))
-			}
+			age := fmt.Sprintf("%s old", ageText(*instance.SampleAgeMS))
 			verb := "has no running process"
 			if instance.Stopped {
 				verb = "stopped cleanly"
@@ -861,10 +858,7 @@ func instanceFindings(instances []statusInstance, nowMS int64) []statusFinding {
 				Hint: "start or restart the process to resume publication; a terminated instance is cleaned up after retention",
 			})
 		case !instance.Fresh:
-			age := "unknown age"
-			if instance.SampleAgeMS != nil {
-				age = fmt.Sprintf("%s old", ageText(*instance.SampleAgeMS))
-			}
+			age := fmt.Sprintf("%s old", ageText(*instance.SampleAgeMS))
 			out = append(out, statusFinding{
 				Code: "instance_stale", Severity: sevWarn,
 				Evidence: fmt.Sprintf("instance %s (pid %d, roles %s) has a %s snapshot and process state %s",

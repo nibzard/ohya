@@ -35,7 +35,6 @@ func collectTranscriptCalls(ctx context.Context, reader *sql.DB, window usageWin
 
 type claudeBlockMeta struct {
 	Blocks []struct {
-		Type      string         `json:"type"`
 		Name      string         `json:"name"`
 		ID        string         `json:"id"`
 		Input     map[string]any `json:"input"`
@@ -214,11 +213,9 @@ func claudeResultText(raw, callID string) (string, bool) {
 
 type codexMcpRecord struct {
 	Payload struct {
-		Type          string `json:"type"`
-		StartedAtMS   int64  `json:"started_at_ms"`
-		CompletedAtMS int64  `json:"completed_at_ms"`
+		StartedAtMS   int64 `json:"started_at_ms"`
+		CompletedAtMS int64 `json:"completed_at_ms"`
 		Item          *struct {
-			Type      string         `json:"type"`
 			Server    string         `json:"server"`
 			Tool      string         `json:"tool"`
 			Status    string         `json:"status"`

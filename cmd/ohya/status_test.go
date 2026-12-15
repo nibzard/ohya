@@ -1282,7 +1282,7 @@ func TestStatusUploadBacklogFindingsFollowTheAgentOrder(t *testing.T) {
 	want := []string{"claude-code", "codex", "pi"}
 	for report := 0; report < 200; report++ {
 		var agents []string
-		for _, finding := range instanceFindings([]statusInstance{instance}, sampled) {
+		for _, finding := range instanceFindings([]statusInstance{instance}) {
 			if finding.Code != "upload_backlog" {
 				t.Fatalf("unexpected finding %+v", finding)
 			}
