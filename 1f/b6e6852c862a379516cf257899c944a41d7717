@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L124 (fix): fixed. Commit: b332f7f. Test: TestBridgeRejectsUnsafeCommandsAndRequests (cmd/ohya/bridge_test.go). A valid JSON tool request above 1 MiB is sent and each case names its error; proof: with the bound replaced by an unbounded read the oversized case fails (no 'bridge request exceeds 1 MiB').
