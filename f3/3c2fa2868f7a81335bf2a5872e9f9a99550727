@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L125 (fix): fixed. Commit: 46964fc. Test: TestRemoteSetupPairsAndResumes (cmd/ohya/setup_remote_test.go). The test compares device.json, credential.json, hub-address.json and both connection.json files before and after the second run, checks one device in the registry, and requires the join transport report in stderr; proof: with runJoin skipped on the resume the report is missing.
