@@ -67,14 +67,17 @@ go run ./cmd/genfixture -agent codex -root /tmp/corpus-codex
 go run ./cmd/genfixture -agent pi -root /tmp/corpus-pi
 make build
 /usr/bin/time -v ./bin/ohya ingest --once --claude-root /tmp/corpus \
-    --codex-root '' --pi-root '' --antigravity-root '' --db /tmp/hub.db --state /tmp/state
+    --codex-root '' --pi-root '' --antigravity-root '' --opencode-db '' \
+    --db /tmp/hub.db --state /tmp/state
 ```
 
 For the Codex corpus, set `CODEX_HOME` to a fresh empty directory and use
 `--codex-root /tmp/corpus-codex`. This keeps the operator’s Codex archives
 out of the fixture import. For the Pi corpus use `--pi-root /tmp/corpus-pi`.
 Disable the unused agent roots and start with a fresh database and state
-directory for each import.
+directory for each import. The empty `--opencode-db` keeps the OpenCode
+database of the operator out of the import; `ohya ingest` reads it at its
+default path when the flag is absent.
 
 Benchmarks write only to temporary directories; profiles and other generated
 outputs belong under `perf/` (gitignored).
@@ -148,6 +151,7 @@ CODEX_HOME="$import_state/codex-home" /usr/bin/time -v ./bin/ohya ingest --once 
     --claude-root /tmp/ohya-import/claude-code \
     --codex-root /tmp/ohya-import/codex \
     --pi-root /tmp/ohya-import/pi --antigravity-root '' \
+    --opencode-db '' \
     --db "$import_state/hub.db" --state "$import_state/state"
 ```
 
@@ -228,8 +232,8 @@ A run of 2026-12-15 on a Linux development host had, under the light
 load, a maximum lag of 2.26 s against the 30 s budget and a maximum
 loaded query of 28 ms against the deadline.
 
-The test skips under `-short` and on macOS, like the serve end-to-end
-tests. Knobs, all optional environment variables:
+The test skips under `-short`, and on macOS only when `CI` is set, like
+the serve end-to-end tests. Knobs, all optional environment variables:
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -280,13 +284,17 @@ treating a number as a current-transport baseline.
 | SQLite | 3.54.1 (bundled with mattn/go-sqlite3 v1.14.53), WAL, `synchronous = FULL` |
 | Transport path | direct local tailnet: serve, join, and observer on one host through the embedded coordination plane |
 | Polling intervals | uploader passes 2 s (shipped default); observer 100 ms; resource sampler 250 ms (200 ms in the import workload); import drain poll 500 ms; restart-marker poll 100 ms |
-| Batch limits | sync batches 8 MiB / 65,536 records; record size limit 1 MiB (ADR 0004); sql tool 5 s deadline, 500 rows, 256 KiB |
+| Batch limits | sync batches 8 MiB / 65,536 records; record size limit 1 MiB (ADR 0004); sql tool 5 s deadline, 500 rows, 256 KiB (44 KiB since commit `fd61ec4`, see the status below) |
 | Cache state | OS page cache warm: same-host processes, repeated runs on the same fixtures; fsync-bound numbers still swing with tenant load |
 
-Status 2026-12-06: the row "Batch limits" describes the code at the measurement.
-Commit `25a832d` (2026-11-15) raised the record bound to 32 MiB and the sync
-batch window to 64 MiB (`internal/hubsync/protocol.go`). The limits of the
-`sql` tool did not change.
+Status 2026-12-06, updated 2026-12-15: the row "Batch limits" describes the
+code at the measurement. Commit `25a832d` (2026-11-15) raised the record
+bound to 32 MiB and the sync batch window to 64 MiB
+(`internal/hubsync/protocol.go`). Commit `fd61ec4` (2026-12-08) lowered the
+default output limit of the `sql` tool on `ohya mcp` from 256 KiB to 44 KiB
+(`mcpserver.DefaultMaxOutputBytes`; `--max-bytes` overrides it). The engine
+default of `internal/memory` stays 256 KiB; `ohya sql` and the query limit
+of `ohya serve` use it.
 
 ### Workload 1: steady appends on an idle hub
 
@@ -1139,8 +1147,11 @@ noise next to any commit.
 
 Benchmarks: `internal/mcpserver` over the seeded hub, plus one probe through
 the real `ohya mcp` stdio tool (JSON-RPC round trip included) against the
-335 MiB end-to-end hub with 43,626 events. The sql tool's default limits
-apply: 5 s deadline, 500 rows, 256 KiB output.
+335 MiB end-to-end hub with 43,626 events. The limits of the `sql` tool
+at the measurement applied: 5 s deadline, 500 rows, 256 KiB output. The
+default of `ohya mcp` is 44 KiB since commit `fd61ec4` (`--max-bytes`
+overrides it); the benchmark uses the engine default of
+`internal/memory`, which stays 256 KiB.
 
 | Query pattern | 32 MiB hub | 128 MiB hub | 335 MiB hub, real stdio |
 |---|---|---|---|
@@ -1282,8 +1293,9 @@ is one 8 MiB batch plus at most one record at the 1 MiB record limit
 (32 MiB since commit `25a832d`).
 Benchmark allocations through parse plus commit run about 7.3 bytes of
 garbage per input byte. Query memory per call is bounded by the row and
-byte limits (500 rows, 256 KiB); observed allocations per call are 9–320 KB
-depending on row width.
+byte limits (500 rows; 256 KiB at the measurement, 44 KiB by default on
+`ohya mcp` since commit `fd61ec4`); observed allocations per call are
+9–320 KB depending on row width.
 
 ## Regression guards
 
@@ -1425,8 +1437,8 @@ observation on and off. All raw samples are published; nothing below is
 a cherry-picked run. Raw outputs live under `perf/t097/` (gitignored).
 
 1. In-process benchmarks with the real recorder injected:
-   `OHYA_BENCH_OBSERVE=off|metrics|on go test -run '^$' -bench .
-   -benchmem -count 6 ./internal/events ./internal/mcpserver`. The `on`
+   `OHYA_BENCH_OBSERVE=off|metrics|on go test -tags sqlite_fts5 -run '^$'
+   -bench . -benchmem -count 6 ./internal/events ./internal/memory`. The `on`
    side opens the benchmark hub with `store.WithObserver(recorder)` and
    the query engine with `Observer` and `Usage` set — exactly what
    `ohya serve` and `ohya mcp` run. The `metrics` side sets the observer
@@ -1676,10 +1688,11 @@ Four vehicles, all on deterministic corpora or read-only real data:
    payload carries), and measures ratios, encode and decode speed per
    encoder level, and a dictionary trained with `zstd --train` on the
    disjoint half of the files. The dictionary never leaves the machine.
-3. **Local tailnet drain** (`OHYA_BENCH_UPLOAD=1 go test ./cmd/ohya -run
-   TestUploadBackfillBench`): the real child-process stack — `ohya serve`
-   with a local DERP relay and a joined `ohya join`, direct transport path
-   — drains the import mix fixture (137.0 MiB, 191 files, 40,020 events)
+3. **Local tailnet drain** (`OHYA_BENCH_UPLOAD=1 go test -tags sqlite_fts5
+   ./cmd/ohya -run TestUploadBackfillBench`): the real child-process
+   stack — `ohya serve` with a local DERP relay and a joined `ohya join`,
+   direct transport path — drains the import mix fixture (137.0 MiB,
+   191 files, 40,020 events)
    twice, once compressed and once with `OHYA_UPLOAD_COMPRESSION=off`
    forcing plain frames against the same capable hub. Each side gets a
    fresh hub database and device state; the same corpus feeds both. Wall

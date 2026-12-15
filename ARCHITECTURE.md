@@ -80,8 +80,11 @@ Local state files:
   temporary file in the same directory, flushes it, renames it over the
   target, and then flushes the directory, so the completed rename survives
   a crash. A crash leaves either the old file or the complete new one. The
-  target directory must exist, and the file is owner-only. Every local
-  state file uses it.
+  target directory must exist, and the file is owner-only.
+  `internal/durablefile.WriteMode` is the same replace with the mode of
+  the caller: `ohya setup` passes the permission bits of the file that it
+  rewrites (`internal/setup/ownedfile.go`). Every local state file uses
+  one of the two.
 - `internal/durablefile.CreateExclusive` creates a file that keeps one
   writer: it writes the same complete temporary file and links it to the
   final name, so a concurrent starter loses and reads what the winner
