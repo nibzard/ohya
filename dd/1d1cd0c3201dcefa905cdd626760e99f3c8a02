@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit docs.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L45 (fix): fixed. Commit: dd1d1cd. Test: no test may change in this unit; check L45 of /tmp/ohya-fix/docs-scratch/check_docs.py fails at 07e3c70 and passes at HEAD. docs/sync-protocol.md now names two exceptions to the rule that a string with a 2-byte length is not empty (`internal/hubsync/protocol.go:213-225`): the hub writes `ack.Stop` only when a stop exists (`internal/hubsync/endpoint.go:475`) and reads it with `fr.bytes` (`internal/hubsync/batch.go:255-260`), and a probe entry `unknown` or `known` carries no message (`internal/store/ingest.go:203`, `:234`; read at `internal/hubsync/probes.go:160`).
+L162 (fix): fixed. Commit: dd1d1cd. Test: check L162 fails at 07e3c70 and passes at HEAD; no test reads ADR 0025. ADR 0025 section 5 names the `invitation` frame as the one mutating frame that a hub in `--read-only` mode answers with `CodeNoRemote`, because `cmd/ohya/serve.go:220-223` installs no invitation handler and `internal/hubsync/invitations.go:102` then refuses with "remote invitations are disabled".
