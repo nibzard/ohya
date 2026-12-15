@@ -322,7 +322,8 @@ of a `probesRes` entry (empty for `unknown` and `known`).
   device that does not know the code never receives it. Cursor
   probes, `probes`, queries, and a `workspaces` frame without
   observations are answered. No row commits, and the connection stays
-  open.
+  open. An invitation request is outside that rule: a hub with
+  `--read-only` installs no invitation handler and answers `CodeNoRemote`.
 - Query and annotate outcomes are always answered in band, and the connection
   stays open. Policy and input rejections map to `CodeRejected`, contention
   to `CodeBusy`, an expired execution deadline to `CodeDeadline`, and other
