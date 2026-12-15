@@ -461,7 +461,12 @@ it started with, and `replica_age_seconds` is never fresher than the rows.
 An `annotate` call
 writes one device-side usage record under the replica directory's `observe/`
 tree, with the same fields as a call of `ohya mcp --remote`; the hub stores
-the matching record.
+the matching record. Each result of the `sql` tool holds `ingest`, the state
+of the ingest that feeds the database it read: `fresh`, `stale`, `stopped`,
+or `unknown`, with `age_seconds` when a snapshot exists ([ADR 0005](adr/0005-json-output.md),
+amendment of 2026-12-15). The local server reads the `observe/` tree of its
+state directory, `--remote` returns the object that the hub fills from its
+own tree, and a result from a replica holds no `ingest`.
 
 The MCP server also publishes progressive-disclosure slash prompts
 (`resume-project`, `recall-topic`, `garbage-audit`) so multi-step recall and
@@ -564,7 +569,9 @@ to query `replica.db` directly; `--remote` with `--replica` is a usage error
 (exit 2), as in `ohya mcp`. With `--remote`, a command falls back to the
 local read-only replica when the primary is unreachable. It exits 0, prints
 one warning line on stderr in the text mode and in the JSON mode, and its
-JSON data holds `source: "replica"` and `replica_age_seconds`.
+JSON data holds `source: "replica"` and `replica_age_seconds`. A result from
+a replica holds no `ingest` field: the state of the ingest on the hub is not
+known here.
 Every reader of a replica, also the one of `ohya mcp --replica`, opens
 `replica.db` read-only with the reader driver of the store, so the SQL
 functions of the store such as `cjk_bigrams()` work on a replica as on a
@@ -1043,6 +1050,33 @@ the hub is unreachable. A denial by the policy of the hub reports
 `query_failed` over `--remote`, because the hub sends every rejection with one
 wire code; the local path reports the same denial as `query_denied`. An empty
 annotate request reports `annotate_rejected`.
+
+Each result of `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions`
+holds `ingest`, the state of the ingest that feeds the database it read
+([ADR 0005](adr/0005-json-output.md), amendment of 2026-12-15): an object
+with `state` and, when a snapshot exists, `age_seconds`, the age of the
+newest snapshot that the instance with the role `ingest` published under
+the `observe/` tree of the state directory of the database. `state` is
+`fresh` (the snapshot is at most thirty seconds old and its process runs),
+`stale` (older, and the process still runs), `stopped` (no process holds
+the pid, or the process shut down), or `unknown` (no snapshot:
+`ohya ingest --once` and `--observe off` publish none). `ohya status` reads
+the same snapshot with the same limit of thirty seconds. In the text mode,
+a `stale` or `stopped` ingest prints one line on stderr, in the text mode
+and in the JSON mode, and the exit code stays 0: the answer about the
+stored sessions is correct, and a consumer that needs the state reads
+`ingest` in `data`:
+
+```
+warning: ingest stopped; its last snapshot is 2h0m old, so recent sessions may be missing
+```
+
+With `--remote`, the hub fills `ingest` from its own `observe/` tree, and
+the MCP tool `sql` returns the same object in its structured content. A
+command that answers from a replica holds no `ingest`: a device cannot know
+the state of the ingest on the hub. The field names the one ingest instance
+of the hub host; the ingest of a joined device publishes under the state
+directory of that device and is not reported.
 
 ### Owned background service control
 

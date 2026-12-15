@@ -10,22 +10,22 @@ import (
 
 func ProbePID(pid int) string {
 	if pid <= 0 {
-		return "unknown"
+		return ProcessUnknown
 	}
 	proc, err := os.FindProcess(pid)
 	if err != nil {
-		return "unknown"
+		return ProcessUnknown
 	}
 	err = proc.Signal(syscall.Signal(0))
 	switch {
 	case err == nil:
-		return "running"
+		return ProcessRunning
 	case errors.Is(err, os.ErrProcessDone), errors.Is(err, syscall.ESRCH):
-		return "dead"
+		return ProcessDead
 	case errors.Is(err, syscall.EPERM):
-		return "running"
+		return ProcessRunning
 	default:
-		return "unknown"
+		return ProcessUnknown
 	}
 }
 

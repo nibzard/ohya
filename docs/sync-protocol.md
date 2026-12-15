@@ -124,7 +124,15 @@ probesRes    = 'i' ver(1) count(2) count * [ status(1) cursor(8) msgLen(2) msg ]
   invitation and the device's stable ID. The hub answers a successful pairing
   with `credential`, exactly once.
 - `query` carries one SQL statement. `queryResult` carries the bounded result
-  as JSON, in the same shape the local `sql` tool returns.
+  as JSON, in the same shape the local `sql` tool returns: `columns`, `rows`,
+  `row_count`, `truncated`, optional `truncation_reason`, `redactions`,
+  `injection_flags`, and `hint`, then `elapsed_ms` and `output_bytes`. The
+  hub adds `ingest`, the state of the ingest instance that feeds its
+  database: an object with `state` (`fresh`, `stale`, `stopped`, or
+  `unknown`) and, when a snapshot exists, `age_seconds` (amendment of
+  2026-12-15, [ADR 0005](adr/0005-json-output.md)). A hub below that
+  amendment sends no `ingest`, and a device that reads its replica sends
+  none. A client ignores a field that it does not know.
 - `annotate` carries the `annotate` tool's JSON arguments
   (`{"operations":[...]}`) verbatim. No writer travels in the frame; the hub
   uses the authenticated device. `annotateRes` carries the committed

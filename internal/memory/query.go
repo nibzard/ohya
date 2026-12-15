@@ -59,6 +59,7 @@ type Options struct {
 	Usage                   UsageSink
 	Observer                observe.Observer
 	Events                  observe.EventSink
+	ObserveDir              string
 }
 
 func (o Options) WithDefaults() Options {
@@ -87,18 +88,19 @@ func (o Options) WithDefaults() Options {
 }
 
 type Result struct {
-	Columns           []string `json:"columns"`
-	Rows              [][]any  `json:"rows"`
-	RowCount          int      `json:"row_count"`
-	Truncated         bool     `json:"truncated"`
-	TruncationReason  string   `json:"truncation_reason,omitempty"`
-	Redactions        int      `json:"redactions,omitempty"`
-	InjectionFlags    int      `json:"injection_flags,omitempty"`
-	Hint              string   `json:"hint,omitempty"`
-	Source            string   `json:"source,omitempty"`
-	ReplicaAgeSeconds *int64   `json:"replica_age_seconds,omitempty"`
-	ElapsedMS         int64    `json:"elapsed_ms"`
-	OutputBytes       int      `json:"output_bytes"`
+	Columns           []string        `json:"columns"`
+	Rows              [][]any         `json:"rows"`
+	RowCount          int             `json:"row_count"`
+	Truncated         bool            `json:"truncated"`
+	TruncationReason  string          `json:"truncation_reason,omitempty"`
+	Redactions        int             `json:"redactions,omitempty"`
+	InjectionFlags    int             `json:"injection_flags,omitempty"`
+	Hint              string          `json:"hint,omitempty"`
+	Source            string          `json:"source,omitempty"`
+	ReplicaAgeSeconds *int64          `json:"replica_age_seconds,omitempty"`
+	Ingest            *observe.Ingest `json:"ingest,omitempty"`
+	ElapsedMS         int64           `json:"elapsed_ms"`
+	OutputBytes       int             `json:"output_bytes"`
 }
 
 const (
@@ -156,6 +158,13 @@ func New(readers *sql.DB, hub *store.DB, o Options) *Engine {
 	}
 }
 
+func (e *Engine) ingestState() *observe.Ingest {
+	if e.options.ObserveDir == "" {
+		return nil
+	}
+	return observe.ReadIngest(e.options.ObserveDir, observe.NewSystemClock(), observe.ProbePID)
+}
+
 func (e *Engine) Query(ctx context.Context, query string) (Result, error) {
 	origin := OriginFromContext(ctx)
 	trace := newQueryTrace()
@@ -168,6 +177,7 @@ func (e *Engine) Query(ctx context.Context, query string) (Result, error) {
 	trace.finish()
 	if err == nil {
 		result.ElapsedMS = elapsed.Milliseconds()
+		result.Ingest = e.ingestState()
 	}
 	if e.traced {
 		if e.options.Usage != nil {

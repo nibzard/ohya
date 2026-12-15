@@ -130,6 +130,7 @@ func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema 
 		Usage:          telem.usageSink(),
 		Observer:       telem.observer(),
 		Events:         telem.eventsSink(),
+		ObserveDir:     filepath.Join(stateDir, "observe"),
 	}
 	opening := mcpserver.OpenInBackground(ctx, engineOptions, func(ctx context.Context) (mcpserver.Backend, func(), error) {
 		return openMcpEngine(ctx, dbPath, engineOptions)

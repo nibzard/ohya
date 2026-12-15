@@ -4,14 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nibzard/ohya/internal/memory"
-	"github.com/nibzard/ohya/internal/memory/memorytest"
-	"github.com/nibzard/ohya/internal/observe"
-	"github.com/nibzard/ohya/internal/secrets"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
+	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/secrets"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nibzard/ohya/internal/buildinfo"
@@ -312,6 +315,55 @@ func TestServerReturnsMeterInStructuredAndTextContent(t *testing.T) {
 	}
 	if emptyPayload.OutputBytes != 0 || emptyPayload.ElapsedMS < 0 {
 		t.Fatalf("mcp empty payload = %+v", emptyPayload)
+	}
+}
+
+func TestSQLToolResultCarriesTheIngestState(t *testing.T) {
+	observeDir := filepath.Join(t.TempDir(), "observe")
+	const id = "0123456789abcdef0123456789abcdef"
+	if err := os.MkdirAll(filepath.Join(observeDir, id), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	snapshot := observe.Snapshot{
+		FormatVersion: observe.SnapshotFormatVersion,
+		Instance: observe.Instance{
+			InstanceID:  id,
+			PID:         os.Getpid(),
+			Roles:       []string{string(observe.RoleIngest)},
+			StartWallMS: now.Add(-time.Minute).UnixMilli(),
+		},
+		UptimeMS:      int64(time.Minute / time.Millisecond),
+		SampledWallMS: now.UnixMilli(),
+		Counters:      map[string]uint64{},
+	}
+	raw, err := json.Marshal(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(observeDir, id, "snapshot.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	session := connect(t, memory.Options{WriterID: "dev1", ObserveDir: observeDir})
+
+	res := call(t, session, `SELECT count(*) AS n FROM events`)
+	var payload memory.Result
+	if err := redecode(res, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Ingest == nil || payload.Ingest.State != observe.IngestFresh || payload.Ingest.AgeSeconds == nil || *payload.Ingest.AgeSeconds != 0 {
+		t.Fatalf("mcp structured content holds ingest %+v; want state %s with age 0", payload.Ingest, observe.IngestFresh)
+	}
+	tc, ok := res.Content[0].(*mcp.TextContent)
+	if !ok {
+		t.Fatalf("mcp content[0] = %T, want *mcp.TextContent", res.Content[0])
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(tc.Text), &obj); err != nil {
+		t.Fatalf("decode mcp text content %q: %v", tc.Text, err)
+	}
+	if ingest, ok := obj["ingest"].(map[string]any); !ok || ingest["state"] != string(observe.IngestFresh) {
+		t.Fatalf("mcp text content holds ingest %v; want state %s", obj["ingest"], observe.IngestFresh)
 	}
 }
 

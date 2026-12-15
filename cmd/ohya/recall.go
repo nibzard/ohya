@@ -22,6 +22,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
@@ -45,7 +46,8 @@ var sqlSpec = commandSpec{
 	description: "Runs one bounded read-only SQL statement (SELECT or allow-listed read-only PRAGMA) through the sql MCP tool's engine and prints the result as a table or as one JSON object with --json (docs/adr/0005). " +
 		"Pass - as the query argument to read one SQL statement from stdin (bounded to 64 KiB). " +
 		"Without --remote the command reads the local hub database and never writes or migrates it; with --remote it queries the joined hub through the saved pairing credential. " +
-		"All sql tool safeguards apply unchanged: single statement, SQLite authorizer, 500 rows, 256 KiB output, 5 second deadline, and ADR 0015 egress secret redaction.",
+		"All sql tool safeguards apply unchanged: single statement, SQLite authorizer, 500 rows, 256 KiB output, 5 second deadline, and ADR 0015 egress secret redaction. " +
+		"The result names the state of the ingest in ingest; a stale or stopped ingest prints one warning line on stderr (docs/adr/0005).",
 	args: "<query | ->  one SQL SELECT or read-only PRAGMA statement, or - to read it from stdin",
 	examples: []string{
 		`ohya sql "SELECT agent, count(*) FROM sessions GROUP BY agent"`,
@@ -64,7 +66,8 @@ var searchSpec = commandSpec{
 		"A term with punctuation — an apostrophe, or a hyphenated directory or branch name — must sit inside double quotes, as in '\"auth-refresh\"'. " +
 		"FTS5 parses '-name' as a column filter, so a bare hyphenated term fails with a no-such-column error; other bare punctuation fails with a syntax error. " +
 		"Without --remote the command reads the local hub database and never writes or migrates it; with --remote it queries the joined hub through the saved pairing credential. " +
-		"Bounds and the read-only policy are the sql tool's engine: at most 500 rows and 256 KiB per call, 5 seconds per query.",
+		"Bounds and the read-only policy are the sql tool's engine: at most 500 rows and 256 KiB per call, 5 seconds per query. " +
+		"The result names the state of the ingest in ingest; a stale or stopped ingest prints one warning line on stderr (docs/adr/0005).",
 	args: "<query>  FTS5 query text, for example 'auth AND refresh'",
 	examples: []string{
 		`ohya search "auth AND refresh"`,
@@ -80,7 +83,8 @@ var showSpec = commandSpec{
 	usageLine: "ohya show <session-id> [flags]",
 	description: "Prints one session's header — agent, device, native id, repo, working directory, branch, model, first prompt, timing, event count — followed by its newest events, excerpted, oldest first. " +
 		"Find the session id with ohya search or ohya sessions. Byte-identical replay duplicates stay hidden. " +
-		"Without --remote the command reads the local hub database and never writes or migrates it; with --remote it reads the joined hub through the saved pairing credential.",
+		"Without --remote the command reads the local hub database and never writes or migrates it; with --remote it reads the joined hub through the saved pairing credential. " +
+		"The result names the state of the ingest in ingest; a stale or stopped ingest prints one warning line on stderr (docs/adr/0005).",
 	args: "<session-id>  session id as printed by ohya search or ohya sessions",
 	examples: []string{
 		"ohya show claude-code:dev1:sess-1",
@@ -95,7 +99,8 @@ var sessionsSpec = commandSpec{
 	usageLine: "ohya sessions [flags]",
 	description: "Lists the most recently active non-synthetic sessions with their agent, device, repository, working directory, branch, model, timing, event count, settled state (idle at least 10 minutes), and excerpted first prompt. " +
 		"Without --remote the command reads the local hub database and never writes or migrates it; with --remote it queries the joined hub through the saved pairing credential. " +
-		"The query runs through the sql tool's read-only engine with egress secret redaction.",
+		"The query runs through the sql tool's read-only engine with egress secret redaction. " +
+		"The result names the state of the ingest in ingest; a stale or stopped ingest prints one warning line on stderr (docs/adr/0005).",
 	examples: []string{
 		"ohya sessions",
 		"ohya sessions --limit 10 --agent claude-code",
@@ -113,6 +118,7 @@ type searchJSONData struct {
 	InjectionFlags    int             `json:"injection_flags,omitempty"`
 	Source            string          `json:"source,omitempty"`
 	ReplicaAgeSeconds *int64          `json:"replica_age_seconds,omitempty"`
+	Ingest            *observe.Ingest `json:"ingest,omitempty"`
 }
 
 type searchHitJSON struct {
@@ -134,6 +140,7 @@ type showJSONData struct {
 	InjectionFlags    int                `json:"injection_flags,omitempty"`
 	Source            string             `json:"source,omitempty"`
 	ReplicaAgeSeconds *int64             `json:"replica_age_seconds,omitempty"`
+	Ingest            *observe.Ingest    `json:"ingest,omitempty"`
 }
 
 type sessionsJSONData struct {
@@ -144,6 +151,7 @@ type sessionsJSONData struct {
 	InjectionFlags    int                  `json:"injection_flags,omitempty"`
 	Source            string               `json:"source,omitempty"`
 	ReplicaAgeSeconds *int64               `json:"replica_age_seconds,omitempty"`
+	Ingest            *observe.Ingest      `json:"ingest,omitempty"`
 }
 
 type sessionSummaryJSON struct {
@@ -236,6 +244,7 @@ func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
 	}
 	printFallbackWarning(stderr, target.replicaDir, res)
+	printIngestWarning(stderr, res)
 	if *asJSON {
 		return printJSON(stdout, sqlSpec.name, res)
 	}
@@ -307,6 +316,7 @@ func runSearchWithOpener(args []string, stdout, stderr io.Writer, opener recallB
 		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, ftsQuotingHint(err, ftsQuery))
 	}
 	printFallbackWarning(stderr, target.replicaDir, res)
+	printIngestWarning(stderr, res)
 	if *asJSON {
 		return printJSON(stdout, searchSpec.name, buildSearchJSON(ftsQuery, res))
 	}
@@ -379,6 +389,7 @@ func runShowWithOpener(args []string, stdout, stderr io.Writer, opener recallBac
 		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
 	}
 	printFallbackWarning(stderr, target.replicaDir, header, events)
+	printIngestWarning(stderr, header, events)
 	if *asJSON {
 		return printJSON(stdout, showSpec.name, buildShowJSON(header, events))
 	}
@@ -444,6 +455,7 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
 	}
 	printFallbackWarning(stderr, target.replicaDir, res)
+	printIngestWarning(stderr, res)
 	if *asJSON {
 		return printJSON(stdout, sessionsSpec.name, buildSessionsJSON(res))
 	}
@@ -465,6 +477,7 @@ type recallTarget struct {
 	dbPath     string
 	stateDir   string
 	replicaDir string
+	observeDir string
 }
 
 func resolveRecallTargetWithReplica(home, state, dbPath string, remoteFlag, replicaFlag, dbExplicit bool) (recallTarget, error) {
@@ -501,7 +514,11 @@ func resolveRecallTarget(home, state, dbPath string, remoteFlag, dbExplicit bool
 			joinState = filepath.Join(home, ".ohya", "join")
 		}
 	}
-	return recallTarget{remote: remote, dbPath: dbPath, stateDir: joinState}, nil
+	target := recallTarget{remote: remote, dbPath: dbPath, stateDir: joinState}
+	if !remote {
+		target.observeDir = filepath.Join(setupState, "observe")
+	}
+	return target, nil
 }
 
 func dbFlagExplicit(c *commandFlagSet) bool {
@@ -541,7 +558,7 @@ func openRecallBackend(target recallTarget) (recallBackend, func(), error) {
 		reader.Close()
 		hub.Close()
 	}
-	return memory.New(reader, nil, memory.Options{}), closeBackend, nil
+	return memory.New(reader, nil, memory.Options{ObserveDir: target.observeDir}), closeBackend, nil
 }
 
 func openReadOnlyHub(path string, missing func(string) error) (*store.DB, *sql.DB, error) {
@@ -693,6 +710,24 @@ func recallQueryWithFallback(ctx context.Context, backend recallBackend, target 
 		}
 	}
 	return res, err
+}
+
+func printIngestWarning(w io.Writer, results ...memory.Result) {
+	if w == nil {
+		return
+	}
+	for _, res := range results {
+		ingest := res.Ingest
+		if ingest == nil || (ingest.State != observe.IngestStopped && ingest.State != observe.IngestStale) {
+			continue
+		}
+		age := "of an unknown age"
+		if ingest.AgeSeconds != nil {
+			age = ageText(*ingest.AgeSeconds*1000) + " old"
+		}
+		fmt.Fprintf(w, "warning: ingest %s; its last snapshot is %s, so recent sessions may be missing\n", ingest.State, age)
+		return
+	}
 }
 
 func printFallbackWarning(w io.Writer, replicaDir string, results ...memory.Result) {
@@ -872,6 +907,7 @@ func buildSearchJSON(ftsQuery string, res memory.Result) searchJSONData {
 		InjectionFlags:    res.InjectionFlags,
 		Source:            res.Source,
 		ReplicaAgeSeconds: res.ReplicaAgeSeconds,
+		Ingest:            res.Ingest,
 	}
 	for _, row := range res.Rows {
 		if len(row) != 6 {
@@ -929,6 +965,10 @@ func buildShowJSON(header, events memory.Result) showJSONData {
 	if source == "" {
 		source, age = events.Source, events.ReplicaAgeSeconds
 	}
+	ingest := header.Ingest
+	if ingest == nil {
+		ingest = events.Ingest
+	}
 	out := showJSONData{
 		Events:            make([]showEventJSON, 0, len(events.Rows)),
 		Truncated:         events.Truncated,
@@ -937,6 +977,7 @@ func buildShowJSON(header, events memory.Result) showJSONData {
 		InjectionFlags:    header.InjectionFlags + events.InjectionFlags,
 		Source:            source,
 		ReplicaAgeSeconds: age,
+		Ingest:            ingest,
 	}
 	if len(header.Rows) > 0 && len(header.Rows[0]) >= 12 {
 		out.Session = buildSessionSummaryJSON(header.Rows[0])
@@ -972,6 +1013,7 @@ func buildSessionsJSON(res memory.Result) sessionsJSONData {
 		InjectionFlags:    res.InjectionFlags,
 		Source:            res.Source,
 		ReplicaAgeSeconds: res.ReplicaAgeSeconds,
+		Ingest:            res.Ingest,
 	}
 	for _, row := range res.Rows {
 		if len(row) < 12 {

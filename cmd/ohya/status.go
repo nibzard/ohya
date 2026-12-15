@@ -734,9 +734,9 @@ func buildStatusInstance(view observe.InstanceView, nowMS int64, probe func(int)
 	instance.Scope = snapshot.Instance.Scope
 	instance.UptimeMS = &snapshot.UptimeMS
 	instance.SampledWallMS = &snapshot.SampledWallMS
-	age := max(nowMS-snapshot.SampledWallMS, 0)
-	instance.SampleAgeMS = &age
-	instance.Fresh = age <= observe.SnapshotStaleAge.Milliseconds()
+	liveness := snapshot.Liveness(nowMS, probe)
+	instance.SampleAgeMS = &liveness.AgeMS
+	instance.Fresh = liveness.Fresh
 	instance.Stopped = snapshot.Stopped
 	instance.Counters = snapshot.Counters
 	instance.Gauges = snapshot.Gauges
@@ -744,18 +744,18 @@ func buildStatusInstance(view observe.InstanceView, nowMS int64, probe func(int)
 	instance.Resources = snapshot.Resources
 	instance.WriteErrors = snapshot.WriteErrors
 	instance.Truncated = snapshot.Truncated
-	if snapshot.Stopped {
-		instance.Process = "stopped"
+	switch {
+	case liveness.Stopped:
+		instance.Process = observe.ProcessStopped
 		instance.ProcessDetail = "process shut down cleanly"
-	} else {
-		instance.Process = probe(snapshot.Instance.PID)
-		if instance.Process == "running" && !instance.Fresh {
-			instance.Process = "unknown"
-			instance.ProcessDetail = "a process holds the pid but the newest snapshot is stale: stalled process or pid reuse"
-		}
-		if instance.Process == "dead" {
-			instance.ProcessDetail = "no process holds the pid of the newest snapshot"
-		}
+	case liveness.Probe == observe.ProcessDead:
+		instance.Process = observe.ProcessDead
+		instance.ProcessDetail = "no process holds the pid of the newest snapshot"
+	case liveness.Probe == observe.ProcessRunning && !liveness.Fresh:
+		instance.Process = observe.ProcessUnknown
+		instance.ProcessDetail = "a process holds the pid but the newest snapshot is stale: stalled process or pid reuse"
+	default:
+		instance.Process = liveness.Probe
 	}
 	instance.Sources = statusSourcesFromGauges(snapshot.Gauges)
 	instance.Excluded = statusAgentGauge(snapshot.Gauges, "discovery_excluded")

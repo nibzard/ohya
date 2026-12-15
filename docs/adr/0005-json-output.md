@@ -151,6 +151,12 @@ Timestamps are RFC 3339 UTC strings.
   `replica_age_seconds` is the age of the replica in seconds. The command
   prints one warning line on stderr in the text mode and in the JSON mode,
   and exits 0.
+- `sql`, `search`, `show`, and `sessions` add `ingest` when they read a hub
+  database, locally or over `--remote` (amendment of 2026-12-15): an object
+  with `state` and, when a snapshot exists, `age_seconds`, the age of the
+  newest snapshot of the ingest instance under Section "Amendment
+  (2026-12-15): the recall commands name the state of the ingest". The
+  field is absent when a command answers from a replica.
 - `fleet` (amendment of 2026-12-09): `since`, `until`, `partial`, optional
   `notes`, `runs`, `unread_runs`, the four outcome counts `done`,
   `blocked`, `no_close_out`, and `in_progress`, `tasks` (`[]` when empty),
@@ -494,3 +500,50 @@ version under the agent name `opencode`. Before this amendment, the line
 of a build with a changed OpenCode parser did not differ from the line of
 a build with the former one, so the comparison before `ohya rederive`
 could not tell the two binaries apart. No other key changed.
+
+## Amendment (2026-12-15): the recall commands name the state of the ingest
+
+A recall command read the hub database and reported the state of that
+database alone. The database holds no fact about the ingest that feeds it.
+When the ingest of the hub stopped, `ohya sessions`, `ohya search`, `ohya
+show`, `ohya sql`, and the MCP tool `sql` kept their exit code 0 and
+printed nothing on stderr, so an agent found the old sessions and no sign
+that new sessions were missing.
+
+Each result of `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions`
+now holds `ingest`, an object with `state` and, when a snapshot exists,
+`age_seconds`: the age of the newest snapshot that an instance with the
+role `ingest` published under the `observe/` tree of the state directory
+of the database. The same object is in the structured content and in the
+text content of the MCP tool `sql`, and in the reply of a `--remote`
+query, which the hub fills from its own tree. `state` is one of:
+
+- `fresh`: the newest snapshot is at most thirty seconds old and its
+  process runs. This is evidence of a recent pass, not proof that every
+  session is in the database.
+- `stale`: the snapshot is older than thirty seconds and its process still
+  runs. The limit is the one of `ohya status`, and both commands read the
+  same snapshot with the same rule.
+- `stopped`: no process holds the pid of the newest snapshot, or the
+  snapshot says that the process shut down. Sessions recorded after that
+  snapshot can be missing.
+- `unknown`: no instance with the role `ingest` published a readable
+  snapshot. `ohya ingest --once` and `--observe off` publish none.
+
+The text mode prints one line on stderr when the state is `stale` or
+`stopped`, in the text mode and in the JSON mode, like the warning of the
+replica fallback: `warning: ingest stopped; its last snapshot is 2h0m old,
+so recent sessions may be missing`. The exit code stays 0, because ADR
+0005 makes a non-zero exit a failed command: the answer about the stored
+sessions is correct, and a caller that treats a non-zero exit as a failed
+recall would lose it. A consumer that needs the state reads `ingest` in
+`data`, or the stderr line.
+
+The field is absent in three cases: a command that answers from a replica
+(`--replica`, or the fallback of a `--remote` command), because a device
+cannot know the state of the ingest on the hub and the replica already
+carries `source` and `replica_age_seconds`; a hub that predates this
+amendment; and an `observe/` tree that the command cannot read. The field
+describes the one ingest instance of the hub host. The ingest of a joined
+device uploads to the hub and publishes under the state directory of that
+device, so the hub does not report it.
