@@ -147,6 +147,43 @@ func (m *childServiceManager) stopAll() {
 	defer m.mu.Unlock()
 	_ = m.stopLocked(&m.ingest)
 	_ = m.stopLocked(&m.serve)
+	if !m.t.Failed() {
+		return
+	}
+	for _, child := range []struct {
+		name string
+		log  *bytes.Buffer
+	}{{serviceUnitName(false), m.ingestLog}, {serviceUnitName(true), m.serveLog}} {
+		if child.log != nil {
+			m.t.Logf("%s child output:\n%s", child.name, child.log.String())
+		}
+	}
+}
+
+func TestChildServiceManagerPrintsItsChildrenWhenTheTestFails(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run=^TestChildServiceManagerHelper$")
+	cmd.Env = append(os.Environ(), "OHYA_TEST_CHILD_SERVICE_MANAGER_HELPER=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		t.Fatalf("the helper must fail; output:\n%s", out)
+	}
+	for _, want := range []string{"memory service child output:", "ingest marker", "hub service child output:", "serve marker"} {
+		if !strings.Contains(string(out), want) {
+			t.Fatalf("the failed helper did not print %q; output:\n%s", want, out)
+		}
+	}
+}
+
+func TestChildServiceManagerHelper(t *testing.T) {
+	if os.Getenv("OHYA_TEST_CHILD_SERVICE_MANAGER_HELPER") != "1" {
+		t.Skip("helper of TestChildServiceManagerPrintsItsChildrenWhenTheTestFails")
+	}
+	m := newChildServiceManager(t, "hub.db", "state", "region.json", "claude")
+	m.mu.Lock()
+	m.ingestLog = bytes.NewBufferString("ingest marker\n")
+	m.serveLog = bytes.NewBufferString("serve marker\n")
+	m.mu.Unlock()
+	t.Fatal("forced failure")
 }
 
 type setupReportJSON struct {
