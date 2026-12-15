@@ -210,7 +210,7 @@ func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
 			continue
 		}
 		age := nowMS - view.Snapshot.SampledWallMS
-		if age <= observe.SnapshotStaleAge.Milliseconds() && observe.ProbePID(view.Snapshot.Instance.PID) == "running" {
+		if age <= observe.SnapshotStaleAge.Milliseconds() && observe.ProbePID(view.Snapshot.Instance.PID) == observe.ProcessRunning {
 			for _, role := range view.Snapshot.Instance.Roles {
 				liveRoles[role] = true
 			}
@@ -305,7 +305,7 @@ func isOmittedMetricsInstance(view observe.InstanceView, m instanceMetrics, live
 	if view.DecodeErr != "" || view.Snapshot == nil {
 		return false
 	}
-	if !view.Snapshot.Stopped && observe.ProbePID(view.Snapshot.Instance.PID) != "dead" {
+	if !view.Snapshot.Stopped && observe.ProbePID(view.Snapshot.Instance.PID) != observe.ProcessDead {
 		return false
 	}
 	if m.SampleCount == 0 || isEphemeralRoles(view.Snapshot.Instance.Roles) {

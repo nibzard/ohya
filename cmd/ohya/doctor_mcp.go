@@ -50,7 +50,7 @@ func checkMCPBuilds(observeDir, revision string, dirty bool, nowMS int64) []find
 			continue
 		}
 		age := nowMS - s.SampledWallMS
-		if age < 0 || age > observe.SnapshotStaleAge.Milliseconds() || observe.ProbePID(s.Instance.PID) != "running" {
+		if age < 0 || age > observe.SnapshotStaleAge.Milliseconds() || observe.ProbePID(s.Instance.PID) != observe.ProcessRunning {
 			continue
 		}
 		live++
