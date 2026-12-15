@@ -1,0 +1,11 @@
+Follow-up F42 of the fix campaign of the bug audit of 2026-12-11. The
+target make check-race runs ./... since b0fd74f, and it failed on main:
+TestHubSetupTwoStepFlow gave the stderr of its MCP child a plain buffer
+and reset that buffer while the child still ran. The race detector
+reported three races in one run.
+
+The child writes a childLog with a mutex now. The metrics child of the
+status test wrote its stdout and its stderr into one plain buffer, a
+second race that the detector did not report yet; it writes a childLog
+too. Three runs of the two tests under the race detector report no
+race. Only test files change.
