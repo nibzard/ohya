@@ -176,7 +176,7 @@ policy, and hub-derived `writer_id` as the MCP tools.
 
 | Surface | Does | Bounds |
 | --- | --- | --- |
-| `sql(query)` / `ohya sql` | One `SELECT` or read-only `PRAGMA` on a read-only connection | 5 s, 500 rows, 256 KiB, explicit truncation |
+| `sql(query)` / `ohya sql` | One `SELECT` or read-only `PRAGMA` on a read-only connection | 5 s, 500 rows, 44 KiB for `sql(query)` and 256 KiB for `ohya sql` by default, explicit truncation |
 | `annotate(operations)` / `ohya annotate` | Upserts or deletes JSON annotations on events; originals stay unchanged | 100 operations, 64 KiB per value, atomic |
 | `ohya://guides/*` | On-demand MCP guide resources for garbage-audit and analytics/review | Loaded only when requested |
 
