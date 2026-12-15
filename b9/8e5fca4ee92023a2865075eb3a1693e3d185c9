@@ -1,0 +1,4 @@
+Fix of the bug audit of 2026-12-11, unit cmd-setup-cloud.
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+
+L52 (fix): fixed. Commit: 3e20f3b. Test: TestPairAuthHintOmitsReservedAndRevoked (cmd/ohya/pair_test.go). The paired-without-credential refusal names its cause and two ways out, reserved and revoked keep no hint; proof: with main's join.go the paired case lacked the paired hint.
