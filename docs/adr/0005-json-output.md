@@ -519,28 +519,28 @@ text content of the MCP tool `sql`, and in the reply of a `--remote`
 query, which the hub fills from its own tree. `state` is one of:
 
 - `fresh`: the newest snapshot is at most thirty seconds old and its
-  process runs. This is evidence of a recent pass, not proof that every
-  session is in the database.
-- `stale`: the snapshot is older than thirty seconds and its process still
-  runs. The limit is the one of `ohya status`, and both commands read the
-  same snapshot with the same rule.
+  process runs, or the command cannot probe that process. This is
+  evidence of a recent pass, not proof that every session is in the
+  database.
+- `stale`: the snapshot is older than thirty seconds and its process
+  runs or cannot be probed. The limit is the one of `ohya status`, and
+  both commands read the same snapshot with the same rule.
 - `stopped`: no process holds the pid of the newest snapshot, or the
   snapshot says that the process shut down. Sessions recorded after that
   snapshot can be missing.
 - `unknown`: no instance with the role `ingest` published a readable
   snapshot. `ohya ingest --once` and `--observe off` publish none.
 
-The text mode prints one line on stderr when the state is `stale` or
-`stopped`, in the text mode and in the JSON mode, like the warning of the
-replica fallback: `warning: ingest stopped; its last snapshot is 2h0m old,
-so recent sessions may be missing`. The exit code stays 0, because ADR
-0005 makes a non-zero exit a failed command: the answer about the stored
-sessions is correct, and a caller that treats a non-zero exit as a failed
-recall would lose it. A consumer that needs the state reads `ingest` in
-`data`, or the stderr line. `ohya show` prints the line also when no
-session has the given id, before its error: the session can be missing
-because the ingest stopped. That command keeps exit 1 with
-`session_not_found`.
+Both modes print one line of text on stderr when the state is `stale` or
+`stopped`, like the warning of the replica fallback: `warning: ingest
+stopped; its last snapshot is 2h0m old, so recent sessions may be
+missing`. The exit code stays 0, because ADR 0005 makes a non-zero exit a
+failed command: the answer about the stored sessions is correct, and a
+caller that treats a non-zero exit as a failed recall would lose it. A
+consumer that needs the state reads `ingest` in `data`, or the stderr
+line. `ohya show` prints the line also when no session has the given id,
+before its error: the session can be missing because the ingest stopped.
+That command keeps exit 1 with `session_not_found`.
 
 The field is absent in three cases: a command that answers from a replica
 (`--replica`, or the fallback of a `--remote` command), because a device

@@ -16,7 +16,7 @@ import (
 
 const ingestAgeSlackSeconds = 5
 
-func seedEngineIngest(t *testing.T, observeDir string, pid int, age time.Duration) {
+func seedEngineInstance(t *testing.T, observeDir string, role observe.Role, pid int, age time.Duration) {
 	t.Helper()
 	const id = "0123456789abcdef0123456789abcdef"
 	if err := os.MkdirAll(filepath.Join(observeDir, id), 0o700); err != nil {
@@ -28,7 +28,7 @@ func seedEngineIngest(t *testing.T, observeDir string, pid int, age time.Duratio
 		Instance: observe.Instance{
 			InstanceID:  id,
 			PID:         pid,
-			Roles:       []string{string(observe.RoleIngest)},
+			Roles:       []string{string(role)},
 			StartWallMS: now.Add(-time.Hour).UnixMilli(),
 		},
 		UptimeMS:      int64(time.Hour / time.Millisecond),
@@ -55,26 +55,27 @@ func TestQueryResultCarriesTheIngestState(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		name    string
-		seed    bool
+		role    observe.Role
 		pid     int
 		age     time.Duration
 		want    observe.IngestState
 		wantAge *int64
 	}{
 		{name: "absent when the engine reads a replica"},
-		{name: "unknown under a tree without an ingest instance", seed: true, want: observe.IngestUnknown},
-		{name: "fresh", seed: true, pid: os.Getpid(), age: time.Second, want: observe.IngestFresh, wantAge: ptrInt64(1)},
-		{name: "stale", seed: true, pid: os.Getpid(), age: 2 * time.Minute, want: observe.IngestStale, wantAge: ptrInt64(120)},
-		{name: "stopped", seed: true, pid: deadPID, age: 2 * time.Hour, want: observe.IngestStopped, wantAge: ptrInt64(7200)},
+		{name: "unknown when the observe tree does not exist", want: observe.IngestUnknown},
+		{name: "unknown under a tree with no ingest instance", role: observe.RoleMCP, pid: os.Getpid(), age: time.Second, want: observe.IngestUnknown},
+		{name: "fresh", role: observe.RoleIngest, pid: os.Getpid(), age: time.Second, want: observe.IngestFresh, wantAge: ptrInt64(1)},
+		{name: "stale", role: observe.RoleIngest, pid: os.Getpid(), age: 2 * time.Minute, want: observe.IngestStale, wantAge: ptrInt64(120)},
+		{name: "stopped", role: observe.RoleIngest, pid: deadPID, age: 2 * time.Hour, want: observe.IngestStopped, wantAge: ptrInt64(7200)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			observeDir := ""
-			if tc.seed {
+			if tc.want != "" {
 				observeDir = filepath.Join(t.TempDir(), "observe")
 			}
 			e := newTestEngine(t, Options{ObserveDir: observeDir})
-			if tc.pid != 0 {
-				seedEngineIngest(t, observeDir, tc.pid, tc.age)
+			if tc.role != "" {
+				seedEngineInstance(t, observeDir, tc.role, tc.pid, tc.age)
 			}
 			r := mustQuery(t, e, `SELECT count(*) AS n FROM events`)
 			switch {
@@ -100,8 +101,8 @@ func TestQueryResultCarriesTheIngestState(t *testing.T) {
 
 func TestFailedQueryResultHoldsNoIngestState(t *testing.T) {
 	observeDir := filepath.Join(t.TempDir(), "observe")
-	seedEngineIngest(t, observeDir, os.Getpid(), time.Second)
 	e := newTestEngine(t, Options{ObserveDir: observeDir})
+	seedEngineInstance(t, observeDir, observe.RoleIngest, os.Getpid(), time.Second)
 	r, err := e.Query(t.Context(), `DELETE FROM events`)
 	if !errors.Is(err, ErrDenied) {
 		t.Fatalf("error = %v, want ErrDenied", err)

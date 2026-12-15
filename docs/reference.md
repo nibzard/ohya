@@ -1057,14 +1057,15 @@ holds `ingest`, the state of the ingest that feeds the database it read
 with `state` and, when a snapshot exists, `age_seconds`, the age of the
 newest snapshot that the instance with the role `ingest` published under
 the `observe/` tree of the state directory of the database. `state` is
-`fresh` (the snapshot is at most thirty seconds old and its process runs),
-`stale` (older, and the process still runs), `stopped` (no process holds
-the pid, or the process shut down), or `unknown` (no snapshot:
+`fresh` (the snapshot is at most thirty seconds old and its process runs
+or cannot be probed), `stale` (older, and the process runs or cannot be
+probed), `stopped` (no process holds the pid, or the process shut down),
+or `unknown` (no snapshot:
 `ohya ingest --once` and `--observe off` publish none). `ohya status` reads
-the same snapshot with the same limit of thirty seconds. In the text mode,
-a `stale` or `stopped` ingest prints one line on stderr, in the text mode
-and in the JSON mode, and the exit code stays 0: the answer about the
-stored sessions is correct, and a consumer that needs the state reads
+the same snapshot with the same limit of thirty seconds. A `stale` or
+`stopped` ingest prints one line on stderr, in the text mode and in the
+JSON mode, and the exit code stays 0: the answer about the stored
+sessions is correct, and a consumer that needs the state reads
 `ingest` in `data`:
 
 ```
