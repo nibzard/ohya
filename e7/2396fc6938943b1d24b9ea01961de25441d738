@@ -1,0 +1,11 @@
+Follow-up F41 of the fix campaign of the bug audit of 2026-12-11. The
+review of the unit ingest-field in wave 3b found two gaps. The
+documents said that fresh means that the process of the ingest runs,
+while the code also reports fresh when it cannot probe the process.
+The engine test seeded no observe tree for the case unknown.
+
+ADR 0005 and docs/reference.md now state the rule of ReadIngest: fresh
+when the process runs or cannot be probed; stale and stopped in the
+same way. The test seeds an instance of another role under the tree. A
+mutation that ignores the role fails the engine case and two tests of
+internal/observe.
