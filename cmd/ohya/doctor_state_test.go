@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/setup"
 )
 
@@ -38,5 +40,32 @@ func TestDoctorExplicitJoinStateTakesTheParentAsTheSetupState(t *testing.T) {
 	integration := soleFinding(t, data.Findings, "setup:service")
 	if integration.Severity != sevOK {
 		t.Fatalf("setup:service finding = %+v; want the receipt of the parent setup state", integration)
+	}
+}
+
+func TestDoctorUnusableCredentialIsAnIdentityError(t *testing.T) {
+	stateDir := t.TempDir()
+	id, err := device.LoadOrCreate(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := filepath.Join(stateDir, device.CredentialFileName)
+	writeFile(t, credential, "{not json")
+
+	f := checkDeviceIdentity(stateDir)
+	if f.Severity != sevError || !strings.Contains(f.Detail, device.CredentialFileName) || strings.Contains(f.Detail, id) {
+		t.Fatalf("finding = %+v; want an error that names the credential and no device ID", f)
+	}
+	_, findings := checkJoinState(doctorOptions{stateDir: stateDir})
+	if join := soleFinding(t, findings, "join_state"); f.Remedy != credentialRemedy || join.Remedy != credentialRemedy {
+		t.Fatalf("remedies = %q and %q; want the remedy of the credential in both checks", f.Remedy, join.Remedy)
+	}
+
+	if err := os.Remove(credential); err != nil {
+		t.Fatal(err)
+	}
+	f = checkDeviceIdentity(stateDir)
+	if f.Severity != sevOK || !strings.Contains(f.Detail, id) {
+		t.Fatalf("finding = %+v; want the device that %s names", f, device.FileName)
 	}
 }

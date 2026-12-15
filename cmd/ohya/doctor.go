@@ -423,7 +423,11 @@ func stoppedAt(ctx context.Context, hub *store.DB, agent string, s watch.SourceS
 const pairedIdentityRemedy = "restore device.json from a backup, or delete it when only ohya join uses this state directory; credential.json preserves the device identity"
 
 func checkDeviceIdentity(stateDir string) finding {
-	if cred, err := device.LoadCredential(stateDir); err == nil {
+	if cred, err := device.LoadCredential(stateDir); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return finding{Check: "device_identity", Severity: sevError,
+			Detail: err.Error(),
+			Remedy: credentialRemedy}
+	} else if err == nil {
 		err := device.CheckPairedIdentity(stateDir, cred)
 		switch {
 		case errors.Is(err, device.ErrIdentityMismatch):
@@ -470,7 +474,7 @@ func checkJoinState(o doctorOptions) (doctorJoinState, []finding) {
 	case err != nil:
 		return doctorJoinState{}, []finding{{Check: "join_state", Severity: sevError,
 			Detail: err.Error(),
-			Remedy: "restore credential.json from a backup, or have the hub revoke this device identity and re-pair with a new one"}}
+			Remedy: credentialRemedy}}
 	}
 	hubAddr, err := device.LoadHubAddress(o.stateDir)
 	switch {

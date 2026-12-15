@@ -189,7 +189,11 @@ acknowledged cursor with the given bound and reports a stop only when the
 parser stops exactly there. A source whose pending bytes parse is not
 stopped; it only waits for the next pass. The join-state check never
 prints the hub address — it is a secret because it holds the pre-shared
-key — and rejects an address that is not a valid tailcat address.
+key — and rejects an address that is not a valid tailcat address. The
+`device_identity` check names the device of `credential.json` when the
+state directory is paired. When that file cannot be read, the check
+reports an error that names the cause and no device ID, as `ohya
+status` does. Without a credential, `device.json` names the device.
 
 On a paired device — a credential and a valid saved hub address — doctor
 also dials the hub and adds two checks. `hub_transport` sends disco pings
