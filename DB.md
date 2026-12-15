@@ -1196,6 +1196,12 @@ WHERE events_cjk_fts MATCH '"' || cjk_bigrams('認証処理') || '"'
 ORDER BY f.rank LIMIT 10;
 ```
 
+The recipe also runs on a replica (`ohya sql --replica`, `ohya mcp
+--replica`, and the recall commands with `--replica`): every reader of a
+replica opens the database with the reader driver of the store, so the
+function exists there as on a hub
+([ADR 0025](docs/adr/0025-hosted-hub-contracts.md)).
+
 **Filter by model.** `sessions.model` keeps the first non-empty model the
 session's own records carried, so it is NULL for sessions whose records
 named none. Discover the values present on the hub first, then filter (one
