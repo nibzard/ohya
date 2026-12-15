@@ -1,0 +1,5 @@
+Fix of the bug audit of 2026-12-11, unit orphans-c (wave 3b).
+Report: /notes/2026-12-11-ohya-bug-and-orphan-audit.md
+Review in wave 3b: accept. Without the guard in observe.Delta,
+TestDeltaNeverReportsNegativeCounters fails at window_test.go:80, :83
+and :90.
