@@ -1,0 +1,9 @@
+Follow-up F28 of the fix log of 2026-12-12, from the note of audit
+entry M6 (cmd-recall, 5a681dd).
+Document only. The CJK recipe of DB.md needs cjk_bigrams(). Since
+M6, every reader of a replica opens the database with the reader
+driver of the store, so the recipe runs on a replica (ADR 0025,
+amendment of M6). One sentence after the recipe says so.
+The test TestReplicaReadersServeTheFunctionsOfTheStore
+(cmd/ohya/replica_test.go) pins the behavior.
+By hand. Report: /notes/2026-12-12-ohya-fix-log.md
