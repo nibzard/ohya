@@ -172,9 +172,9 @@ func TestSetupPreservesStablePackageManagerLink(t *testing.T) {
 	}
 }
 
-func childRunWrapper(t *testing.T) string {
+func childRunWrapper(t *testing.T, dir string) string {
 	t.Helper()
-	wrapper := filepath.Join(t.TempDir(), "ohya-wrapper")
+	wrapper := filepath.Join(dir, "ohya-wrapper")
 	quoted := "'" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "'"
 	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec "+quoted+" child-run \"$@\"\n"), 0700); err != nil {
 		t.Fatal(err)
@@ -197,7 +197,7 @@ func setupServiceHarness(t *testing.T) (run func(extra ...string) string, state 
 		return noOp, notLoaded
 	}
 	t.Cleanup(func() { serviceRunnersHook = previous })
-	binary := childRunWrapper(t)
+	binary := childRunWrapper(t, t.TempDir())
 	service, err := setup.ServicePlan(runtime.GOOS, home, state, binary, nil)
 	if err != nil {
 		t.Fatal(err)

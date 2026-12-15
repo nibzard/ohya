@@ -80,11 +80,7 @@ func TestRemoteSetupPairsAndResumes(t *testing.T) {
 		getenv:   func(k string) string { return env[k] },
 		unsetenv: func(k string) error { delete(env, k); return nil },
 	}
-	wrapper := filepath.Join(dir, "ohya-wrapper")
-	quoted := "'" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "'"
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec "+quoted+" child-run \"$@\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	wrapper := childRunWrapper(t, dir)
 	state := filepath.Join(dir, "setup-state")
 	base := []string{"--state", state, "--binary", wrapper, "--no-agents", "--no-service", "--no-modify-path", "--json"}
 	var stdout, stderr bytes.Buffer

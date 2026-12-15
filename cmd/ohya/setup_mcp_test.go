@@ -92,11 +92,7 @@ func TestSetupPrintsMCPServersOfAnotherBuildAfterARun(t *testing.T) {
 	dir := t.TempDir()
 	state := filepath.Join(dir, "state")
 	writeSetupMCPSnapshots(t, filepath.Join(state, "observe"), "old1234")
-	wrapper := filepath.Join(dir, "ohya-wrapper")
-	quoted := "'" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "'"
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec "+quoted+" child-run \"$@\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	wrapper := childRunWrapper(t, dir)
 	var stdout, stderr bytes.Buffer
 	args := []string{"--state", state, "--binary", wrapper, "--no-agents", "--no-service", "--no-modify-path"}
 	if err := runSetupCommandWith(args, &stdout, &stderr, setupRuntime{home: filepath.Join(dir, "home"), buildRevision: "new5678"}); err != nil {

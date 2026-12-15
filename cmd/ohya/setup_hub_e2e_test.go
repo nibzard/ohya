@@ -219,11 +219,7 @@ func TestHubSetupTwoStepFlow(t *testing.T) {
 		t.Fatal(err)
 	}
 	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
-	wrapper := filepath.Join(dir, "ohya-wrapper")
-	quoted := "'" + strings.ReplaceAll(os.Args[0], "'", "'\\''") + "'"
-	if err := os.WriteFile(wrapper, []byte("#!/bin/sh\nexec "+quoted+" child-run \"$@\"\n"), 0700); err != nil {
-		t.Fatal(err)
-	}
+	wrapper := childRunWrapper(t, dir)
 
 	manager := newChildServiceManager(t, hubDB, hubState, regionFile, claudeRoot)
 	env := map[string]string{}
