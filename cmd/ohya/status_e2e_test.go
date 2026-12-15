@@ -102,9 +102,9 @@ func TestStatusChildLifecycleHealthyKilledDisabled(t *testing.T) {
 	}
 
 	metricsCmd := exec.Command(os.Args[0], "child-run", "metrics", "--state", stateDir, "--db", filepath.Join(stateDir, "hub.db"), "--window", "1m", "--json")
-	var metricsOut bytes.Buffer
-	metricsCmd.Stdout = &metricsOut
-	metricsCmd.Stderr = &metricsOut
+	metricsOut := &childLog{}
+	metricsCmd.Stdout = metricsOut
+	metricsCmd.Stderr = metricsOut
 	runErr := metricsCmd.Run()
 	metricsCode := 0
 	if runErr != nil {
@@ -120,7 +120,7 @@ func TestStatusChildLifecycleHealthyKilledDisabled(t *testing.T) {
 		Data          metricsData `json:"data"`
 		Error         *jsonError  `json:"error"`
 	}
-	if err := json.Unmarshal(metricsOut.Bytes(), &metricsEnvelope); err != nil {
+	if err := json.Unmarshal([]byte(metricsOut.String()), &metricsEnvelope); err != nil {
 		t.Fatalf("metrics child output must decode: %v: %s", err, metricsOut.String())
 	}
 	if metricsEnvelope.Command != metricsSpec.name || metricsEnvelope.Error != nil {

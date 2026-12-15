@@ -303,14 +303,15 @@ func TestHubSetupTwoStepFlow(t *testing.T) {
 	client := mcp.NewClient(&mcp.Implementation{Name: "hub-setup-e2e", Version: "v0"}, nil)
 	mcpCtx, mcpCancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer mcpCancel()
+	mcpLog := &childLog{}
 	remoteFor := func() *exec.Cmd {
 		cmd := exec.Command(os.Args[0], "child-mcp", "--remote", "--state", filepath.Join(devState, "join"))
-		cmd.Stderr = &stderr
+		cmd.Stderr = mcpLog
 		return cmd
 	}
 	session, err := client.Connect(mcpCtx, &mcp.CommandTransport{Command: remoteFor()}, nil)
 	if err != nil {
-		t.Fatalf("remote mcp connect: %v; %s", err, stderr.String())
+		t.Fatalf("remote mcp connect: %v; %s", err, mcpLog.String())
 	}
 	defer session.Close()
 	var count struct {
