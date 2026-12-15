@@ -37,7 +37,6 @@ type stageRun struct {
 	inserted   int
 	sources    int
 	batches    int
-	parseCalls int
 	walPeak    int64
 	dbBytes    int64
 	verifyNote string
@@ -231,7 +230,6 @@ func runStagedIngest(t *testing.T, name string, corpora []fixgen.AgentFiles,
 					t.Fatal(err)
 				}
 				run.parse += time.Since(t3)
-				run.parseCalls++
 				run.parsed += len(res.Events)
 				if len(res.Events) > 0 {
 					t4 := time.Now()
@@ -337,7 +335,6 @@ func TestIngestStageAttribution(t *testing.T) {
 		logStageRun(t, run)
 		baseline = run
 	}
-	runs["baseline"] = baseline
 	base := baseline.wall
 
 	for _, diag := range stageDiagnosticsFor(stageEnvList("OHYA_STAGE_DIAG", "sync-off,fts-off,no-checkpoint")) {
