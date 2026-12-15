@@ -260,6 +260,11 @@ func TestNewCanaryPlanDeterministicAndDistinct(t *testing.T) {
 		}
 		agents = append(agents, s.Agent)
 	}
+	slices.Sort(agents)
+	agents = slices.Compact(agents)
+	if !slices.Equal(agents, []string{"claude", "codex", "pi"}) {
+		t.Fatalf("planting agents = %v; want at least one fact on each of claude, codex, and pi", agents)
+	}
 	correctionAt, originalAt := -1, -1
 	for i, s := range facts {
 		if strings.Contains(s.Fact, "Correction to an earlier decision") {
