@@ -1898,7 +1898,8 @@ def cmd_selftest(args):
     prepare(spec)
     run = RUNS / run_id
     repo, home = run / 'sandbox' / 'repo', run / 'sandbox' / 'home'
-    sh(['git', '-C', repo, 'apply', '-p1', str(HERE / 'reference' / ('ref-%s.patch' % task))], env=git_env(home))
+    sh(['git', '-C', repo, 'apply', '-p1', str(HERE / 'reference' / ('ref-%s%s.patch' % (task, CFG['suffix'])))],
+       env=git_env(home))
     git(repo, home, 'add', '-A', '--', '.', ':(exclude)' + PLANT_FILE)
     git(repo, home, 'commit', '-q', '-m', 'Reference solution')
     for name in ('gocache', 'gopath'):
