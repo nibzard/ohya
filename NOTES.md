@@ -77,6 +77,14 @@ Each bullet below cites its source line there.
   `testdata/recall/`. No curated question has more than three
   (archive L88).
 
+- Ablation round 2 (`audit/ablation/PROTOCOL-r2.md`) stopped on
+  2026-12-16 at 1 of 9 valid scored runs (`run-07`). Runs 01 to 06 hit the
+  5-hour usage limit of the model plan (answer 429, code 1308) and need a
+  repeat; `run-08` and `run-09` did not run. Claude Code then stopped the
+  batch for low host memory. One session of 45 minutes uses a large part
+  of the 5-hour limit, so start each batch after a reset, with fewer runs.
+  Resume: `ABLATION_ROUND=2 harness.py batch <runs>`.
+
 ## Unverified format facts
 
 - Claude Code retention of 30 days explains the observed dates, but the
