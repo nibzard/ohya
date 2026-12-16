@@ -1440,11 +1440,14 @@ func TestIngestReportsARepeatedSourceFailureOnce(t *testing.T) {
 		t.Fatalf("the same failure over three passes is reported %d times, want once:\n%s", n, stderr.String())
 	}
 
-	if err := os.Remove(session); err != nil {
+	aside := filepath.Join(t.TempDir(), "main-session.jsonl")
+	if err := os.Rename(session, aside); err != nil {
 		t.Fatal(err)
 	}
 	poll(0)
-	copyFixture(t, session, "main-session.jsonl")
+	if err := os.Rename(aside, session); err != nil {
+		t.Fatal(err)
+	}
 	poll(1)
 	if n := strings.Count(stderr.String(), "\n"); n != 3 {
 		t.Fatalf("after the file went missing and returned, the diagnostics = %d lines, want the disappearance and the failure again:\n%s", n, stderr.String())
