@@ -1,0 +1,1 @@
+Context: v0.11.0 qualification on the MacBook Pro failed make check on arm64 and amd64 at 7a3ce49. A bisect on the Mac traced each failure to the commit that added the test (e4d233c, aae4d47, 6257c17, 62a4955, d9e2e7a, 30984e5); production code had no macOS regression. registry, cloudclient, and memory-e2e hangs came from two suites running at once and passed alone.
