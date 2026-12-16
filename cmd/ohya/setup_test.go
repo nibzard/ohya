@@ -182,6 +182,13 @@ func childRunWrapper(t *testing.T, dir string) string {
 	return wrapper
 }
 
+func serviceArgs(args ...string) string {
+	if runtime.GOOS == "darwin" {
+		return "<string>" + strings.Join(args, "</string><string>") + "</string>"
+	}
+	return `"` + strings.Join(args, `" "`) + `"`
+}
+
 func setupServiceHarness(t *testing.T) (run func(extra ...string) string, state string) {
 	t.Helper()
 	home := filepath.Join(t.TempDir(), "home")
@@ -247,7 +254,7 @@ func TestSetupServicePassesTheCodexArchivedRoot(t *testing.T) {
 	codexHome := filepath.Join(t.TempDir(), "codex")
 	t.Setenv("CODEX_HOME", codexHome)
 	unit := run()
-	for _, want := range []string{`"--codex-root" "` + filepath.Join(codexHome, "sessions") + `"`, `"--codex-archived-root" "` + filepath.Join(codexHome, "archived_sessions") + `"`} {
+	for _, want := range []string{serviceArgs("--codex-root", filepath.Join(codexHome, "sessions")), serviceArgs("--codex-archived-root", filepath.Join(codexHome, "archived_sessions"))} {
 		if !strings.Contains(unit, want) {
 			t.Fatalf("the unit lacks %s:\n%s", want, unit)
 		}
@@ -270,7 +277,7 @@ func TestSetupServicePassesAnEmptyCodexArchivedRoot(t *testing.T) {
 	t.Setenv("CODEX_HOME", "")
 	run, _ := setupServiceHarness(t)
 	unit := run("--codex-archived-root", "")
-	if !strings.Contains(unit, `"--codex-archived-root" ""`) {
+	if !strings.Contains(unit, serviceArgs("--codex-archived-root", "")) {
 		t.Fatalf("the unit lacks the empty archived root:\n%s", unit)
 	}
 

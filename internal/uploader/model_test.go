@@ -113,8 +113,12 @@ func newSyncModel(t *testing.T) *syncModel {
 	f := newFixture(t, opts)
 	m := &syncModel{t: t, f: f, hubPath: filepath.Join(t.TempDir(), "hub.db"), opts: opts}
 	m.startHub()
+	dir, err := filepath.EvalSymlinks(f.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i, session := range []string{sessA, sessB} {
-		s := &modelSource{path: filepath.Join(f.dir, fmt.Sprintf("s%d.jsonl", i)), session: session}
+		s := &modelSource{path: filepath.Join(dir, fmt.Sprintf("s%d.jsonl", i)), session: session}
 		writeFile(t, s.path, "")
 		m.sources = append(m.sources, s)
 	}

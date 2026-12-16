@@ -77,7 +77,14 @@ func TestFixtureGolden(t *testing.T) {
 
 func driveFixture(t *testing.T, fixture, layout string) string {
 	t.Helper()
-	home, state := t.TempDir(), t.TempDir()
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	placed := filepath.Join(home, layout)
 	if err := os.MkdirAll(filepath.Dir(placed), 0o755); err != nil {
 		t.Fatal(err)

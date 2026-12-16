@@ -288,8 +288,8 @@ func TestStaleSQLiteTempDirsAreTheDirectoriesOfDeadProcessesOfOneUser(t *testing
 
 func TestSQLiteTempDirParentsStartAtTheSystemTemporaryDirectory(t *testing.T) {
 	parents := sqliteTempDirParents()
-	if len(parents) == 0 || parents[0] != os.TempDir() {
-		t.Fatalf("the parents of the SQLite temporary directory are %v; want %s first", parents, os.TempDir())
+	if len(parents) == 0 || parents[0] != filepath.Clean(os.TempDir()) {
+		t.Fatalf("the parents of the SQLite temporary directory are %v; want %s first", parents, filepath.Clean(os.TempDir()))
 	}
 	t.Setenv("TMPDIR", "/var/tmp")
 	if got, want := sqliteTempDirParents(), []string{"/var/tmp", "/usr/tmp", "/tmp"}; !slices.Equal(got, want) {

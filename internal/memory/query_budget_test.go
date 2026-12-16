@@ -1510,7 +1510,10 @@ func TestTemporaryDataBytesCountsUnlinkedFiles(t *testing.T) {
 }
 
 func TestSpillWatcherRecoversItsDirectoryAndStopsPolling(t *testing.T) {
-	dir := t.TempDir()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	failure := errors.New("no temporary directory")
 	available := false
 	calls := 0

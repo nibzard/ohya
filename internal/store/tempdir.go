@@ -75,7 +75,7 @@ func createSQLiteTempDir(name string, parents []string) (string, error) {
 }
 
 func sqliteTempDirParents() []string {
-	parents := []string{os.TempDir()}
+	parents := []string{filepath.Clean(os.TempDir())}
 	for _, parent := range []string{"/var/tmp", "/usr/tmp", "/tmp"} {
 		if parent != parents[0] {
 			parents = append(parents, parent)

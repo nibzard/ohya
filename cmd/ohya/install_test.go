@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -108,7 +109,7 @@ func TestInstallCommandRestoresPreviousExecutableOnFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			oldUnit, err := setup.ServicePlan("linux", home, stateDir, target, []string{"ingest", "--state", stateDir})
+			oldUnit, err := setup.ServicePlan(runtime.GOOS, home, stateDir, target, []string{"ingest", "--state", stateDir})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -136,7 +137,7 @@ func TestInstallCommandRestoresPreviousExecutableOnFailure(t *testing.T) {
 			starts := 0
 			serviceRunnersHook = func() (func(context.Context, []string) error, func(context.Context, []string) error) {
 				run := func(_ context.Context, args []string) error {
-					if strings.Contains(strings.Join(args, " "), "restart ohya.service") {
+					if command := strings.Join(args, " "); strings.Contains(command, "restart ohya.service") || strings.Contains(command, "kickstart -k") {
 						starts++
 						if tc.failure == "start" && starts == 1 {
 							return errors.New("new service failed")

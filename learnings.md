@@ -1,5 +1,21 @@
 # Project learnings
 
+## 2026-12-16 · macOS test paths
+
+- On macOS, `t.TempDir()` returns a path under `/var`, and `/var` is a
+  link to `/private/var`. The watcher stores the resolved path. A test
+  that compares a stored path or scrubs a command output must resolve
+  its temporary directory with `filepath.EvalSymlinks` first.
+- `os.TempDir()` keeps the trailing slash of `TMPDIR` on macOS. Clean
+  it before you compare it with a joined path.
+- A test that plans a service must use `runtime.GOOS`. A Linux unit on
+  a Mac fails with "setup receipt belongs to another service".
+- Six tests added between v0.10.0 and v0.11.0 failed only on macOS.
+  Run `go test ./...` on the Mac before the release qualification.
+- Run the Mac architectures one after the other. Two suites at the same
+  time, one under Rosetta, made `registry`, `cloudclient`, and
+  `memory-e2e` hang until the timeout. Each passes alone.
+
 ## 2026-12-15 · Recent recall and ingest progress
 
 - A fresh ingest snapshot proves recent publication. A completed pass
