@@ -100,3 +100,7 @@ The client checks the final page digest and the file hash in one pass
 over the staged database. Measure this pass and the initial copy on
 large replicas before adding a persistent page index. An incremental
 check must still detect damage to pages absent from the delta.
+
+- 2026-12-16. A lost response to a replica token request can leave an
+  unused credential on the server. Check `tla/ReplicaEnrollment.tla`
+  and design a retry that survives a lost response before broad rollout.

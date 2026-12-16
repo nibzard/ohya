@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/nibzard/ohya/internal/cloudclient"
+	"github.com/nibzard/ohya/internal/replica"
 )
 
 var cloudSpec = commandSpec{
@@ -23,6 +24,7 @@ var cloudSpec = commandSpec{
 enroll    start a cloud checkout session and print pending enrollment details
 poll      poll enrollment status with a bearer token from an env var
 status    inspect remote managed hub status and backup lag
+replica   enroll and sync an offline copy of a managed hub
 export    download and verify a standalone hub archive
 migrate   move a self-hosted hub into Ohya Cloud in resumable steps`,
 	examples: []string{
@@ -44,6 +46,8 @@ func runCloudCommand(args []string, stdout, stderr io.Writer) error {
 		return runCloudEnroll(rest, stdout, stderr)
 	case "poll":
 		return runCloudPoll(rest, stdout, stderr)
+	case "replica":
+		return runCloudReplica(rest, stdout, stderr)
 	case "status":
 		return runCloudStatus(rest, stdout, stderr)
 	case "export":
@@ -315,4 +319,39 @@ func runCloudExport(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "exported hub=%s generation=%d sha256=%s to %s\n", exp.HubID, exp.Generation, exp.SHA256, exp.OutDir)
 	return nil
+}
+
+func runCloudReplica(args []string, stdout, stderr io.Writer) error {
+	spec := commandSpec{name: "ohya cloud replica", synopsis: "enroll and sync a local replica", usageLine: "ohya cloud replica --hub ID [flags]", description: "Requests a read-only replica token on first use. Later runs reuse the local token. Set OHYA_CLOUD_URL and OHYA_CLOUD_TOKEN for enrollment."}
+	c := newCommandFlags(spec)
+	endpoint := c.fs.String("endpoint", "", cloudEndpointUsage)
+	hub := c.fs.String("hub", "", "managed hub `id`")
+	env := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment variable holding the cloud token")
+	state := c.fs.String("state", "", "replica state directory (defaults to ~/.ohya/replica)")
+	asJSON := c.fs.Bool("json", false, "print one JSON object")
+	if err := c.parse(args, stdout); err != nil {
+		return err
+	}
+	if c.fs.NArg() != 0 || *hub == "" {
+		return c.usageErrorf("specify --hub and no positional arguments")
+	}
+	ep, err := cloudEndpointFlag(c, *endpoint)
+	if err != nil {
+		return err
+	}
+	client, err := cloudclient.New(ep)
+	if err != nil {
+		return c.usageErrorf("invalid cloud endpoint")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return err
+	}
+	dir := defaultReplicaDir(home, *state)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := replica.ConnectCloud(ctx, dir, client, *hub, strings.TrimSpace(os.Getenv(*env))); err != nil {
+		return jsonFailurePrint(*asJSON, stdout, spec.name, err)
+	}
+	return syncReplica(ctx, dir, spec.name, *asJSON, stdout, stderr)
 }

@@ -993,3 +993,14 @@ Three mutations tested against `ArchivePacking.cfg` on 2026-12-14:
 - Zstandard frame compression, SHA-256 checksums, byte-for-byte candidate
   verification, and physical space checks are covered by Go tests in
   `internal/store` and `internal/storeanalysis`.
+
+## Replica enrollment
+
+`ReplicaEnrollment.tla` models one directory under the replica lock.
+It covers three available tokens, a lost response, a conflicting file,
+a failed save, revocation after failure and repeated sync. An existing
+configuration stays in place. A sync uses only the saved token.
+A failed download never issues another token. The check reached 189
+distinct states on 2026-12-16. The model excludes external revocation
+and manual replacement of a configuration. A lost response can leave
+an unused server token. The model makes no claim that cleanup succeeds.

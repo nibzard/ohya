@@ -117,6 +117,10 @@ func runReplicaSync(args []string, stdout, stderr io.Writer) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	dir := defaultReplicaDir(home, *state)
+	return syncReplica(ctx, dir, spec.name, *asJSON, stdout, stderr)
+}
+
+func syncReplica(ctx context.Context, dir, name string, asJSON bool, stdout, stderr io.Writer) error {
 	res, err := replica.Sync(ctx, replica.SyncOptions{
 		Dir: dir,
 		OnSeedWait: func(wait time.Duration) {
@@ -128,10 +132,10 @@ func runReplicaSync(args []string, stdout, stderr io.Writer) error {
 			err = classify(err, "replica_not_ready", "run ohya replica enroll, then run ohya replica sync")
 		}
 		err = interruptFailure(err, stderr, "run the sync again; it continues from the last published state")
-		return jsonFailurePrint(*asJSON, stdout, spec.name, err)
+		return jsonFailurePrint(asJSON, stdout, name, err)
 	}
-	if *asJSON {
-		return printJSON(stdout, spec.name, res)
+	if asJSON {
+		return printJSON(stdout, name, res)
 	}
 	reason := ""
 	if res.Reason != "" {

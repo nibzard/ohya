@@ -479,7 +479,7 @@ row/byte truncation, and `>4 MiB` blobs on demand.
 `ohya cloud` manages hosted hubs via subcommands `estimate` (local size and
 plan summary; its text line marks the price as tax inclusive only for a plan
 that sets `tax_inclusive`), `enroll` (create Polar checkout and poll token),
-`poll` (retrieve one-time `ohya1` join code), `status`, `export` (download
+`poll` (retrieve one-time `ohya1` join code), `status`, `replica` (enroll and sync a local copy), `export` (download
 verified `.tar.zst` archive), and `migrate` (chunked seed upload, live
 page-delta catch-up, final delta, and handoff, with `--resume` and
 `--abort`). Each subcommand takes its endpoint from `--endpoint`, or from
@@ -487,7 +487,7 @@ the environment variable `OHYA_CLOUD_URL` when the flag is empty, and exits
 2 for a stray positional argument, like `join` and `service`.
 
 Every subcommand of `ohya cloud` (`estimate`, `enroll`, `poll`, `status`,
-`export`, and `migrate`) refuses an endpoint that does not use `https`. `http`
+`replica`, `export`, and `migrate`) refuses an endpoint that does not use `https`. `http`
 is accepted for a loopback IP address only, so the bearer token never travels
 over `http` to another host. A host name is not an IP address:
 `http://localhost` is refused, and `http://127.0.0.1:8080` is accepted. The
@@ -553,6 +553,19 @@ warning. The server answers `409 stale_delta` when it stores a delta with a
 higher number. This shows that the state file of the migration is an older
 copy. Abort the migration and start it again. A server of an older version
 ignores the attempt number.
+
+For a managed hub, set `OHYA_CLOUD_URL` and supply the enrollment poll
+token in `OHYA_CLOUD_TOKEN`. Run `ohya cloud replica --hub HUB_ID`.
+The command requests a scoped token and starts the first sync. It stores
+only the replica credential and its ID with the hub and endpoint in
+`replica_config.json` with mode `0600`. Use `--state` for a different
+directory. Each directory belongs to one hub and endpoint.
+
+After enrollment, unset `OHYA_CLOUD_TOKEN`. Use `ohya replica sync` for
+subsequent updates. If the first download fails, retry the same command.
+A saved configuration takes precedence over requesting a new token.
+A failure before the token response arrives can leave a token on the
+server without a corresponding file on the device.
 
 `ohya replica` manages optional local read-only replicas via `enroll` (writes
 `replica_config.json` with `0600` permissions), `sync` (atomic staged seed or

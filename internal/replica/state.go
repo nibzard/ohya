@@ -21,6 +21,7 @@ type Config struct {
 	EndpointURL string `json:"endpoint_url"`
 	HubID       string `json:"hub_id"`
 	Token       string `json:"token"`
+	TokenID     string `json:"token_id,omitempty"`
 }
 
 type State struct {

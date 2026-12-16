@@ -63,6 +63,9 @@ func Sync(ctx context.Context, opts SyncOptions) (SyncResult, error) {
 		return SyncResult{}, err
 	}
 	client := &http.Client{}
+	if cfg.TokenID != "" {
+		client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	nowFn := opts.Now
 	if nowFn == nil {
 		nowFn = time.Now
@@ -198,7 +201,7 @@ func retryAfter(h http.Header) time.Duration {
 func (c *syncer) applySeed(resp *http.Response) (State, error) {
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return State{}, newStatusError("GET seed", resp)
+		return State{}, c.statusError("GET seed", resp)
 	}
 	h := resp.Header
 	if gotHub := h.Get("X-Hub-ID"); gotHub != "" && gotHub != c.cfg.HubID {
@@ -514,11 +517,11 @@ func (c *syncer) readDeltas(pos uint64, cur State, sess **deltaSession, spool *s
 		return env, 0, "", err
 	}
 	if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusGone {
-		e := newStatusError("GET deltas", resp)
+		e := c.statusError("GET deltas", resp)
 		return env, 0, e.reason(), nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return env, 0, "", newStatusError("GET deltas", resp)
+		return env, 0, "", c.statusError("GET deltas", resp)
 	}
 	err = spool.absorb(resp.Body)
 	_ = resp.Body.Close()
@@ -655,7 +658,7 @@ type StatusError struct {
 
 func (e *StatusError) Unwrap() error { return ErrServer }
 
-func newStatusError(op string, resp *http.Response) *StatusError {
+func (c *syncer) statusError(op string, resp *http.Response) *StatusError {
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyMax))
 	_ = resp.Body.Close()
 	var body struct {
@@ -664,11 +667,20 @@ func newStatusError(op string, resp *http.Response) *StatusError {
 		} `json:"error"`
 	}
 	_ = json.Unmarshal(raw, &body)
+	if c.cfg.TokenID != "" {
+		raw = nil
+		if strings.Contains(body.Error.Code, c.cfg.Token) {
+			body.Error.Code = ""
+		}
+	}
 	return &StatusError{Op: op, Status: resp.StatusCode, Code: body.Error.Code,
 		Body: strings.TrimSpace(string(raw))}
 }
 
 func (e *StatusError) Error() string {
+	if e.Body == "" {
+		return fmt.Sprintf("replica: %s status %d", e.Op, e.Status)
+	}
 	return fmt.Sprintf("replica: %s status %d: %s", e.Op, e.Status, e.Body)
 }
 
