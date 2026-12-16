@@ -558,9 +558,19 @@ ignores the attempt number.
 `replica_config.json` with `0600` permissions), `sync` (atomic staged seed or
 ordered `OHYAD1` page deltas with automatic staged reseed on `409`/`410`), and
 `status` (generation, schema version, position, and staleness `age_seconds`).
+The field `last_sync_age_seconds` measures time since the last successful
+sync, including a check with no changes. The value is null if the time is
+unknown. The field `age_seconds` uses the last published change when
+available. An idle hub can have an old change and a recent sync. Neither
+field guarantees that all devices have uploaded their events.
+
 The `endpoint_url` of `status` is the endpoint of the last sync: a sync that
 follows an `enroll` with a new address for the same hub uses that address and
 writes it into the state file.
+A purge on the hub leaves offline copies unchanged. After the hub
+publishes the purge, run `ohya replica sync` on each authorized device.
+Revoking access does not erase the local database.
+
 Replica readers support both plain and packed Event storage. Before you
 pack a hub, update each replica client to a version with the archive
 decoder. Older clients can sync a packed database but fail to query
@@ -615,9 +625,12 @@ At the start, a sync compares the size and the modification time of
 digests. A database with another digest gives a seed with the reason
 `file_changed`. A missing database gives a seed with the reason
 `file_missing`. After the deltas, the sync compares the digest of the copy
-with the `db_sha256` of the last delta. A mismatch gives a seed with the
-reason `digest_mismatch`. The sync runs the integrity check of SQLite only
-when the server sends no digest. The text output of a reseed ends with
+with each digest supplied by the last delta. The field `db_sha256` checks
+the exact bytes. The field `state_sha256` checks the ordered pages with
+SQLite header bytes 24–27 and 92–99 set to zero. A mismatch gives a seed
+with the reason `digest_mismatch`. The sync runs the SQLite integrity check
+when both fields are absent. A seed can also supply `X-State-SHA256`.
+A failed seed check keeps the previous replica. The text output of a reseed ends with
 `reason=<code>`, and the JSON output has the field `reason`. The code is the
 code of the server, for example `delta_history_expired`, or `status_409`.
 

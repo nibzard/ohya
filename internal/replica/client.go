@@ -228,7 +228,6 @@ func (c *syncer) applySeed(resp *http.Response) (State, error) {
 		FormatVersion:   fmtVer,
 		SchemaVersion:   schemaVer,
 		AppliedPosition: pos,
-		AppliedAtMS:     c.now().UnixMilli(),
 		CommittedAtMS:   committedMS,
 	}
 	if err := os.MkdirAll(c.opts.Dir, 0o700); err != nil {
@@ -267,6 +266,15 @@ func (c *syncer) applySeed(resp *http.Response) (State, error) {
 	if wantDB != "" && gotDB != wantDB {
 		return State{}, fmt.Errorf("replica: seed sha256 %s != %s", gotDB, wantDB)
 	}
+	if wantState := h.Get("X-State-SHA256"); wantState != "" {
+		disk, state, err := stagedDigests(c.ctx, staged.path)
+		if err != nil {
+			return State{}, err
+		}
+		if disk != gotDB || state != wantState {
+			return State{}, errDigestMismatch
+		}
+	}
 	if wantDB == "" {
 		if err := VerifySQLiteAndFTS(c.ctx, staged.path); err != nil {
 			return State{}, err
@@ -280,6 +288,7 @@ func (c *syncer) applySeed(resp *http.Response) (State, error) {
 			return State{}, err
 		}
 	}
+	st.AppliedAtMS = c.now().UnixMilli()
 	st.DBSHA256 = gotDB
 	if err := staged.publish(st, c.opts.HookBeforeStatePublish); err != nil {
 		return State{}, err
@@ -314,6 +323,7 @@ type deltaMeta struct {
 	CommittedAtMS int64
 	PayloadSHA256 string
 	DBSHA256      string
+	StateSHA256   string
 }
 
 func (m *deltaMeta) set(name string, raw json.RawMessage) error {
@@ -326,6 +336,8 @@ func (m *deltaMeta) set(name string, raw json.RawMessage) error {
 		return json.Unmarshal(raw, &m.CommittedAtMS)
 	case "payload_sha256":
 		return json.Unmarshal(raw, &m.PayloadSHA256)
+	case "state_sha256":
+		return json.Unmarshal(raw, &m.StateSHA256)
 	case "db_sha256":
 		return json.Unmarshal(raw, &m.DBSHA256)
 	}
@@ -340,6 +352,7 @@ type deltaSession struct {
 	pos       uint64
 	committed int64
 	dbSHA     string
+	stateSHA  string
 }
 
 func openDeltaSession(ctx context.Context, dir string, cur State) (*deltaSession, error) {
@@ -390,6 +403,7 @@ func (s *deltaSession) apply(m deltaMeta, b64 string) error {
 		s.committed = m.CommittedAtMS
 	}
 	s.dbSHA = m.DBSHA256
+	s.stateSHA = m.StateSHA256
 	return nil
 }
 
@@ -399,14 +413,20 @@ func (s *deltaSession) discard() {
 }
 
 func (s *deltaSession) publish(ctx context.Context, env deltaEnvelope, hook func() error, now time.Time) (State, error) {
-	got, err := FileSHA256(s.staged.path)
+	var got, state string
+	var err error
+	if s.stateSHA != "" {
+		got, state, err = stagedDigests(ctx, s.staged.path)
+	} else if s.dbSHA != "" {
+		got, err = FileSHA256(s.staged.path)
+	}
 	if err != nil {
 		return State{}, err
 	}
-	if s.dbSHA != "" && got != s.dbSHA {
+	if state != s.stateSHA || (s.dbSHA != "" && got != s.dbSHA) {
 		return State{}, errDigestMismatch
 	}
-	if s.dbSHA == "" {
+	if s.dbSHA == "" && s.stateSHA == "" {
 		if err := VerifySQLiteAndFTS(ctx, s.staged.path); err != nil {
 			return State{}, err
 		}

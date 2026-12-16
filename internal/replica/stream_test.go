@@ -1403,3 +1403,27 @@ func TestSpaceGuardRequireNamesANeedThatFits(t *testing.T) {
 		}
 	}
 }
+
+func TestIdleCheckOnlyRefreshesLastSync(t *testing.T) {
+	ctx := context.Background()
+	_, path := createTestPrimaryDB(t, t.TempDir())
+	srv, ts := newFakeReplicaServer(t, "hub-idle", "tok", 8)
+	dir := enrolledDir(t, ts, "hub-idle", "tok")
+	if err := srv.publish(ctx, path, false, 1000); err != nil {
+		t.Fatal(err)
+	}
+	now := time.UnixMilli(2000)
+	opts := SyncOptions{Dir: dir, Now: func() time.Time { return now }}
+	mustSync(t, ctx, opts, "seeded")
+	now = now.Add(time.Hour)
+	mustSync(t, ctx, opts, "up_to_date")
+	ts.Close()
+	now = now.Add(time.Minute)
+	if _, err := Sync(ctx, opts); err == nil {
+		t.Fatal("offline sync succeeded")
+	}
+	st, err := LoadState(dir)
+	if err != nil || st.AppliedAtMS != 3602000 || st.CommittedAtMS != 1000 || AgeSeconds(st, now) != 3661 {
+		t.Fatal(err, st.AppliedAtMS, st.CommittedAtMS)
+	}
+}

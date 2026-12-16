@@ -43,6 +43,7 @@ type fakeDelta struct {
 	CommittedAtMS int64
 	PayloadSHA256 string
 	DBSHA256      string
+	StateSHA256   string
 	Compressed    []byte
 }
 
@@ -59,6 +60,7 @@ type fakeReplicaServer struct {
 	seedComp    []byte
 	seedSHA     string
 	dbSHA       string
+	stateSHA    string
 	deltas      []fakeDelta
 	minRetained int
 	onSeedHook  func()
@@ -123,6 +125,7 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("X-Payload-SHA256", payloadSHA)
 		w.Header().Set("X-DB-SHA256", f.dbSHA)
+		w.Header().Set("X-State-SHA256", f.stateSHA)
 		if f.duringSeed == nil {
 			_, _ = w.Write(f.seedComp)
 			return
@@ -179,6 +182,7 @@ func (f *fakeReplicaServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 				"committed_at_ms": d.CommittedAtMS,
 				"payload_sha256":  d.PayloadSHA256,
 				"db_sha256":       d.DBSHA256,
+				"state_sha256":    d.StateSHA256,
 				"delta_b64":       base64.StdEncoding.EncodeToString(d.Compressed),
 			})
 		}
@@ -197,8 +201,8 @@ func (f *fakeReplicaServer) writeDeltasLast(w http.ResponseWriter, after uint64,
 		if i > 0 {
 			_, _ = io.WriteString(w, ",")
 		}
-		fmt.Fprintf(w, `{"base_position":%d,"position":%d,"committed_at_ms":%d,"payload_sha256":%q,"payload_bytes":%d,"db_sha256":%q,"delta_b64":"`,
-			d.BasePos, d.Pos, d.CommittedAtMS, d.PayloadSHA256, len(d.Compressed), d.DBSHA256)
+		fmt.Fprintf(w, `{"base_position":%d,"position":%d,"committed_at_ms":%d,"payload_sha256":%q,"payload_bytes":%d,"db_sha256":%q,"state_sha256":%q,"delta_b64":"`,
+			d.BasePos, d.Pos, d.CommittedAtMS, d.PayloadSHA256, len(d.Compressed), d.DBSHA256, d.StateSHA256)
 		enc := base64.NewEncoder(base64.StdEncoding, w)
 		if _, err := io.Copy(enc, bytes.NewReader(d.Compressed)); err != nil {
 			return

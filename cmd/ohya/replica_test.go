@@ -240,13 +240,17 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	}
 	var stEnv struct {
 		Data struct {
-			HubID      string `json:"hub_id"`
-			Generation uint64 `json:"generation"`
-			Ready      bool   `json:"ready"`
+			LastSyncAge *int64 `json:"last_sync_age_seconds"`
+			HubID       string `json:"hub_id"`
+			Generation  uint64 `json:"generation"`
+			Ready       bool   `json:"ready"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(stdout.Bytes(), &stEnv); err != nil {
 		t.Fatal(err)
+	}
+	if stEnv.Data.LastSyncAge == nil || *stEnv.Data.LastSyncAge < 0 {
+		t.Fatal("missing last sync age")
 	}
 	if stEnv.Data.HubID != "hub-cli-1" || stEnv.Data.Generation != 1 || !stEnv.Data.Ready {
 		t.Fatalf("unexpected replica status: %+v", stEnv.Data)

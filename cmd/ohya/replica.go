@@ -152,7 +152,7 @@ func runReplicaStatus(args []string, stdout io.Writer) error {
 		name:        "ohya replica status",
 		synopsis:    "show local replica sync state and freshness",
 		usageLine:   "ohya replica status [flags]",
-		description: "Reports local replica generation, applied position, schema version, and staleness age.",
+		description: "Reports local replica generation, applied position, schema version, and the ages of the last successful sync and the published change.",
 	}
 	c := newCommandFlags(spec)
 	state := c.fs.String("state", "", "replica state `directory` (defaults to ~/.ohya/replica)")
@@ -177,8 +177,13 @@ func runReplicaStatus(args []string, stdout io.Writer) error {
 	ready := dbErr == nil
 	now := time.Now()
 	age := replica.AgeSeconds(st, now)
+	var lastSyncAge *int64
+	syncAgeText := "unknown"
 	appliedAt := ""
 	if st.AppliedAtMS > 0 {
+		ageSeconds := max(int64(0), now.UnixMilli()-st.AppliedAtMS) / 1000
+		lastSyncAge = &ageSeconds
+		syncAgeText = fmt.Sprintf("%ds", ageSeconds)
 		appliedAt = time.UnixMilli(st.AppliedAtMS).UTC().Format(time.RFC3339)
 	}
 	committedAt := ""
@@ -187,23 +192,24 @@ func runReplicaStatus(args []string, stdout io.Writer) error {
 	}
 	if *asJSON {
 		return printJSON(stdout, spec.name, map[string]any{
-			"hub_id":           st.HubID,
-			"endpoint_url":     st.EndpointURL,
-			"generation":       st.Generation,
-			"format_version":   st.FormatVersion,
-			"schema_version":   st.SchemaVersion,
-			"applied_position": st.AppliedPosition,
-			"applied_at":       appliedAt,
-			"applied_at_ms":    st.AppliedAtMS,
-			"committed_at":     committedAt,
-			"committed_at_ms":  st.CommittedAtMS,
-			"age_seconds":      age,
-			"db_path":          replica.DBPath(dir),
-			"ready":            ready,
+			"hub_id":                st.HubID,
+			"endpoint_url":          st.EndpointURL,
+			"generation":            st.Generation,
+			"format_version":        st.FormatVersion,
+			"schema_version":        st.SchemaVersion,
+			"applied_position":      st.AppliedPosition,
+			"applied_at":            appliedAt,
+			"applied_at_ms":         st.AppliedAtMS,
+			"committed_at":          committedAt,
+			"committed_at_ms":       st.CommittedAtMS,
+			"age_seconds":           age,
+			"last_sync_age_seconds": lastSyncAge,
+			"db_path":               replica.DBPath(dir),
+			"ready":                 ready,
 		})
 	}
-	fmt.Fprintf(stdout, "hub=%s generation=%d position=%d schema=%d ready=%v applied=%s committed=%s age=%ds db=%s\n",
+	fmt.Fprintf(stdout, "hub=%s generation=%d position=%d schema=%d ready=%v applied=%s committed=%s age=%ds last_sync_age=%s db=%s\n",
 		st.HubID, st.Generation, st.AppliedPosition, st.SchemaVersion, ready,
-		appliedAt, committedAt, age, replica.DBPath(dir))
+		appliedAt, committedAt, age, syncAgeText, replica.DBPath(dir))
 	return nil
 }

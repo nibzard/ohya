@@ -85,3 +85,10 @@ Each bullet below cites its source line there.
   unmapped (archive L1068).
 - Pi `reasoning` has no non-zero sample, so its relation to the output
   tokens stays unverified and unmapped (archive L1117).
+
+## Replica checks on 2026-12-16
+
+The client checks the final page digest and the file hash in one pass
+over the staged database. Measure this pass and the initial copy on
+large replicas before adding a persistent page index. An incremental
+check must still detect damage to pages absent from the delta.
