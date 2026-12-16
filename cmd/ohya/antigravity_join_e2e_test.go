@@ -4,7 +4,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
 
@@ -36,9 +35,6 @@ func startAntigravityJoinChild(t *testing.T, devState, brain, code string) (*exe
 }
 
 func TestServeJoinCarriesTheSourceWorkspace(t *testing.T) {
-	if os.Getenv("CI") != "" && runtime.GOOS == "darwin" {
-		t.Skip("darwin CI: the pinned transport's macOS runtime behavior is unverified (backlog T046)")
-	}
 	if testing.Short() {
 		t.Skip("end-to-end stack test")
 	}

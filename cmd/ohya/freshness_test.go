@@ -1173,9 +1173,6 @@ func ackedOfPath(t *testing.T, dbPath, deviceID, path string) int64 {
 }
 
 func TestFreshnessSmoke(t *testing.T) {
-	if os.Getenv("CI") != "" && runtime.GOOS == "darwin" {
-		t.Skip("darwin CI: the pinned transport's macOS runtime behavior is unverified (backlog T046); the stack runs on the development platform")
-	}
 	if testing.Short() {
 		t.Skip("end-to-end stack test")
 	}

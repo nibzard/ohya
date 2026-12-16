@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,9 +26,6 @@ func runRemoteMcpWithClosedStdin(t *testing.T, devState string) {
 }
 
 func TestNeverDialedDeviceExitsCleanly(t *testing.T) {
-	if os.Getenv("CI") != "" && runtime.GOOS == "darwin" {
-		t.Skip("darwin CI: the pinned transport's macOS runtime behavior is unverified (backlog T046)")
-	}
 	if testing.Short() {
 		t.Skip("end-to-end stack test")
 	}

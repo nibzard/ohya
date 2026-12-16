@@ -4,7 +4,6 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -15,9 +14,6 @@ import (
 )
 
 func TestHubRestartReconnect(t *testing.T) {
-	if os.Getenv("CI") != "" && runtime.GOOS == "darwin" {
-		t.Skip("darwin CI: the pinned transport's macOS runtime behavior is unverified (backlog T046)")
-	}
 	if testing.Short() {
 		t.Skip("end-to-end stack test")
 	}
