@@ -400,12 +400,16 @@ def cmd_kit():
         rm_tree(base)
     base.mkdir(parents=True)
     extract_archive(base)
+    for d in ('gocache', 'gopath', 'home'):
+        (KIT / d).mkdir(exist_ok=True)
+    (KIT / 'home' / '.gitconfig').write_text(GITCONFIG)
+    git(base, KIT / 'home', 'init', '-q')
+    git(base, KIT / 'home', 'add', '-A')
+    git(base, KIT / 'home', 'commit', '-q', '-m', 'Snapshot of ohya at %s' % BASE_COMMIT)
     (KIT / 'claude').mkdir(exist_ok=True)
     binary = Path('/home/agent/.local/bin/claude').resolve()
     if not (KIT / 'claude' / 'claude').exists():
         sh(['cp', binary, KIT / 'claude' / 'claude'])
-    for d in ('gocache', 'gopath', 'home'):
-        (KIT / d).mkdir(exist_ok=True)
     attempts = []
     for attempt in range(3):
         log = KIT / ('kit-check-%d.log' % (attempt + 1))
