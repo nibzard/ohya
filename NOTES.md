@@ -64,6 +64,11 @@ Each bullet below cites its source line there.
   because the view also hides companion sessions (archive L3936).
 - Long-running commands (`ingest`, `serve`, `join`) still print `ohya: …`
   log lines (archive L3509).
+- `TestStatusChildLifecycleHealthyKilledDisabled` failed once in a full
+  `make check` on 2026-12-16 (`status_e2e_test.go:151`: the ingest child
+  with `--observe off` wrote no `device.json` within 10 s). It passed 5 of
+  5 runs alone. Unverified cause; the test drops the stderr of the child,
+  so print it on failure before a second look.
 - Add a curated recall question with more than 10 candidates to
   `testdata/recall/`. No curated question has more than three
   (archive L88).
