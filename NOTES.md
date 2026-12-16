@@ -69,6 +69,10 @@ Each bullet below cites its source line there.
   with `--observe off` wrote no `device.json` within 10 s). It passed 5 of
   5 runs alone. Unverified cause; the test drops the stderr of the child,
   so print it on failure before a second look.
+- `make check` fails outside a Git checkout, for example in a source
+  archive: `repocheck` stops with "list Markdown files: exit status 128"
+  (2026-12-16, ablation kit). Decide whether it must walk the tree
+  instead, or name the cause in its error.
 - Add a curated recall question with more than 10 candidates to
   `testdata/recall/`. No curated question has more than three
   (archive L88).
