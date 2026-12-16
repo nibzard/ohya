@@ -1,0 +1,1 @@
+SDLC audit of 2026-12-16, shortlist item 3. Cold start: env -i make drive wrote 19 reports equal to testdata/golden. Feeds the triage-to-evidence loop for parser stops.
