@@ -376,12 +376,22 @@ new watcher reads, and the `sources` and `events` rows of the hub.
 | `DropBatch` | `Sync` with `dropBatch`: the connection closes as a data batch starts |
 | `CrashClient` | A new uploader on the same state directory |
 | `CrashHub` | Stop the endpoint, close the store, open and serve it again |
+| `PurgeSource` | `store.ApplyPurge` of the session of a source, at most twice for each source |
+| `ReallowSource` | `store.ReallowSource` of its tombstone |
 
 A dial failure (`closedHub`) adds an unreachable hub. The test checks
 `AckLeCommit` (as checkpoint at most hub cursor), `HubWithinFile` (on a
-record boundary), `StoredPrefixContiguous`, `EventsCountedOnce` (also
-against `sessions.event_count`), both never-regress properties, and
-`EventualSync` after a final sync. A failure prints the invariant, the
+record boundary), `StoredPrefixContiguous` from the purge mark,
+`NoResurrection`, `PurgedSourceStoresNothing`, `TombstoneConsistent`,
+`EventsCountedOnce` (also against `sessions.event_count`), both
+never-regress properties, and `EventualSync` after each purged source is
+reallowed and a final sync runs. The uploaders of the test recheck a
+purged source on each pass (`PurgeRecheckInterval` of 1 ns); that stands
+for the fairness of the model. The first sync after `CrashHub` may
+report `ErrDisconnected` once: the pooled connection can pass its
+liveness check before the close of the stopped hub arrives, which is the
+contract of the uploader (it resends after it reconnects). Any other
+sync without a fault must succeed. A failure prints the invariant, the
 action trace, and the uploader log; rerun one seed with
 `go test -tags sqlite_fts5 -run 'TestSyncMatchesModel/seed=7$' ./internal/uploader`.
 The test also fails when a change stops any action from running.
@@ -390,7 +400,10 @@ The uploader is stricter than the model: it probes the hub cursor
 before it sends, so no batch overlaps the hub cursor in this test. The
 replay path of the hub is covered by `TestIngestReplayAndOverlap`
 (`internal/store`) and `TestReplayAndOverlap` (`internal/hubsync`).
-`PurgeSource` and `ReallowSource` are not in the test yet.
+
+Mutations that the test catches: an acknowledgment before the hub
+commits, a reconcile that acknowledges the file end, a reallow that
+restores cursor 0, and an uploader that never rechecks a purged source.
 
 # Authorization model
 

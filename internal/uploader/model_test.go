@@ -1,12 +1,14 @@
 package uploader
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math/rand/v2"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/store"
@@ -18,12 +20,15 @@ const (
 )
 
 type modelSource struct {
-	path    string
-	session string
-	records []string
-	tail    string
-	hub     int64
-	ack     int64
+	path      string
+	session   string
+	records   []string
+	tail      string
+	hub       int64
+	ack       int64
+	purged    bool
+	purgeMark int64
+	purges    int
 }
 
 func (s *modelSource) complete() int64 {
@@ -34,15 +39,20 @@ func (s *modelSource) complete() int64 {
 	return n
 }
 
-func (s *modelSource) recordsWithin(offset int64) int {
-	var end int64
-	for i, r := range s.records {
-		end += int64(len(r))
-		if end > offset {
-			return i
+func (s *modelSource) storedOffsets(hub int64) []int64 {
+	var offsets []int64
+	var start int64
+	for _, r := range s.records {
+		end := start + int64(len(r))
+		if end > hub {
+			break
 		}
+		if start >= s.purgeMark {
+			offsets = append(offsets, start)
+		}
+		start = end
 	}
-	return len(s.records)
+	return offsets
 }
 
 func (s *modelSource) isBoundary(offset int64) bool {
@@ -68,12 +78,16 @@ type syncModel struct {
 	sources []*modelSource
 	trace   []string
 	seen    map[string]int
+	opts    Options
+	stale   bool
 }
 
 func TestSyncMatchesModel(t *testing.T) {
 	seen := map[string]int{}
+	ran := 0
 	for seed := range modelSeeds {
 		t.Run(fmt.Sprintf("seed=%d", seed), func(t *testing.T) {
+			ran++
 			m := newSyncModel(t)
 			m.seen = seen
 			rng := rand.New(rand.NewPCG(uint64(seed), 0x5eed))
@@ -84,7 +98,10 @@ func TestSyncMatchesModel(t *testing.T) {
 			m.settle()
 		})
 	}
-	for _, action := range []string{"AppendRecord", "AppendHalfRecord", "Sync", "DropAck", "DropAck disconnected", "DropBatch disconnected", "HubUnreachable disconnected", "CrashClient", "CrashHub"} {
+	if ran < modelSeeds {
+		return
+	}
+	for _, action := range []string{"AppendRecord", "AppendHalfRecord", "Sync", "DropAck", "DropAck disconnected", "DropBatch disconnected", "HubUnreachable disconnected", "CrashClient", "CrashHub", "PurgeSource", "ReallowSource"} {
 		if seen[action] == 0 {
 			t.Errorf("no seed exercised %s; the model test no longer covers it (seen: %v)", action, seen)
 		}
@@ -92,8 +109,9 @@ func TestSyncMatchesModel(t *testing.T) {
 }
 
 func newSyncModel(t *testing.T) *syncModel {
-	f := newFixture(t, Options{})
-	m := &syncModel{t: t, f: f, hubPath: filepath.Join(t.TempDir(), "hub.db")}
+	opts := Options{PurgeRecheckInterval: time.Nanosecond}
+	f := newFixture(t, opts)
+	m := &syncModel{t: t, f: f, hubPath: filepath.Join(t.TempDir(), "hub.db"), opts: opts}
 	m.startHub()
 	for i, session := range []string{sessA, sessB} {
 		s := &modelSource{path: filepath.Join(f.dir, fmt.Sprintf("s%d.jsonl", i)), session: session}
@@ -111,14 +129,13 @@ func (m *syncModel) startHub() {
 
 func (m *syncModel) step(rng *rand.Rand) {
 	s := m.sources[rng.IntN(len(m.sources))]
-	switch action := rng.IntN(11); {
+	switch action := rng.IntN(13); {
 	case action < 3:
 		m.appendRecord(s, fmt.Sprintf("r%d", len(s.records)))
 	case action < 4:
 		m.appendHalfRecord(s, fmt.Sprintf("r%d", len(s.records)))
 	case action < 6:
-		m.record("Sync")
-		m.f.mustSync()
+		m.sync("Sync")
 	case action < 7:
 		m.syncWithFault("DropAck", loseAck)
 	case action < 8:
@@ -128,7 +145,11 @@ func (m *syncModel) step(rng *rand.Rand) {
 	case action < 10:
 		m.record("CrashClient")
 		m.f.up.Close()
-		m.f.up = m.f.newUploader(Options{})
+		m.f.up = m.f.newUploader(m.opts)
+	case action < 11:
+		m.purge(s)
+	case action < 12:
+		m.reallow(s)
 	default:
 		m.record("CrashHub")
 		m.hub.stop()
@@ -136,6 +157,7 @@ func (m *syncModel) step(rng *rand.Rand) {
 			m.t.Fatal(err)
 		}
 		m.startHub()
+		m.stale = true
 	}
 }
 
@@ -167,11 +189,51 @@ func (m *syncModel) appendHalfRecord(s *modelSource, content string) {
 	appendFile(m.t, s.path, s.tail)
 }
 
+func (m *syncModel) sync(action string) {
+	m.record(action)
+	_, err := m.f.sync()
+	if err != nil && m.stale && errors.Is(err, ErrDisconnected) {
+		_, err = m.f.sync()
+	}
+	m.stale = false
+	if err != nil {
+		m.fail("%s: %v", action, err)
+	}
+}
+
+func (m *syncModel) purge(s *modelSource) {
+	if s.purged || s.hub == 0 || s.purges >= 2 {
+		return
+	}
+	m.record("PurgeSource(" + filepath.Base(s.path) + ")")
+	if _, _, err := m.db.ApplyPurge(context.Background(), store.PurgeSelector{Session: s.session}); err != nil {
+		m.fail("PurgeSource: %v", err)
+	}
+	s.purged, s.purgeMark = true, s.hub
+	s.purges++
+}
+
+func (m *syncModel) reallow(s *modelSource) {
+	if !s.purged {
+		return
+	}
+	m.record("ReallowSource(" + filepath.Base(s.path) + ")")
+	var id string
+	if err := m.db.Writer().QueryRow(`SELECT source_id FROM purged_sources WHERE path = ?`, s.path).Scan(&id); err != nil {
+		m.fail("ReallowSource: find the tombstone: %v", err)
+	}
+	if _, err := m.db.ReallowSource(context.Background(), id); err != nil {
+		m.fail("ReallowSource: %v", err)
+	}
+	s.purged = false
+}
+
 func (m *syncModel) syncWithFault(action string, f fault) {
 	m.record(action)
 	m.f.dialer.fault.Store(int32(f))
 	_, err := m.f.sync()
 	m.f.dialer.fault.Store(int32(noFault))
+	m.stale = false
 	if err != nil && !errors.Is(err, ErrDisconnected) {
 		m.fail("%s: Sync error = %v; want nil or ErrDisconnected", action, err)
 	}
@@ -197,6 +259,7 @@ func (m *syncModel) checkInvariants() {
 		if hub > s.complete() || !s.isBoundary(hub) {
 			m.fail("HubWithinFile: %s hub cursor %d is not a record boundary within %d complete bytes", name, hub, s.complete())
 		}
+		m.checkTombstone(s)
 		m.checkStoredPrefix(s, hub)
 		s.hub, s.ack = hub, ack
 	}
@@ -220,18 +283,12 @@ func (m *syncModel) checkStoredPrefix(s *modelSource, hub int64) {
 	if err := rows.Err(); err != nil {
 		m.t.Fatal(err)
 	}
-	want := s.recordsWithin(hub)
-	if len(offsets) != want {
-		m.fail("EventsCountedOnce: %s holds %d events below hub cursor %d; want %d", name, len(offsets), hub, want)
+	want := s.storedOffsets(hub)
+	if s.purged {
+		want = nil
 	}
-	var end int64
-	for i, off := range offsets {
-		if i < len(s.records) && off != end {
-			m.fail("StoredPrefixContiguous: %s event %d at offset %d; want %d", name, i, off, end)
-		}
-		if i < len(s.records) {
-			end += int64(len(s.records[i]))
-		}
+	if fmt.Sprint(offsets) != fmt.Sprint(want) {
+		m.fail("StoredPrefixContiguous: %s stores offsets %v below hub cursor %d; want %v (purge mark %d, purged %t)", name, offsets, hub, want, s.purgeMark, s.purged)
 	}
 	var counted int64
 	if len(offsets) > 0 {
@@ -246,16 +303,28 @@ func (m *syncModel) checkStoredPrefix(s *modelSource, hub int64) {
 
 func (m *syncModel) hubCursor(s *modelSource) int64 {
 	var cursor int64
-	err := m.db.Writer().QueryRow(`SELECT cursor_bytes FROM sources WHERE path = ?`, s.path).Scan(&cursor)
+	err := m.db.Writer().QueryRow(`SELECT cursor_bytes FROM sources WHERE path = ? UNION ALL SELECT cursor_bytes FROM purged_sources WHERE path = ? LIMIT 1`, s.path, s.path).Scan(&cursor)
 	if err != nil && !strings.Contains(err.Error(), "no rows") {
 		m.t.Fatal(err)
 	}
 	return cursor
 }
 
+func (m *syncModel) checkTombstone(s *modelSource) {
+	var live, tombstones int
+	if err := m.db.Writer().QueryRow(`SELECT (SELECT count(*) FROM sources WHERE path = ?), (SELECT count(*) FROM purged_sources WHERE path = ?)`, s.path, s.path).Scan(&live, &tombstones); err != nil {
+		m.t.Fatal(err)
+	}
+	if s.purged && (live != 0 || tombstones != 1) || !s.purged && tombstones != 0 {
+		m.fail("TombstoneConsistent: %s purged %t, but the hub holds %d source rows and %d tombstones", filepath.Base(s.path), s.purged, live, tombstones)
+	}
+}
+
 func (m *syncModel) settle() {
-	m.record("Settle")
-	m.f.mustSync()
+	for _, s := range m.sources {
+		m.reallow(s)
+	}
+	m.sync("Settle")
 	m.checkInvariants()
 	for _, s := range m.sources {
 		if want := s.complete(); s.hub != want || s.ack != want {
