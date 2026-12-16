@@ -128,5 +128,12 @@ class Relay:
             self.log.close()
 
 
+RATE_LIMITED = 429
+
+
 def relay_bad(rows):
-    return sum(1 for row in rows if row.get('error') or not 200 <= row['status'] < 300)
+    return sum(1 for row in rows if row.get('error') or not 200 <= row['status'] < 300 and row['status'] != RATE_LIMITED)
+
+
+def relay_rate_limited(rows):
+    return sum(1 for row in rows if not row.get('error') and row['status'] == RATE_LIMITED)

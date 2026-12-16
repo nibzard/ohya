@@ -129,7 +129,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0].get('error'), rows)
         self.assertEqual((rows[0]['status'], rows[0]['bytes']), (None, None))
-        self.assertEqual(harness.relay_stats(self.run), (1, 1))
+        self.assertEqual(harness.relay_stats(self.run), (1, 1, 0))
         self.assertEqual(blind.relay(self.run)[1], 1)
         launch = {'relay_bad': 1, 'rc': 0, 'timed_out': False}
         self.assertEqual(harness.session_fault(launch, {'api_error': False}), 'relay_error')
@@ -139,7 +139,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertNotIn('error', rows[0])
         self.assertEqual((rows[0]['status'], rows[0]['bytes']), (200, delivered))
-        self.assertEqual(harness.relay_stats(self.run), (1, 0))
+        self.assertEqual(harness.relay_stats(self.run), (1, 0, 0))
         at_limit = {'relay_bad': 0, 'rc': -15, 'timed_out': True}
         self.assertEqual(harness.session_fault(at_limit, {'api_error': False}), None)
 
@@ -155,7 +155,7 @@ class RelayTest(unittest.TestCase):
         self.assertEqual(len(rows), 1)
         self.assertNotIn('error', rows[0])
         self.assertEqual((rows[0]['status'], rows[0]['bytes']), (200, len(BODY)))
-        self.assertEqual(harness.relay_stats(self.run), (1, 0))
+        self.assertEqual(harness.relay_stats(self.run), (1, 0, 0))
 
     def test_a_client_that_leaves_before_the_headers_is_not_an_error(self):
         self.client_leaves((COMPLETE,), lambda client: None)
@@ -171,7 +171,14 @@ class RelayBadTest(unittest.TestCase):
     def test_each_counted_kind(self):
         rows = [{'status': 200}, {'status': 429}, {'status': 401}, {'status': 502},
                 {'status': None, 'error': 'ConnectionResetError: reset'}]
-        self.assertEqual(endpoint.relay_bad(rows), 4)
+        self.assertEqual(endpoint.relay_bad(rows), 3)
+        self.assertEqual(endpoint.relay_rate_limited(rows), 1)
+
+    def test_a_retried_rate_limit_is_no_fault(self):
+        rows = [{'status': 429}, {'status': 429}, {'status': 200}]
+        self.assertEqual(endpoint.relay_bad(rows), 0)
+        launch = {'relay_bad': 0, 'rc': 0, 'timed_out': False}
+        self.assertIsNone(harness.session_fault(launch, {'api_error': False}))
 
 
 if __name__ == '__main__':

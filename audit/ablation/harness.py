@@ -503,7 +503,7 @@ def cmd_extend(args):
 def relay_stats(run):
     path = run / 'logs' / 'relay.jsonl'
     rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
-    return len(rows), endpoint.relay_bad(rows)
+    return len(rows), endpoint.relay_bad(rows), endpoint.relay_rate_limited(rows)
 
 
 def cmd_status():
@@ -520,7 +520,7 @@ def cmd_status():
                       'critical=%s' % (','.join(s.get('critical') or []) or '-'),
                       'api_error=%s' % tr.get('api_error'), 'ctx=%s' % tr.get('peak_context'),
                       'min=%.0f' % (li.get('seconds', 0) / 60),
-                      'relay=%s/%s' % (li.get('relay_requests', '-'), li.get('relay_bad', '-')),
+                      'relay=%s/%s/%s' % (li.get('relay_requests', '-'), li.get('relay_bad', '-'), li.get('relay_rate_limited', '-')),
                       'fault=%s' % (li.get('fault') or '-'), 'oom=%s' % (li.get('oom_kills', '-')),
                       'judged=%s' % (run / 'judge.json').exists()]
         elif (run / 'launch.json').exists():
@@ -678,7 +678,7 @@ def launch(spec, prompt=None):
     finally:
         relay.stop()
     r['relay_key'] = relay.key
-    r['relay_requests'], r['relay_bad'] = relay_stats(run)
+    r['relay_requests'], r['relay_bad'], r['relay_rate_limited'] = relay_stats(run)
     r['java_heap'] = JAVA_HEAP
     for name in ('agent.raw.out', 'agent.raw.err'):
         if not (run / name).exists():
@@ -1617,7 +1617,7 @@ def cmd_freeze():
                  seconds=(s.get('agent') or {}).get('seconds'), total_tokens=tr.get('total_tokens') or 0,
                  result_subtype=tr.get('result_subtype'), requests=tr.get('requests'),
                  cost_usd=tr.get('total_cost_usd') or 0, summary=bool(tr.get('summary')),
-                 oom_kills=li.get('oom_kills') or 0,
+                 oom_kills=li.get('oom_kills') or 0, relay_rate_limited=li.get('relay_rate_limited') or 0,
                  fault=li.get('fault'), base_tests_missing=(s.get('existing') or {}).get('missing') or 0,
                  **tla_engagement(s))
         rows[spec['id']] = t

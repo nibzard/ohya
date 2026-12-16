@@ -95,3 +95,18 @@ The owner applies a decision to `AGENTS.md` in its own commit.
 - The task plan `plans/009-deferred-acknowledgment-bound.md` shares its
   number with `plans/009-hosted-hub.md` of the base. The names differ, so
   the copy keeps both.
+
+## 8. Amendments
+
+- 2026-12-16, after the pilot and before the first scored run. The pilot
+  got 8 answers with status 429 in three bursts, of 77 requests. The client
+  retried each answer within seconds, and the session went on. Round 1
+  counted such a run as a harness fault, which repeats it. With this rate,
+  each run would be repeated. Change: an answer with status 429 is not a
+  relay fault. The harness counts it in `relay_rate_limited`, and the
+  status shows it. An API error that ends the session is still a fault.
+  The order of the runs is random, so rate limits fall on each condition
+  alike.
+- Pilot facts: 11 of 11 hidden checks, 5 new tests, no critical failure.
+  The session reached the limit of 45 minutes, so P2 and P8 fail. The
+  limit stays at 45 minutes for each condition.
