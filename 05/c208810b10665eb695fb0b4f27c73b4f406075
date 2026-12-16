@@ -1,0 +1,1 @@
+SDLC audit of 2026-12-16, shortlist item 1. Root cause of six one-off HOME fixes (f57c8e9, 07e3c70, 81d1d45, 1e727d5, d994bb4, c252503). Mutation proof: with m.Run() restored, TestDefaultRootsResolveInScratchHome fails; without AGY_DATA_DIR, the override guard fails.
