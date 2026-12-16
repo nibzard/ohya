@@ -1,0 +1,78 @@
+{
+ "base_commit": "2387a8e",
+ "fixed_utc": "2026-12-16T11:40:01Z",
+ "round": "2",
+ "runs": [
+  {
+   "condition": "A",
+   "id": "pilot-01",
+   "replicate": 0,
+   "scored": false,
+   "task": "b"
+  },
+  {
+   "condition": "A",
+   "id": "run-01",
+   "replicate": 3,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "A",
+   "id": "run-02",
+   "replicate": 1,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "T",
+   "id": "run-03",
+   "replicate": 1,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "M",
+   "id": "run-04",
+   "replicate": 1,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "M",
+   "id": "run-05",
+   "replicate": 3,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "M",
+   "id": "run-06",
+   "replicate": 2,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "T",
+   "id": "run-07",
+   "replicate": 3,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "T",
+   "id": "run-08",
+   "replicate": 2,
+   "scored": true,
+   "task": "b"
+  },
+  {
+   "condition": "A",
+   "id": "run-09",
+   "replicate": 2,
+   "scored": true,
+   "task": "b"
+  }
+ ],
+ "seed": 20261216
+}
