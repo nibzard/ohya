@@ -17,19 +17,18 @@ Each bullet below cites its source line there.
 
 ## Hub and release
 
+- The hub host still runs v0.10.0 after the v0.11.0 release. Setup
+  needs about 49 GB of free space for the recovery point of the 36 GB
+  hub, and 22 GB was free on 2026-12-16. Free space or grow the disk,
+  then install v0.11.0 on the hub (`docs/release-operations.md`).
 - Install the fixed binary on the hub host, then run its `ohya setup` once
   more: the two unit files keep `StartLimitIntervalSec=60` and
   `StartLimitBurst=5` until setup writes them again. The new binary moves
   the hub to schema 19, and v0.10.0 then refuses that database
   (2026-12-15, archive L66).
-- Name schema 19 in the release notes and in
-  `docs/release-operations.md` at the next release (archive L72).
 - `ohya status` of the installed binary exits 3 with `sources_stopped`:
   one instance observes 2 stopped sources on the hub host (2026-12-15,
   archive L83).
-- Run `xcrun swift test` on a Mac: five Swift changes of the fix campaign
-  are not compiled, and the macOS read of the resident size did not run
-  (archive L85).
 
 ## Decisions for the owner
 

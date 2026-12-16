@@ -1,9 +1,9 @@
 # Release and recovery operations
 
-The newest release is v0.10.0, published on 2026-12-09 from commit `b14b0a2`.
-It ships schema 16. The macOS archives are unsigned and the menu bar app
+The newest release is v0.11.0, published on 2026-12-16 from commit `a901dc1`.
+It ships schema 19. The macOS archives are unsigned and the menu bar app
 disk image uses ad-hoc signing.
-[Release](https://github.com/nibzard/ohya/releases/tag/v0.10.0)
+[Release](https://github.com/nibzard/ohya/releases/tag/v0.11.0)
 
 ## Qualify a local release
 
@@ -847,13 +847,40 @@ space before you upgrade. Beyond that:
   `brew uninstall`: Homebrew 7 also removes each formula that it
   installed as a dependency and that no installed formula needs.
   [Release](https://github.com/nibzard/ohya/releases/tag/v0.10.0)
+- v0.11.0 (commit `a901dc1`, schema 19) qualified locally and was
+  published on 2026-12-16. The first candidate, `7a3ce49`, failed
+  `make check` on both Mac architectures. Six tests added since v0.10.0
+  assumed Linux paths or a systemd unit; `a901dc1` fixes them. The
+  Linux archive passed the Go checks, HTTPS bootstrap, and user-service
+  smoke in a clean Ubuntu 22.04.5 KVM guest with 3 GB of memory
+  (`ohya doctor` verified schema 19 after ingesting 16 fixture events).
+  `make check` and `make check-race` passed on the Ubuntu 24.04.5
+  development host. In the race run, `TestIngestPerformanceFloor` took
+  9 min while the host was out of swap; it passed alone in 15 s. All 12
+  model configurations passed `make tla` with the TLC heap limited to
+  2.9 GB. Both Mac archives passed the Go checks with
+  `GOFLAGS=-count=1`, HTTPS bootstrap, temporary-label `launchd`
+  capture (`ohya doctor` verified schema 19), `otool -L`, and the
+  Homebrew smoke (with a private prefix clone for Intel under Rosetta
+  on macOS 27.2.1) while the existing Mac service kept its PID. Run the
+  two Mac architectures one after the other: in parallel, `registry`,
+  `cloudclient`, and `memory-e2e` hung until the timeout. All 23 Swift
+  tests passed, the universal disk image passed `verify_disk_image`, and
+  `release-local.py verify` passed. Fresh installation under the normal
+  Mac `com.nibzard.ohya` label, the first launch of the app in a clean
+  account, and Intel hardware remain open. All six published GitHub
+  assets matched the qualified files byte for byte, and the tap commit
+  `bcd6794` publishes the qualified formula. The hub host was not
+  updated: the recovery point of its 36 GB database needs about 49 GB
+  of free space, and 22 GB was free.
+  [Release](https://github.com/nibzard/ohya/releases/tag/v0.11.0)
 - The installer refuses to replace an executable whose digest matches neither
   its receipt entry nor the previous one ("installed executable has changed;
   preserve it"). A copy installed by hand outside `install.sh` triggers this
   refusal. Restore the receipted executable, then rerun the installer.
 - The published macOS archives are unsigned and not notarized
   (`signing=unverified`); Developer ID credentials are still required.
-- The public tap serves the exact v0.10.0 formula qualified on Apple Silicon
+- The public tap serves the exact v0.11.0 formula qualified on Apple Silicon
   and under Rosetta. [Homebrew tap](https://github.com/nibzard/homebrew-tap)
 - Pi 0.84.2 automatically discovered the compatibility extension and completed
   SQL and Unicode annotation round trips without model access.
