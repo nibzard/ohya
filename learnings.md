@@ -17,8 +17,10 @@
   without a conflict. The log of the campaign is
   `/notes/2026-12-12-ohya-fix-log.md`.
 - A review proves a test with a mutation. A fixture that runs the real
-  command must use a scratch home and a scratch database, or a mutated
-  test runs the command on the state of the host.
+  command must use a scratch database. Since 2026-12-16 the `TestMain`
+  of `cmd/ohya` gives the whole suite and its child processes a scratch
+  `HOME`, and `cmd/repocheck` rejects home resolution outside the
+  non-test files of `package main`.
 - Move a branch to `main` before its repair, so that the repair reads
   the documents that the merged units wrote.
 - Two units that each merge clean can still break the build together.

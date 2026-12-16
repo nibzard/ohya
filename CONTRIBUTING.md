@@ -10,7 +10,7 @@ GOTOOLCHAIN=auto the toolchain is fetched as needed. SQLite is bundled in
 the driver. From the repository root:
 
 ```sh
-make check  # gofmt, tests, vet and commentcheck, with FTS5 enabled
+make check  # every commit gate of the Makefile check target
 make build  # bin/ohya
 ./bin/ohya
 ```
@@ -81,17 +81,7 @@ non-sensitive fixtures in `testdata/`.
 Fuzz targets run their seed corpus in `make check`. For deep fuzzing, run one
 target at a time, for example
 `go test -tags sqlite_fts5 -run '^$' -fuzz=FuzzReadFrame ./internal/hubsync`.
-The repository defines 22 targets: `FuzzParse` in `internal/antigravity`,
-`internal/claudecode`, `internal/codex`, `internal/opencode`, and
-`internal/pi`; `FuzzReadProbesReply`, `FuzzReadFrame`, and
-`FuzzReadAuthFrame` in `internal/hubsync`; `FuzzColumnErrorHint`,
-`FuzzFTSTermHint`, and `FuzzSingleStatement` in `internal/memory`;
-`FuzzDecodeDeltas` in `internal/replica`; `FuzzRedact` and
-`FuzzAnchorsMatchUnfilteredScan` in `internal/secrets`; `FuzzDecodeArchiveBlock`
-and `FuzzCJKBigramsMatchesRunSplitting` in `internal/store`; `FuzzCodecs`,
-`FuzzBenchmarkFrame`, and `FuzzFactorOriginal` in `internal/storeanalysis`;
-`FuzzWatcherStateMachine` in `internal/watch`; and `FuzzNormalizeRemote` and
-`FuzzParseRemotes` in `internal/workspace`. Count them with
+List the targets with
 `grep -rn '^func Fuzz' --include='*_test.go' .`.
 Do not commit session transcripts or credentials. See BACKLOG.md for work order.
 
@@ -221,3 +211,26 @@ Approved exceptions:
 
 To approve a new directive, add its exact prefix to `approvedDirectives` in
 `cmd/commentcheck/main.go` and add a row to this table with the reason.
+
+## Repository checks
+
+`make check` runs `go run ./cmd/repocheck`, which parses every Go file
+with the same skip rules as `commentcheck` and fails on each finding:
+
+| Rule | Fails on | Fix |
+|---|---|---|
+| `home-resolution` | `os.UserHomeDir`, `os.UserConfigDir`, `os.UserCacheDir`, or `os.Getenv("HOME")` and `os.LookupEnv("HOME")` outside a non-test file of `package main` | Resolve the path in the command and pass it as a parameter |
+| `doc-link` | A relative Markdown link outside code that resolves to no file. URLs, anchors in the same file, and absolute paths are skipped | Correct the path relative to the document |
+| `doc-test-name` | A `Test`, `Fuzz`, or `Benchmark` name in a code span or fenced block that names no test function | Use the current name, or drop the reference |
+
+The Markdown rules read the files that `git ls-files` lists, without
+`audit/`. `doc-test-name` skips history documents, where an old name is
+a fact: `NOTES.md`, `learnings.md`, `brainstorm.md`, files with a date
+in their name, and ADRs whose status is superseded or rejected.
+
+The `home-resolution` rule keeps every default path in a command, where a test controls
+it. The `TestMain` of `cmd/ohya` runs the suite and each child process
+in a scratch `HOME` and unsets the agent overrides (`CODEX_HOME`,
+`CLAUDE_CONFIG_DIR`, the Pi and Antigravity directories, and the XDG
+directories), so a test that omits a root flag reads an empty home and
+never the host state. `TestDefaultRootsResolveInScratchHome` proves it.

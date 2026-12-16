@@ -548,7 +548,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) and [MANIFESTO.md](MANIFESTO.md),
 then run:
 
 ```sh
-make check   # gofmt, tests, vet and commentcheck with the sqlite_fts5 build tag
+make check   # every commit gate of the Makefile check target
 ```
 
 ## License

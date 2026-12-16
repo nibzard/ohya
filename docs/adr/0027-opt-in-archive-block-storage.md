@@ -5,8 +5,8 @@ Status: proposed (implemented opt-in, gated on Plan 004 D1 external checks), 202
 ## Context
 
 Hub Event payloads (`raw_json`, `text`, `metadata`) dominate hub disk footprint.
-In [Plan 004](../plans/004-storage-efficiency.md) and the
-[offline reader benchmark](../docs/storage-benchmark.md), single-hub D1 evaluation
+In [Plan 004](../../plans/004-storage-efficiency.md) and the
+[offline reader benchmark](../storage-benchmark.md), single-hub D1 evaluation
 compared 22 layouts on size, query speed, compatibility, and safety under
 historical `parser_version` skew:
 
