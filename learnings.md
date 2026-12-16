@@ -624,3 +624,11 @@ A seed can pass the SQLite integrity check even when the reader cannot
 open the `events` view. Test a payload column through the replica reader.
 The [store driver](internal/store/cjk.go) registers the archive decoder
 on each connection. Keep the replica connection in query-only mode.
+
+## 2026-12-16 · Upload scheduling
+
+The freshness test used to pass an explicit interval on every run.
+Omit the flag to measure the default behavior. Use
+`OHYA_FRESH_UPLOAD_EVERY=2s` for the previous fixed schedule.
+The [test](cmd/ohya/freshness_test.go) reads live events through a
+remote query. It does not measure local replica refresh.

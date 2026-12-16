@@ -2179,3 +2179,17 @@ func TestRunSavesDeferredAcknowledgmentsOnShutdown(t *testing.T) {
 		t.Fatalf("checkpoint after shutdown = %d; want %d", got, want)
 	}
 }
+
+func TestUploadInterval(t *testing.T) {
+	for _, tc := range []struct{ idle, elapsed, want time.Duration }{
+		{2 * time.Second, 0, 500 * time.Millisecond},
+		{2 * time.Second, 5*time.Second - time.Nanosecond, 500 * time.Millisecond},
+		{2 * time.Second, 5 * time.Second, 2 * time.Second},
+		{2 * time.Second, time.Duration(1<<63 - 1), 2 * time.Second},
+		{time.Millisecond, time.Second, time.Millisecond},
+	} {
+		if got := uploadInterval(tc.idle, tc.elapsed); got != tc.want {
+			t.Errorf("uploadInterval(%v, %v) = %v, want %v", tc.idle, tc.elapsed, got, tc.want)
+		}
+	}
+}

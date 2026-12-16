@@ -36,13 +36,14 @@ const freshnessSessionID = "00000000-0000-4000-8000-0000000000a1"
 const backlogSessionID = "00000000-0000-4000-8000-0000000000b2"
 
 type freshnessOptions struct {
-	samples     int
-	appendEvery time.Duration
-	pollEvery   time.Duration
-	timeout     time.Duration
-	uploadEvery time.Duration
-	seed        uint64
-	observe     string
+	samples      int
+	appendEvery  time.Duration
+	pollEvery    time.Duration
+	timeout      time.Duration
+	uploadEvery  time.Duration
+	fixedPolling bool
+	seed         uint64
+	observe      string
 
 	backlogBPS    int
 	queriesEvery  time.Duration
@@ -63,6 +64,14 @@ func freshnessObserveEnv(t *testing.T) string {
 		t.Fatalf("OHYA_FRESH_OBSERVE = %q: want on or off", raw)
 	}
 	return raw
+}
+
+func freshnessJoinFlags(opts freshnessOptions) []string {
+	args := freshnessObserveArgs(opts.observe)
+	if opts.fixedPolling {
+		args = append(args, "--interval", opts.uploadEvery.String())
+	}
+	return args
 }
 
 func freshnessObserveArgs(mode string) []string {
@@ -207,13 +216,14 @@ func freshnessSeedEnv(t *testing.T) uint64 {
 func freshnessOptionsFromEnv(t *testing.T) freshnessOptions {
 	t.Helper()
 	return freshnessOptions{
-		samples:     freshnessIntEnv(t, "OHYA_FRESH_SAMPLES", 100),
-		appendEvery: freshnessDurationEnv(t, "OHYA_FRESH_APPEND_EVERY", 200*time.Millisecond),
-		pollEvery:   freshnessDurationEnv(t, "OHYA_FRESH_POLL_EVERY", 100*time.Millisecond),
-		timeout:     freshnessDurationEnv(t, "OHYA_FRESH_TIMEOUT", 30*time.Second),
-		uploadEvery: freshnessDurationEnv(t, "OHYA_FRESH_UPLOAD_EVERY", 2*time.Second),
-		seed:        freshnessSeedEnv(t),
-		observe:     freshnessObserveEnv(t),
+		samples:      freshnessIntEnv(t, "OHYA_FRESH_SAMPLES", 100),
+		appendEvery:  freshnessDurationEnv(t, "OHYA_FRESH_APPEND_EVERY", 200*time.Millisecond),
+		pollEvery:    freshnessDurationEnv(t, "OHYA_FRESH_POLL_EVERY", 100*time.Millisecond),
+		timeout:      freshnessDurationEnv(t, "OHYA_FRESH_TIMEOUT", 30*time.Second),
+		fixedPolling: os.Getenv("OHYA_FRESH_UPLOAD_EVERY") != "",
+		uploadEvery:  freshnessDurationEnv(t, "OHYA_FRESH_UPLOAD_EVERY", 2*time.Second),
+		seed:         freshnessSeedEnv(t),
+		observe:      freshnessObserveEnv(t),
 
 		backlogBPS:    freshnessIntEnv(t, "OHYA_FRESH_BACKLOG_BPS", 0),
 		queriesEvery:  freshnessDurationEnv(t, "OHYA_FRESH_QUERIES_EVERY", 0),
@@ -525,9 +535,8 @@ func startFreshnessStack(t *testing.T, opts freshnessOptions) *freshnessStack {
 
 	joinArgs := append([]string{"child-join",
 		"--state", st.devState,
-		"--claude-root", filepath.Dir(st.sessionPath), "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "",
-		"--interval", opts.uploadEvery.String()},
-		freshnessObserveArgs(opts.observe)...)
+		"--claude-root", filepath.Dir(st.sessionPath), "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""},
+		freshnessJoinFlags(opts)...)
 	joinArgs = append(joinArgs, code)
 	st.joinCmd = exec.Command(os.Args[0], joinArgs...)
 	st.joinCmd.Stderr = st.joinLog
@@ -674,8 +683,8 @@ func (r *freshnessReport) logTo(t *testing.T, st *freshnessStack) {
 	visible, timedOut, overdue, outstanding := r.counts()
 	t.Logf("freshness %s: appended=%d visible=%d timedOut=%d overdue=%d outstandingAtDrain=%d deliveredLate=%d neverDelivered=%d",
 		r.run, len(r.samples), visible, timedOut, overdue, outstanding, r.deliveredLate, r.neverDelivered)
-	t.Logf("freshness %s: uploadInterval=%s appendEvery=%s pollEvery=%s timeout=%s phaseOffset=%s seed=%d observe=%s",
-		r.run, r.opts.uploadEvery, r.opts.appendEvery, r.opts.pollEvery, r.opts.timeout, r.phaseOffset, r.opts.seed, r.opts.observe)
+	t.Logf("freshness %s: idleInterval=%s fixedPolling=%t appendEvery=%s pollEvery=%s timeout=%s phaseOffset=%s seed=%d observe=%s",
+		r.run, r.opts.uploadEvery, r.opts.fixedPolling, r.opts.appendEvery, r.opts.pollEvery, r.opts.timeout, r.phaseOffset, r.opts.seed, r.opts.observe)
 	t.Logf("freshness %s: lag p50=%s p95=%s p99=%s max=%s (timed-out samples stay in the distribution at drain lower bounds)",
 		r.run, freshnessPct(lags, 50).Round(time.Millisecond), freshnessPct(lags, 95).Round(time.Millisecond),
 		freshnessPct(lags, 99).Round(time.Millisecond), lags[len(lags)-1].Round(time.Millisecond))
@@ -962,9 +971,8 @@ func measureFreshness(t *testing.T, st *freshnessStack, opts freshnessOptions) *
 	for i, dev := range st.extraDevices {
 		devArgs := append([]string{"child-join",
 			"--state", dev.stateDir,
-			"--claude-root", dev.claudeRoot, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", "",
-			"--interval", opts.uploadEvery.String()},
-			freshnessObserveArgs(opts.observe)...)
+			"--claude-root", dev.claudeRoot, "--codex-root", "", "--pi-root", "", "--antigravity-root", "", "--opencode-db", ""},
+			freshnessJoinFlags(opts)...)
 		dev.cmd = exec.Command(os.Args[0], append(devArgs, dev.code)...)
 		dev.cmd.Stderr = dev.log
 		if err := dev.cmd.Start(); err != nil {

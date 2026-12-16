@@ -182,6 +182,17 @@ runs kept inside the checkout; `perf/` holds benchmark output.
 
 ## Freshness
 
+By default, `ohya join` waits two seconds between idle passes.
+When the hub acknowledges new bytes, the uploader for that agent checks
+every 500 milliseconds for five seconds. Each new acknowledgment of
+progress restarts the window. A first message after idle can still wait
+two seconds before upload starts. Disconnects retain the existing retry
+schedule. Set `--interval 2s` to restore fixed polling.
+
+For live sessions, target visibility within two seconds for 95% of
+records and five seconds for 99%. Measure the first message after idle
+separately. Track replica refresh and offline catch-up separately.
+
 Freshness lag is the steering metric: the wall-clock time from a complete,
 newline-terminated record appended on a device to that record being returned
 by a query through the remote `sql` tool. The harness lives in
@@ -242,7 +253,7 @@ the serve end-to-end tests. Knobs, all optional environment variables:
 | `OHYA_FRESH_APPEND_EVERY` | `200ms` | Fixed append period (±10% jitter) |
 | `OHYA_FRESH_POLL_EVERY` | `100ms` | Observer polling resolution |
 | `OHYA_FRESH_TIMEOUT` | `30s` | Per-sample visibility budget |
-| `OHYA_FRESH_UPLOAD_EVERY` | `2s` | Uploader `--interval` (the shipped default) |
+| `OHYA_FRESH_UPLOAD_EVERY` | Unset | Set a fixed uploader `--interval` for comparison |
 | `OHYA_FRESH_SEED` | random | Seed for phase offset and jitter |
 
 A run of roughly 100 samples is a smoke check only. Numbers used for p99

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -35,6 +36,7 @@ type joinOptions struct {
 	roots      []agentRoot
 	excludes   excludeGlobs
 	interval   time.Duration
+	adaptive   bool
 	stderr     io.Writer
 }
 
@@ -65,7 +67,7 @@ func runJoinCommand(args []string, stdout, stderr io.Writer) error {
 	excludes := newExcludeFlag(c.fs)
 	allowEmpty := c.fs.Bool("allow-empty", false, "wait for session roots that do not yet exist")
 	interval := c.fs.Duration("interval", 2*time.Second,
-		"polling `interval` between upload passes")
+		"fixed polling `interval` between uploads (by default, poll every 500ms for 5s after progress, otherwise every 2s)")
 	observeFlag := c.fs.String("observe", "on",
 		"publish local snapshots and metrics under the join state directory's observe/ tree: on or off")
 	if err := c.parse(args, stdout); err != nil {
@@ -103,6 +105,12 @@ func runJoinCommand(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return c.usageErrorf("%s", err.Error())
 	}
+	adaptive := true
+	c.fs.Visit(func(f *flag.Flag) {
+		if f.Name == "interval" {
+			adaptive = false
+		}
+	})
 	roots := rootFlags.roots(c.fs)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -114,6 +122,7 @@ func runJoinCommand(args []string, stdout, stderr io.Writer) error {
 		roots:      roots,
 		excludes:   *excludes,
 		interval:   *interval,
+		adaptive:   adaptive,
 		stderr:     stderr,
 	})
 }
@@ -221,6 +230,7 @@ func runJoin(ctx context.Context, o joinOptions) error {
 		up, err := uploader.New(w, cred, dial, uploader.Options{
 			Agent:              root.agent,
 			Interval:           o.interval,
+			AdaptivePolling:    o.adaptive,
 			Observer:           agentObserver,
 			Events:             eventGate.sink(root.agent),
 			Log:                o.stderr,

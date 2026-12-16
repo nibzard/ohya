@@ -54,6 +54,7 @@ type Options struct {
 	QuotaRecheckInterval time.Duration
 	Reconnect            hubsync.RetryPolicy
 	Interval             time.Duration
+	AdaptivePolling      bool
 	Log                  io.Writer
 	Resolve              workspace.Resolver
 	SourceWorkspace      func(sourcePath string) (string, bool)
@@ -205,6 +206,13 @@ func (u *Uploader) Close() error {
 	return err
 }
 
+func uploadInterval(idle, sinceProgress time.Duration) time.Duration {
+	if sinceProgress < 5*time.Second {
+		return min(idle, 500*time.Millisecond)
+	}
+	return idle
+}
+
 func (u *Uploader) Run(ctx context.Context, discover func() ([]string, error)) (err error) {
 	defer u.Close()
 	defer func() {
@@ -215,19 +223,27 @@ func (u *Uploader) Run(ctx context.Context, discover func() ([]string, error)) (
 			err = errors.Join(err, ferr)
 		}
 	}()
+	var lastProgress time.Time
 	failures := 0
 	for {
 		candidates, err := discover()
 		if err != nil {
 			return err
 		}
-		_, err = u.Sync(ctx, candidates)
+		stats, err := u.Sync(ctx, candidates)
 		wait := u.opts.Interval
 		switch {
 		case ctx.Err() != nil:
 			return nil
 		case err == nil:
 			failures = 0
+			if u.opts.AdaptivePolling {
+				now := time.Now()
+				if stats.Acknowledged > 0 {
+					lastProgress = now
+				}
+				wait = uploadInterval(wait, now.Sub(lastProgress))
+			}
 		case errors.Is(err, ErrDisconnected):
 			failures++
 			wait = u.opts.Reconnect.JitteredWait(failures)

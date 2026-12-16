@@ -104,3 +104,15 @@ check must still detect damage to pages absent from the delta.
 - 2026-12-16. A lost response to a replica token request can leave an
   unused credential on the server. Check `tla/ReplicaEnrollment.tla`
   and design a retry that survives a lost response before broad rollout.
+
+## 2026-12-16 · Live handoff
+
+Measure the first record after idle separately from sustained traffic.
+Compare default polling with `OHYA_FRESH_UPLOAD_EVERY=2s` on large
+session trees. Check processor use during active uploads and measure
+handoff between two physical devices during cloud backup.
+
+`TestHubRestoreReplaysRetainedFiles` once saw zero inserts on the first
+pass after restart during `make check`. All 100 isolated repeats passed.
+Check whether the old socket still appears open on that pass if this
+recurs. The test calls `Sync` directly and bypasses polling.
