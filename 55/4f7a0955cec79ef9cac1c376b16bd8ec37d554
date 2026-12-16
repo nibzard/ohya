@@ -1,0 +1,1 @@
+SDLC audit of 2026-12-16, shortlist item 5, slice 2. Rejected hypothesis on the way: the per-device connection limit (dial counts of 3 to 4 ruled it out; 0/360 against 3/360 was not significant). Mutations M1, M2, M4, M5 re-verified after the stale-connection allowance.
