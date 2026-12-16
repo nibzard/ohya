@@ -193,7 +193,7 @@
 - A symmetry over the devices lets `AuthWide` end in TLC. `Symmetry ==
   Permutations(Devices)` with model values found no error in 4 min 18 s
   on 112.8 million generated states. My run without it did not finish.
-  `NOTES.md` records 59 minutes for it on the image of the CI. A
+  `notes-archive-2026-12-16.md` records 59 minutes for it on the image of the CI. A
   symmetry is sound only when each action and each property stays the
   same under it. A finder showed that by reading. No tool proved it.
 - An experiment that reaches the service code needs a fake `systemctl`
@@ -555,7 +555,7 @@
 - A measured 21.3 GB hub snapshot compressed to 3.81 GiB. The paced copy took
   24 minutes. An unthrottled attempt stalled hub queries. Measure disk load
   and write-ahead log growth before choosing a recurring copy schedule.
-  [Hub backup notes](NOTES.md#ohya--notes)
+  [Hub backup notes](notes-archive-2026-12-16.md)
 - A database recovery point preserves committed data. A writable restore also
   needs compatible hub state and cursor reconciliation. Replay depends on
   retained source files. Test purges and device revocations across a restore.
@@ -609,7 +609,7 @@
   `ohya metrics` does not show the first failure of a kind. Compare the
   samples of `history.jsonl` from before and after a pass, and keep a
   copy: they stay for 24 hours.
-  [Open items, plan 008 state](NOTES.md#ohya--notes)
+  [Open items, plan 008 state](notes-archive-2026-12-16.md)
 - A store step of the hub that takes over 60 seconds costs a device its
   acknowledgment: the request timeout of the uploader is 60 seconds. One
   call of `normalize` took 81.6 seconds in the pass. Its cause is not

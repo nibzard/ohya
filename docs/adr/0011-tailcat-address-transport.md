@@ -17,7 +17,7 @@ The first cross-machine deployment (2026-11-15) had a hub VM behind NAT
 (network address translation). The operator used the system Tailscale
 client for reachability and `tailscale cert` for a trusted certificate.
 The embedded node then ignored the Tailscale interface, and joining hung
-until a code fix. The stack also caused these incidents (`NOTES.md`,
+until a code fix. The stack also caused these incidents (`notes-archive-2026-12-16.md`,
 `docs/performance.md`): MagicDNS fallback to the system resolver,
 self-signed certificate rejection, a hub watchdog panic, devices that never
 reconnected after a hub restart, a Unix socket path limit, and a STUN bind
@@ -39,7 +39,7 @@ traversal fails.
 
 The spike embedded `tailcat.Server` in a small program on the hub VM and
 used the `tailcat` command-line client on a MacBook with Tailscale quit.
-The raw program is outside the repository (`/tmp/tcspike`); `NOTES.md`
+The raw program is outside the repository (`/tmp/tcspike`); `notes-archive-2026-12-16.md`
 records the results.
 
 | Check | Result |

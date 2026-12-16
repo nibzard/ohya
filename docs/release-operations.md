@@ -457,7 +457,7 @@ one database in pages:
 - Busy emulated or spinning disks: minutes per GB.
 - Measured worst case: a 13.1 GB recovery point on a saturated single-disk VM
   took 8.5 h, about 39 min per GB, and starved every other process on the
-  machine (2026-11-16, NOTES.md). A build before 2026-11-24 restarted the copy
+  machine (2026-11-16, notes-archive-2026-12-16.md). A build before 2026-11-24 restarted the copy
   from the first page at each commit from another connection. The copy now
   holds one read snapshot ([ADR 0008](adr/0008-integrated-setup.md)), so budget
   from a measurement with a current build. Schedule migrations on slow disks

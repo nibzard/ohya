@@ -36,6 +36,8 @@ var homeFuncs = map[string]bool{"UserHomeDir": true, "UserConfigDir": true, "Use
 
 var homeEnvFuncs = map[string]bool{"Getenv": true, "LookupEnv": true}
 
+const notesLimitBytes = 16 << 10
+
 var historyDocuments = map[string]bool{"NOTES.md": true, "learnings.md": true, "brainstorm.md": true}
 
 var (
@@ -92,6 +94,9 @@ func check(root string) ([]finding, error) {
 		src, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(doc)))
 		if err != nil {
 			return nil, err
+		}
+		if doc == "NOTES.md" && len(src) > notesLimitBytes {
+			findings = append(findings, finding{Path: doc, Line: 1, Rule: "notes-size", Message: fmt.Sprintf("%d bytes exceed the limit of %d; delete resolved bullets and move durable facts into the documentation", len(src), notesLimitBytes)})
 		}
 		findings = append(findings, docLinks(root, doc, src)...)
 		if !historyDocument(doc, src) {

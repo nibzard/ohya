@@ -236,7 +236,7 @@ Comment markers inside raw and quoted strings are not comments and are not count
 | Batch | Paths | Comments removed | Documentation destination |
 |---|---|---|---|
 | 1 | `cmd/genfixture`, `internal/fixgen` | 201 | `docs/performance.md`, "Corpus shape" |
-| 1 | `cmd/tailcat-spike`, `cmd/memory-e2e` | 228 | ADR 0002, "Spike harness"; `CONTRIBUTING.md`, memory gate list; open gate finding in `NOTES.md` |
+| 1 | `cmd/tailcat-spike`, `cmd/memory-e2e` | 228 | ADR 0002, "Spike harness"; `CONTRIBUTING.md`, memory gate list; open gate finding in `notes-archive-2026-12-16.md` |
 | 2 | `internal/claudecode`, `internal/codex`, `internal/pi`, `internal/events` | 730 | `ARCHITECTURE.md`, parser contract; "Parser normalization" in each `testdata/<agent>/README.md`; `DB.md`, output version history; `docs/performance.md`, benchmark set |
 | 3 | `internal/device`, `internal/durablefile`, `internal/watch` | 298 | `ARCHITECTURE.md`, "Local state files" and "Watcher rules" |
 | 4 | `internal/store` (migrations excluded) | 602 | `DB.md`: "Write path", "Inspection", connection settings, migration names, re-derivation walk |

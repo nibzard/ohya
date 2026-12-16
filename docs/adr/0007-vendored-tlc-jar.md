@@ -16,7 +16,7 @@ identical file listing and builder metadata, only the embedded Build-TimeStamp
 differs — so the old checksum failed every fresh download and the pin had to be
 repaired by hand. The CI check job runs `make tla` on every push on a fresh
 runner with no jar cache, so each upstream rebuild breaks CI until a manual
-repin (NOTES.md, 2026-11-15).
+repin (notes-archive-2026-12-16.md, 2026-11-15).
 
 ## Decision
 

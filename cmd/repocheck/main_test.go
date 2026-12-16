@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -112,5 +113,21 @@ func TestDocumentFindings(t *testing.T) {
 				t.Fatalf("code = %d, stdout = %q; want exit 1 with %q", code, out, tc.want)
 			}
 		})
+	}
+}
+
+func TestNotesSize(t *testing.T) {
+	small := writeTree(t, map[string]string{"a/a_test.go": testSource, "NOTES.md": strings.Repeat("x", notesLimitBytes)})
+	if code, out, errOut := runCheck(t, small); code != 0 {
+		t.Fatalf("NOTES.md at the limit: code = %d, stdout = %q, stderr = %q", code, out, errOut)
+	}
+	large := writeTree(t, map[string]string{"a/a_test.go": testSource, "NOTES.md": strings.Repeat("x", notesLimitBytes+1)})
+	code, out, _ := runCheck(t, large)
+	if want := "NOTES.md:1: notes-size: 16385 bytes exceed the limit of 16384"; code != 1 || !strings.HasPrefix(out, want) {
+		t.Fatalf("code = %d, stdout = %q; want exit 1 with prefix %q", code, out, want)
+	}
+	nested := writeTree(t, map[string]string{"a/a_test.go": testSource, "docs/NOTES.md": strings.Repeat("x", notesLimitBytes+1)})
+	if code, out, _ := runCheck(t, nested); code != 0 {
+		t.Fatalf("a nested NOTES.md: code = %d, stdout = %q", code, out)
 	}
 }

@@ -27,7 +27,7 @@ not implement any export, network code, or consent flow.
 
 ## Evidence that motivates this plan
 
-Measured 2026-11-16 on the VM hub (see `NOTES.md`):
+Measured 2026-11-16 on the VM hub (see `notes-archive-2026-12-16.md`):
 
 - The MCP server records no query telemetry. Plan 001 is still a proposal.
 - The hub holds 8 `sql()` calls since 2026-11-13, all from Claude Code, in

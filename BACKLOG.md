@@ -15,7 +15,7 @@ These are dependencies and acceptance criteria, not a promise of parallel work.
    implement bounded atomic `annotate(operations)` with hub-assigned writer and
    ownership. Test adversarial SQL, limits, isolation, and unchanged source data.
 3. **Additional sources.** Depends on the local slice. Codex and Pi formats are
-   verified against installed versions (2026-11-13, see NOTES.md); add synthetic
+   verified against installed versions (2026-11-13, see notes-archive-2026-12-16.md); add synthetic
    fixtures, deterministic parsers and recovery/fuzz tests before enabling each
    source.
 4. **Sync and authorization.** Depends on the local slice and a Tailcat feasibility

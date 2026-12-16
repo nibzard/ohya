@@ -44,7 +44,7 @@ all stale agents, clears and rebuilds all of `events_fts` (`delete-all` + full
 insert), and drops/rebuilds all of `event_cjk` and `events_cjk_fts` inside one
 transaction. `ReDeriveSpace.Check()` (`internal/store/space.go`) requires
 `2 * (size + size/10 + 64 MiB)` (~57.8 GB on the current 26.2 GB hub), and the
-Dec 5 rehearsal needed ~75.8 GB peak with workspace (`NOTES.md`), exceeding the
+Dec 5 rehearsal needed ~75.8 GB peak with workspace (`notes-archive-2026-12-16.md`), exceeding the
 49G currently free on `/`.
 
 ### 3. Synthetic session noise and duplicated settle logic
@@ -206,7 +206,7 @@ Files: `internal/store/migrations/016_sessions_settled_view.sql`,
    skill text, and `cmd/ohya/recall.go` (`ohya sessions`) to query
    `sessions_settled`, keeping a fallback to `settledWindowClause` when
    `--remote` queries a hub below schema 16. This closes the duplicated-rule
-   candidate from the separation-of-concerns audit (`NOTES.md`).
+   candidate from the separation-of-concerns audit (`notes-archive-2026-12-16.md`).
 3. **ADR 0009 clarification:** document that ephemeral worktrees, home/`/tmp`
    sessions, and local repos without an `origin` remote legitimately leave
    `sessions.repo IS NULL`; keep recipes explicitly pairing `repo = ...` with

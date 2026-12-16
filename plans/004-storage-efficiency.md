@@ -19,7 +19,7 @@ measured agent usage, not guesses.
   4.1x; whole session: 5.8x. 32.9% of raw bytes repeat earlier large
   strings.
 - A setup recovery copy of 13.1 GB took 8.5 h and made the VM
-  unresponsive (`NOTES.md`, migration recovery copy cost).
+  unresponsive (`notes-archive-2026-12-16.md`, migration recovery copy cost).
 - Idle ingestion still reads ~13 MB/s from the page cache: a fingerprint
   read and a `RegisterSource` call for every source on every pass.
 - `github.com/klauspost/compress` (zstd) is already in the module graph.

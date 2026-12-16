@@ -239,11 +239,13 @@ with the same skip rules as `commentcheck` and fails on each finding:
 |---|---|---|
 | `home-resolution` | `os.UserHomeDir`, `os.UserConfigDir`, `os.UserCacheDir`, or `os.Getenv("HOME")` and `os.LookupEnv("HOME")` outside a non-test file of `package main` | Resolve the path in the command and pass it as a parameter |
 | `doc-link` | A relative Markdown link outside code that resolves to no file. URLs, anchors in the same file, and absolute paths are skipped | Correct the path relative to the document |
+| `notes-size` | `NOTES.md` larger than 16 KiB | Delete resolved bullets; move durable facts into the documentation |
 | `doc-test-name` | A `Test`, `Fuzz`, or `Benchmark` name in a code span or fenced block that names no test function | Use the current name, or drop the reference |
 
 The Markdown rules read the files that `git ls-files` lists, without
 `audit/`. `doc-test-name` skips history documents, where an old name is
 a fact: `NOTES.md`, `learnings.md`, `brainstorm.md`, files with a date
+(such as `notes-archive-2026-12-16.md`, the notes up to that day)
 in their name, and ADRs whose status is superseded or rejected.
 
 The `home-resolution` rule keeps every default path in a command, where a test controls

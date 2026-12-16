@@ -11,7 +11,7 @@ ohya's stance so far has been "keep everything". Two facts broke that stance:
   point the owner cannot trim is a liability, not a feature.
 - The deployed hub measures 16.3 GB at 1.66x the mirrored transcript bytes,
   with 0.5% of rows holding 27% of the bytes
-  (NOTES.md, "Hub size breakdown", 2026-11-16). Atuin's most-cited complaint
+  (notes-archive-2026-12-16.md, "Hub size breakdown", 2026-11-16). Atuin's most-cited complaint
   after shipping the same kind of store is the absence of any delete
   (atuin #4434: no delete, 482 MB and growing) — the same complaint was
   coming for us.
@@ -208,7 +208,7 @@ Both protocol models gained the terminal purged state; `make tla` checks them
 - Migration 008 is a schema-only migration, but every migration forces a
   size-aware recovery copy at the next setup run; on a slow single disk the
   copy of a 16 GB hub costs hours
-  (NOTES.md, 2026-11-16; [release-operations](../release-operations.md),
+  (notes-archive-2026-12-16.md, 2026-11-16; [release-operations](../release-operations.md),
   "Recovery point cost").
 - A recovery copy taken before a purge still contains the purged data, and
   restoring it undoes the purge entirely (rows and tombstones). Treat

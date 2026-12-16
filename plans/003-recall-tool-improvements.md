@@ -24,7 +24,7 @@ and after.
 
 ## Evidence
 
-From `NOTES.md` (2026-11-16):
+From `notes-archive-2026-12-16.md` (2026-11-16):
 
 - 8 `sql()` calls in 4 sessions since 2026-11-13. The tools were available
   in 26 sessions. No Codex call was found.

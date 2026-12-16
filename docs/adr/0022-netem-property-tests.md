@@ -60,7 +60,7 @@ Do not adopt Hegel or the `netem` test.
 
 ## Revisit when
 
-- A `netem` test targets the slow relay link that NOTES.md records (about
+- A `netem` test targets the slow relay link that notes-archive-2026-12-16.md records (about
   3 Mbit/s): use `netem rate` with large backfills, and check that batches
   do not hit the request timeout and retry without progress.
 - The sync test runs over the Tailcat transport, which uses UDP, so loss and

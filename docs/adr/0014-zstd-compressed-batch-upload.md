@@ -6,7 +6,7 @@ Status: accepted, 2026-11-19 (T145).
 
 The first join of a device with real history is the one sync operation whose
 duration is set by the network, not the disk. The measured case
-(NOTES.md, 2026-11-16 Tailcat spike): a MacBook holding 4.46 GB of raw
+(notes-archive-2026-12-16.md, 2026-11-16 Tailcat spike): a MacBook holding 4.46 GB of raw
 records joined over the relay-only path (no direct UDP path through the
 double NAT) at 3.1–3.3 Mbit/s, so the first backfill took about three hours.
 On-record gzip shrinks a 20,000-record sample only 1.9 times. The offline

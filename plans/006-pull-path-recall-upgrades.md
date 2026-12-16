@@ -3,7 +3,7 @@
 Written 2026-11-27 against main `18eab6f` (v0.8.4, schema 011).
 Provenance: competitive study `/notes/2026-11-27-sessions-vs-ohya.md`
 (nicknisi/sessions verified 2026-11-27). Every item improves the pull path
-only, per the owner decision recorded in NOTES.md 2026-11-26.
+only, per the owner decision recorded in notes-archive-2026-12-16.md 2026-11-26.
 
 ## Status (2026-12-02)
 
@@ -118,7 +118,7 @@ Files: `internal/store/migrations/012_fts_porter.sql`,
   schema/migration tests; `migrate_released_test.go` extended so released
   databases upgrade.
 - F1f — rerun the ohya arm of `cmd/recall-bench` before/after; record
-  correct-count and tool-output deltas in NOTES.md.
+  correct-count and tool-output deltas in notes-archive-2026-12-16.md.
 
 Note: porter is a schema-time tokenizer choice; the MCP authorizer's
 `fts3_tokenizer` block (`internal/mcpserver/query.go:406`) is unaffected.
@@ -137,7 +137,7 @@ decision in F2b.
   Record it as a short ADR (`docs/adr/00xx-cjk-search.md`) because it adds
   a second index and a query recipe.
 - F2c (only if adopted) — migration 013 for the side table plus triggers,
-  a merge recipe in DB.md and the skill, and bench numbers in NOTES.md.
+  a merge recipe in DB.md and the skill, and bench numbers in notes-archive-2026-12-16.md.
 
 ### O1 — OpenCode source (spike, then source)
 

@@ -572,7 +572,7 @@ observation was stored.
 (`Symmetry == Permutations(Devices)`). TLC accepts a symmetry only over
 model values, so the configuration declares `d1`, `d2`, and `d3` as model
 values. Without the symmetry, the model has 51,982,533 states and took
-59 minutes on the CI image (`NOTES.md`, 2026-11-29). `Auth.cfg` uses no
+59 minutes on the CI image (`notes-archive-2026-12-16.md`, 2026-11-29). `Auth.cfg` uses no
 symmetry: it is the complete check of the same specification, and it
 rests on no argument about the symmetry.
 

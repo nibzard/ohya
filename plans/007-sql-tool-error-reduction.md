@@ -78,7 +78,7 @@ the authorizer reports a `raw_json` read for every query on the view.
 `deadlineHint()` then returns `hintRawJSON`, even for a plain `count(*)`.
 Seven errors got this wrong hint.
 
-The 2026-12-03 census in `NOTES.md` records a second shape: paging `events`
+The 2026-12-03 census in `notes-archive-2026-12-16.md` records a second shape: paging `events`
 with `session_id IN (...) AND time_ms >= ... ORDER BY id LIMIT n` picks
 `events_session_time` and a temporary B-tree sort, and hits the deadline.
 
@@ -121,7 +121,7 @@ times. `twice-counted` and `run-tlc` produced the other two.
 
 In this run, ohya returned about as many result bytes as the raw arm
 (4.2 MB against 4.3 MB). Result size is not a lever for this bench. Outside
-the bench, the 2026-12-03 census in `NOTES.md` shows 21 errors with the
+the bench, the 2026-12-03 census in `notes-archive-2026-12-16.md` shows 21 errors with the
 text `string or blob too big` in 7 days. They are not result-size errors:
 the reader limits one stored value to 4 MiB, and each of these queries read
 a stored value above the limit. No result was truncated. This plan does
@@ -211,7 +211,7 @@ hint, not `hintRawJSON`.
    `events` outside the FTS subquery: "sort inside the FTS subquery: `ORDER
    BY rowid DESC LIMIT n` or `ORDER BY rank LIMIT n`".
 3. Add a recipe for paging one or more sessions by `id` that avoids the
-   temporary B-tree shape in the `NOTES.md` census. Capture its `EXPLAIN
+   temporary B-tree shape in the `notes-archive-2026-12-16.md` census. Capture its `EXPLAIN
    QUERY PLAN` first.
 4. Add an index only if a captured plan shows a full scan on a hot filter.
    An index cannot fix the main deadline shape, because its cost is the

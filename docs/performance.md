@@ -191,7 +191,7 @@ stack with the child-process pattern of `cmd/ohya/serve_e2e_test.go`: a
 all on one host over the local tailnet path.
 
 Measurement contract (performance plan of 2026-11-15, summarized in
-`NOTES.md`):
+`notes-archive-2026-12-16.md`):
 
 - Every appended record carries a unique marker (`ohyafresh-<run>-<seq>`),
   and the observer finds it by polling the direct `events` table — never
@@ -259,7 +259,7 @@ max 2.247 s; 223 poll queries, 0 errors, query duration p50 1.4 ms, max
 consumes most of the freshness budget before parsing, transport, and commit.
 The first exchange through the remote session cost 2 ms because the
 transport was already warm; a cold first dial costs seconds (see the serve
-end-to-end notes in `NOTES.md`).
+end-to-end notes in `notes-archive-2026-12-16.md`).
 
 ## Workload matrix baselines
 
@@ -904,7 +904,7 @@ depend on disk speed, database size, and event mix.
 
 Measured 2026-11-16 (plan 004 S2): an ingest daemon holding a fully
 acknowledged corpus still read ~13 MB/s on the production hub (about 5,250
-sources, NOTES.md) — one 4 KiB fingerprint window and one `RegisterSource`
+sources, notes-archive-2026-12-16.md) — one 4 KiB fingerprint window and one `RegisterSource`
 transaction per source per pass, nearly all served from the page cache. The
 cost was CPU, not disk.
 
@@ -936,7 +936,7 @@ costs what one pass always cost. Detection of replacement, truncation, and
 in-place rewrites that move the modification time is unchanged (the
 existing watcher tests pin it); an in-place rewrite that restores the exact
 size and modification time stays invisible until a restart, the edge
-already recorded in NOTES.md.
+already recorded in notes-archive-2026-12-16.md.
 
 ## Ingestion stage attribution
 
@@ -995,7 +995,7 @@ separately below through the CLI's no-op pass.
 ### Elapsed time and rate at 1x and 10x
 
 `-benchtime 1x`, so ns/op is one full first import. Two samples exist for
-three of the 10x rows (a filter quirk ran the set twice — see NOTES.md);
+three of the 10x rows (a filter quirk ran the set twice — see notes-archive-2026-12-16.md);
 the spread is the disk, not the code.
 
 | Benchmark | 1x elapsed | 1x rate | 10x elapsed | 10x rate |
@@ -1082,7 +1082,7 @@ the trigger gone, each commit writes fewer WAL pages, so the fsync per commit
 shortens. The FTS5 index itself is 6.6–8.5% of database size. This is a
 diagnostic attribution, not an optimization proposal: the write path indexes
 on insert so search works at all times (the agentsview drop-and-rebuild
-import trick is recorded in NOTES.md as a bulk-import idea only).
+import trick is recorded in notes-archive-2026-12-16.md as a bulk-import idea only).
 
 ### Checkpoint activity
 
@@ -1177,7 +1177,7 @@ events of this project" recall. On 2026-11-15 23:32 local, one such call
 timed out at 5,027 ms and a near-identical sibling took 3,991 ms (verified
 in the hub transcripts through `ohya usage` evidence shapes; the call
 timestamp falls inside the recovery-copy iowait storm recorded for
-2026-11-16 in NOTES.md, which saturated this disk for 8.5 hours).
+2026-11-16 in notes-archive-2026-12-16.md, which saturated this disk for 8.5 hours).
 
 `EXPLAIN QUERY PLAN` (engine, bundled SQLite 3.54.1) shows why the shape is
 deadline-fragile even though the plan is indexed:
@@ -1666,7 +1666,7 @@ section answers them, measured 2026-11-20 on the reference machine above,
 Go 1.27.3, `github.com/klauspost/compress` v1.20.0. Raw outputs live under
 `perf/t146/` (gitignored). The baseline to beat is the measured first join
 of the MacBook: 4.46 GB of raw records over a relay-only path at
-3.1–3.3 Mbit/s, about three hours (NOTES.md, Tailcat spike, 2026-11-16).
+3.1–3.3 Mbit/s, about three hours (notes-archive-2026-12-16.md, Tailcat spike, 2026-11-16).
 
 ### Method
 
