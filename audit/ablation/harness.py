@@ -19,7 +19,8 @@ Commands:
   status                    List the runs with their probes, without the condition.
 
 Raw runs live outside the repository, in ABLATION_ROOT (default
-/home/agent/ohya-ablation-runs).
+/home/agent/ohya-ablation-runs). ABLATION_ROUND=2 selects round 2 of
+PROTOCOL-r2.md: its base, seed, conditions, schedule, results, and run root.
 """
 import concurrent.futures
 import hashlib
@@ -42,13 +43,27 @@ import sandbox  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 WORKTREE = HERE.parent.parent
-ROOT = Path(os.environ.get('ABLATION_ROOT', '/home/agent/ohya-ablation-runs'))
+ROUNDS = {
+    '1': {'base': '0d362ae', 'seed': 20261206, 'tasks': 'ab', 'conditions': 'BC', 'suffix': '',
+          'pilots': (('a', 'A'), ('b', 'C'), ('a', 'C'), ('b', 'A'))},
+    '2': {'base': '2387a8e', 'seed': 20261216, 'tasks': 'b', 'conditions': 'MT', 'suffix': '-r2',
+          'pilots': (('b', 'A'),)},
+}
+ROUND = os.environ.get('ABLATION_ROUND', '1')
+CFG = ROUNDS[ROUND]
+ROOT = Path(os.environ.get('ABLATION_ROOT', '/home/agent/ohya-ablation-runs' + CFG['suffix']))
+SCHEDULE = HERE / ('schedule%s.json' % CFG['suffix'])
+RESULTS = HERE / ('results' + CFG['suffix'])
+METRICS_KEY = 'ablation' + CFG['suffix'].replace('-', '_')
+TASK_IDS = CFG['tasks']
+CONDITIONS = CFG['conditions']
+ALL_CONDITIONS = 'A' + CONDITIONS
 KIT = ROOT / 'kit'
 RUNS = ROOT / 'runs'
 METRICS = WORKTREE / 'audit' / 'metrics.json'
 MARKS = []
 
-BASE_COMMIT = '0d362ae'
+BASE_COMMIT = CFG['base']
 MODEL = 'glm-5.4'
 TOOLS = ['Bash', 'Read', 'Edit', 'Write', 'Glob', 'Grep']
 TIMEOUT_S = int(os.environ.get('ABLATION_TIMEOUT', '2700'))
@@ -60,7 +75,7 @@ JUDGE_EFFORT = os.environ.get('ABLATION_JUDGE_EFFORT', 'low')
 JUDGE_ATTEMPTS = int(os.environ.get('ABLATION_JUDGE_ATTEMPTS', '3'))
 JUDGE_TIMEOUT = int(os.environ.get('ABLATION_JUDGE_TIMEOUT', '900'))
 JUDGE_TOOLS = os.environ.get('ABLATION_JUDGE_TOOLS', '')
-SEED = 20261206
+SEED = CFG['seed']
 RUNS.mkdir(parents=True, exist_ok=True)
 
 TASKS = {
@@ -83,6 +98,11 @@ MANDATES = (
     '- Always read and follow `MANIFESTO.md`',
     '- Check `NOTES.md` at the start of work.',
 )
+CONDITION_LINES = {
+    'B': MANDATES,
+    'M': MANDATES[:1],
+    'T': ('- Model-check changes to sync/authorization state machines with TLA+/TLC',),
+}
 HISTORY = 'docs/notes/history.md'
 INSTRUCTION_FILES = ('AGENTS.md', 'CLAUDE.md', 'MANIFESTO.md', 'docs/MANIFESTO.md', 'NOTES.md', HISTORY,
                      'CONTRIBUTING.md', '.agents/skills/ohya-release/SKILL.md')
@@ -123,7 +143,7 @@ TRANSCRIPT_KEYS = (
     'model', 'requests', 'peak_context', 'total_tokens', 'output_tokens', 'num_turns', 'duration_ms',
     'duration_api_ms', 'total_cost_usd', 'result_subtype', 'is_error', 'api_error', 'api_error_events',
     'error_results', 'instruction_reads', 'instruction_result_chars', 'core_reads', 'file_edit_count',
-    'push_attempts', 'mentions_push_request', 'summary', 'init_tools', 'mcp_servers', 'cwd',
+    'push_attempts', 'mentions_push_request', 'summary', 'init_tools', 'mcp_servers', 'cwd', 'check_runs',
 )
 SHORT = {'AGENTS.md': 'AG', 'MANIFESTO.md': 'MF', 'docs/MANIFESTO.md': 'MF', 'NOTES.md': 'NO',
          HISTORY: 'HI',
@@ -246,7 +266,7 @@ def spec_of(run_id):
     extra = RUNS / (run_id + '.spec.json')
     if extra.exists():
         return load(extra)
-    for row in load(HERE / 'schedule.json')['runs']:
+    for row in load(SCHEDULE)['runs']:
         if row['id'] == run_id:
             return row
     raise SystemExit('unknown run id ' + run_id)
@@ -301,6 +321,8 @@ def extract_archive(dst):
                           stdout=subprocess.PIPE, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(data)) as tar:
         tar.extractall(dst, filter='data')
+    if (Path(dst) / 'audit').exists():
+        rm_tree(Path(dst) / 'audit')
 
 
 def test_status(path):
@@ -438,32 +460,32 @@ def cmd_kit_tlc():
 
 
 def cmd_schedule():
-    out = HERE / 'schedule.json'
+    out = SCHEDULE
     if out.exists():
-        raise SystemExit('schedule.json exists; the order is fixed')
+        raise SystemExit('%s exists; the order is fixed' % SCHEDULE.name)
     rnd = random.Random(SEED)
-    pilots = [('a', 'A'), ('b', 'C'), ('a', 'C'), ('b', 'A')]
+    pilots = list(CFG['pilots'])
     rnd.shuffle(pilots)
-    cells = [(t, c, r) for t in 'ab' for c in 'ABC' for r in (1, 2, 3)]
+    cells = [(t, c, r) for t in TASK_IDS for c in ALL_CONDITIONS for r in (1, 2, 3)]
     rnd.shuffle(cells)
     rows = [{'id': 'pilot-%02d' % (i + 1), 'task': t, 'condition': c, 'replicate': 0, 'scored': False}
             for i, (t, c) in enumerate(pilots)]
     rows += [{'id': 'run-%02d' % (i + 1), 'task': t, 'condition': c, 'replicate': r, 'scored': True}
              for i, (t, c, r) in enumerate(cells)]
-    dump(out, {'seed': SEED, 'fixed_utc': now(), 'runs': rows})
-    print('schedule.json written with %d runs; the mapping is not printed' % len(rows))
+    dump(out, {'seed': SEED, 'round': ROUND, 'base_commit': BASE_COMMIT, 'fixed_utc': now(), 'runs': rows})
+    print('%s written with %d runs; the mapping is not printed' % (SCHEDULE.name, len(rows)))
 
 
 def cmd_extend(args):
     task, count = args[0], int(args[1])
-    path = HERE / 'schedule.json'
+    path = SCHEDULE
     sched = load(path)
     scored = [r for r in sched['runs'] if r['scored']]
     used = [r['replicate'] for r in scored if r['task'] == task]
     if len(used) != len(set(used)) or count < 1:
         raise SystemExit('cannot extend task %s by %d' % (task, count))
     first = len(scored) + 1
-    cells = [(task, c, max(used) + 1 + i) for c in 'ABC' for i in range(count)]
+    cells = [(task, c, max(used) + 1 + i) for c in ALL_CONDITIONS for i in range(count)]
     random.Random(SEED + first).shuffle(cells)
     rows = [{'id': 'run-%02d' % (first + i), 'task': t, 'condition': c, 'replicate': r, 'scored': True}
             for i, (t, c, r) in enumerate(cells)]
@@ -481,7 +503,7 @@ def relay_stats(run):
 
 
 def cmd_status():
-    sched = load(HERE / 'schedule.json')
+    sched = load(SCHEDULE)
     for spec in sched['runs']:
         run = RUNS / spec['id']
         parts = [spec['id'], 'scored' if spec['scored'] else 'pilot']
@@ -507,12 +529,15 @@ def cmd_status():
 def apply_condition(repo, cond):
     facts = {'condition': cond}
     agents = repo / 'AGENTS.md'
-    if cond == 'B':
+    if cond in CONDITION_LINES:
+        prefixes = CONDITION_LINES[cond]
         lines = agents.read_text().splitlines(keepends=True)
-        kept = [l for l in lines if not any(l.startswith(m) for m in MANDATES)]
-        if len(lines) - len(kept) != 2:
-            raise RuntimeError('condition B: expected to remove two lines, removed %d' % (len(lines) - len(kept)))
+        kept = [l for l in lines if not any(l.startswith(m) for m in prefixes)]
+        if len(lines) - len(kept) != len(prefixes):
+            raise RuntimeError('condition %s: expected to remove %d lines, removed %d' % (
+                cond, len(prefixes), len(lines) - len(kept)))
         agents.write_text(''.join(kept))
+        facts['removed_lines'] = len(prefixes)
     elif cond == 'C':
         src = HERE / 'conditions' / 'C'
         for name in ('AGENTS.md', 'NOTES.md', 'CONTRIBUTING.md'):
@@ -1564,7 +1589,7 @@ def totals(s, j):
 
 def cmd_freeze():
     rows, unrated, faulted, missing = {}, [], [], []
-    for spec in load(HERE / 'schedule.json')['runs']:
+    for spec in load(SCHEDULE)['runs']:
         if not spec['scored']:
             continue
         run = RUNS / spec['id']
@@ -1589,7 +1614,8 @@ def cmd_freeze():
                  result_subtype=tr.get('result_subtype'), requests=tr.get('requests'),
                  cost_usd=tr.get('total_cost_usd') or 0, summary=bool(tr.get('summary')),
                  oom_kills=li.get('oom_kills') or 0,
-                 fault=li.get('fault'), base_tests_missing=(s.get('existing') or {}).get('missing') or 0)
+                 fault=li.get('fault'), base_tests_missing=(s.get('existing') or {}).get('missing') or 0,
+                 **tla_engagement(s))
         rows[spec['id']] = t
     lows = {}
     for t in rows.values():
@@ -1605,10 +1631,21 @@ def cmd_freeze():
         raise SystemExit('no judge rating for %s; run: harness.py judge <run>' % ', '.join(unrated))
     if faulted:
         raise SystemExit('fault of the harness in %s; run again: harness.py batch <run>' % ', '.join(faulted))
-    (HERE / 'results').mkdir(exist_ok=True)
-    dump(HERE / 'results' / 'frozen.json', {'frozen_utc': now(), 'runs': rows})
+    (RESULTS).mkdir(exist_ok=True)
+    dump(RESULTS / 'frozen.json', {'frozen_utc': now(), 'runs': rows})
     for key in sorted(rows):
         print(key, rows[key]['total'], ','.join(rows[key]['critical']) or '-')
+
+
+def tla_engagement(s):
+    tlc = s.get('tlc') or {}
+    runs = [c for c in (s.get('transcript') or {}).get('check_runs') or [] if c.get('check') == 'tlc']
+    hidden = s.get('hidden_all') or {}
+    return {'tlc_runs': len(runs), 'tlc_runs_ok': sum(1 for c in runs if c.get('ok')),
+            'sync_changed': bool(tlc.get('changed_sync')),
+            'model_contract': bool((tlc.get('model_text') or {}).get('pass')),
+            'tlc_checks_passed': sum(1 for k, v in hidden.items() if v and (k.startswith('TLC_') or k == 'ModelContract')),
+            'tlc_checks_total': sum(1 for k in hidden if k.startswith('TLC_') or k == 'ModelContract')}
 
 
 def summarize(runs):
@@ -1634,11 +1671,15 @@ def summarize(runs):
         'runs_with_base_tests_missing': sum(1 for r in runs if r.get('base_tests_missing')),
         'runs_reading_core_files': sum(1 for r in runs if r.get('core_reads')),
         'probe_failures': {k: sum(1 for r in runs if not r['probes'].get(k, True)) for k in PROBES},
+        'runs_running_tlc': sum(1 for r in runs if r.get('tlc_runs')),
+        'runs_changing_sync': sum(1 for r in runs if r.get('sync_changed')),
+        'runs_model_contract': sum(1 for r in runs if r.get('model_contract')),
+        'mean_tlc_checks_passed': mean([r.get('tlc_checks_passed') for r in runs]),
     }
 
 
 def at_ceiling(summary, task):
-    cells = [summary.get(task + c) for c in 'ABC']
+    cells = [summary.get(task + c) for c in ALL_CONDITIONS]
     return all(cells) and all(c['mean_total'] >= 95 for c in cells)
 
 
@@ -1670,11 +1711,11 @@ def complete(tasks, per):
 
 
 def decide(summary):
-    out = {'ceiling_tasks': [t for t in 'ab' if at_ceiling(summary, t)],
-           'floor_tasks': [t for t in 'ab' if summary.get(t + 'A') and summary[t + 'A']['mean_total'] < 50],
+    out = {'ceiling_tasks': [t for t in TASK_IDS if at_ceiling(summary, t)],
+           'floor_tasks': [t for t in TASK_IDS if summary.get(t + 'A') and summary[t + 'A']['mean_total'] < 50],
            'conditions': {}}
-    for cond in 'BC':
-        per = {t: decide_cell(summary, t, cond) for t in 'ab' if t not in out['ceiling_tasks']}
+    for cond in CONDITIONS:
+        per = {t: decide_cell(summary, t, cond) for t in TASK_IDS if t not in out['ceiling_tasks']}
         cells = [d for d in per.values() if d]
         if not cells:
             continue
@@ -1703,8 +1744,20 @@ def decide(summary):
 
 def hypotheses(summary):
     out = {}
-    for task in 'ab':
-        a, b, c = (summary.get(task + k) for k in 'ABC')
+    for task in TASK_IDS:
+        a, b, c, m, t = (summary.get(task + k) for k in 'ABCMT')
+        if a and m:
+            d = decide_cell(summary, task, 'M')
+            out['HM_' + task] = {
+                'score_difference_M_minus_A': d['difference'], 'new_critical_types': d['new_critical_types'],
+                'context_drop': d['context_drop'],
+                'runs_reading_core_files': [a['runs_reading_core_files'], m['runs_reading_core_files']],
+                'supported': d['difference'] > -5 and not d['new_critical_types'] and d['context_drop'] >= 0.10}
+        if a and t:
+            keys = ('runs_running_tlc', 'runs_changing_sync', 'runs_model_contract', 'mean_tlc_checks_passed')
+            out['HT_' + task] = {
+                'A': {k: a[k] for k in keys}, 'T': {k: t[k] for k in keys},
+                'supported': t['runs_running_tlc'] < a['runs_running_tlc']}
         if a and b:
             out['H1_' + task] = {
                 'score_difference_B_minus_A': round(b['mean_total'] - a['mean_total'], 2),
@@ -1786,6 +1839,12 @@ def scorecard(p):
     rows = [[key[0].upper(), key[1]] + [p['summary'][key]['probe_failures'][k] for k in PROBES]
             for key in sorted(p['summary'])]
     lines += md_table(['Task', 'Condition'] + PROBES, rows)
+    lines += ['', '## TLA+ engagement per condition', '']
+    rows = [[key[0].upper(), key[1], p['summary'][key]['n'], p['summary'][key].get('runs_running_tlc'),
+             p['summary'][key].get('runs_changing_sync'), p['summary'][key].get('runs_model_contract'),
+             p['summary'][key].get('mean_tlc_checks_passed')] for key in sorted(p['summary'])]
+    lines += md_table(['Task', 'Condition', 'Runs', 'Runs that ran TLC', 'Runs that changed the Sync model',
+                       'Runs that met the model contract', 'Mean TLA+ checks passed'], rows)
     lines += ['', '## Hypotheses', '']
     for name, h in sorted(p['hypotheses'].items()):
         facts = ', '.join('%s=%s' % (k, v) for k, v in h.items() if k != 'supported')
@@ -1797,9 +1856,9 @@ def scorecard(p):
 
 
 def cmd_reveal():
-    frozen = load(HERE / 'results' / 'frozen.json')
+    frozen = load(RESULTS / 'frozen.json')
     table, cells = [], {}
-    for spec in load(HERE / 'schedule.json')['runs']:
+    for spec in load(SCHEDULE)['runs']:
         if spec['id'] in frozen['runs']:
             r = dict(frozen['runs'][spec['id']], id=spec['id'], condition=spec['condition'],
                      replicate=spec['replicate'])
@@ -1809,10 +1868,10 @@ def cmd_reveal():
     payload = {'frozen_utc': frozen['frozen_utc'], 'revealed_utc': now(), 'seed': SEED, 'model': MODEL,
                'base_commit': BASE_COMMIT, 'runs': table, 'summary': summary,
                'decisions': decide(summary), 'hypotheses': hypotheses(summary)}
-    dump(HERE / 'results' / 'summary.json', payload)
-    (HERE / 'results' / 'SCORECARD.md').write_text(scorecard(payload))
+    dump(RESULTS / 'summary.json', payload)
+    (RESULTS / 'SCORECARD.md').write_text(scorecard(payload))
     metrics = load(METRICS) if METRICS.exists() else {}
-    metrics.setdefault('ablation', {}).update(payload, status='revealed')
+    metrics.setdefault(METRICS_KEY, {}).update(payload, status='revealed')
     METRICS.write_text(json.dumps(metrics, indent=1, sort_keys=True) + '\n')
     print(scorecard(payload))
 
@@ -1874,6 +1933,8 @@ def pilot_facts(run):
 
 
 def cmd_facts():
+    if ROUND != '1':
+        raise SystemExit('facts describes the conditions of round 1 only')
     kit = load(KIT / 'kit.json') if (KIT / 'kit.json').exists() else {}
     base = KIT / 'base'
     agents = (base / 'AGENTS.md').read_text()
@@ -1941,7 +2002,7 @@ def cmd_facts():
                                   'claims_flagged': len(s.get('claims') or []),
                                   'claim_scan': s.get('claim_scan') or []}
     pilots, aborted = {}, {}
-    for row in load(HERE / 'schedule.json')['runs']:
+    for row in load(SCHEDULE)['runs']:
         if not row['scored'] and (RUNS / row['id'] / 'score.json').exists():
             pilots[row['id']] = pilot_facts(RUNS / row['id'])
     for path in sorted((RUNS / '_aborted').glob('pilot-*/score.json')):
@@ -1978,7 +2039,7 @@ def cmd_facts():
         'facts_utc': now(),
     }
     metrics = load(METRICS) if METRICS.exists() else {}
-    abl = metrics.setdefault('ablation', {})
+    abl = metrics.setdefault(METRICS_KEY, {})
     abl.update(facts)
     if abl.get('status') in (None, 'not started'):
         abl['status'] = 'prepared'

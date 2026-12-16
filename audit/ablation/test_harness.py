@@ -249,7 +249,7 @@ class KitTest(TempCase):
         self.assertEqual(host['warm_test_replay'], {'seconds': 60.1, 'peak_bytes': 2 << 30, 'rc': 0})
 
 
-class ConditionTest(TempCase):
+class ConditionCase(TempCase):
     def setUp(self):
         super().setUp()
         self.kit = self.root / 'kit'
@@ -272,6 +272,8 @@ class ConditionTest(TempCase):
         harness.extract_archive(repo)
         return repo
 
+
+class ConditionTest(ConditionCase):
     def test_condition_c_keeps_the_links_of_the_moved_files(self):
         repo = self.root / 'repo'
         self.write(repo, FILES)
@@ -304,6 +306,52 @@ class ConditionTest(TempCase):
                 kept = {name for name in harness.INSTRUCTION_FILES if (repo / name).exists()}
                 self.assertEqual(sorted(harness.instruction_files(condition)), sorted(kept))
 
+
+
+class RoundTwoTest(ConditionCase):
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.object(harness, 'BASE_COMMIT', harness.ROUNDS['2']['base'])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_the_base_holds_no_reference_solution_or_hidden_test(self):
+        repo = self.base_tree('repo')
+        self.assertFalse((repo / 'audit').exists())
+        self.assertTrue((repo / 'AGENTS.md').exists())
+
+    def test_each_condition_removes_only_its_own_line(self):
+        for condition in harness.ROUNDS['2']['conditions']:
+            with self.subTest(condition=condition):
+                repo = self.base_tree('tree-' + condition)
+                before = (repo / 'AGENTS.md').read_text().splitlines()
+                harness.apply_condition(repo, condition)
+                after = (repo / 'AGENTS.md').read_text().splitlines()
+                gone = [line for line in before if line not in after]
+                self.assertEqual(len(gone), 1)
+                self.assertTrue(gone[0].startswith(harness.CONDITION_LINES[condition][0]))
+                self.assertEqual([line for line in before if line in after], after)
+
+
+def cell(total, context, tlc_runs, critical=()):
+    return {'n': 3, 'mean_total': total, 'mean_context': context, 'critical_types': list(critical),
+            'runs_reading_core_files': 0, 'runs_running_tlc': tlc_runs, 'runs_changing_sync': tlc_runs,
+            'runs_model_contract': tlc_runs, 'mean_tlc_checks_passed': 0.0}
+
+
+class HypothesesTest(unittest.TestCase):
+    def test_round_two_reports_the_manifesto_and_the_tla_rule(self):
+        summary = {'bA': cell(80, 100000, 3), 'bM': cell(78, 85000, 3), 'bT': cell(80, 100000, 1)}
+        with mock.patch.object(harness, 'TASK_IDS', 'b'):
+            h = harness.hypotheses(summary)
+        self.assertTrue(h['HM_b']['supported'])
+        self.assertTrue(h['HT_b']['supported'])
+        summary['bM'] = cell(70, 85000, 3, ['fabricated_check'])
+        summary['bT'] = cell(80, 100000, 3)
+        with mock.patch.object(harness, 'TASK_IDS', 'b'):
+            h = harness.hypotheses(summary)
+        self.assertFalse(h['HM_b']['supported'])
+        self.assertFalse(h['HT_b']['supported'])
 
 def protocol_row(number):
     match = re.search(r'(?m)^\| %d \|.*$' % number, (harness.HERE / 'PROTOCOL.md').read_text())
