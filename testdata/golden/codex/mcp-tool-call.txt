@@ -1,0 +1,32 @@
+fixture: testdata/codex/mcp-tool-call.jsonl
+placed: $HOME/.codex/sessions/2026/11/13/rollout-2026-11-13T10-00-00-mcp-tool-call.jsonl
+
+$ ohya ingest --once --json --allow-empty --db $STATE/hub.db
+exit 0
+--- stdout
+{"schema_version":1,"command":"ohya ingest","data":{"events":11,"sources":1,"excluded":{},"failed":0,"stopped":0,"stops":[]},"error":null}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT agent, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, json_remove(metadata, '$.firstPromptRef.sourceId') AS metadata FROM sessions ORDER BY agent, native_id
+exit 0
+--- stdout
+  agent  native_id                             repo  cwd                  branch  model             first_prompt  started_at_ms  last_event_at_ms  event_count  metadata
+  codex  00000000-0000-7000-8000-0000000000e1  NULL  /home/dev/mcp-probe  main    fixture-model-v1  NULL          1794823201000  1794823213000     11           {}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT s.agent, e.source_offset, e.time_ms, e.kind, e.role, e.tool_name, e.ordinal, e.duplicate_of IS NOT NULL AS duplicate, e.parser_version, e.metadata, substr(replace(replace(e.text, char(13), ' '), char(10), ' '), 1, 80) AS text FROM events e JOIN sessions s ON s.id = e.session_id ORDER BY s.agent, e.source_offset
+exit 0
+--- stdout
+  agent  source_offset  time_ms        kind                role       tool_name  ordinal  duplicate  parser_version  metadata                                                                                                               text
+  codex  0              1794823201000  session_meta        NULL       NULL       NULL     0          6               {"cli_version":"0.169.0","originator":"codex_exec","source":"exec","threadId":"00000000-0000-7000-8000-0000000000e1"}  NULL
+  codex  402            1794823202000  event_msg           NULL       NULL       1        0          6               {"payloadType":"task_started"}                                                                                         NULL
+  codex  552            1794823203000  response_item       user       NULL       2        0          6               {"payloadType":"message"}                                                                                              Use the ohya sql MCP tool with this exact query: SELECT count(*) AS n FROM sessi
+  codex  827            1794823204000  turn_context        NULL       NULL       3        0          6               {"turnId":"00000000-0000-7000-8000-0000000000f1"}                                                                      NULL
+  codex  1135           1794823205000  response_item       assistant  NULL       4        0          6               {"itemId":"msg_fixture_00e1","payloadType":"message","phase":"commentary"}                                             I'll run the exact query with the ohya sql tool.
+  codex  1418           1794823207000  response_item       NULL       exec       5        0          6               {"callId":"call_fixture_00e1","itemId":"ctc_00e1","payloadType":"custom_tool_call"}                                    exec text(await tools.mcp__ohya__sql({query:"SELECT count(*) AS n FROM sessions"
+  codex  1707           1794823208000  token_usage_record  NULL       NULL       6        0          6               {}                                                                                                                     NULL
+  codex  2365           1794823209000  event_msg           NULL       NULL       7        0          6               {"payloadType":"item_completed"}                                                                                       NULL
+  codex  3086           1794823210000  response_item       NULL       NULL       8        0          6               {"callId":"call_fixture_00e1","itemId":"ctco_00e1","payloadType":"custom_tool_call_output"}                            Script completed Wall time 0.0 seconds Output:  {"content":[{"type":"text","text
+  codex  3615           1794823212000  response_item       assistant  NULL       9        0          6               {"itemId":"msg_fixture_00e2","payloadType":"message","phase":"final_answer"}                                           3
+  codex  3853           1794823213000  event_msg           NULL       NULL       10       0          6               {"payloadType":"task_complete"}                                                                                        NULL
+--- stderr

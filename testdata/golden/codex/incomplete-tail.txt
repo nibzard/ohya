@@ -1,0 +1,24 @@
+fixture: testdata/codex/incomplete-tail.jsonl
+placed: $HOME/.codex/sessions/2026/11/13/rollout-2026-11-13T10-00-00-incomplete-tail.jsonl
+
+$ ohya ingest --once --json --allow-empty --db $STATE/hub.db
+exit 0
+--- stdout
+{"schema_version":1,"command":"ohya ingest","data":{"events":3,"sources":1,"excluded":{},"failed":0,"stopped":0,"stops":[]},"error":null}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT agent, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, json_remove(metadata, '$.firstPromptRef.sourceId') AS metadata FROM sessions ORDER BY agent, native_id
+exit 0
+--- stdout
+  agent  native_id                             repo  cwd                branch  model  first_prompt  started_at_ms  last_event_at_ms  event_count  metadata
+  codex  00000000-0000-7000-8000-0000000000c4  NULL  /home/dev/example  NULL    NULL   NULL          1794567600000  1794567602000     3            {}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT s.agent, e.source_offset, e.time_ms, e.kind, e.role, e.tool_name, e.ordinal, e.duplicate_of IS NOT NULL AS duplicate, e.parser_version, e.metadata, substr(replace(replace(e.text, char(13), ' '), char(10), ' '), 1, 80) AS text FROM events e JOIN sessions s ON s.id = e.session_id ORDER BY s.agent, e.source_offset
+exit 0
+--- stdout
+  agent  source_offset  time_ms        kind           role       tool_name  ordinal  duplicate  parser_version  metadata                                                                                                               text
+  codex  0              1794567600000  session_meta   NULL       NULL       NULL     0          6               {"cli_version":"0.166.0","originator":"codex_exec","source":"exec","threadId":"00000000-0000-7000-8000-0000000000c4"}  NULL
+  codex  288            1794567601000  response_item  user       NULL       1        0          6               {"itemId":"msg_fixture_0201","payloadType":"message"}                                                                  Print the fixture inventory.
+  codex  503            1794567602000  response_item  assistant  NULL       2        0          6               {"itemId":"msg_fixture_0202","payloadType":"message","phase":"final"}                                                  Five files under testdata/codex/.
+--- stderr

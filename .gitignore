@@ -40,3 +40,4 @@ looper_*/
 # Python bytecode of the audit tools
 __pycache__/
 *.pyc
+/drive-runs/

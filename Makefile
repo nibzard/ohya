@@ -1,4 +1,4 @@
-.PHONY: build check check-race check-packaging check-macos bench bench-save bench-diff memory-e2e ingest-stages freshness-load workload-import recall-bench tla
+.PHONY: build check drive golden check-race check-packaging check-macos bench bench-save bench-diff memory-e2e ingest-stages freshness-load workload-import recall-bench tla
 
 build:
 	go build -tags sqlite_fts5 -o bin/ohya ./cmd/ohya
@@ -10,6 +10,16 @@ check:
 	go vet -tags sqlite_fts5 ./...
 	go run ./cmd/commentcheck
 	go run ./cmd/repocheck
+
+RUN ?= .
+
+drive:
+	@d="$(CURDIR)/drive-runs/$$(date -u +%Y%m%dT%H%M%SZ)"; \
+	go test -tags sqlite_fts5 -count=1 -run '^TestFixtureGolden$$/$(RUN)' ./cmd/ohya -args -drive-out="$$d"; \
+	status=$$?; echo "reports: $$d"; exit $$status
+
+golden:
+	go test -tags sqlite_fts5 -count=1 -run '^TestFixtureGolden$$/$(RUN)' ./cmd/ohya -args -update-golden
 
 check-race:
 	go test -tags sqlite_fts5 -race -p 2 -timeout 20m ./...

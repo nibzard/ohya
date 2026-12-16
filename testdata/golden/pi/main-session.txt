@@ -1,0 +1,29 @@
+fixture: testdata/pi/main-session.jsonl
+placed: $HOME/.pi/agent/sessions/fixture-project/main-session.jsonl
+
+$ ohya ingest --once --json --allow-empty --db $STATE/hub.db
+exit 0
+--- stdout
+{"schema_version":1,"command":"ohya ingest","data":{"events":8,"sources":1,"excluded":{},"failed":0,"stopped":0,"stops":[]},"error":null}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT agent, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, json_remove(metadata, '$.firstPromptRef.sourceId') AS metadata FROM sessions ORDER BY agent, native_id
+exit 0
+--- stdout
+  agent  native_id                             repo  cwd                   branch  model         first_prompt                                                                                                                                 started_at_ms  last_event_at_ms  event_count  metadata
+  pi     00000000-0000-7000-8000-0000000000b1  NULL  /home/dev/pi-project  NULL    gpt-5.4-nano  Use your read or list tool once to see the file names in the current working directory, then reply with one short sentence that names them.  1794561000000  1794561004000     8            {"firstPromptRef":{"sourceOffset":869}}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT s.agent, e.source_offset, e.time_ms, e.kind, e.role, e.tool_name, e.ordinal, e.duplicate_of IS NOT NULL AS duplicate, e.parser_version, e.metadata, substr(replace(replace(e.text, char(13), ' '), char(10), ' '), 1, 80) AS text FROM events e JOIN sessions s ON s.id = e.session_id ORDER BY s.agent, e.source_offset
+exit 0
+--- stdout
+  agent  source_offset  time_ms        kind                   role        tool_name  ordinal  duplicate  parser_version  metadata                                                                                                                                   text
+  pi     0              1794561000000  session                NULL        NULL       NULL     0          3               {"sessionVersion":3}                                                                                                                       NULL
+  pi     143            1794561000100  model_change           NULL        NULL       NULL     0          3               {"provider":"openai"}                                                                                                                      NULL
+  pi     283            1794561000100  thinking_level_change  NULL        NULL       NULL     0          3               {"thinkingLevel":"off"}                                                                                                                    NULL
+  pi     415            1794561000200  message                system      NULL       NULL     0          3               {"sections":["preamble","tools"],"toolsAdded":["read","bash"]}                                                                             NULL
+  pi     869            1794561000300  message                user        NULL       NULL     0          3               {}                                                                                                                                         Use your read or list tool once to see the file names in the current working dir
+  pi     1194           1794561002000  message                assistant   bash       NULL     0          3               {"api":"openai-responses","durationMs":1382,"provider":"openai","rawStopReason":"completed","stopReason":"toolUse","thinkingLevel":"off"}  bash {"command":"ls -1","timeout":10}
+  pi     1893           1794561002100  message                toolResult  bash       NULL     0          3               {"toolCallId":"call_fixture_0001|fc_000000000000000000000000000000000000000000000001"}                                                     main.py notes.txt
+  pi     2239           1794561004000  message                assistant   NULL       NULL     0          3               {"api":"openai-responses","durationMs":1120,"provider":"openai","rawStopReason":"completed","stopReason":"stop","thinkingLevel":"off"}     The directory contains `main.py` and `notes.txt`.
+--- stderr

@@ -1,0 +1,35 @@
+fixture: testdata/codex/main-session.jsonl
+placed: $HOME/.codex/sessions/2026/11/13/rollout-2026-11-13T10-00-00-main-session.jsonl
+
+$ ohya ingest --once --json --allow-empty --db $STATE/hub.db
+exit 0
+--- stdout
+{"schema_version":1,"command":"ohya ingest","data":{"events":14,"sources":1,"excluded":{},"failed":0,"stopped":0,"stops":[]},"error":null}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT agent, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, json_remove(metadata, '$.firstPromptRef.sourceId') AS metadata FROM sessions ORDER BY agent, native_id
+exit 0
+--- stdout
+  agent  native_id                             repo                     cwd                branch  model        first_prompt                        started_at_ms  last_event_at_ms  event_count  metadata
+  codex  00000000-0000-7000-8000-0000000000c1  example.com/dev/example  /home/dev/example  main    gpt-5-codex  Add a Codex section to the README.  1794560400000  1794560407000     14           {"firstPromptRef":{"sourceOffset":939}}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT s.agent, e.source_offset, e.time_ms, e.kind, e.role, e.tool_name, e.ordinal, e.duplicate_of IS NOT NULL AS duplicate, e.parser_version, e.metadata, substr(replace(replace(e.text, char(13), ' '), char(10), ' '), 1, 80) AS text FROM events e JOIN sessions s ON s.id = e.session_id ORDER BY s.agent, e.source_offset
+exit 0
+--- stdout
+  agent  source_offset  time_ms        kind                role       tool_name  ordinal  duplicate  parser_version  metadata                                                                                                             text
+  codex  0              1794560400000  session_meta        NULL       NULL       NULL     0          6               {"cli_version":"0.166.0","originator":"codex-tui","source":"cli","threadId":"00000000-0000-7000-8000-0000000000c1"}  NULL
+  codex  422            1794560400100  response_item       developer  NULL       1        0          6               {"itemId":"msg_fixture_0001","payloadType":"message"}                                                                <permissions instructions> Sandbox is read-only. Approval policy is never. </per
+  codex  718            1794560401000  response_item       user       NULL       2        0          6               {"itemId":"msg_fixture_0002","payloadType":"message"}                                                                Add a Codex section to the README.
+  codex  939            1794560401100  event_msg           NULL       NULL       3        0          6               {"payloadType":"user_message"}                                                                                       NULL
+  codex  1141           1794560401200  turn_context        NULL       NULL       4        0          6               {"turnId":"00000000-0000-7000-8000-0000000000t1"}                                                                    NULL
+  codex  1478           1794560402000  response_item       NULL       NULL       5        0          6               {"itemId":"rs_fixture_0001","payloadType":"reasoning"}                                                               NULL
+  codex  1678           1794560402500  response_item       NULL       shell      6        0          6               {"callId":"call_fixture_0001","itemId":"fc_fixture_0001","payloadType":"function_call"}                              shell {"command":["sed","-n","1,20p","README.md"]}
+  codex  1947           1794560402900  response_item       NULL       NULL       7        0          6               {"callId":"call_fixture_0001","itemId":"fco_fixture_0001","payloadType":"function_call_output"}                      # Fixtures  Synthetic session files live under testdata/.
+  codex  2190           1794560403000  event_msg           NULL       NULL       8        0          6               {"payloadType":"exec_command_end"}                                                                                   NULL
+  codex  2542           1794560404000  response_item       assistant  NULL       9        0          6               {"itemId":"msg_fixture_0003","payloadType":"message","phase":"commentary"}                                           The README has no Codex section yet. I will add one after the Claude Code sectio
+  codex  2890           1794560404100  event_msg           NULL       NULL       10       0          6               {"payloadType":"agent_message"}                                                                                      NULL
+  codex  3137           1794560405000  token_usage_record  NULL       NULL       11       0          6               {"turnId":"00000000-0000-7000-8000-0000000000t1"}                                                                    NULL
+  codex  3848           1794560406000  token_usage_record  NULL       NULL       12       0          6               {"turnId":"00000000-0000-7000-8000-0000000000t1"}                                                                    NULL
+  codex  4561           1794560407000  event_msg           NULL       NULL       13       0          6               {"payloadType":"task_complete"}                                                                                      NULL
+--- stderr

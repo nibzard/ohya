@@ -1,0 +1,28 @@
+fixture: testdata/pi/anthropic-session.jsonl
+placed: $HOME/.pi/agent/sessions/fixture-project/anthropic-session.jsonl
+
+$ ohya ingest --once --json --allow-empty --db $STATE/hub.db
+exit 0
+--- stdout
+{"schema_version":1,"command":"ohya ingest","data":{"events":7,"sources":1,"excluded":{},"failed":0,"stopped":0,"stops":[]},"error":null}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT agent, native_id, repo, cwd, branch, model, first_prompt, started_at_ms, last_event_at_ms, event_count, json_remove(metadata, '$.firstPromptRef.sourceId') AS metadata FROM sessions ORDER BY agent, native_id
+exit 0
+--- stdout
+  agent  native_id                             repo  cwd                     branch  model            first_prompt                                                                                              started_at_ms  last_event_at_ms  event_count  metadata
+  pi     00000000-0000-7000-8000-0000000000b5  NULL  /home/dev/pi-anthropic  NULL    claude-opus-4-8  Read the file notes.txt in the working directory, then reply with one short sentence that summarizes it.  1781814578000  1781814580000     7            {"firstPromptRef":{"sourceOffset":423}}
+--- stderr
+
+$ ohya sql --db $STATE/hub.db SELECT s.agent, e.source_offset, e.time_ms, e.kind, e.role, e.tool_name, e.ordinal, e.duplicate_of IS NOT NULL AS duplicate, e.parser_version, e.metadata, substr(replace(replace(e.text, char(13), ' '), char(10), ' '), 1, 80) AS text FROM events e JOIN sessions s ON s.id = e.session_id ORDER BY s.agent, e.source_offset
+exit 0
+--- stdout
+  agent  source_offset  time_ms        kind                   role        tool_name  ordinal  duplicate  parser_version  metadata                                                                                                                                       text
+  pi     0              1781814578000  session                NULL        NULL       NULL     0          3               {"sessionVersion":3}                                                                                                                           NULL
+  pi     145            1781814578100  model_change           NULL        NULL       NULL     0          3               {"provider":"anthropic"}                                                                                                                       NULL
+  pi     291            1781814578100  thinking_level_change  NULL        NULL       NULL     0          3               {"thinkingLevel":"off"}                                                                                                                        NULL
+  pi     423            1781814578200  message                user        NULL       NULL     0          3               {}                                                                                                                                             Read the file notes.txt in the working directory, then reply with one short sent
+  pi     713            1781814579000  message                assistant   read       NULL     0          3               {"api":"anthropic-messages","durationMs":1400,"provider":"anthropic","rawStopReason":"tool_use","stopReason":"toolUse","thinkingLevel":"off"}  read {"path":"notes.txt"}
+  pi     1327           1781814579100  message                toolResult  read       NULL     0          3               {"toolCallId":"call_fixture_0002"}                                                                                                             ohya is one memory for all coding agents.
+  pi     1645           1781814580000  message                assistant   NULL       NULL     0          3               {"api":"anthropic-messages","durationMs":900,"provider":"anthropic","rawStopReason":"end_turn","stopReason":"stop","thinkingLevel":"off"}      The note says ohya is one memory for all coding agents.
+--- stderr

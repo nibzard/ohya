@@ -83,6 +83,24 @@ target at a time, for example
 `go test -tags sqlite_fts5 -run '^$' -fuzz=FuzzReadFrame ./internal/hubsync`.
 List the targets with
 `grep -rn '^func Fuzz' --include='*_test.go' .`.
+
+`TestFixtureGolden` in `cmd/ohya` runs the CLI on each fixture under
+`testdata/{claude-code,codex,pi,antigravity}`. It places the fixture at
+the default path of its agent in a scratch `HOME`, runs
+`ingest --once --json` and two `sql` queries over the sessions and
+events, and compares the report with
+`testdata/golden/<agent>/<fixture>.txt`. Scratch paths become `$HOME`
+and `$STATE`, and source IDs become `<source-id>`. Use it to see a
+parser or ingest change in the real command:
+
+```sh
+make drive                        # every fixture; reports under drive-runs/<time>/
+make drive RUN=codex/malformed-line
+make golden                       # rewrite the golden reports; review git diff testdata/golden
+```
+
+A new fixture needs `make golden` once. A golden diff is the evidence
+of the change: commit it with the code that causes it.
 Do not commit session transcripts or credentials.
 
 `make memory-e2e` is the memory verification gate for release claims. It
