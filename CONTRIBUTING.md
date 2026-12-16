@@ -83,7 +83,7 @@ target at a time, for example
 `go test -tags sqlite_fts5 -run '^$' -fuzz=FuzzReadFrame ./internal/hubsync`.
 List the targets with
 `grep -rn '^func Fuzz' --include='*_test.go' .`.
-Do not commit session transcripts or credentials. See BACKLOG.md for work order.
+Do not commit session transcripts or credentials.
 
 `make memory-e2e` is the memory verification gate for release claims. It
 seeds an isolated hub database with synthetic recorded decisions through the

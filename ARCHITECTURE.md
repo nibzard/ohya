@@ -19,7 +19,7 @@ saved node key, pre-shared key, and relay region, and devices dial the
 hub's address — the two peers meet through a DERP relay and try a direct
 UDP path. There is no coordination server, no certificate, and no open
 port. All Tailcat code stays inside `internal/transport/address`, which
-gives the sync layer plain `net.Listener` and `net.Conn` values. See BACKLOG.md for implementation order.
+gives the sync layer plain `net.Listener` and `net.Conn` values.
 
 The hub also ingests its own files through the same transactional write path.
 All writes use one writer. Readers use separate restricted connections. The

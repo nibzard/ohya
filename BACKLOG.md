@@ -1,5 +1,8 @@
 # Ordered backlog
 
+Status, 2026-12-16: all six items are delivered or closed. This file
+records the order of the bootstrap work. It assigns no open work.
+
 These are dependencies and acceptance criteria, not a promise of parallel work.
 
 1. **Local Claude Code vertical slice.** Depends on bootstrap. Verify current

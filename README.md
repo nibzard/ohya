@@ -524,8 +524,7 @@ exit codes, and failure behavior.
 - **Not planned:** embeddings, vector search, built-in AI classification,
   third-party AI processing.
 
-See [BACKLOG.md](BACKLOG.md) for the full plan and [PRODUCT.md](PRODUCT.md)
-for the product vision.
+See [PRODUCT.md](PRODUCT.md) for the product vision.
 
 ## Documentation
 
