@@ -86,6 +86,7 @@ const (
 	loseAck
 	stallAck
 	closedHub
+	dropBatch
 )
 
 type testDialer struct {
@@ -147,6 +148,11 @@ func (c *faultConn) Write(p []byte) (int, error) {
 		}
 		if c.dataBatch && c.d.onDataBatch != nil {
 			c.d.onDataBatch()
+		}
+		if c.dataBatch && fault(c.d.fault.Load()) == dropBatch {
+			c.d.fault.Store(int32(noFault))
+			c.Conn.Close()
+			return 0, errors.New("injected: batch lost in flight")
 		}
 	}
 	return c.Conn.Write(p)

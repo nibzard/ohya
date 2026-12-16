@@ -360,6 +360,38 @@ in-memory cursor and `FlushCheckpoint` were added, was caught:
   the registration.
 - Finite bounds only: TLC checks the models listed above, not all sizes.
 
+## Implementation check
+
+`TestSyncMatchesModel` in `internal/uploader/model_test.go` drives the
+real uploader and the real hub endpoint through random sequences of the
+actions of `Sync.tla` (24 seeds of 30 steps, about 5 s in `make check`).
+Each step checks the invariants on durable state: the checkpoint that a
+new watcher reads, and the `sources` and `events` rows of the hub.
+
+| `Sync.tla` | Go action |
+|---|---|
+| `AppendRecord` | Append a complete line or half a line to one of two sources |
+| `SendBatch`, `HubCommit`, `DeliverAck`, `FlushCheckpoint` | `Sync` without a fault |
+| `DropAck` | `Sync` with `loseAck`: the hub commits, the acknowledgment is lost |
+| `DropBatch` | `Sync` with `dropBatch`: the connection closes as a data batch starts |
+| `CrashClient` | A new uploader on the same state directory |
+| `CrashHub` | Stop the endpoint, close the store, open and serve it again |
+
+A dial failure (`closedHub`) adds an unreachable hub. The test checks
+`AckLeCommit` (as checkpoint at most hub cursor), `HubWithinFile` (on a
+record boundary), `StoredPrefixContiguous`, `EventsCountedOnce` (also
+against `sessions.event_count`), both never-regress properties, and
+`EventualSync` after a final sync. A failure prints the invariant, the
+action trace, and the uploader log; rerun one seed with
+`go test -tags sqlite_fts5 -run 'TestSyncMatchesModel/seed=7$' ./internal/uploader`.
+The test also fails when a change stops any action from running.
+
+The uploader is stricter than the model: it probes the hub cursor
+before it sends, so no batch overlaps the hub cursor in this test. The
+replay path of the hub is covered by `TestIngestReplayAndOverlap`
+(`internal/store`) and `TestReplayAndOverlap` (`internal/hubsync`).
+`PurgeSource` and `ReallowSource` are not in the test yet.
+
 # Authorization model
 
 `Auth.tla` is the executable TLA+ specification of the authorization
