@@ -44,6 +44,14 @@ Each bullet below cites its source line there.
   change, but the tool reads `.go` files only. Let the tool read Swift, or
   drop the command from that line (archive L91).
 
+- Ablation round 2 (2026-12-17, `audit/ablation/results-r2/SCORECARD.md`,
+  3 runs per condition, task b): the pre-registered rules adopt the removal
+  of the `MANIFESTO.md` line of `AGENTS.md` (mean score +1.6, peak context
+  -13 %; no run without the line read `MANIFESTO.md`). They keep the TLA+
+  line: each run ran TLC with or without it, because the plan of the task
+  asks for the model change. Decide whether to remove the `MANIFESTO.md`
+  line; the manifesto also says it takes precedence over other guidance.
+
 ## Open defects and gaps
 
 - A new session file can get the inode of a deleted, checkpointed source.
@@ -75,14 +83,6 @@ Each bullet below cites its source line there.
 - Add a curated recall question with more than 10 candidates to
   `testdata/recall/`. No curated question has more than three
   (archive L88).
-
-- Ablation round 2 (`audit/ablation/PROTOCOL-r2.md`) stopped on
-  2026-12-16 at 1 of 9 valid scored runs (`run-07`). Runs 01 to 06 hit the
-  5-hour usage limit of the model plan (answer 429, code 1308) and need a
-  repeat; `run-08` and `run-09` did not run. Claude Code then stopped the
-  batch for low host memory. One session of 45 minutes uses a large part
-  of the 5-hour limit, so start each batch after a reset, with fewer runs.
-  Resume: `ABLATION_ROUND=2 harness.py batch <runs>`.
 
 ## Unverified format facts
 

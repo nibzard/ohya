@@ -1,5 +1,20 @@
 # Project learnings
 
+## 2026-12-17 · Ablation round 2 on a shared host
+
+- A headless 45-minute session of `glm-5.4` uses a large part of the
+  5-hour quota of the plan. Other sessions on the same plan share the
+  quota and the request rate. Runs ended on 429 with codes 1308 (usage)
+  and 1302 (rate). The reset time in the message is UTC+8.
+- Claude Code stops an idle background batch when host memory is low.
+  Concurrent `rustc` builds and a VM caused each stop, not the runs.
+  Stop the leftover `abl-*` unit after such a stop; no harness records it.
+- Each scored session reached the limit of 45 minutes, so P2 (final
+  summary) fails in most runs. The task is near the ceiling (93 to 97).
+- Removing the `MANIFESTO.md` line stopped each run from reading it, with
+  no loss of score. The TLA+ line changed nothing on a task whose plan
+  already asks for the model change; test it on a task that does not.
+
 ## 2026-12-16 · macOS test paths
 
 - On macOS, `t.TempDir()` returns a path under `/var`, and `/var` is a
