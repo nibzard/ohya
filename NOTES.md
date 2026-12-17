@@ -44,14 +44,6 @@ Each bullet below cites its source line there.
   change, but the tool reads `.go` files only. Let the tool read Swift, or
   drop the command from that line (archive L91).
 
-- Ablation round 2 (2026-12-17, `audit/ablation/results-r2/SCORECARD.md`,
-  3 runs per condition, task b): the pre-registered rules adopt the removal
-  of the `MANIFESTO.md` line of `AGENTS.md` (mean score +1.6, peak context
-  -13 %; no run without the line read `MANIFESTO.md`). They keep the TLA+
-  line: each run ran TLC with or without it, because the plan of the task
-  asks for the model change. Decide whether to remove the `MANIFESTO.md`
-  line; the manifesto also says it takes precedence over other guidance.
-
 ## Open defects and gaps
 
 - A new session file can get the inode of a deleted, checkpointed source.

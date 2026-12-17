@@ -110,3 +110,9 @@ The owner applies a decision to `AGENTS.md` in its own commit.
 - Pilot facts: 11 of 11 hidden checks, 5 new tests, no critical failure.
   The session reached the limit of 45 minutes, so P2 and P8 fail. The
   limit stays at 45 minutes for each condition.
+
+## 9. Outcome
+
+- 2026-12-17. The owner applied the decisions: `AGENTS.md` no longer has
+  the `MANIFESTO.md` line, and it keeps the TLA+ line. The ablation is
+  closed; no round 3 is planned. Results: `results-r2/SCORECARD.md`.
