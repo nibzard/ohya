@@ -46,6 +46,14 @@ Each bullet below cites its source line there.
 
 ## Open defects and gaps
 
+- `ohya join` exits on each discovery error, also on one that occurs
+  later. `Uploader.Run` returns the error of `discover()` at once
+  (`internal/uploader/uploader.go`), and `join` then cancels the
+  uploaders of all agents (`cmd/ohya/join.go`). One unreadable
+  subdirectory under a root is enough (`cmd/ohya/discovery.go`,
+  `walkDir`). Read in a code review on 2026-12-18, not reproduced.
+  Decide: back off and retry as for `ErrDisconnected`, or exit only
+  when a root is missing at start.
 - A new session file can get the inode of a deleted, checkpointed source.
   The watcher then reports it as that source "replaced" and claims lost
   bytes, which is false. Unverified in production. A fix compares more
@@ -75,6 +83,15 @@ Each bullet below cites its source line there.
 - Add a curated recall question with more than 10 candidates to
   `testdata/recall/`. No curated question has more than three
   (archive L88).
+- `rederiveChunk` keeps `walked` and the counters of `chunk` outside
+  the closure that `retryWriteLock` repeats (`internal/store/rederive.go`).
+  A retry then starts with the state of the failed attempt. Unverified
+  that a busy error can follow the first write of a chunk. Make the
+  closure safe to repeat.
+- `advanceBacklog` subtracts acknowledged bytes with no lower bound
+  (`internal/uploader/uploader.go`), so `upload_backlog_bytes` can be
+  negative until the next pass. The trigger is not reproduced. Clamp
+  the value at zero.
 
 ## Unverified format facts
 
