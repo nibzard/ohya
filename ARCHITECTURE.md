@@ -46,8 +46,13 @@ new source ID before sending its first batch. The hub cursor is authoritative;
 a lost acknowledgment or older local checkpoint causes safe replay.
 
 Use platform file identity plus size and a saved content fingerprint at the
-checkpoint to detect replacement or truncation. A detected change creates a new
-source ID; a rename retaining identity does not. Arbitrary in-place rewrites are
+checkpoint to detect replacement or truncation. The identity is the device and
+inode numbers. The kernel can give the inode number of a deleted file to the
+next file that is created, so the checkpoint also stores the birth time of the
+inode where the kernel reports one
+([ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md)).
+A detected change creates a new source ID; a rename retaining identity does
+not. Arbitrary in-place rewrites are
 outside the append-only source assumption. Copied files and new incarnations may
 reimport history: deduplication guarantees retry safety, not semantic deduplication.
 If local identity state is lost, report recovery needs instead of silently
@@ -57,8 +62,9 @@ The local state directory holds `device.json` — the stable random Device ID,
 created once and never regenerated in place; an unreadable identity file is an
 error, because a new ID would fork the device — and one checkpoint file per
 agent, `sources/<agent>.json`, mapping each watched path to its source ID,
-platform file identity, acknowledged cursor, and the SHA-256 fingerprint of the
-bytes ending at that cursor (4 KiB window by default). Polling is caller-driven
+platform file identity, the birth time of the inode, acknowledged cursor, and
+the SHA-256 fingerprint of the bytes ending at that cursor (4 KiB window by
+default). Polling is caller-driven
 (`internal/watch`): every poll takes the caller's discovered paths, rebinds a
 source whose incarnation moved, and registers new sources durably before their
 first ingestion. Two live paths can share one platform file identity through
@@ -117,11 +123,16 @@ Local state files:
   uses that state directory.
 - `sources/<agent>.json` (format version 1) maps each watched path to its
   checkpoint: source ID (32 lowercase hex characters from `crypto/rand`),
-  agent, platform file identity, acknowledged cursor, observed size, and
-  the fingerprint window and SHA-256 digest (both omitted while the cursor
-  is 0), encoded as compact JSON. Agent names match `^[a-z0-9][a-z0-9._-]{0,63}$`, because they become
-  file names. `watch.InspectSources` reads the file without polling or
-  writing, for `ohya doctor`. An unusable file is `ErrStateLost`: restore
+  agent, platform file identity, the birth time of the inode in nanoseconds
+  since the epoch (`birth_time_ns`, omitted where the kernel reports none),
+  acknowledged cursor, observed size, and the fingerprint window and SHA-256
+  digest (both omitted while the cursor is 0), encoded as compact JSON. A
+  binary from before
+  [ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md) ignores
+  `birth_time_ns`, so the format version stays 1. Agent names match
+  `^[a-z0-9][a-z0-9._-]{0,63}$`, because they become file names.
+  `watch.InspectSources` reads the file without polling or writing, for
+  `ohya doctor`. An unusable file is `ErrStateLost`: restore
   it, or delete it to re-import every source under new source IDs. The
   re-import is retry-safe but duplicates history, because deduplication
   keys cannot merge two incarnations.
@@ -131,10 +142,20 @@ against a byte model, [ADR 0023](docs/adr/0023-watcher-state-machine-test.md)):
 
 - The platform file identity is the device and inode numbers on Unix. An
   empty identity means the platform has none; then size and fingerprint
-  are the only signals. Paths are normalized by resolving symlinks in the
-  parent directories (macOS links `/tmp` to `/private/tmp`), so a file
-  keeps one key whether or not it currently exists.
+  are the only signals. The kernel can give the inode number of a deleted
+  file to the next file created in the same directory, so the identity
+  alone cannot tell a moved file from a new one. A checkpoint therefore
+  keeps the birth time of the inode where the kernel reports one: `statx`
+  with `STATX_BTIME` on Linux and `st_birthtimespec` on macOS. A
+  file with the same identity and another birth time is another file
+  incarnation. An unknown birth time on either side decides nothing: the
+  identity alone applies, and a new file with the identity of a missing
+  source is still read as that source moved.
+  Paths are normalized by resolving symlinks in the parent directories
+  (macOS links `/tmp` to `/private/tmp`), so a file keeps one key whether
+  or not it currently exists.
 - A tracked path starts a fresh source when its identity changed, when the
+  file there has the same identity but another birth time, when the
   file is smaller than the acknowledged cursor, or when the fingerprint of
   the window ending at the cursor no longer matches. The outcome carries the
   reason and the replaced source with its cursor: bytes past that cursor
@@ -143,17 +164,26 @@ against a byte model, [ADR 0023](docs/adr/0023-watcher-state-machine-test.md)):
   When the fingerprint check fails with a permission error, the watcher keeps
   the checkpoint and replays the previous stopped state; every other read
   error withholds the source from that poll instead of emitting an outcome.
+  Each read that serves a source — the fingerprint read, `ReadPending`,
+  `Acknowledge` and `Rewind` — reads the identity and the birth time of
+  the open file, not of its path, and refuses the file when either differs
+  from the checkpoint. Its error ends in "poll again", and the next poll
+  reports the new file as a replacement.
   `ReadPending` and `checkpoint` re-verify the acknowledged prefix on the
   open file before returning bytes or advancing the cursor.
   `Poll` stages checkpoint map edits and restores them if `Flush()` fails.
-- The fingerprint read runs only when the platform identity, size, or
-  modification time changed since the watcher's previous poll. The watcher
-  keeps the observed triple in memory only, so a restarted watcher
-  re-verifies every source once. An in-place rewrite that restores the
-  exact size and modification time of the previous poll is therefore
-  invisible until a restart — the same accepted edge as the ingestor's
-  pending-tail cache. Local ingestion also calls `RegisterSource` only for
-  a source this process has not registered at that path: new, replaced, and
+- The fingerprint read and the birth time read run only when the platform
+  identity, size, or modification time changed since the watcher's previous
+  poll. The watcher keeps the observed values in memory only, so a
+  restarted watcher re-verifies every source once and reads the birth time
+  of every live source once. A checkpoint without a birth time gets it from
+  such a read that finds the source intact. An in-place rewrite that
+  restores the exact size and modification time of the previous poll is
+  therefore invisible until a restart — the same accepted edge as the
+  ingestor's pending-tail cache. A new file that replaces a tracked file
+  within one kernel time stamp tick, with the same size, is such a rewrite.
+  Local ingestion also calls `RegisterSource` only for a source this
+  process has not registered at that path: new, replaced, and
   moved sources, and every source once after a restart. A write-path
   `ErrSourceNotRegistered` drops that memory, so the next pass re-registers
   a source the hub lost, for example after a restored backup.
@@ -163,7 +193,9 @@ against a byte model, [ADR 0023](docs/adr/0023-watcher-state-machine-test.md)):
   A move whose target another staying or moving entry also claims is
   refused, and the check repeats until no target is claimed twice. A
   refused source stays missing with its checkpoint, and a later poll
-  rebinds it once the conflict is gone.
+  rebinds it once the conflict is gone. A candidate with another birth
+  time is not the tracked incarnation: the tracked source stays missing
+  with its checkpoint, and the candidate is registered as a new file.
 - A path that is not observable is reported as missing, and its checkpoint
   stays. The consumers turn that outcome into one diagnostic line per
   disappearance — never a silent stop — and clear it when the file returns.

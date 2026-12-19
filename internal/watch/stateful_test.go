@@ -59,6 +59,7 @@ func (c *choices) bytes(minSize, maxSize int) []byte {
 
 type modelSource struct {
 	inode  uint64
+	birth  int64
 	cursor int64
 	prefix []byte
 }
@@ -80,6 +81,7 @@ type pendingRead struct {
 
 type fileStamp struct {
 	inode uint64
+	birth int64
 	size  int64
 }
 
@@ -173,7 +175,8 @@ func (m *watcherMachine) stamp(name string) (fileStamp, bool) {
 	if err != nil {
 		m.fail("stat %s: %v", name, err)
 	}
-	return fileStamp{inode: info.Sys().(*syscall.Stat_t).Ino, size: info.Size()}, true
+	inode := info.Sys().(*syscall.Stat_t).Ino
+	return fileStamp{inode: inode, birth: platformFileBirthTime(m.path(name), inode), size: info.Size()}, true
 }
 
 func (m *watcherMachine) touch(name string) {
@@ -355,7 +358,7 @@ func (m *watcherMachine) poll() {
 		}
 		if o.Fresh {
 			m.checkFresh(name, o, before, st)
-			after.sources[o.SourceID] = modelSource{inode: st.inode}
+			after.sources[o.SourceID] = modelSource{inode: st.inode, birth: st.birth}
 		} else {
 			m.checkContinued(name, o, before, st, data)
 		}
@@ -390,7 +393,7 @@ func (m *watcherMachine) checkFresh(name string, o Outcome, before modelState, s
 	}
 	old, ok := before.sources[o.ReplacedSourceID]
 	boundHere := before.bound[name] == o.ReplacedSourceID
-	movedHere := old.inode == st.inode
+	movedHere := old.inode == st.inode && (old.birth == 0 || old.birth == st.birth)
 	if !ok || !(boundHere || movedHere) || o.ReplacedCursor != old.cursor {
 		m.fail("fresh outcome for %s replaces %s at %d; the model bound %q there", name, o.ReplacedSourceID, o.ReplacedCursor, before.bound[name])
 	}
@@ -406,6 +409,9 @@ func (m *watcherMachine) checkContinued(name string, o Outcome, before modelStat
 	}
 	if st.inode != src.inode {
 		m.fail("outcome for %s continues %s on inode %d; the source was registered on inode %d", name, o.SourceID, st.inode, src.inode)
+	}
+	if src.birth != 0 && st.birth != src.birth {
+		m.fail("outcome for %s continues %s on a file with the inode number %d and another birth time", name, o.SourceID, st.inode)
 	}
 	if !acknowledgedBytesHeld(data, src) {
 		m.fail("outcome for %s continues %s although the acknowledged %d bytes changed", name, o.SourceID, src.cursor)
@@ -436,8 +442,20 @@ func (m *watcherMachine) checkNoSpuriousReplacement(before modelState, stamps ma
 		if !ok {
 			continue
 		}
-		if src := before.sources[sid]; st.inode == src.inode && acknowledgedBytesHeld(contents[name], src) {
-			if o := byName[name]; o.Fresh || o.SourceID != sid {
+		src := before.sources[sid]
+		if st.inode != src.inode {
+			continue
+		}
+		o := byName[name]
+		if src.birth != 0 && st.birth != src.birth {
+			if !o.Fresh || o.ReplacedSourceID != sid || o.ReplacedCursor != src.cursor {
+				m.fail("%s holds a new file with the inode number of source %s, but poll reported source %s (fresh %v, reason %q); want a fresh source that replaces it at %d",
+					name, sid, o.SourceID, o.Fresh, o.Reason, src.cursor)
+			}
+			continue
+		}
+		if acknowledgedBytesHeld(contents[name], src) {
+			if o.Fresh || o.SourceID != sid {
 				m.fail("%s still holds source %s with its acknowledged bytes, but poll reported source %s (fresh %v, reason %q)", name, sid, o.SourceID, o.Fresh, o.Reason)
 			}
 		}
@@ -453,11 +471,24 @@ func (m *watcherMachine) checkNoSpuriousReplacement(before modelState, stamps ma
 				targets = append(targets, name)
 			}
 		}
-		if len(targets) != 1 {
+		if len(targets) != 1 || inodeClaimedByOther(before, sid, src.inode) {
 			continue
 		}
 		to := targets[0]
-		if _, taken := before.bound[to]; taken || !acknowledgedBytesHeld(contents[to], src) || inodeClaimedByOther(before, sid, src.inode) {
+		_, taken := before.bound[to]
+		if src.birth != 0 && stamps[to].birth != src.birth {
+			if o, reported := byName[from]; !reported || !o.Missing || o.SourceID != sid {
+				m.fail("%s was deleted and %s took its inode number, but poll reported %+v; want source %s missing", from, to, o, sid)
+			}
+			if !taken {
+				if o := byName[to]; !o.Fresh || o.ReplacedSourceID != "" {
+					m.fail("%s took the inode number of the deleted source %s, but poll reported source %s (fresh %v, reason %q); want a new source that replaces none",
+						to, sid, o.SourceID, o.Fresh, o.Reason)
+				}
+			}
+			continue
+		}
+		if taken || !acknowledgedBytesHeld(contents[to], src) {
 			continue
 		}
 		if o := byName[to]; o.Fresh || o.SourceID != sid || filepath.Base(o.RenamedFrom) != from {
@@ -482,7 +513,7 @@ func acknowledgedBytesHeld(data []byte, src modelSource) bool {
 func (m *watcherMachine) liveSource(name, sid string) (modelSource, []byte, bool) {
 	src := m.mem.sources[sid]
 	st, ok := m.stamp(name)
-	if !ok || st.inode != src.inode {
+	if !ok || st.inode != src.inode || (src.birth != 0 && st.birth != src.birth) {
 		return src, nil, false
 	}
 	data := m.read(name)

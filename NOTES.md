@@ -46,12 +46,14 @@ Each bullet below cites its source line there.
 
 ## Open defects and gaps
 
-- A new session file can get the inode of a deleted, checkpointed source.
-  The watcher then reports it as that source "replaced" and claims lost
-  bytes, which is false. Unverified in production. A fix compares more
-  than file identity, for example the head bytes (2026-11-23, archive
-  L3386). The same reuse caused a test flake fixed on 2026-12-16
-  (`80d5dd6`).
+- Inode number reuse in the watcher is fixed by the birth time of the
+  inode ([ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md),
+  2026-12-19). The fix was not observed with real data. Open: (1) the
+  macOS code was cross-compiled and not run; CI has no macOS runner. Run
+  `go test -tags sqlite_fts5 ./internal/watch/` on a macOS host. (2) XFS,
+  btrfs, APFS and network file systems were not examined. A file system
+  that reports a birth time which changes for a live file would make the
+  watcher replace a source.
 - A hub host that dies without FIN or RST is noticed only at the next
   exchange or by TCP keepalive. Unverified for the in-process netstack
   (archive L1409).

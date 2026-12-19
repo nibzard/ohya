@@ -413,10 +413,13 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   it sends anything else for that source, so the hub follows the move. It
   then uploads from the checkpoint. A registration that a failed pass did not
   reach is sent by the next pass that reaches the hub. The watcher detects a
-  move by the file identity in its persisted state, so it reports a move that
-  happened while the process was down at the next start. The uploader keeps
-  the path to compare in memory only: when the process restarts before a pass
-  delivers the registration of a move, the hub keeps the old path.
+  move by the file identity and the birth time in its persisted state, so it
+  reports a move that happened while the process was down at the next start.
+  A new file that got the inode number of a deleted source is not a move:
+  the source stays missing, and the new file starts its own source. The
+  uploader keeps the path to compare in memory only: when the process
+  restarts before a pass delivers the registration of a move, the hub keeps
+  the old path.
 - An uploader that watches no session file connects for the workspace
   exchange when it starts. After that exchange, a pass without a session file
   makes no connection and no exchange. The uploader connects when the first

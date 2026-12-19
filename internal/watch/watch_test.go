@@ -661,7 +661,7 @@ func TestFlushPersistsAllPendingAcknowledgmentsAtOnce(t *testing.T) {
 
 func fingerprintOf(t *testing.T, path string, from, to int64) string {
 	t.Helper()
-	sum, err := fingerprintFile(path, "", to, to-from)
+	sum, err := fingerprintFile(path, sourceCheckpoint{}, to, to-from)
 	if err != nil {
 		t.Fatalf("fingerprintFile: %v", err)
 	}
@@ -690,7 +690,7 @@ func writeSharedIdentityState(t *testing.T, dir string, paths []string, identity
 	var ids []string
 	for i, p := range paths {
 		norm := normalizePath(p)
-		sum, err := fingerprintFile(norm, identity, cursor, cursor)
+		sum, err := fingerprintFile(norm, sourceCheckpoint{FileIdentity: identity}, cursor, cursor)
 		if err != nil {
 			t.Fatalf("fingerprint %s: %v", norm, err)
 		}
@@ -1706,7 +1706,7 @@ func TestFIFOAtTrackedPathNeverBlocks(t *testing.T) {
 		t.Fatal("Rewind over a FIFO succeeded, want an error")
 	}
 	err = returnsBefore(t, "fingerprintFile", func() error {
-		_, err := fingerprintFile(path, entry.FileIdentity, entry.CursorBytes, entry.FingerprintWindow)
+		_, err := fingerprintFile(path, entry, entry.CursorBytes, entry.FingerprintWindow)
 		return err
 	})
 	if err == nil || !strings.Contains(err.Error(), "not a regular file") {
@@ -1729,7 +1729,7 @@ func TestFingerprintReadRequiresTheTrackedIncarnation(t *testing.T) {
 	ingestAll(t, w, []Outcome{first})
 	entry := w.state.Sources[normalizePath(path)]
 
-	if _, err := fingerprintFile(other, entry.FileIdentity, entry.CursorBytes, entry.FingerprintWindow); err == nil {
+	if _, err := fingerprintFile(other, entry, entry.CursorBytes, entry.FingerprintWindow); err == nil {
 		t.Fatal("fingerprintFile read a path that holds another file incarnation")
 	}
 	if _, _, state := w.verifyFingerprint(other, entry); state != prefixWithheld {
@@ -1786,5 +1786,275 @@ func TestTrackedPathReplacedByHardlinkToTrackedFileDoesNotDuplicate(t *testing.T
 	}
 	if next[1].SourceID != idB || !next[1].Missing || next[1].Fresh {
 		t.Fatalf("b outcome = %+v, want missing original source %s instead of duplicate registration", next[1], idB)
+	}
+}
+
+func birthTimeOf(t *testing.T, path string) int64 {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", path, err)
+	}
+	_, ino, _ := rawFileIdentity(info)
+	return platformFileBirthTime(path, ino)
+}
+
+func fileReusingInode(t *testing.T, oldPath, newPath, data string) {
+	t.Helper()
+	identity, born := fileIdentityOf(t, oldPath), birthTimeOf(t, oldPath)
+	if born == 0 {
+		t.Skip("the file system reports no birth time")
+	}
+	if err := os.Remove(oldPath); err != nil {
+		t.Fatalf("remove %s: %v", oldPath, err)
+	}
+	for range 64 {
+		writeFile(t, newPath, data)
+		if birthTimeOf(t, newPath) != born && fileIdentityOf(t, newPath) == identity {
+			return
+		}
+		if err := os.Remove(newPath); err != nil {
+			t.Fatalf("remove %s: %v", newPath, err)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Skip("the file system gave no new file the inode number of the deleted file")
+}
+
+func TestPlatformFileBirthTimeIsStableAndOrdered(t *testing.T) {
+	dir := t.TempDir()
+	a := filepath.Join(dir, "a.jsonl")
+	b := filepath.Join(dir, "b.jsonl")
+	before := time.Now().Add(-time.Second).UnixNano()
+	writeFile(t, a, "line\n")
+	time.Sleep(20 * time.Millisecond)
+	writeFile(t, b, "line\n")
+	after := time.Now().Add(time.Second).UnixNano()
+
+	bornA, bornB := birthTimeOf(t, a), birthTimeOf(t, b)
+	if bornA == 0 || bornB == 0 {
+		t.Skipf("birth times %d and %d: the file system reports none", bornA, bornB)
+	}
+	if bornA >= bornB {
+		t.Fatalf("a was born %d ns and b %d ns later; want an earlier birth time for a", bornA, bornB)
+	}
+	for path, born := range map[string]int64{a: bornA, b: bornB} {
+		if born < before || born > after {
+			t.Fatalf("birth time %d of %s is outside [%d, %d], the wall-clock bounds of its creation",
+				born, path, before, after)
+		}
+	}
+
+	appendFile(t, b, "more\n")
+	if err := os.Truncate(b, 2); err != nil {
+		t.Fatalf("truncate %s: %v", b, err)
+	}
+	if err := os.Chtimes(b, time.Unix(0, 0), time.Unix(0, 0)); err != nil {
+		t.Fatalf("set the times of %s: %v", b, err)
+	}
+	if err := os.Chmod(b, 0o600); err != nil {
+		t.Fatalf("chmod %s: %v", b, err)
+	}
+	hardlink(t, b, filepath.Join(dir, "link.jsonl"))
+	if got := birthTimeOf(t, b); got != bornB {
+		t.Fatalf("birth time = %d after a write, a truncation, new time stamps, a mode change and a hardlink, want %d", got, bornB)
+	}
+
+	info, err := os.Stat(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, ino, _ := rawFileIdentity(info)
+	if got := platformFileBirthTime(a, ino+1); got != 0 {
+		t.Fatalf("birth time for another inode number = %d, want 0", got)
+	}
+	if got := platformFileBirthTime(filepath.Join(dir, "absent.jsonl"), ino); got != 0 {
+		t.Fatalf("birth time of an absent file = %d, want 0", got)
+	}
+
+	info, err = os.Stat(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, inoB, _ := rawFileIdentity(info)
+	f, err := os.Open(b)
+	if err != nil {
+		t.Fatalf("open %s: %v", b, err)
+	}
+	defer f.Close()
+	if err := os.Rename(b, filepath.Join(dir, "moved.jsonl")); err != nil {
+		t.Fatalf("rename %s: %v", b, err)
+	}
+	writeFile(t, b, "another file\n")
+	if got := platformFileBirthTime(b, inoB); got != 0 {
+		t.Fatalf("birth time by path = %d for an inode number that the path no longer holds, want 0", got)
+	}
+	if got := platformFileBirthTimeOf(f); got != bornB {
+		t.Fatalf("birth time of the open file = %d after its move and a new file at its path, want %d", got, bornB)
+	}
+}
+
+func TestANewFileWithTheInodeOfADeletedSourceIsNew(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "session.jsonl")
+	writeFile(t, oldPath, "old content\n")
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, oldPath))
+	ingestAll(t, w, []Outcome{first})
+
+	newPath := filepath.Join(dir, "new.jsonl")
+	fileReusingInode(t, oldPath, newPath, "brand new file\n")
+
+	outcomes := poll(t, w, oldPath, newPath)
+	byPath := map[string]Outcome{}
+	for _, o := range outcomes {
+		byPath[o.Path] = o
+	}
+	if len(byPath) != 2 {
+		t.Fatalf("outcomes = %+v, want a missing and a fresh outcome", outcomes)
+	}
+	missing, fresh := byPath[normalizePath(oldPath)], byPath[normalizePath(newPath)]
+	if !missing.Missing || missing.SourceID != first.SourceID || missing.Cursor != 12 || missing.Fresh {
+		t.Fatalf("outcome = %+v, want the deleted source %s missing at cursor 12", missing, first.SourceID)
+	}
+	if !fresh.Fresh || fresh.SourceID == first.SourceID || fresh.Reason != "new file" || fresh.ReplacedSourceID != "" {
+		t.Fatalf("outcome = %+v, want a new source that replaces none", fresh)
+	}
+	if got := mustReadPending(t, w, fresh); got != "brand new file\n" {
+		t.Fatalf("pending = %q, want the whole new file", got)
+	}
+	if !strings.Contains(readState(t, dir), first.SourceID) {
+		t.Fatalf("state dropped the checkpoint of the missing source %s:\n%s", first.SourceID, readState(t, dir))
+	}
+}
+
+func TestANewFileAtThePathOfADeletedSourceReplacesIt(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "old content\n")
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+
+	fileReusingInode(t, path, path, "brand new file\n")
+
+	outcome := sole(t, poll(t, w, path))
+	if !outcome.Fresh || outcome.SourceID == first.SourceID {
+		t.Fatalf("outcome = %+v, want a fresh source", outcome)
+	}
+	if outcome.ReplacedSourceID != first.SourceID || outcome.ReplacedCursor != 12 {
+		t.Fatalf("replaced = %s@%d, want %s@12", outcome.ReplacedSourceID, outcome.ReplacedCursor, first.SourceID)
+	}
+	if !strings.Contains(outcome.Reason, "identity changed") {
+		t.Fatalf("reason = %q, want the identity explanation for another file incarnation", outcome.Reason)
+	}
+}
+
+func TestPollRecordsTheBirthTimeOfACheckpointWithoutOne(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "line1\n")
+	ids := writeSharedIdentityState(t, dir, []string{path}, fileIdentityOf(t, path), 6)
+	born := birthTimeOf(t, path)
+	if born == 0 {
+		t.Skip("the file system reports no birth time")
+	}
+
+	w := mustNew(t, dir)
+	outcome := sole(t, poll(t, w, path))
+	if outcome.Fresh || outcome.SourceID != ids[0] || outcome.Cursor != 6 {
+		t.Fatalf("outcome = %+v, want the checkpointed source continued", outcome)
+	}
+	if state := readState(t, dir); !strings.Contains(state, fmt.Sprintf(`"birth_time_ns":%d`, born)) {
+		t.Fatalf("state does not record the birth time %d:\n%s", born, state)
+	}
+}
+
+func TestRenameAfterAStateWithoutBirthTimesKeepsTheSource(t *testing.T) {
+	dir := t.TempDir()
+	oldPath := filepath.Join(dir, "session.jsonl")
+	writeFile(t, oldPath, "record one\n")
+	ids := writeSharedIdentityState(t, dir, []string{oldPath}, fileIdentityOf(t, oldPath), 11)
+	newPath := filepath.Join(dir, "session-moved.jsonl")
+	if err := os.Rename(oldPath, newPath); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+
+	w := mustNew(t, dir)
+	outcome := sole(t, poll(t, w, newPath))
+	if outcome.Fresh || outcome.Missing || outcome.SourceID != ids[0] || outcome.Cursor != 11 {
+		t.Fatalf("outcome = %+v, want the checkpointed source %s continued", outcome, ids[0])
+	}
+	if outcome.Path != normalizePath(newPath) || outcome.RenamedFrom != normalizePath(oldPath) {
+		t.Fatalf("outcome tracks %q renamed from %q", outcome.Path, outcome.RenamedFrom)
+	}
+	state := readState(t, dir)
+	if born := birthTimeOf(t, newPath); born != 0 && !strings.Contains(state, fmt.Sprintf(`"birth_time_ns":%d`, born)) {
+		t.Fatalf("state does not record the birth time %d:\n%s", born, state)
+	}
+}
+
+func TestReadsRefuseANewFileThatTookTheInodeOfASource(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "old content\n")
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+	appendFile(t, path, "tail of a\n")
+	stale := sole(t, poll(t, w, path))
+	if stale.Fresh || stale.Cursor != 12 || stale.End != 22 {
+		t.Fatalf("outcome = %+v, want the source continued from 12 to 22", stale)
+	}
+
+	fileReusingInode(t, path, path, "old content\nbrand new\n")
+
+	for name, call := range map[string]func() error{
+		"ReadPending": func() error { _, err := w.ReadPending(stale); return err },
+		"Acknowledge": func() error { return w.Acknowledge(path, first.SourceID, 22) },
+		"Rewind":      func() error { return w.Rewind(path, first.SourceID, 0) },
+	} {
+		if err := call(); err == nil || !strings.Contains(err.Error(), "different file incarnation") {
+			t.Fatalf("%s over a new file with the same first 12 bytes: error %v, want the file refused", name, err)
+		}
+	}
+	if entry := w.state.Sources[stale.Path]; entry.CursorBytes != 12 || entry.SourceID != first.SourceID {
+		t.Fatalf("checkpoint = %s@%d after the refusals, want %s@12", entry.SourceID, entry.CursorBytes, first.SourceID)
+	}
+
+	outcome := sole(t, poll(t, w, path))
+	if !outcome.Fresh || outcome.ReplacedSourceID != first.SourceID || outcome.ReplacedCursor != 12 {
+		t.Fatalf("outcome = %+v, want a fresh source that replaces %s at 12", outcome, first.SourceID)
+	}
+	if got := mustReadPending(t, w, outcome); got != "old content\nbrand new\n" {
+		t.Fatalf("pending = %q, want the whole new file", got)
+	}
+}
+
+func TestAStaleOutcomeDoesNotBindAFreshSourceToANewFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "old content\n")
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	if !first.Fresh || first.Cursor != 0 || first.End != 12 {
+		t.Fatalf("outcome = %+v, want a fresh source that ends at 12", first)
+	}
+
+	fileReusingInode(t, path, path, "brand new file\n")
+
+	if got, err := w.ReadPending(first); err == nil || !strings.Contains(err.Error(), "different file incarnation") {
+		t.Fatalf("ReadPending of the stale outcome = %q, %v; want the new file refused", got, err)
+	}
+	if err := w.Acknowledge(path, first.SourceID, 12); err == nil || !strings.Contains(err.Error(), "different file incarnation") {
+		t.Fatalf("Acknowledge of the stale outcome: %v, want the new file refused", err)
+	}
+
+	outcome := sole(t, poll(t, w, path))
+	if !outcome.Fresh || outcome.SourceID == first.SourceID || outcome.ReplacedSourceID != first.SourceID || outcome.ReplacedCursor != 0 {
+		t.Fatalf("outcome = %+v, want a fresh source that replaces %s at 0", outcome, first.SourceID)
+	}
+	if got := mustReadPending(t, w, outcome); got != "brand new file\n" {
+		t.Fatalf("pending = %q, want the whole new file", got)
 	}
 }

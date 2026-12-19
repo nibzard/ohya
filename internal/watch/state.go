@@ -24,6 +24,7 @@ type sourceCheckpoint struct {
 	Agent             string `json:"agent"`
 	Path              string `json:"path"`
 	FileIdentity      string `json:"file_identity"`
+	BirthTimeNS       int64  `json:"birth_time_ns,omitempty"`
 	CursorBytes       int64  `json:"cursor_bytes"`
 	SizeBytes         int64  `json:"size_bytes"`
 	FingerprintWindow int64  `json:"fingerprint_window,omitempty"`

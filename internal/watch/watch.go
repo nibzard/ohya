@@ -204,7 +204,8 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 			if pr, ok := probes[key]; ok && pr.identity == entry.FileIdentity {
 				continue
 			}
-			if newPath, ok := byIdentity[entry.FileIdentity]; ok && newPath != key {
+			if newPath, ok := byIdentity[entry.FileIdentity]; ok && newPath != key &&
+				sameBirth(entry, platformFileBirthTime(newPath, probes[newPath].ino)) {
 				moves[key] = newPath
 			}
 		}
@@ -302,11 +303,17 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 		delete(w.missing, key)
 		present++
 		observedBytes += pr.size
+		born := int64(0)
+		sameIncarnation := pr.identity == entry.FileIdentity
+		if sameIncarnation && w.lastPass[key] != pr {
+			born = platformFileBirthTime(key, pr.ino)
+			sameIncarnation = sameBirth(entry, born)
+		}
 		reason := ""
 		watchEvent := ""
 		state := prefixIntact
 		switch {
-		case pr.identity != entry.FileIdentity:
+		case !sameIncarnation:
 			reason = "platform file identity changed: the path holds a different file incarnation"
 			watchEvent, state = "replacement", prefixChanged
 		case pr.size < entry.CursorBytes:
@@ -326,6 +333,12 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 			w.lastPass[key] = pr
 		}
 		if reason == "" {
+			if entry.BirthTimeNS == 0 && born != 0 {
+				stage()
+				entry.BirthTimeNS = born
+				w.state.Sources[key] = entry
+				changed = true
+			}
 			var from string
 			if renamedFrom != nil {
 				from = renamedFrom[key]
@@ -436,7 +449,7 @@ func (w *Watcher) verifyFingerprint(path string, entry sourceCheckpoint) (string
 	if entry.CursorBytes == 0 {
 		return "", "", prefixIntact
 	}
-	sum, err := w.fingerprint(path, entry.FileIdentity, entry.CursorBytes, entry.FingerprintWindow)
+	sum, err := w.fingerprint(path, entry, entry.CursorBytes, entry.FingerprintWindow)
 	switch {
 	case err == nil && sum != entry.FingerprintSHA256:
 		return "content before the acknowledged cursor changed: the file was rewritten in place", "replacement", prefixChanged
@@ -462,9 +475,14 @@ func (w *Watcher) register(stage func(), path string, pr probe, reason string) (
 		Agent:        w.agent,
 		Path:         path,
 		FileIdentity: pr.identity,
+		BirthTimeNS:  platformFileBirthTime(path, pr.ino),
 		SizeBytes:    pr.size,
 	}
 	return Outcome{Path: path, SourceID: id, End: pr.size, ModTime: pr.modTime, Fresh: true, Reason: reason}, nil
+}
+
+func sameBirth(entry sourceCheckpoint, birth int64) bool {
+	return birth == 0 || entry.BirthTimeNS == 0 || birth == entry.BirthTimeNS
 }
 
 func (w *Watcher) ReadPending(o Outcome) ([]byte, error) {
@@ -479,7 +497,7 @@ func (w *Watcher) ReadPending(o Outcome) ([]byte, error) {
 	if o.End < o.Cursor {
 		return nil, fmt.Errorf("watch: outcome for %s has end %d before cursor %d", o.Path, o.End, o.Cursor)
 	}
-	f, info, err := openVerified(o.Path, entry.FileIdentity)
+	f, info, err := openVerified(o.Path, entry)
 	if err != nil {
 		return nil, err
 	}
@@ -527,7 +545,7 @@ func (w *Watcher) Rewind(path, sourceID string, cursor int64) error {
 			cursor, entry.CursorBytes, p)
 	}
 	if entry.CursorBytes > 0 {
-		sum, err := w.fingerprint(p, entry.FileIdentity, entry.CursorBytes, entry.FingerprintWindow)
+		sum, err := w.fingerprint(p, entry, entry.CursorBytes, entry.FingerprintWindow)
 		if err != nil {
 			return err
 		}
@@ -558,7 +576,7 @@ func (w *Watcher) entry(path, sourceID string) (string, sourceCheckpoint, error)
 }
 
 func (w *Watcher) checkpoint(p string, entry sourceCheckpoint, end int64) error {
-	f, info, err := openVerified(p, entry.FileIdentity)
+	f, info, err := openVerified(p, entry)
 	if err != nil {
 		return err
 	}
@@ -611,7 +629,7 @@ func verifyAcknowledged(r io.ReaderAt, p string, entry sourceCheckpoint) error {
 	return nil
 }
 
-func openVerified(path, identity string) (*os.File, fs.FileInfo, error) {
+func openVerified(path string, entry sourceCheckpoint) (*os.File, fs.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, nil, fmt.Errorf("watch: open %s: %w", path, err)
@@ -625,31 +643,38 @@ func openVerified(path, identity string) (*os.File, fs.FileInfo, error) {
 		f.Close()
 		return nil, nil, fmt.Errorf("watch: %s is not a regular file", path)
 	}
-	if identity != "" && platformFileIdentity(info) != identity {
+	if anotherIncarnation(f, info, entry) {
 		f.Close()
 		return nil, nil, fmt.Errorf("watch: %s holds a different file incarnation since the poll; poll again", path)
 	}
 	return f, info, nil
 }
 
+func anotherIncarnation(f *os.File, info fs.FileInfo, entry sourceCheckpoint) bool {
+	if entry.FileIdentity != "" && platformFileIdentity(info) != entry.FileIdentity {
+		return true
+	}
+	return entry.BirthTimeNS != 0 && !sameBirth(entry, platformFileBirthTimeOf(f))
+}
+
 var errShortRead = errors.New("watch: short read")
 
 var ErrReplayLost = errors.New("watch: source no longer holds the acknowledged bytes; they cannot be replayed")
 
-func (w *Watcher) fingerprint(path, identity string, cursor, window int64) (string, error) {
+func (w *Watcher) fingerprint(path string, entry sourceCheckpoint, cursor, window int64) (string, error) {
 	window = min(window, cursor)
 	if window <= 0 {
 		return "", nil
 	}
-	sum, err := fingerprintFile(path, identity, cursor, window)
+	sum, err := fingerprintFile(path, entry, cursor, window)
 	if err == nil {
 		w.observer.Add("watch_read_bytes", uint64(window))
 	}
 	return sum, err
 }
 
-func fingerprintFile(path, identity string, cursor, window int64) (string, error) {
-	f, _, err := openVerified(path, identity)
+func fingerprintFile(path string, entry sourceCheckpoint, cursor, window int64) (string, error) {
+	f, _, err := openVerified(path, entry)
 	if err != nil {
 		return "", err
 	}

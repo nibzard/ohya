@@ -755,3 +755,52 @@ no option to wait, because no service opens a database only to read.
   after 100 attempts with sleeps, and `sqliteOutcome` does not count
   that code as busy.
 - macOS was not tested.
+
+## 2026-12-19 · Inode number reuse and the birth time
+
+The kernel gives the inode number of a deleted file to the next file that
+is created in the same directory. The watcher read a new session file with
+that number as the old source that moved, and then as a replacement. A
+checkpoint now stores the birth time of its inode, and a file with the same
+identity and another birth time is another incarnation
+([ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md)).
+
+- ext4 gives a freed inode number to the next file in 200 of 200 tries
+  (Linux 6.8.0-151-generic). tmpfs gave no new file the number of a deleted
+  file in 64 tries. Tests that need a reuse skip on tmpfs.
+- The `syscall` package of Go has no `statx`. Read the birth time with
+  `unix.Statx` and `unix.STATX_BTIME` from `golang.org/x/sys/unix`, a
+  dependency that the module already had. Ask for `STATX_BASIC_STATS` too:
+  the inode number of the reply shows that the path still holds the
+  probed file.
+- A file system without a birth time does not set the `STATX_BTIME` bit:
+  `generic_fillattr` in `fs/stat.c` fills none. Treat an unknown birth
+  time as "no decision", never as "another file". The first `sameBirth`
+  read 0 as another birth time, so a poll that swapped a file for a FIFO in
+  the same pass reported a replacement instead of a withheld source.
+- Verify the birth time in the verified open too. A read of a stale
+  outcome after a reuse bound the source to the new file, because a
+  checkpoint at cursor 0 verifies no bytes. Fuzz seed 151 found this.
+- Read the birth time of a verified open from the open file: `statx` with
+  `AT_EMPTY_PATH` on its descriptor on Linux, and `fstat` on macOS. A read
+  by path reports no birth time when another file holds the path after the
+  open. A new file with the inode number of the source then passes the
+  check. `os.File.Fd` switches the descriptor to blocking mode; the
+  regular-file check runs before that read.
+- Cross-vet the tests for the other platform. `GOOS=darwin CGO_ENABLED=0
+  go vet -tags sqlite_fts5 ./internal/watch/` found a helper in the macOS
+  file that had the name of a test function.
+- The birth time has the granularity of the coarse kernel clock: 1 ms
+  with `CONFIG_HZ=1000` (76 distinct values for 3000 files, minimum gap
+  1.000079 ms). A test that needs two different birth times waits for the
+  next tick: create, compare, remove, sleep 1 ms, and repeat.
+- The birth time stayed equal after an append, a truncation, new time
+  stamps, a mode change, and a hardlink, on ext4 and on tmpfs.
+- A poll that sees no change costs the same as before. Alternated runs of
+  `BenchmarkPollUnchanged` on 500 files gave 689 to 737 µs before and 695
+  to 714 µs after, with 1032 allocations each.
+- With the rule removed, 89 of the 200 fuzz seeds fail, and four example
+  tests. Without the check in the verified open alone, two seeds fail, and
+  two example tests. Keep the seed lengths: the corpus depends on the
+  reuse that ext4 does by itself.
+- The macOS code was cross-compiled and vetted, not run.
