@@ -804,3 +804,10 @@ identity and another birth time is another incarnation
   two example tests. Keep the seed lengths: the corpus depends on the
   reuse that ext4 does by itself.
 - The macOS code was cross-compiled and vetted, not run.
+
+## 2026-12-19 · Incremental packing
+
+The manual pack command checks every archive block for unused blocks.
+The first packed hub has 454,961 blocks. Background packing only reads
+live candidates through the partial index. Packing a live Event cannot
+orphan an existing block. See [ADR 0027](docs/adr/0027-opt-in-archive-block-storage.md).

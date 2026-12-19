@@ -44,6 +44,7 @@ type serveFlagSet struct {
 	maxConns       *positiveInt
 	maxDBBytes     *int64
 	readOnly       *bool
+	autoPack       *bool
 	hubID          *string
 	generation     *uint64
 	derpRegionFile *string
@@ -62,6 +63,7 @@ func newServeFlagSet(home string) *serveFlagSet {
 		"`connections` the hub serves at once; a device above the limit gets a busy error")
 	s.maxDBBytes = c.fs.Int64("max-db-bytes", 0,
 		"maximum database `bytes` (0 = unlimited); mutations fail with quota-exceeded once reached")
+	s.autoPack = c.fs.Bool("auto-pack", false, "enable background compression on a packed hub")
 	s.readOnly = c.fs.Bool("read-only", false,
 		"refuse all upload and annotation mutations while continuing to serve read-only queries")
 	s.hubID = c.fs.String("hub-id", "",
@@ -143,6 +145,7 @@ func runServeCommand(args []string, stdout, stderr io.Writer) error {
 		maxConns:   s.maxConns.value,
 		maxDBBytes: *s.maxDBBytes,
 		readOnly:   *s.readOnly,
+		autoPack:   *s.autoPack,
 		hubID:      *s.hubID,
 		generation: *s.generation,
 		region:     region,
@@ -157,6 +160,7 @@ type serveOptions struct {
 	maxConns   int
 	maxDBBytes int64
 	readOnly   bool
+	autoPack   bool
 	hubID      string
 	generation uint64
 
@@ -250,6 +254,24 @@ func runServe(ctx context.Context, o serveOptions) error {
 		region.RegionID, region.RegionCode, node.PublicKey())
 	fmt.Fprintf(o.stdout, "ohya: invite a device: ohya devices invite --state %s\n", o.stateDir)
 
+	if !o.readOnly && o.autoPack && hub.ArchiveEnabled() {
+		packCtx, cancel := context.WithCancel(ctx)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			hub.MaintainArchive(packCtx, func(n int, err error) {
+				if err != nil {
+					fmt.Fprintf(o.stdout, "ohya: automatic packing paused: %v\n", err)
+				} else if n > 0 {
+					fmt.Fprintf(o.stdout, "ohya: packed %d events\n", n)
+				}
+			})
+		}()
+		defer func() {
+			cancel()
+			<-done
+		}()
+	}
 	err = endpoint.Serve(ctx, ln)
 	_ = ln.Close()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), 2*time.Second)

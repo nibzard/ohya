@@ -257,16 +257,20 @@ func TestServeMaxConnsLimitsTheDevicesTheHubServes(t *testing.T) {
 
 func TestServeHostedFlagsParseAndValidate(t *testing.T) {
 	s := newServeFlagSet("")
+	if *s.autoPack {
+		t.Fatal("automatic packing must be opt-in")
+	}
 	if err := s.c.parse([]string{
 		"--max-db-bytes", "1048576",
 		"--read-only",
+		"--auto-pack",
 		"--hub-id", "abcdef0123456789abcdef0123456789",
 		"--generation", "3",
 		"--derp-region-file", "/tmp/derp.json",
 	}, io.Discard); err != nil {
 		t.Fatalf("parse hosted flags: %v", err)
 	}
-	if *s.maxDBBytes != 1048576 || !*s.readOnly || *s.hubID != "abcdef0123456789abcdef0123456789" || *s.generation != 3 || *s.derpRegionFile != "/tmp/derp.json" {
+	if *s.maxDBBytes != 1048576 || !*s.readOnly || !*s.autoPack || *s.hubID != "abcdef0123456789abcdef0123456789" || *s.generation != 3 || *s.derpRegionFile != "/tmp/derp.json" {
 		t.Fatalf("unexpected parsed flags: maxDB=%d ro=%v hubID=%q gen=%d derp=%q",
 			*s.maxDBBytes, *s.readOnly, *s.hubID, *s.generation, *s.derpRegionFile)
 	}

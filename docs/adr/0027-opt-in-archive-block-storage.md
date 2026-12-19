@@ -61,6 +61,19 @@ by `internal/memory` and exposed to operators via `ohya store`.
      and point lookups (`ReadEventPayload`) all route through `payloadReader`.
 
 4. **Background packing, atomic boundaries, and live unpack (`internal/store/archive_pack.go`):**
+   - A writable `ohya serve --auto-pack` runs one worker on an archive
+     hub. Packing remains opt-in because queries that decode large
+     payloads can exceed statement limits. Each pass samples `event_ids.next_id - 1`
+     before a five-minute wait. This bounds the pass even during continuous
+     ingestion and avoids trusting transcript timestamps. The worker uses
+     `event_records_live` to rediscover work after a restart. No checkpoint,
+     schema change, or change to Acknowledgments is necessary.
+   - The worker requests at most 16 blocks per batch with a 15-second
+     context deadline and waits one second between full batches. Packing
+     replaces live payloads and cannot orphan an existing block. Only
+     manual packing runs the full cleanup scan. Purge and re-derivation
+     retain their own cleanup. Shutdown cancels and joins the worker
+     before the database closes.
    - `PackArchive` selects candidates and compresses/verifies blocks on the
      reader pool outside writer transactions, preserving optional live tail
      events (`KeepTailEvents`).

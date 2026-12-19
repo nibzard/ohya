@@ -60,6 +60,14 @@ type packCandidate struct {
 }
 
 func (d *DB) PackArchive(ctx context.Context, opts ArchivePackOptions) (ArchivePackResult, error) {
+	res, err := d.packThrough(ctx, opts, math.MaxInt64)
+	if err == nil && d.ArchiveEnabled() && d.PackingEnabled() {
+		res.BlocksReclaimed, err = d.GCArchiveBlocks(ctx)
+	}
+	return res, err
+}
+
+func (d *DB) packThrough(ctx context.Context, opts ArchivePackOptions, through int64) (ArchivePackResult, error) {
 	if d.writer == nil {
 		return ArchivePackResult{}, fmt.Errorf("store: pack archive: database is read-only")
 	}
@@ -77,7 +85,7 @@ func (d *DB) PackArchive(ctx context.Context, opts ArchivePackOptions) (ArchiveP
 		if !d.PackingEnabled() {
 			break
 		}
-		cand, ok, err := d.selectPackCandidate(ctx, opts, afterSource, afterSession, afterID)
+		cand, ok, err := d.selectPackCandidate(ctx, opts, through, afterSource, afterSession, afterID)
 		if err != nil {
 			return res, err
 		}
@@ -102,25 +110,20 @@ func (d *DB) PackArchive(ctx context.Context, opts ArchivePackOptions) (ArchiveP
 			res.Discarded++
 		}
 	}
-	reclaimed, err := d.GCArchiveBlocks(ctx)
-	if err != nil {
-		return res, err
-	}
-	res.BlocksReclaimed = reclaimed
 	return res, nil
 }
 
-func (d *DB) selectPackCandidate(ctx context.Context, opts ArchivePackOptions, afterSource, afterSession string, afterID int64) (packCandidate, bool, error) {
+func (d *DB) selectPackCandidate(ctx context.Context, opts ArchivePackOptions, through int64, afterSource, afterSession string, afterID int64) (packCandidate, bool, error) {
 	reader := d.readerPool()
 	for {
 		var src, sess string
 		err := reader.QueryRowContext(ctx,
-			`SELECT source_id, session_id FROM event_records
+			`SELECT source_id, session_id FROM event_records INDEXED BY event_records_live
 			 WHERE block_id IS NULL
-			   AND (source_id, session_id, id) > (?, ?, ?)
+			   AND (source_id, session_id, id) > (?, ?, ?) AND id <= ?
 			 ORDER BY source_id, session_id, id
 			 LIMIT 1`,
-			afterSource, afterSession, afterID,
+			afterSource, afterSession, afterID, through,
 		).Scan(&src, &sess)
 		if errors.Is(err, sql.ErrNoRows) {
 			return packCandidate{}, false, nil
@@ -132,10 +135,10 @@ func (d *DB) selectPackCandidate(ctx context.Context, opts ArchivePackOptions, a
 		if src == afterSource && sess == afterSession {
 			minID = afterID
 		}
-		cutoffID := int64(math.MaxInt64)
+		cutoffID := through
 		if opts.KeepTailEvents > 0 {
 			err := reader.QueryRowContext(ctx,
-				`SELECT id FROM event_records
+				`SELECT id FROM event_records INDEXED BY event_records_live
 				 WHERE source_id = ? AND session_id = ? AND block_id IS NULL
 				 ORDER BY id DESC LIMIT 1 OFFSET ?`,
 				src, sess, opts.KeepTailEvents,
@@ -154,7 +157,7 @@ func (d *DB) selectPackCandidate(ctx context.Context, opts ArchivePackOptions, a
 		}
 		rows, err := reader.QueryContext(ctx,
 			`SELECT id, session_id, source_id, source_offset, parser_version, text, raw_json, metadata
-			 FROM event_records
+			 FROM event_records INDEXED BY event_records_live
 			 WHERE source_id = ? AND session_id = ? AND block_id IS NULL
 			   AND id > ? AND id <= ?
 			 ORDER BY id

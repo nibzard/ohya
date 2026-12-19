@@ -349,6 +349,27 @@ checkpoint file per agent (`sources/claude-code.json`,
 `sources/codex.json`, `sources/pi.json`) with the acknowledged byte cursor
 of every watched file.
 
+On a packed hub, use `ohya serve --auto-pack` to compress new Events.
+It records the highest allocated Event ID, waits five minutes, and packs
+live Events through that ID. It repeats after each pass. Under light load,
+new Events usually stay uncompressed for five to ten minutes. Even a
+Session with no further activity becomes eligible. Oversized Events stay
+live. Packing preserves the search indexes. A query that reads large
+payloads can exceed the SQL statement limits after packing. Test the
+queries that matter to you on the packed copy before enabling the worker.
+
+The service logs the number of Events packed per nonempty pass. It logs
+errors and retries after five minutes. Restarting the service restarts the
+wait. Committed blocks survive a restart. To pause automatic packing,
+restart `ohya serve` without `--auto-pack`. Plain hubs, read-only servers
+and standalone ingestion do not run this worker. The manual command
+`ohya store pack` remains available. Its `--keep-tail` setting applies only
+to that command.
+
+SQLite can reuse pages that packing frees. The database file can retain
+its peak size. Search indexes and compressed history still grow. Monitor
+free disk space, especially during a large `ohya rederive` operation.
+
 `ohya serve` runs the hub side of device sync until it receives SIGINT or
 SIGTERM; the process exits 0 whether the signal arrives during startup
 (identity creation, relay setup, database open) or while serving. When
