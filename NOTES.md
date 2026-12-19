@@ -46,6 +46,15 @@ Each bullet below cites its source line there.
 
 ## Open defects and gaps
 
+- 2026-12-19 · Before enabling `serve --auto-pack` on the hub host, decide
+  how to handle large fields. For Event 2433136, `ohya sql` returns
+  8507359 for `octet_length(raw_json)` on the plain hub and `string or
+  blob too big` on the packed hub. Row hashes for IDs 2433126 through
+  2433205 matched through the store reader. Preserve statement limits.
+  Compare full search hit sets through the plain maximum ID (5557831).
+  For `tailcat AND hub` and `zstd` they matched on both files (8514 and
+  5138 hits), although the top 200 by rank differed after new ingestion.
+
 - Inode number reuse in the watcher is fixed by the birth time of the
   inode ([ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md),
   2026-12-19). The fix was not observed with real data. Open: (1) the
