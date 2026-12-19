@@ -245,18 +245,28 @@ func OpenReadOnly(path string) (*DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("store: resolve %s: %w", path, err)
 	}
-	readers, err := openReaderPool(abs)
-	if err != nil {
+	d := &DB{path: abs}
+	if err := prepareReader(d); err != nil {
 		return nil, err
 	}
-	hasArchive, err := detectArchiveSchema(context.Background(), readers)
-	if err != nil {
-		_ = readers.Close()
-		return nil, err
-	}
-	d := &DB{path: abs, readers: readers}
-	d.archive.Store(hasArchive)
 	return d, nil
+}
+
+func prepareReader(d *DB) error {
+	return retryBusy(context.Background(), busyTimeout, func() error {
+		readers, err := openReaderPool(d.path)
+		if err != nil {
+			return err
+		}
+		hasArchive, err := detectArchiveSchema(context.Background(), readers)
+		if err != nil {
+			_ = readers.Close()
+			return err
+		}
+		d.readers = readers
+		d.archive.Store(hasArchive)
+		return nil
+	})
 }
 
 func openReaderPool(path string) (*sql.DB, error) {

@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -695,6 +697,77 @@ func TestOpenWaitsForTheLockOnlyWhenAsked(t *testing.T) {
 	if reports != 1 {
 		t.Fatalf("waiting open reported the lock %d times, want 1", reports)
 	}
+}
+
+func holdDatabaseExclusive(t *testing.T, path string) (release func()) {
+	t.Helper()
+	holder, err := sql.Open("sqlite3", dsn(path, url.Values{
+		"_busy_timeout": []string{strconv.Itoa(busyTimeoutMs)},
+		"_journal_mode": []string{"WAL"},
+		"_locking_mode": []string{"EXCLUSIVE"},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := holder.Conn(context.Background())
+	if err != nil {
+		holder.Close()
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), `BEGIN IMMEDIATE`); err != nil {
+		conn.Close()
+		holder.Close()
+		t.Fatal(err)
+	}
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+			conn.Close()
+			holder.Close()
+		})
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func TestOpenReadOnlyNeedsNoWriteLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	if err := openAndClose(path); err != nil {
+		t.Fatal(err)
+	}
+	holdWriteLock(t, path)
+
+	started := time.Now()
+	readOnly, err := OpenReadOnly(path)
+	if elapsed := time.Since(started); err != nil || elapsed >= busyTimeout {
+		t.Fatalf("a read-only open returned %v after %v; want success while another connection holds the write lock", err, elapsed)
+	}
+	readOnly.Close()
+}
+
+func TestOpenReadOnlyNamesAHeldDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "hub.db")
+	if err := openAndClose(path); err != nil {
+		t.Fatal(err)
+	}
+	release := holdDatabaseExclusive(t, path)
+
+	started := time.Now()
+	_, err := OpenReadOnly(path)
+	if elapsed := time.Since(started); elapsed > 2*busyTimeout {
+		t.Fatalf("a read-only open waited %s under a held database; want at most two busy timeouts", elapsed)
+	}
+	if !busyDatabase(err) || !strings.Contains(err.Error(), "stayed locked for 5s") {
+		t.Fatalf("a read-only open returned %v under a held database; want the busy error with a hint after one busy timeout", err)
+	}
+
+	release()
+	readOnly, err := OpenReadOnly(path)
+	if err != nil {
+		t.Fatalf("a read-only open after the release = %v", err)
+	}
+	readOnly.Close()
 }
 
 func TestFTSConsistencyThroughReader(t *testing.T) {

@@ -291,14 +291,20 @@ about 15 s and sends no acknowledgment, and the ingest service reads the same by
 next pass. A context that ends does not shorten the wait. The plan of a purge (`PlanPurge`) reads
 through the read-only pool, so it takes no write lock. Driver parameters
 with a leading underscore apply to every pooled connection; `mode=ro` reaches SQLite when it opens
-the file. `store.OpenReadOnly` serves `ohya doctor`: it opens an existing hub database in WAL mode
+the file. `store.OpenReadOnly` serves the commands that only read, such as `ohya doctor` and a
+local `ohya recall`, and the checks of `ohya setup`: it opens an existing hub database in WAL mode
 with one read-only pool of the same bounds, applies no migrations, and has no writer.
 
 An up-to-date database needs no write lock to open. The open waits only when a migration is
 pending, because each migration begins immediate, or when SQLite answers a conflict between two
 processes that open the same database at once without the busy timeout. `store.Open` repeats its
 attempt on a busy error until one busy timeout has passed since the attempt that first failed,
-and returns the error with a hint. `store.WaitForLock(report)` removes that limit: the open then
+and returns the error with a hint. `store.OpenReadOnly` repeats its attempt in the same way; it
+has no option to wait. A read-only connection does not wait for a write transaction, so a
+migration does not block it. A connection in the exclusive locking mode blocks it, and so does a
+recovery of the write-ahead log that another process runs. An attempt of a read-only connection
+waits one busy timeout inside SQLite, so the window ends with that attempt, and the error names
+the lock. `store.WaitForLock(report)` removes that limit: the open then
 repeats its attempt until its context ends and calls `report` after a busy attempt, at most once
 per busy timeout. `ohya mcp`, `ohya serve`, `ohya rederive`, and the ingest service open with it.
 The option also removes the limit for the transactions that the store begins for those callers:

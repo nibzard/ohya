@@ -52,8 +52,6 @@ Each bullet below cites its source line there.
   than file identity, for example the head bytes (2026-11-23, archive
   L3386). The same reuse caused a test flake fixed on 2026-12-16
   (`80d5dd6`).
-- `store.OpenReadOnly` has no retry, and macOS was not tested
-  (archive L3214).
 - A hub host that dies without FIN or RST is noticed only at the next
   exchange or by TCP keepalive. Unverified for the in-process netstack
   (archive L1409).

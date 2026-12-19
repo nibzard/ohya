@@ -723,3 +723,35 @@ closure resets that state first now.
 - `assertSessionAggregatesMatch` calls `FTSIndexConsistent`, which
   opens a reader pool that requires WAL. Switch the hub back to WAL and
   open the pool again before the last assertions.
+
+## 2026-12-19 · Read-only open and a held database
+
+`store.OpenReadOnly` returned the bare `database is locked` of SQLite
+and did not repeat its attempt. It now repeats like the bounded
+`store.Open` does, and its error names the lock. The read-only open has
+no option to wait, because no service opens a database only to read.
+
+- A read-only connection in WAL mode does not wait for a write
+  transaction. Under `BEGIN IMMEDIATE` on another connection, the open
+  returned in 1 ms.
+- A connection in the exclusive locking mode blocks a read-only open of
+  the same process. Close every other connection to that database
+  first. The holder then cannot get its lock, and the test measures the
+  holder instead of the open.
+- An attempt of a read-only connection waits one busy timeout inside
+  SQLite (measured: 5.009 s). The window of `retryBusy` ends with that
+  attempt. A test can show the error text and the bound, but no repeat:
+  no reader error that returns at once is known.
+- A reader that starts while another process recovers the write-ahead
+  log waits for the recovery and succeeds. Four read-only opens and two
+  writer opens started at one time on a log without its shared-memory
+  file: 20 rounds with 64 MB and 8 rounds with 2 GB gave 112 read-only
+  opens and 56 writer opens with no failure. The slowest read-only open
+  waited 1.44 s on the 2 GB log.
+- Read the locks of SQLite in its source before a design depends on
+  them. `sqlite3BtreeBeginTrans` repeats `lockBtree` with the busy
+  handler while the connection has no transaction, so a read does not
+  return busy at once. `walTryBeginRead` returns `SQLITE_PROTOCOL` only
+  after 100 attempts with sleeps, and `sqliteOutcome` does not count
+  that code as busy.
+- macOS was not tested.
