@@ -46,14 +46,6 @@ Each bullet below cites its source line there.
 
 ## Open defects and gaps
 
-- `ohya join` exits on each discovery error, also on one that occurs
-  later. `Uploader.Run` returns the error of `discover()` at once
-  (`internal/uploader/uploader.go`), and `join` then cancels the
-  uploaders of all agents (`cmd/ohya/join.go`). One unreadable
-  subdirectory under a root is enough (`cmd/ohya/discovery.go`,
-  `walkDir`). Read in a code review on 2026-12-18, not reproduced.
-  Decide: back off and retry as for `ErrDisconnected`, or exit only
-  when a root is missing at start.
 - A new session file can get the inode of a deleted, checkpointed source.
   The watcher then reports it as that source "replaced" and claims lost
   bytes, which is false. Unverified in production. A fix compares more

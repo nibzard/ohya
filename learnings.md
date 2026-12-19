@@ -663,3 +663,20 @@ Omit the flag to measure the default behavior. Use
 `OHYA_FRESH_UPLOAD_EVERY=2s` for the previous fixed schedule.
 The [test](cmd/ohya/freshness_test.go) reads live events through a
 remote query. It does not measure local replica refresh.
+
+## 2026-12-19 · Tolerant session discovery
+
+A walk that returns an error for one unreadable entry stops the capture
+of every agent on the device. Skip the entry, return it with its cause,
+and report it through the gauge that `ohya status` already reads
+([ADR 0028](docs/adr/0028-tolerant-session-discovery.md)). Two details
+cost a retry each:
+
+- The text of an `os` error repeats the path (`open /x: permission
+  denied`). Strip the operation with `errors.As` on `*fs.PathError` when
+  the message already names the path.
+- `runJoin` runs with no network in a test: a saved credential, a saved
+  hub address of an unpaired device, and a context that is canceled
+  before the call. `reportJoinTransport` returns at once then. Cancel
+  the context before the call, or the test waits on the hub.
+

@@ -882,7 +882,7 @@ func instanceFindings(instances []statusInstance) []statusFinding {
 				out = append(out, statusFinding{
 					Code: "source_refresh_failed", Severity: sevWarn,
 					Evidence: fmt.Sprintf("instance %s reports %.0f %s source refresh failures", shortID(instance.InstanceID), failures, agent),
-					Hint:     "check the service stderr for skipped sessions or source database errors",
+					Hint:     "check the service stderr for unreadable session directories, skipped sessions, or source database errors",
 				})
 			}
 		}

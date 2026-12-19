@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"slices"
 
-	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/opencode"
 )
 
@@ -60,13 +59,4 @@ func bindOpenCode(roots []agentRoot, stateDir string, excludes excludeGlobs, std
 		bound = append(bound, root)
 	}
 	return bound, nil
-}
-
-func refreshSource(ctx context.Context, agent string, refresh func(context.Context) int, observer observe.Observer) int {
-	if refresh == nil {
-		return 0
-	}
-	failures := refresh(ctx)
-	observer.Set("source_refresh_failures", float64(failures), agent)
-	return failures
 }

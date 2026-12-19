@@ -88,16 +88,11 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 			rootPresent = !errors.Is(err, os.ErrNotExist)
 		}
 		for _, d := range root.dirs {
-			_, err := os.Stat(d.dir)
-			switch {
-			case err == nil:
-				rootPresent = true
-			case !errors.Is(err, os.ErrNotExist):
-				return fmt.Errorf("stat %s: %w", d.dir, err)
-			case !d.optional && !o.allowEmpty:
-				return classify(fmt.Errorf("%s session directory %s does not exist; pass --%s", root.agent, d.dir, d.flagOr(root.flag)),
-					"missing_agent_root", "pass the named --<agent>-root flag, or create the directory")
+			present, err := statAgentDir(root, d, o.allowEmpty)
+			if err != nil {
+				return err
 			}
+			rootPresent = rootPresent || present
 		}
 		if rootPresent {
 			present++
@@ -182,7 +177,7 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 		passStart := time.Now()
 		cut := false
 		for i, r := range runners {
-			stats.failed += refreshSource(ctx, o.roots[i].agent, o.roots[i].refresh, r.observer)
+			stats.failed += r.skips.refresh(ctx, o.roots[i].refresh)
 			s, err := r.poll(ctx, o.roots[i].dirs, o.allowEmpty)
 			if err != nil && ctx.Err() == nil {
 				return err
@@ -281,6 +276,7 @@ type ingestor struct {
 	failed          map[string]string
 	workspacesDue   bool
 	discovery       *discoveryCache
+	skips           *skipReport
 }
 
 type ingestSourcePhase uint8
@@ -316,6 +312,7 @@ func newIngestor(hub *store.DB, w *watch.Watcher, agent, deviceID string, maxRec
 		sources: map[string]ingestSourceState{}, workspacesDue: true,
 		workspaceTried: map[string]bool{}, workspaceFailed: map[string]bool{},
 		failed: map[string]string{}, discovery: newDiscoveryCache(),
+		skips: newSkipReport(agent, stderr, observer),
 	}
 }
 
@@ -369,7 +366,7 @@ func excludedSummary(byAgent map[string]int) string {
 
 func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (passStats, error) {
 	discoveryStart := time.Now()
-	candidates, excluded, err := discoverAgentSessionFilesCached(r.discovery, r.agent, dirs, r.excludes, allowEmpty)
+	candidates, excluded, unreadable, err := discoverAgentSessionFilesCached(r.discovery, r.agent, dirs, r.excludes, allowEmpty)
 	if err != nil {
 		r.observer.Add("discovery_errors", 1, "read")
 		return passStats{}, err
@@ -385,6 +382,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 	}
 	var stats passStats
 	stats.excluded = len(excluded)
+	stats.failed = r.skips.recordUnreadable(unreadable)
 	pendingComplete := int64(0)
 	grew := map[string]bool{}
 	var missingAtStartup []string

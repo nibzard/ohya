@@ -10,6 +10,8 @@ Note of 2026-12-06, completed on 2026-12-07: commit `f0661b0` moved the memory e
 
 > Note of 2026-12-14: the `ingestor` holds an eighth `SourceID` map, `failed`, with the text of the last failure it reported for a source. `reportFailure` prints a failure once per distinct text; a clean pass, a disappearance, a replacement, or a purge clears the entry. The `ReplacedSourceID` cleanup now also deletes `failed`. Discovery (`cmd/ohya/discovery.go`) uses one cached walker for every mode, reads directories and files through symbolic links, and stops a branch that leads back to a directory on its path. `ingest --once` returns the `interrupted` error when a signal cuts a pass, where it returned `nil` before; the poll loop still returns `nil`.
 
+> Note of 2026-12-19: the discovery walk (`cmd/ohya/discovery.go`) no longer fails a pass on an entry it cannot read ([ADR 0028](adr/0028-tolerant-session-discovery.md)). D13 and D14 each hold one more implicit state: `walkDir` returns `vanished` for a child that left since the cached listing, which makes the caller read the directory again, and `skipReport.reported` holds the unreadable paths of the previous pass, keyed by the text of the problem, so each path prints one line when it appears and one when it is read again. D13 and D14 gain this risk: a path whose problem text changes prints again, and two roots that hold the same unreadable path print it once.
+
 This audit describes the code at `c5ae9c1`. The findings and line numbers refer to that revision, except the parts that the notes above name.
 
 ---

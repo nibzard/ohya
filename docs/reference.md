@@ -48,6 +48,7 @@ argument — prints one line on stderr that names the matching `--help` and
 exits 2, the flag package convention; every other failure exits 1. Three
 commands report degradation through the exit code: `ohya ingest --once`
 exits 3 when the pass completed but at least one source failed or stopped,
+or a session directory could not be read,
 so a script or agent that checks the exit code does not read missing data
 as success; the stdout summary carries the failed and stopped counts and
 stderr keeps the per-source diagnostics. `ohya status` and `ohya metrics`
@@ -242,7 +243,8 @@ sessions appear on stderr. They count as failures in `ingest --once`, and
 A missing or unreadable Antigravity index leaves those sessions without a
 working directory. A default directory that
 does not exist holds no sessions, so an agent you do not use costs nothing.
-A directory you pass must exist. That holds for `--opencode-db` too: a
+A directory you pass must exist when the command starts, in `ohya ingest`
+as in `ohya join`. That holds for `--opencode-db` too: a
 database path you pass that does not exist fails with the same
 `missing_agent_root` error as a missing root, also when other roots are
 present, unless you pass `--allow-empty`. An empty value (`--claude-root ''`,
@@ -266,7 +268,15 @@ target, a link that leads back to a directory already being read ends
 that branch, and a link that names no file is skipped: a broken link, a
 link loop, or a link whose target path crosses a regular file. A
 directory that disappears while a pass reads it is skipped for that pass
-and read again when it returns. A source that fails pass after pass with the same error prints
+and read again when it returns. An entry that cannot be read is skipped
+the same way and never ends the process: a subdirectory with a permission
+error, a link whose target cannot be resolved, or a root that disappears
+after the start
+([ADR 0028](adr/0028-tolerant-session-discovery.md)). `ohya ingest` and
+`ohya join` continue with the files they can read. The log names each such
+path once and again when ohya reads it, `ingest --once` counts each one as
+a failure, and `ohya status` reports it as a `source_refresh_failed`
+finding. A source that fails pass after pass with the same error prints
 that failure once; it prints again when the source recovers, goes
 missing, is replaced, or fails with a different error. The watcher follows moves by file
 identity, so a rollout moved between the two Codex roots keeps its

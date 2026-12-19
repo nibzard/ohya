@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +15,9 @@ import (
 	"github.com/tailscale/tailcat"
 	"tailscale.com/types/key"
 
+	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/watch"
 )
 
@@ -232,6 +235,91 @@ func TestJoinContextCancelDuringStartupStopsCleanly(t *testing.T) {
 				t.Fatalf("a rejoin with a credential created a second identity file: %v", err)
 			}
 		})
+	}
+}
+
+func TestJoinDiscoverContinuesPastAnUnreadableSubdirectory(t *testing.T) {
+	root := t.TempDir()
+	open := filepath.Join(root, "open")
+	locked := filepath.Join(root, "locked")
+	writeFile(t, filepath.Join(open, "a.jsonl"), "{}\n")
+	writeFile(t, filepath.Join(locked, "b.jsonl"), "{}\n")
+	writeFile(t, filepath.Join(root, "session.jsonl"), "{}\n")
+	makeUnreadableDir(t, locked)
+	observer := observertest.New()
+	var stderr bytes.Buffer
+	discover, _ := joinDiscover(context.Background(), nil, []agentDir{{dir: root}}, claudecode.AgentName, nil, false, observer, &stderr)
+	want := []string{filepath.Join(open, "a.jsonl"), filepath.Join(root, "session.jsonl")}
+	problem := "ohya: claude-code: cannot read " + locked + ": permission denied; ohya reads it again on a later pass\n"
+	for pass := 1; pass <= 2; pass++ {
+		candidates, err := discover()
+		if err != nil {
+			t.Fatalf("pass %d: an unreadable subdirectory must end no pass, got error: %v", pass, err)
+		}
+		if !slices.Equal(candidates, want) {
+			t.Fatalf("pass %d: candidates = %v, want %v", pass, candidates, want)
+		}
+		if stderr.String() != problem {
+			t.Fatalf("pass %d: stderr = %q, want the unreadable directory named once", pass, stderr.String())
+		}
+		if got := observer.Gauge("source_refresh_failures", claudecode.AgentName); got != 1 {
+			t.Fatalf("pass %d: source refresh failures = %v, want 1", pass, got)
+		}
+	}
+
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	candidates, err := discover()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{filepath.Join(locked, "b.jsonl"), filepath.Join(open, "a.jsonl"), filepath.Join(root, "session.jsonl")}; !slices.Equal(candidates, want) {
+		t.Fatalf("after the directory can be read again: candidates = %v, want %v", candidates, want)
+	}
+	if want := problem + "ohya: claude-code: reads " + locked + " again\n"; stderr.String() != want {
+		t.Fatalf("stderr = %q, want a recovery line after the problem", stderr.String())
+	}
+}
+
+func TestJoinRejectsAMissingPassedRoot(t *testing.T) {
+	stateDir := t.TempDir()
+	deviceID, err := device.LoadOrCreate(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := device.SaveCredential(stateDir, device.Credential{DeviceID: deviceID, Secret: "0123456789abcdef0123456789abcdef"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.SaveHubAddress(stateDir, unpairedHubAddress(t)); err != nil {
+		t.Fatal(err)
+	}
+	missing := filepath.Join(t.TempDir(), "absent")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	defer cancel()
+	var stderr bytes.Buffer
+	err = runJoin(ctx, joinOptions{
+		stateDir: stateDir,
+		roots: []agentRoot{{agent: claudecode.AgentName, flag: "claude-root",
+			dirs: []agentDir{{dir: missing}}}},
+		stderr: &stderr,
+	})
+	if code, _ := jsonClassOf(err); code != "missing_agent_root" {
+		t.Fatalf("error = %v (class %s), want missing_agent_root; stderr %q", err, code, stderr.String())
+	}
+	if want := "claude-code session directory " + missing + " does not exist"; !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want it to name the missing directory %q", err, want)
+	}
+
+	err = runJoin(ctx, joinOptions{
+		stateDir: stateDir,
+		roots: []agentRoot{{agent: claudecode.AgentName, flag: "claude-root",
+			dirs: []agentDir{{dir: missing, optional: true}}}},
+		stderr: &stderr,
+	})
+	if err != nil {
+		t.Fatalf("a default root that does not exist yet must not end join, got error: %v", err)
 	}
 }
 

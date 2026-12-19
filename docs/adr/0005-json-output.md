@@ -194,7 +194,7 @@ Every failure maps to exactly one code.
 | `rederive_stopped` | `rederive` stopped on an interrupt, or on an error after it committed at least one chunk; a full disk and a blocked log are the two neighboring codes; any other error before the first commit is `internal_error` | the hint says whether committed chunks stay; rerun `ohya rederive` |
 | `write_ahead_log_blocked` | `rederive` stopped because a reader kept the write-ahead log at 2 GiB or larger | wait until long readers finish, then rerun; the committed chunks stay |
 | `state_recovery_failed` | The state directory's identity or checkpoint files exist but cannot be used (`ingest`) | restore them from a backup |
-| `missing_agent_root` | A session directory passed with `--<agent>-root` does not exist (`ingest`), or an OpenCode database passed with `--opencode-db` does not exist (`ingest`, and `join`, which prints no JSON) | pass the flag or create the directory or database |
+| `missing_agent_root` | A session directory passed with `--<agent>-root`, or an OpenCode database passed with `--opencode-db`, does not exist when the command starts (`ingest`, and `join`, which prints no JSON) | pass the flag or create the directory or database |
 | `hub_identity_absent` | `devices invite` found no saved hub identity to compute an address from | run `ohya serve` once to create the hub identity, then retry |
 | `registry_open_failed` | The device registry could not be opened (`devices` subcommands) | check the `--state` directory |
 | `device_unknown` | A device command named a device that is not paired | run `ohya devices list` |

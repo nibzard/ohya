@@ -485,8 +485,10 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
 - Each exchange has a 60 s timeout. Failed passes reconnect with backoff from
   1 s doubling up to 1 min. `Run` stops only on `ErrUnauthorized` (the
   credential was refused, for example after revocation), `ErrIncompatible`
-  (the hub refused the uploader's frames), a discovery failure, or lost local
-  state. When the hub closes a connection after a refusal, the uploader reads
+  (the hub refused the uploader's frames), a discovery error, or lost local
+  state. A directory that cannot be read is not a discovery error: discovery
+  skips it and reports it
+  ([ADR 0028](adr/0028-tolerant-session-discovery.md)). When the hub closes a connection after a refusal, the uploader reads
   the hub's error frame first, so it reports the hub's reason.
 - Before each pass, a non-blocking read checks that an idle connection is
   still open. The hub never sends unsolicited frames, so a closed connection

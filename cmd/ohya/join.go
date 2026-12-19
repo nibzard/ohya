@@ -193,6 +193,13 @@ func runJoin(ctx context.Context, o joinOptions) error {
 	}
 	o.roots = roots
 	for _, root := range o.roots {
+		for _, d := range root.dirs {
+			if _, err := statAgentDir(root, d, o.allowEmpty); err != nil {
+				return err
+			}
+		}
+	}
+	for _, root := range o.roots {
 		if root.refresh != nil {
 			root.refresh(ctx)
 		}
@@ -365,14 +372,16 @@ func joinDiscover(ctx context.Context, refresh func(context.Context) int, dirs [
 	excludedPaths := map[string]bool{}
 	lastExcluded := -1
 	cache := newDiscoveryCache()
+	skips := newSkipReport(agent, stderr, observer)
 	discover := func() ([]string, error) {
-		refreshSource(ctx, agent, refresh, observer)
+		skips.refresh(ctx, refresh)
 		discoveryStart := time.Now()
-		candidates, excluded, err := discoverAgentSessionFilesCached(cache, agent, dirs, excludes, allowEmpty)
+		candidates, excluded, unreadable, err := discoverAgentSessionFilesCached(cache, agent, dirs, excludes, allowEmpty)
 		if err != nil {
 			observer.Add("discovery_errors", 1, "read")
 			return nil, err
 		}
+		skips.recordUnreadable(unreadable)
 		if len(excludes) > 0 {
 			excludedPaths = excludedPathSet(excluded)
 			observer.Set("discovery_excluded", float64(len(excluded)), agent)
@@ -390,7 +399,7 @@ func joinDiscover(ctx context.Context, refresh func(context.Context) int, dirs [
 func reportJoinBacklog(stateDir string, roots []agentRoot, excludes excludeGlobs, stderr io.Writer) {
 	var pending int64
 	for _, root := range roots {
-		candidates, _, err := discoverAgentSessionFiles(root.agent, root.dirs, excludes, false)
+		candidates, _, _, err := discoverAgentSessionFiles(root.agent, root.dirs, excludes, false)
 		if err != nil {
 			continue
 		}

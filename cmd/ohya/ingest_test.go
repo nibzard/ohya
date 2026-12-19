@@ -17,6 +17,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/watch"
@@ -81,6 +82,7 @@ type sliceEnv struct {
 	stateDir       string
 	agent          string
 	maxRecordBytes int64
+	observer       observe.Observer
 }
 
 func newSliceEnv(t *testing.T) *sliceEnv {
@@ -137,7 +139,7 @@ func (e *sliceEnv) newRunnerWithExcludes(t *testing.T, excludes excludeGlobs, st
 		hub.Close()
 		t.Fatal(err)
 	}
-	return newIngestor(hub, w, e.agent, deviceID, e.maxRecordBytes, excludes, stderr, nil, nil), func() { hub.Close() }
+	return newIngestor(hub, w, e.agent, deviceID, e.maxRecordBytes, excludes, stderr, e.observer, nil), func() { hub.Close() }
 }
 
 func (e *sliceEnv) runPass(t *testing.T) (passStats, string) {
@@ -507,6 +509,112 @@ func TestIngestUnreadableSourceCountsFailed(t *testing.T) {
 	}
 }
 
+func TestIngestPassesContinuePastAnUnreadableSubdirectory(t *testing.T) {
+	e := newSliceEnv(t)
+	session := e.session("main-session.jsonl")
+	copyFixture(t, session, "main-session.jsonl")
+	locked := filepath.Join(e.root, "locked")
+	copyFixture(t, filepath.Join(locked, "hidden.jsonl"), "main-session.jsonl")
+	later := fmt.Sprintf(`{"type":"user","sessionId":%q,"message":{"role":"user","content":"%s"}}`+"\n", fixtureNativeID, "written after the directory became unreadable")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hook := &passHook{Observer: observertest.New(), afterPass: func(pass int) {
+		switch pass {
+		case 1:
+			appendFile(t, session, later)
+			makeUnreadableDir(t, locked)
+		case 3:
+			cancel()
+		}
+	}}
+	var stderr bytes.Buffer
+	err := runIngest(ctx, ingestOptions{
+		dbPath: e.dbPath, stateDir: e.stateDir, roots: e.claudeRoots(),
+		interval: 10 * time.Millisecond, stdout: io.Discard, stderr: &stderr, observer: hook,
+	})
+	if err != nil {
+		t.Fatalf("a directory that becomes unreadable after the start must end no run, got error: %v", err)
+	}
+	if hook.passes < 3 {
+		t.Fatalf("the run stopped after %d passes, want at least 3", hook.passes)
+	}
+	problem := "ohya: claude-code: cannot read " + locked + ": permission denied; ohya reads it again on a later pass\n"
+	if strings.Count(stderr.String(), problem) != 1 {
+		t.Fatalf("stderr = %q, want the unreadable directory named once as %q", stderr.String(), problem)
+	}
+	hub := openHub(t, e.dbPath)
+	if n := countRows(t, hub.Writer(), `SELECT count(*) FROM events WHERE text = 'written after the directory became unreadable'`); n != 1 {
+		t.Fatalf("records written after the problem = %d, want 1", n)
+	}
+}
+
+type passHook struct {
+	observe.Observer
+	afterPass func(pass int)
+	passes    int
+}
+
+func (h *passHook) Add(name string, delta uint64, labelValues ...string) {
+	h.Observer.Add(name, delta, labelValues...)
+	if name == "ingest_passes" {
+		h.passes++
+		h.afterPass(h.passes)
+	}
+}
+
+func TestIngestOnceCountsAnUnreadableSubdirectoryAsFailed(t *testing.T) {
+	e := newSliceEnv(t)
+	copyFixture(t, e.session("main-session.jsonl"), "main-session.jsonl")
+	locked := filepath.Join(e.root, "locked")
+	copyFixture(t, filepath.Join(locked, "hidden.jsonl"), "main-session.jsonl")
+	makeUnreadableDir(t, locked)
+	observer := observertest.New()
+	e.observer = observer
+	var stderr bytes.Buffer
+	r, done := e.newRunner(t, &stderr)
+	defer done()
+
+	stats, err := r.poll(context.Background(), e.dirs(), false)
+	if err != nil {
+		t.Fatalf("an unreadable subdirectory must end no pass: %v", err)
+	}
+	if stats.sources != 1 || stats.failed != 1 || stats.inserted != 16 {
+		t.Fatalf("pass = %+v, want 16 events from 1 source and 1 failure", stats)
+	}
+	problem := "ohya: claude-code: cannot read " + locked + ": permission denied; ohya reads it again on a later pass\n"
+	if stderr.String() != problem {
+		t.Fatalf("stderr = %q, want %q", stderr.String(), problem)
+	}
+	if got := observer.Gauge("source_refresh_failures", claudecode.AgentName); got != 1 {
+		t.Fatalf("source refresh failures = %v, want 1", got)
+	}
+	findings := instanceFindings([]statusInstance{{
+		InstanceID: "review", Process: "running", Fresh: true, SampledWallMS: new(int64),
+		Gauges: map[string]float64{"source_refresh_failures{agent=claude-code}": observer.Gauge("source_refresh_failures", claudecode.AgentName)},
+	}})
+	if len(findings) != 1 || findings[0].Code != "source_refresh_failed" {
+		t.Fatalf("status findings = %+v, want source_refresh_failed", findings)
+	}
+
+	if err := os.Chmod(locked, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	stats, err = r.poll(context.Background(), e.dirs(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stats.sources != 2 || stats.failed != 0 {
+		t.Fatalf("recovery pass = %+v, want 2 sources and no failure", stats)
+	}
+	want := problem + "ohya: claude-code: reads " + locked + " again\n"
+	if stderr.String() != want {
+		t.Fatalf("stderr = %q, want a recovery line after the problem:\n%s", stderr.String(), want)
+	}
+	if got := observer.Gauge("source_refresh_failures", claudecode.AgentName); got != 0 {
+		t.Fatalf("source refresh failures = %v, want 0 after recovery", got)
+	}
+}
+
 func TestIngestOnceDegradedReturnsErrDegraded(t *testing.T) {
 	e := newSliceEnv(t)
 	copyFixture(t, e.session("malformed-line.jsonl"), "malformed-line.jsonl")
@@ -520,6 +628,28 @@ func TestIngestOnceDegradedReturnsErrDegraded(t *testing.T) {
 	}
 	if got, want := stdout.String(), "ohya: imported 2 events from 1 sources; 0 failed, 1 stopped\n"; got != want {
 		t.Fatalf("summary = %q, want %q", got, want)
+	}
+}
+
+func TestIngestOnceDegradedByAnUnreadableSubdirectory(t *testing.T) {
+	e := newSliceEnv(t)
+	copyFixture(t, e.session("main-session.jsonl"), "main-session.jsonl")
+	locked := filepath.Join(e.root, "locked")
+	copyFixture(t, filepath.Join(locked, "hidden.jsonl"), "main-session.jsonl")
+	makeUnreadableDir(t, locked)
+	var stdout, stderr bytes.Buffer
+	err := runIngest(context.Background(), ingestOptions{
+		dbPath: e.dbPath, stateDir: e.stateDir, roots: e.claudeRoots(),
+		once: true, stdout: &stdout, stderr: &stderr,
+	})
+	if !errors.Is(err, errDegraded) {
+		t.Fatalf("error = %v, want errDegraded", err)
+	}
+	if got, want := stdout.String(), "ohya: imported 16 events from 1 sources; 1 failed, 0 stopped\n"; got != want {
+		t.Fatalf("summary = %q, want %q", got, want)
+	}
+	if !strings.Contains(stderr.String(), "cannot read "+locked) {
+		t.Fatalf("stderr misses the unreadable directory: %q", stderr.String())
 	}
 }
 
@@ -758,7 +888,7 @@ func TestIngestCrashHelper(t *testing.T) {
 		panic(err)
 	}
 	r := newIngestor(hub, w, agent, deviceID, 0, nil, io.Discard, nil, nil)
-	candidates, _, err := discoverSessionFiles([]agentDir{{dir: root}}, nil, false)
+	candidates, _, _, err := discoverSessionFiles([]agentDir{{dir: root}}, nil, false)
 	if err != nil {
 		panic(err)
 	}
@@ -853,7 +983,7 @@ func TestIngestCrashAckHelper(t *testing.T) {
 		panic(err)
 	}
 	r := newIngestor(hub, w, agent, deviceID, 0, nil, io.Discard, nil, nil)
-	candidates, _, err := discoverSessionFiles([]agentDir{{dir: root}}, nil, false)
+	candidates, _, _, err := discoverSessionFiles([]agentDir{{dir: root}}, nil, false)
 	if err != nil {
 		panic(err)
 	}
@@ -1412,7 +1542,7 @@ func TestIngestReportsARepeatedSourceFailureOnce(t *testing.T) {
 	var stderr bytes.Buffer
 	r, done := e.newRunner(t, &stderr)
 	defer done()
-	candidates, _, err := discoverSessionFiles(e.dirs(), nil, false)
+	candidates, _, _, err := discoverSessionFiles(e.dirs(), nil, false)
 	if err != nil {
 		t.Fatal(err)
 	}

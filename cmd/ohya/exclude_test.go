@@ -44,7 +44,7 @@ func TestDiscoverSessionFilesExcludeGlobs(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			files, excluded, err := discoverSessionFiles([]agentDir{{dir: root}}, excludeGlobs(tc.globs), false)
+			files, excluded, _, err := discoverSessionFiles([]agentDir{{dir: root}}, excludeGlobs(tc.globs), false)
 			if tc.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
 					t.Fatalf("error = %v, want it to mention %q", err, tc.wantErr)
@@ -70,7 +70,7 @@ func TestDiscoverSessionFilesExcludeMatchesRelativeRoot(t *testing.T) {
 	writeFile(t, filepath.Join(root, "session.jsonl"), "{}\n")
 	t.Chdir(base)
 
-	files, excluded, err := discoverSessionFiles([]agentDir{{dir: "projects"}}, excludeGlobs{filepath.Join(root, "*.jsonl")}, false)
+	files, excluded, _, err := discoverSessionFiles([]agentDir{{dir: "projects"}}, excludeGlobs{filepath.Join(root, "*.jsonl")}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestDiscoverSessionFilesExcludeMatchesSymlinkedPathForm(t *testing.T) {
 	seen := filepath.Join(base, "alias", "sessions")
 	resolved := filepath.Join(sessions, "*.jsonl")
 
-	files, excluded, err := discoverSessionFiles([]agentDir{{dir: seen}}, excludeGlobs{resolved}, false)
+	files, excluded, _, err := discoverSessionFiles([]agentDir{{dir: seen}}, excludeGlobs{resolved}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

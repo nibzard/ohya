@@ -1,7 +1,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
+	"fmt"
+	"os"
 	"path/filepath"
 
 	"github.com/nibzard/ohya/internal/antigravity"
@@ -34,6 +37,20 @@ func (d agentDir) flagOr(primary string) string {
 		return d.flag
 	}
 	return primary
+}
+
+func statAgentDir(root agentRoot, d agentDir, allowEmpty bool) (bool, error) {
+	_, err := os.Stat(d.dir)
+	switch {
+	case err == nil:
+		return true, nil
+	case !errors.Is(err, os.ErrNotExist):
+		return false, fmt.Errorf("stat %s: %w", d.dir, err)
+	case d.optional || allowEmpty:
+		return false, nil
+	}
+	return false, classify(fmt.Errorf("%s session directory %s does not exist; pass --%s", root.agent, d.dir, d.flagOr(root.flag)),
+		"missing_agent_root", "pass the named --<agent>-root flag, or create the directory")
 }
 
 func (f agentRootFlags) roots(fs *flag.FlagSet) []agentRoot {
