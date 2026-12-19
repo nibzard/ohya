@@ -402,6 +402,11 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   `upload_failures{failure_kind="checkpoint"}`, the log reports it once per
   source and cause, and the next pass tries again. A `CodeRejected` gap
   during a pass triggers a new probe before the uploader declares a conflict.
+  A replay after a regression is not part of the upload backlog. The
+  backlog of a pass holds the bytes that waited in each source when the
+  pass began, and an acknowledgment subtracts from it only the bytes after
+  the cursor that the pass measured. `upload_backlog_bytes` stays at zero
+  or above, and a replay of bytes before the checkpoint leaves it as it is.
 - A file that moves keeps its source ID and its checkpoint. The uploader
   remembers the path of each source that it saw in its process. When the path
   of a source changes, it registers the source again with the new path before

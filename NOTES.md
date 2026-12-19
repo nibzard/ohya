@@ -80,10 +80,6 @@ Each bullet below cites its source line there.
   A retry then starts with the state of the failed attempt. Unverified
   that a busy error can follow the first write of a chunk. Make the
   closure safe to repeat.
-- `advanceBacklog` subtracts acknowledged bytes with no lower bound
-  (`internal/uploader/uploader.go`), so `upload_backlog_bytes` can be
-  negative until the next pass. The trigger is not reproduced. Clamp
-  the value at zero.
 
 ## Unverified format facts
 

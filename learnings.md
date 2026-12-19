@@ -680,3 +680,21 @@ cost a retry each:
   before the call. `reportJoinTransport` returns at once then. Cancel
   the context before the call, or the test waits on the hub.
 
+
+## 2026-12-19 · Backlog after a hub regression
+
+A hub restored from a backup while a device holds new records makes the
+uploader replay the retained file. The replay also sent bytes that
+waited before the checkpoint. `advanceBacklog` subtracted all of them
+from a backlog that held only the new bytes, and `upload_backlog_bytes`
+went negative. The pass now remembers the cursor of each source when it
+measured the backlog and subtracts only the bytes after that cursor.
+
+- Reproduce it in a test with one source: `VACUUM INTO` a backup, stop
+  the hub, append a record, serve the backup, and sync once. The gauge
+  read -109 before the fix.
+- `sent` adds up over the passes of one drain. A drain ends only when a
+  pass finds no pending bytes, so end one drain with one more `Sync`
+  before a test starts the next.
+- Call `f.up.Close()` after the hub of a test stops. The next pass then
+  dials the new hub and cannot reuse the old socket.

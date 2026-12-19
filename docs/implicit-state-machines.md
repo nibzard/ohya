@@ -122,10 +122,10 @@ This audit describes the code at `c5ae9c1`. The findings and line numbers refer 
 - **Invariants & risks:** `Auth.tla` models `ConsumeInvitation` atomically, whereas `Authenticator.Authenticate` (`L29-L39`) commits `DB.Consume` before `WriteCredentialReply`, and the client writes 3 files separately; mid-flight failure wedges `device.json` permanently paired on the hub without a local credential. `CheckPairedIdentity` (`L79-L80`) ignores missing `device.json`, and invitation expiry uses non-monotonic wall clock (`L230, L389`).
 
 #### A9. `Uploader` backlog drain tracker (`low`)
-- **Location:** [`internal/uploader/uploader.go`](../internal/uploader/uploader.go#L99-L116), [`L1066-L1167`](../internal/uploader/uploader.go#L1066-L1167).
-- **How state is implicitly encoded:** `u.drain *backlogDrain` (`nil` vs non-nil), `logged bool`, `samples []drainSample`, `left`/`sent`/`total`.
+- **Location:** [`internal/uploader/uploader.go`](../internal/uploader/uploader.go#L99-L121), [`L1311-L1433`](../internal/uploader/uploader.go#L1311-L1433).
+- **How state is implicitly encoded:** `u.drain *backlogDrain` (`nil` vs non-nil), `logged bool`, `samples []drainSample`, `left`/`sent`/`total`, and `measured map[string]int64`, the cursor of each source when the pass measured the backlog.
 - **States & transitions:** `Idle` (`drain == nil`) → `DrainingSilent` (`drain != nil, !logged`) → `DrainingLogged` (`logged = true` when `total >= 1MiB && sent > 0`) → `Idle` (next `Sync` sees `pending == 0`).
-- **Invariants & risks:** Excludes `blocked` and `stops`, so stopping/blocking a source mid-drain drops `left` abruptly (`sent < total`), and completion is detected one `Sync()` pass later.
+- **Invariants & risks:** `left` starts each pass at the sum of `o.End - o.Cursor` over the measured sources. `advanceBacklog(source, cursor)` subtracts only the bytes after the measured cursor of that source, and counts each cursor once, so `left` stays at zero or above and a replay after a hub regression adds nothing (2026-12-19). A cursor that the hub acknowledges never passes `o.End` (`reconcile` and the batch check refuse it), which the bound relies on. Excludes `blocked`, `purged` and `stops`, so stopping/blocking a source mid-drain drops `left` abruptly (`sent < total`), and completion is detected one `Sync()` pass later.
 
 #### A10. Hub `Endpoint` session binding, revocation teardown & `sourceGates` (`low`)
 - **Location:** [`internal/hubsync/endpoint.go`](../internal/hubsync/endpoint.go#L62-L88), [`L148-L403`](../internal/hubsync/endpoint.go#L148-L403), [`L640-L834`](../internal/hubsync/endpoint.go#L640-L834).

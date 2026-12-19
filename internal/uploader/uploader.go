@@ -106,13 +106,14 @@ type Uploader struct {
 }
 
 type backlogDrain struct {
-	start   time.Time
-	left    int64
-	sent    int64
-	total   int64
-	samples []drainSample
-	lastLog time.Time
-	logged  bool
+	start    time.Time
+	left     int64
+	sent     int64
+	total    int64
+	measured map[string]int64
+	samples  []drainSample
+	lastLog  time.Time
+	logged   bool
 }
 
 type drainSample struct {
@@ -545,7 +546,7 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 			delete(u.stops, o.SourceID)
 			u.advances++
 			u.observer.Add("upload_ack_bytes", uint64(ack.Cursor-o.Cursor))
-			u.advanceBacklog(ack.Cursor - o.Cursor)
+			u.advanceBacklog(o.SourceID, ack.Cursor)
 			u.observer.Add("upload_events_inserted", uint64(ack.Inserted))
 			stats.Acknowledged += ack.Cursor - o.Cursor
 			stats.Inserted += ack.Inserted
@@ -791,7 +792,7 @@ func (u *Uploader) reconcile(ctx context.Context, o watch.Outcome, hub int64) (i
 		delete(u.idle, o.SourceID)
 		u.advances++
 		u.observer.Add("upload_ack_bytes", uint64(hub-o.Cursor))
-		u.advanceBacklog(hub - o.Cursor)
+		u.advanceBacklog(o.SourceID, hub)
 	case hub < o.Cursor:
 		if err := u.watcher.Rewind(o.Path, o.SourceID, hub); err != nil {
 			if errors.Is(err, watch.ErrReplayLost) {
@@ -1309,6 +1310,7 @@ func (u *Uploader) logf(format string, args ...any) {
 
 func (u *Uploader) updateBacklog(outcomes []watch.Outcome) {
 	var pending int64
+	var measured map[string]int64
 	for _, o := range outcomes {
 		if _, blocked := u.blocked[o.SourceID]; o.Missing || blocked || u.isPurged(o.SourceID) {
 			continue
@@ -1316,21 +1318,27 @@ func (u *Uploader) updateBacklog(outcomes []watch.Outcome) {
 		if s, ok := u.stops[o.SourceID]; ok && s.offset == o.Cursor && s.end == o.End && s.modTime.Equal(o.ModTime) {
 			continue
 		}
+		if measured == nil {
+			measured = make(map[string]int64)
+		}
+		measured[o.SourceID] = o.Cursor
 		pending += o.End - o.Cursor
 	}
 	now := time.Now()
 	switch {
 	case u.drain == nil && pending > 0:
 		u.drain = &backlogDrain{
-			start:   now,
-			left:    pending,
-			total:   pending,
-			samples: []drainSample{{at: now}},
-			lastLog: now,
+			start:    now,
+			left:     pending,
+			total:    pending,
+			measured: measured,
+			samples:  []drainSample{{at: now}},
+			lastLog:  now,
 		}
 		u.reportBacklog(now, false)
 	case u.drain != nil && pending > 0:
 		u.drain.left = pending
+		u.drain.measured = measured
 		u.reportBacklog(now, false)
 	case u.drain != nil && pending == 0:
 		u.reportBacklog(now, true)
@@ -1338,14 +1346,20 @@ func (u *Uploader) updateBacklog(outcomes []watch.Outcome) {
 	}
 }
 
-func (u *Uploader) advanceBacklog(delta int64) {
-	if u.drain == nil || delta <= 0 {
+func (u *Uploader) advanceBacklog(sourceID string, cursor int64) {
+	d := u.drain
+	if d == nil {
+		return
+	}
+	base, ok := d.measured[sourceID]
+	if !ok || cursor <= base {
 		return
 	}
 	now := time.Now()
-	u.drain.sent += delta
-	u.drain.left -= delta
-	u.drain.samples = append(u.drain.samples, drainSample{at: now, sent: u.drain.sent})
+	d.measured[sourceID] = cursor
+	d.sent += cursor - base
+	d.left -= cursor - base
+	d.samples = append(d.samples, drainSample{at: now, sent: d.sent})
 	u.reportBacklog(now, false)
 }
 
