@@ -698,3 +698,28 @@ measured the backlog and subtracts only the bytes after that cursor.
   before a test starts the next.
 - Call `f.up.Close()` after the hub of a test stops. The next pass then
   dials the new hub and cannot reuse the old socket.
+
+## 2026-12-19 · Re-derive chunk after a busy commit
+
+`rederiveChunk` kept the queue index, the walked sources, and the
+counters outside the closure that `retryWriteLock` repeats. A repeated
+attempt then committed a chunk that walked nothing. The pass reported
+the rows of the pulled source as derived and left them stale. The
+closure resets that state first now.
+
+- A reader blocks the commit of a writer only in the rollback journal.
+  A test that needs a real busy commit switches the hub with
+  `PRAGMA journal_mode = DELETE`. Close the reader pool first. An idle
+  reader keeps the WAL open, and the switch fails with "database is
+  locked".
+- Make the blocked commit the first commit of the pass.
+  `truncateWAL` sets `busy_timeout` back to 5000 ms after each committed
+  chunk. The attempt then takes the whole window of `retryBusy`, which
+  stops without a repeat.
+- Release the reader lock when the repeated attempt walks the first row
+  of the blocked chunk again. A repeat that keeps the state of the
+  failed attempt never walks, so the lock stays and the pass ends after
+  5 s.
+- `assertSessionAggregatesMatch` calls `FTSIndexConsistent`, which
+  opens a reader pool that requires WAL. Switch the hub back to WAL and
+  open the pool again before the last assertions.

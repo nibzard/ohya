@@ -251,7 +251,10 @@ func (d *DB) rederiveChunk(ctx context.Context, p ParserDeriver, queue []staleSo
 		outside []string
 		held    time.Duration
 	)
+	entry := *next
 	err := d.retryWriteLock(ctx, func() error {
+		chunk, walked, outside = chunkResult{}, nil, nil
+		*next = entry
 		tx, err := d.writer.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("store: re-derive: begin chunk: %w", err)

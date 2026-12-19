@@ -75,11 +75,6 @@ Each bullet below cites its source line there.
 - Add a curated recall question with more than 10 candidates to
   `testdata/recall/`. No curated question has more than three
   (archive L88).
-- `rederiveChunk` keeps `walked` and the counters of `chunk` outside
-  the closure that `retryWriteLock` repeats (`internal/store/rederive.go`).
-  A retry then starts with the state of the failed attempt. Unverified
-  that a busy error can follow the first write of a chunk. Make the
-  closure safe to repeat.
 
 ## Unverified format facts
 

@@ -1698,3 +1698,136 @@ func TestReDeriveMovesOnlyTheRowsWhoseKeysChange(t *testing.T) {
 		}
 	})
 }
+
+func holdReaderLock(t *testing.T, database string) (release func()) {
+	t.Helper()
+	holder, err := sql.Open("sqlite3", database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := holder.Conn(context.Background())
+	if err != nil {
+		holder.Close()
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), `BEGIN`); err != nil {
+		conn.Close()
+		holder.Close()
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(context.Background(), `SELECT count(*) FROM events`); err != nil {
+		conn.Close()
+		holder.Close()
+		t.Fatal(err)
+	}
+	var once sync.Once
+	release = func() {
+		once.Do(func() {
+			_, _ = conn.ExecContext(context.Background(), `ROLLBACK`)
+			conn.Close()
+			holder.Close()
+		})
+	}
+	t.Cleanup(release)
+	return release
+}
+
+func useRollbackJournal(t *testing.T, hub *DB) (restore func()) {
+	t.Helper()
+	if err := hub.readers.Close(); err != nil {
+		t.Fatal(err)
+	}
+	hub.readers = nil
+	var mode string
+	if err := hub.Writer().QueryRow(`PRAGMA journal_mode = DELETE`).Scan(&mode); err != nil || mode != "delete" {
+		t.Fatalf("journal_mode = %q, %v; want delete, the mode where a reader blocks a commit", mode, err)
+	}
+	return func() {
+		t.Helper()
+		if err := hub.Writer().QueryRow(`PRAGMA journal_mode = WAL`).Scan(&mode); err != nil || mode != "wal" {
+			t.Fatalf("journal_mode = %q, %v; want wal", mode, err)
+		}
+		readers, err := openReaderPool(hub.path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		hub.readers = readers
+	}
+}
+
+func joiningRowHub(t *testing.T) *DB {
+	t.Helper()
+	hub := ingestHub(t)
+	ingestMixSource(t, hub, "a", mixStale,
+		mixRaw("s-m", "moved prompt", `,"prompt":true,"ms":500,"cwd":"/w/m","model":"mz"`))
+	ingestMixSource(t, hub, "z", mixStale,
+		mixRaw("s-m2", "first", `,"ms":100`),
+		mixRaw("s-m2", "second", `,"ms":200`),
+		mixRaw("s-m2", "third", `,"ms":300`))
+	return hub
+}
+
+func TestReDeriveRestartsAChunkAfterABusyCommit(t *testing.T) {
+	ctx := context.Background()
+	next := claudecode.OutputVersion + 1
+	cases := []struct {
+		name      string
+		build     func(*testing.T) *DB
+		parser    ParserDeriver
+		blockedAt int
+		blocked   int
+	}{
+		{name: "a seeded chunk with one stale source", build: twoSourceHub, parser: claudeDeriver(next, nil), blockedAt: 0, blocked: 1},
+		{name: "a seeded chunk that an expanded chunk revisits", build: movedRowHub, parser: mixPass()[0], blockedAt: 0, blocked: 3},
+		{name: "an expanded chunk", build: joiningRowHub, parser: mixPass()[0], blockedAt: 1, blocked: 4},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var walks []string
+			beforeWalk := func(int) {}
+			counting := c.parser
+			counting.Derive = func(in DeriveInput) (Event, error) {
+				beforeWalk(len(walks))
+				walks = append(walks, in.SourceID)
+				return c.parser.Derive(in)
+			}
+			reference := c.build(t)
+			chunkPerSource(reference)
+			want, err := reference.ReDerive(ctx, []ParserDeriver{counting})
+			if err != nil {
+				t.Fatal(err)
+			}
+			once := slices.Clone(walks)
+			walks = nil
+
+			hub := c.build(t)
+			chunkPerSource(hub)
+			restore := useRollbackJournal(t, hub)
+			if _, err := hub.Writer().Exec(`PRAGMA busy_timeout = 50`); err != nil {
+				t.Fatal(err)
+			}
+			release := holdReaderLock(t, hub.path)
+			beforeWalk = func(walked int) {
+				if walked == c.blockedAt+c.blocked {
+					release()
+				}
+			}
+			res, err := hub.ReDerive(ctx, []ParserDeriver{counting})
+			release()
+			if err != nil {
+				t.Fatalf("re-derive after a commit that a reader blocked = %+v, %v", res, err)
+			}
+			repeated := append(slices.Clone(once[:c.blockedAt+c.blocked]), once[c.blockedAt:]...)
+			if !slices.Equal(walks, repeated) {
+				t.Fatalf("the pass walked %v; want %v, the uninterrupted pass with the blocked chunk walked once more", walks, repeated)
+			}
+			if res != want {
+				t.Fatalf("re-derive = %+v; want %+v, the result of one uninterrupted pass", res, want)
+			}
+			restore()
+			assertSameDerivedState(t, hub, reference, "one uninterrupted pass")
+			assertDatabaseIntact(t, hub)
+			assertSessionAggregatesMatch(t, hub)
+		})
+	}
+}
