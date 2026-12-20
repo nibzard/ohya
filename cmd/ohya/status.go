@@ -80,6 +80,7 @@ type statusTopology struct {
 }
 
 type statusStorage struct {
+	FreeBytes      *uint64          `json:"free_bytes,omitempty"`
 	Location       string           `json:"location"`
 	Path           *string          `json:"path,omitempty"`
 	Files          map[string]int64 `json:"files,omitempty"`
@@ -685,6 +686,9 @@ func statusStorageSection(o statusOptions, nowMS int64, joined bool) statusStora
 	storage.Path = &path
 	storage.ObservedWallMS = nowMS
 	storage.Source = "stat"
+	if free, err := store.FreeBytes(filepath.Dir(path)); err == nil {
+		storage.FreeBytes = &free
+	}
 	storage.Files = map[string]int64{}
 	for label, suffix := range map[string]string{"db": "", "wal": "-wal", "shm": "-shm"} {
 		if info, err := os.Stat(o.dbPath + suffix); err == nil && info.Mode().IsRegular() {
@@ -1083,6 +1087,9 @@ func formatStatusStorage(s cliStyle, data statusData) string {
 		if len(parts) == 0 {
 			return fmt.Sprintf("%s %s", *data.Storage.Path, s.dim("(no files present)"))
 		}
+		if data.Storage.FreeBytes != nil {
+			parts = append(parts, byteText(float64(*data.Storage.FreeBytes))+" free")
+		}
 		age := ageText(data.GeneratedWallMS - data.Storage.ObservedWallMS)
 		return fmt.Sprintf("%s  %s", strings.Join(parts, ", "), s.dim(fmt.Sprintf("(%s, %s ago)", *data.Storage.Path, age)))
 	default:
@@ -1238,6 +1245,15 @@ func formatRetainedSummary(retained *statusRetained) string {
 
 func formatInstanceDetails(s cliStyle, instance statusInstance) string {
 	var items []string
+	if live, ok := instance.Gauges["archive_live_events"]; ok {
+		items = append(items, fmt.Sprintf("%.0f live events", live))
+	}
+	if instance.Gauges["archive_paused"] > 0 {
+		items = append(items, s.yellow("packing paused"))
+	}
+	if out := instance.Counters["archive_output_bytes"]; out > 0 {
+		items = append(items, fmt.Sprintf("%d packed since start (%.2f×)", instance.Counters["archive_events_packed"], float64(instance.Counters["archive_input_bytes"])/float64(out)))
+	}
 	if progress := instance.IngestProgress; progress != nil {
 		switch {
 		case progress.LastCompletedAtMS == 0:

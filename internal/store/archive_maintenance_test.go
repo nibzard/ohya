@@ -68,3 +68,9 @@ func TestArchiveMaintenance(t *testing.T) {
 		t.Fatal("payloads changed")
 	}
 }
+
+func TestArchivePackSpace(t *testing.T) {
+	if checkPackSpace(archivePackReserve-1) == nil || checkPackSpace(archivePackReserve) != nil {
+		t.Fatal("unexpected automatic packing threshold")
+	}
+}

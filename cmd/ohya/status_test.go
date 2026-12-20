@@ -1385,3 +1385,13 @@ func TestStatusStorageSizesComeFromTheReportedDatabase(t *testing.T) {
 		t.Errorf("storage = %+v, want no sizes for a database that does not exist", data.Storage)
 	}
 }
+
+func TestArchiveStatusDetails(t *testing.T) {
+	inst := statusInstance{Gauges: map[string]float64{"archive_live_events": 42, "archive_paused": 1}, Counters: map[string]uint64{"archive_events_packed": 10, "archive_input_bytes": 1200, "archive_output_bytes": 400}}
+	got := formatInstanceDetails(cliStyle{}, inst)
+	for _, want := range []string{"42 live events", "packing paused", "10 packed since start (3.00×)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+}

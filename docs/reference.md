@@ -350,7 +350,9 @@ checkpoint file per agent (`sources/claude-code.json`,
 of every watched file.
 
 On a packed hub, use `ohya serve --auto-pack` to compress new Events.
-It records the highest allocated Event ID, waits five minutes, and packs
+For a managed service, set `OHYA_AUTO_PACK=1` in the service environment.
+An explicit `--auto-pack=false` overrides that setting.
+The worker records the highest allocated Event ID, waits five minutes, and packs
 live Events through that ID. It repeats after each pass. Under light load,
 new Events usually stay uncompressed for five to ten minutes. Even a
 Session with no further activity becomes eligible. Oversized Events stay
@@ -361,10 +363,19 @@ queries that matter to you on the packed copy before enabling the worker.
 The service logs the number of Events packed per nonempty pass. It logs
 errors and retries after five minutes. Restarting the service restarts the
 wait. Committed blocks survive a restart. To pause automatic packing,
-restart `ohya serve` without `--auto-pack`. Plain hubs, read-only servers
+restart `ohya serve` with `--auto-pack=false`. Plain hubs, read-only servers
 and standalone ingestion do not run this worker. The manual command
 `ohya store pack` remains available. Its `--keep-tail` setting applies only
 to that command.
+
+With observation enabled, `ohya status` shows the live Event count at
+the start of the interval. This includes recent and oversized Events.
+After the first successful batch, it shows the number packed and the
+ratio of uncompressed to compressed block bytes since startup. This ratio
+excludes indexes and SQLite overhead. Local status also shows free disk
+space. Below 320 MiB free, the worker pauses before starting a batch.
+This threshold leaves room for four maximum block sizes and a 64 MiB
+margin. Concurrent writes can still exhaust disk space.
 
 SQLite can reuse pages that packing frees. The database file can retain
 its peak size. Search indexes and compressed history still grow. Monitor

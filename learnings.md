@@ -1,5 +1,12 @@
 # Project learnings
 
+## 2026-12-20 · Packed hub disk usage
+
+The six full-text data, document size, and index tables total 1.764 GB
+on the 14.05 GB hub. Measure them with the aggregate mode of SQLite
+`dbstat` during an audit. Avoid scanning them for each status report.
+The ratio from the worker covers new block payloads only.
+
 ## 2026-12-20 · Read sizes from packed Events
 
 Event 2433136 has a 5,049,370-byte compressed block and an 8,507,359-byte

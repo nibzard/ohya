@@ -255,7 +255,19 @@ func TestServeMaxConnsLimitsTheDevicesTheHubServes(t *testing.T) {
 	}
 }
 
+func TestServeAutoPackOverride(t *testing.T) {
+	t.Setenv("OHYA_AUTO_PACK", "1")
+	s := newServeFlagSet("")
+	if !*s.autoPack {
+		t.Fatal("missing service default")
+	}
+	if err := s.c.parse([]string{"--auto-pack=false"}, io.Discard); err != nil || *s.autoPack {
+		t.Fatalf("explicit override: %v", err)
+	}
+}
+
 func TestServeHostedFlagsParseAndValidate(t *testing.T) {
+	t.Setenv("OHYA_AUTO_PACK", "")
 	s := newServeFlagSet("")
 	if *s.autoPack {
 		t.Fatal("automatic packing must be opt-in")

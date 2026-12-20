@@ -63,7 +63,7 @@ func newServeFlagSet(home string) *serveFlagSet {
 		"`connections` the hub serves at once; a device above the limit gets a busy error")
 	s.maxDBBytes = c.fs.Int64("max-db-bytes", 0,
 		"maximum database `bytes` (0 = unlimited); mutations fail with quota-exceeded once reached")
-	s.autoPack = c.fs.Bool("auto-pack", false, "enable background compression on a packed hub")
+	s.autoPack = c.fs.Bool("auto-pack", os.Getenv("OHYA_AUTO_PACK") == "1", "enable background compression on a packed hub (OHYA_AUTO_PACK=1)")
 	s.readOnly = c.fs.Bool("read-only", false,
 		"refuse all upload and annotation mutations while continuing to serve read-only queries")
 	s.hubID = c.fs.String("hub-id", "",
