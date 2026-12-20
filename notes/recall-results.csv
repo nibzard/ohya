@@ -1,0 +1,17 @@
+target,n,method,at_1,at_10,at_100,session_at_10,hits_only_2048,plus_minus_5_2048,plus_minus_20_2048,interleaved_2048,random_session_control_2048
+first,100,keyword,24,48,62,64,49,55,50,55,45
+final,77,keyword,14,28,42,47,30,33,36,36,31
+first,100,vector,23,51,63,65,53,48,44,52,44
+final,77,vector,9,31,41,51,33,34,34,43,31
+first,100,fusion,29,57,68,72,61,60,55,61,56
+final,77,fusion,15,33,46,55,38,41,41,43,40
+first,100,feedback5,6,32,57,50,40,27,22,33,19
+final,77,feedback5,3,23,38,36,31,19,16,22,16
+first,100,feedback20,1,21,57,45,36,20,20,24,13
+final,77,feedback20,6,20,40,33,27,17,14,18,15
+first,100,project keyword,31,70,85,86,77,77,67,76,66
+final,77,project keyword,21,49,62,67,54,53,48,54,51
+first,100,project vector,34,71,83,81,78,74,67,72,68
+final,77,project vector,15,42,59,63,50,55,53,57,50
+first,100,project fusion,37,71,90,87,80,78,75,75,72
+final,77,project fusion,25,51,65,68,56,58,57,59,52

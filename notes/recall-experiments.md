@@ -6,6 +6,12 @@ two more on balance. Keep global search for uncertain or cross-project
 requests. Use follow-up searches when a result gives a new clue.
 This run does not justify adding a persistent vector index.
 
+See the [aggregate results](recall-results.csv) and the
+[intervention plan](recall-intervention.md). Each results row counts hits
+for one method and target. The `at_10` column counts target Events in the
+first ten results. The `session_at_10` column counts matches to the target
+Session. Columns ending in `_2048` use the same token budget.
+
 ## What counts as a hit
 
 I tested retrieval on a local packed hub. A hit means that the target
