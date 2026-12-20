@@ -12,6 +12,7 @@
 | [008: L1 information scent, chunked re-derivation, and gated search ergonomics](008-l1-scent-and-search-ergonomics.md) | P0 (W1), P1 (W2–W3), P2 (W4) | W3 Step 2 gated on frontier + baseline-build (`2ec951d`) recall-bench | IN DELIVERY — W1, W2, and W4 are on `main` (2026-12-07). The live hub pass (W1) ran from 2026-12-07 23:48 to 2026-12-08 00:10; `ohya doctor --deep` on the live hub waits for free disk, and the benchmark gate (W3 Step 1) waits for the owner. |
 | [009: Hosted hub](009-hosted-hub.md) | Proposed | Cost and recovery pilot before launch | IN DELIVERY — Milestones 1–6 implemented across `ohya` (`feat/hosted-hub`) and `ohya-cloud`; Milestone 7 live pilot gates remain for operator |
 | [010: CLI-first macOS installation and updates](010-macos-unified-install-and-updates.md) | P2 | None | Accepted — public formula, optional app, and explicit migration approval |
+| [011: Offline recall for a device of a remote hub](011-offline-recall.md) | P1 (G1, G2), P2 (G3), P3 (G4) | G3 and G4 need an ADR | Proposed |
 
 Plan 001 was written against `33df75d` on 2026-11-15. Implement local collection before remote aggregates; measure overhead before optimizing product behavior. Its milestones 1–4 shipped on 2026-11-16 and 2026-11-17.
 
