@@ -9,24 +9,32 @@ import (
 )
 
 const (
-	ReaderDriverName = "sqlite3_ohya"
-	cjkBigramsFunc   = "cjk_bigrams"
-	cjkRunSeparator  = "zz"
-	cjkRunJoin       = " " + cjkRunSeparator + " "
+	ReaderDriverName        = "sqlite3_ohya"
+	ReplicaReaderDriverName = "sqlite3_ohya_replica"
+	cjkBigramsFunc          = "cjk_bigrams"
+	cjkRunSeparator         = "zz"
+	cjkRunJoin              = " " + cjkRunSeparator + " "
 )
 
 func init() {
-	sql.Register(ReaderDriverName, &sqlite3.SQLiteDriver{
-		ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-			if err := registerCJKBigrams(conn); err != nil {
-				return err
-			}
-			if err := registerArchiveDecoder(conn); err != nil {
-				return err
-			}
-			return registerEventSizes(conn)
-		},
-	})
+	sql.Register(ReaderDriverName, &sqlite3.SQLiteDriver{ConnectHook: configureReader})
+	sql.Register(ReplicaReaderDriverName, &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+		if err := configureReader(conn); err != nil {
+			return err
+		}
+		_, err := conn.Exec("PRAGMA query_only=ON", nil)
+		return err
+	}})
+}
+
+func configureReader(conn *sqlite3.SQLiteConn) error {
+	if err := registerCJKBigrams(conn); err != nil {
+		return err
+	}
+	if err := registerArchiveDecoder(conn); err != nil {
+		return err
+	}
+	return registerEventSizes(conn)
 }
 
 func registerCJKBigrams(conn *sqlite3.SQLiteConn) error {

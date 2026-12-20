@@ -408,9 +408,9 @@ func OpenReader(dir string) (*sql.DB, error) {
 	u := url.URL{
 		Scheme:   "file",
 		Path:     filepath.ToSlash(path),
-		RawQuery: "mode=ro&_foreign_keys=on&_query_only=on&_busy_timeout=5000",
+		RawQuery: "mode=ro&_foreign_keys=on&_busy_timeout=5000",
 	}
-	db, err := sql.Open(store.ReaderDriverName, u.String())
+	db, err := sql.Open(store.ReplicaReaderDriverName, u.String())
 	if err != nil {
 		return nil, err
 	}

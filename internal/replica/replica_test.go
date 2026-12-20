@@ -358,6 +358,9 @@ func TestOpenReaderSupportsArchiveView(t *testing.T) {
 	if err := reader.QueryRow("SELECT count(raw_json) FROM events").Scan(&n); err != nil {
 		t.Fatal(err)
 	}
+	if err := reader.QueryRow("SELECT count(raw_json_bytes) FROM event_sizes").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := reader.Exec("CREATE TEMP TABLE forbidden (id INTEGER)"); err == nil {
 		t.Fatal("replica reader allowed a temporary table")
 	}
