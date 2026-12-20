@@ -852,3 +852,9 @@ The [full hub measurement](notes/storage-roofline.md) separates compressed
 frames from all other bytes. Each part alone exceeds the 10× budget.
 Compare complete databases at the same Event cutoff when testing a new
 layout. Include page waste and indexes in the comparison.
+
+## 2026-12-20 · Measuring the value of history
+
+The [first-principles report](notes/first-principles.md) proposes comparing
+the same task with documentation, Ohya, and directly supplied evidence.
+This separates the value of history from the cost of finding it.

@@ -72,6 +72,9 @@ Each bullet below cites its source line there.
 
 ## Open defects and gaps
 
+- 2026-12-20. How much does historical evidence improve coding outcomes?
+  Start with the [two-task pilot](notes/first-principles.md#where-to-resume).
+
 - Inode number reuse in the watcher is fixed by the birth time of the
   inode ([ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md),
   2026-12-19). The fix was not observed with real data. Open: (1) the
