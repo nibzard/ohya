@@ -1,5 +1,12 @@
 # Project learnings
 
+## 2026-12-20 · Compare retrieval against final replies
+
+In the [recall experiments](notes/recall-experiments.md), the first
+eligible reply differed from the marked final reply in 61 of 77 cases.
+Measure both. With the project known, the existing full-text index found
+49 final replies in the first ten hits. Adding vectors found 51.
+
 ## 2026-12-20 · Packed hub disk usage
 
 The six full-text data, document size, and index tables total 1.764 GB
