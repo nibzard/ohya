@@ -43,6 +43,12 @@ the device has a replica, the call reads the replica.
 - Keep the replica reader open between calls, with the reopen rule of
   `replicaMCPBackend` (one `stat` per query).
 - A device without a replica keeps the current error.
+- Find the replica of the joined hub, not a fixed path. On `2dc49b5`,
+  `resolveRecallTargetWithReplica` sets the replica directory of a
+  `--remote` command to `~/.ohya/replica` and ignores `--state`
+  (`cmd/ohya/recall.go`). A replica in another directory never serves
+  the fallback. Check that the replica belongs to the same hub as the
+  join state before it answers.
 
 Tests:
 
