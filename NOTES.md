@@ -17,10 +17,21 @@ Each bullet below cites its source line there.
 
 ## Hub and release
 
+- 2026-12-20 · The installed binary and hub run local build `238b23b`.
+  Only the hub restarted. The systemd user override in
+  `ohya-serve.service.d/auto-pack.conf` sets `OHYA_AUTO_PACK=1`.
+  Check the serve row in `ohya status` after upgrades. A release without
+  this feature ignores the variable. Set it to 0, reload systemd and
+  restart the hub to pause. The prior v0.11.0 binary and verification
+  logs are in `~/ohya-artifacts/auto-pack-20261220-085117/`. The first
+  1,878 Events packed into 79 blocks at 3.58× with the same digest over
+  all 14 fields. Older agent connections need to reconnect to use
+  `event_sizes`. Measure sustained growth after a week of normal use.
+
 - The hub of the hub host is packed since 2026-12-19 (ADR 0027 layout,
   first real use). A build of `e9eefe1` plus the change that removes the
-  30-minute limit of `store rebuild` ran it; the services stay on
-  v0.11.0. 5,557,769 events, 454,961 blocks, 37.67 GB to 14.05 GB
+  30-minute limit of `store rebuild` ran it. 5,557,769 events,
+  454,961 blocks, 37.67 GB to 14.05 GB
   (2.68×), peak staging 28.2 GB. Copy 31 min, search indexes and
   checkpoint 31 min, verify 54 min: services were stopped for 1 h 56 min.
   A comparison with the plain copy of the cutover found no difference:
