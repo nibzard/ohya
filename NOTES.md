@@ -32,12 +32,6 @@ Each bullet below cites its source line there.
   export-plain`. The setup recovery point of schema 16 (7.7 GB) stays.
   Open: `ohya rederive` for the parser version warnings rewrites rows
   and unpacks them to live, so measure the growth before running it.
-- On a packed hub the `sql` tool refuses `octet_length(raw_json)` and
-  every other read of a value that decodes to more than the statement
-  budget (1.17 MB): `string or blob too big`. A plain hub reads the
-  stored size from the record header. Event 2433136 (8.5 MB `raw_json`)
-  and 3 of 300 random whole-session aggregates fail on the packed hub
-  only. Decide whether the decoder must report sizes without decoding.
 - `ohya store analyze --deep` with the default 200 ranges exits 1 on
   the hub of the hub host: `sample range 85: empty, oversized or invalid
   record`. One record ends the whole analysis. `--ranges 80` passed and
@@ -61,15 +55,6 @@ Each bullet below cites its source line there.
   drop the command from that line (archive L91).
 
 ## Open defects and gaps
-
-- 2026-12-19 · Before enabling `serve --auto-pack` on the hub host, decide
-  how to handle large fields. For Event 2433136, `ohya sql` returns
-  8507359 for `octet_length(raw_json)` on the plain hub and `string or
-  blob too big` on the packed hub. Row hashes for IDs 2433126 through
-  2433205 matched through the store reader. Preserve statement limits.
-  Full search hit sets for `tailcat AND hub` and `zstd` matched on both
-  files (8514 and 5138 hits), although the top 200 by rank differed
-  after new ingestion.
 
 - Inode number reuse in the watcher is fixed by the birth time of the
   inode ([ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md),

@@ -1,5 +1,12 @@
 # Project learnings
 
+## 2026-12-20 · Read sizes from packed Events
+
+Event 2433136 has a 5,049,370-byte compressed block and an 8,507,359-byte
+raw field. Both exceed the 4 MiB statement ceiling. Returning a length
+from the decoder alone does not solve the block fetch. Use `event_sizes`
+and keep the caller's limit in place for field results.
+
 ## 2026-12-19 · Hub upgrade to v0.11.0 and a pack attempt
 
 - The upgrade of the 35.1 GiB hub from schema 16 to 19 took 17 minutes:

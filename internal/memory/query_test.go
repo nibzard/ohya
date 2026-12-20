@@ -621,7 +621,7 @@ func TestProgressiveSQLHintsAndDeadlineClassification(t *testing.T) {
 		_, err := e.Query(context.Background(), `
 			WITH RECURSIVE s(x) AS (VALUES('aaaaaaaaaa') UNION ALL SELECT x || x FROM s LIMIT 25)
 			SELECT max(x) FROM s`)
-		if err == nil || !strings.Contains(err.Error(), "substr(text, 1, 4000)") || !strings.Contains(err.Error(), "octet_length(raw_json)") {
+		if err == nil || !strings.Contains(err.Error(), "substr(text, 1, 4000)") || !strings.Contains(err.Error(), "raw_json_bytes FROM event_sizes") {
 			t.Fatalf("too-big error = %v, want substr and octet_length guidance", err)
 		}
 	})

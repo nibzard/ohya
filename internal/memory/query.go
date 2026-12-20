@@ -507,7 +507,7 @@ func (e *Engine) queryError(ctx context.Context, conn *sql.Conn, limit int, plan
 		return fmt.Errorf("%w: %w", ErrSQLiteHeapLimit, err)
 	}
 	if errors.As(err, &sqliteErr) && sqliteErr.Code == sqlite3.ErrTooBig {
-		return fmt.Errorf("query failed: %w. SQLite limits values and encoded rows to %d bytes for this statement%s. Use substr(text, 1, 4000), select fewer columns, use octet_length(raw_json) to inspect stored sizes, or reduce computed values", err, limit, planned.reason)
+		return fmt.Errorf("query failed: %w. SQLite limits values and encoded rows to %d bytes for this statement%s. Use substr(text, 1, 4000), select fewer columns, use SELECT raw_json_bytes FROM event_sizes WHERE id = ... for event sizes, or reduce computed values", err, limit, planned.reason)
 	}
 	if IsStatementRefusal(err) {
 		return err

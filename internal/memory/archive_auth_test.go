@@ -3,8 +3,10 @@ package memory
 import (
 	"context"
 	"database/sql"
+	"encoding/base64"
 	"errors"
 	"fmt"
+	"math/rand"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -206,5 +208,59 @@ func TestArchiveTelemetryAndHintsStayClean(t *testing.T) {
 	}
 	if gotOutcome := tightSink.records[len(tightSink.records)-1].Outcome; gotOutcome != observe.UsageOutcomeRejected {
 		t.Fatalf("decode budget usage outcome = %q, want %q", gotOutcome, observe.UsageOutcomeRejected)
+	}
+}
+
+func TestEventSizesUnderStatementLimit(t *testing.T) {
+	ctx := t.Context()
+	const dev = "0123456789abcdef0123456789abcdef"
+	hub, err := store.Open(ctx, filepath.Join(t.TempDir(), "hub.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hub.Close()
+	if err := hub.RegisterSource(ctx, "src", dev, "claude-code", "/tmp/sizes.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	data := make([]byte, maxSQLiteLimitLength+65536)
+	_, _ = rand.New(rand.NewSource(42)).Read(data)
+	raw := `{"message":"` + base64.StdEncoding.EncodeToString(data) + `"}`
+	ev := store.Event{End: int64(len(raw) + 1), NativeID: "large", Kind: "user", Role: "user", Text: "日本", RawJSON: raw, Metadata: "{}", ParserVersion: 1}
+	if _, err := hub.Ingest(ctx, store.Batch{SourceID: "src", DeviceID: dev, Events: []store.Event{ev}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, layout := range []string{"plain", "live", "packed"} {
+		t.Run(layout, func(t *testing.T) {
+			switch layout {
+			case "live":
+				if err := hub.EnableArchiveStorage(ctx); err != nil {
+					t.Fatal(err)
+				}
+			case "packed":
+				if res, err := hub.PackArchive(ctx, store.ArchivePackOptions{}); err != nil || res.EventsPacked != 1 {
+					t.Fatalf("%+v %v", res, err)
+				}
+			}
+			readers, err := hub.Reader()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer readers.Close()
+			eng := New(readers, hub, Options{})
+			q := "SELECT text_bytes,raw_json_bytes,metadata_bytes FROM event_sizes WHERE id=1"
+			res, err := eng.Query(ctx, q)
+			if err != nil || res.RowCount != 1 || fmt.Sprint(res.Rows[0]) != fmt.Sprintf("[6 %d 2]", len(raw)) {
+				t.Fatalf("sizes: %+v %v", res, err)
+			}
+			if layout == "packed" {
+				tight := New(readers, hub, Options{MaxDecodeBytes: 64})
+				if _, err := tight.Query(ctx, q); !errors.Is(err, store.ErrArchiveDecodeBudget) {
+					t.Fatalf("budget: %v", err)
+				}
+				if _, err := eng.Query(ctx, "SELECT raw_json FROM events"); err == nil {
+					t.Fatal("unbounded read")
+				}
+			}
+		})
 	}
 }

@@ -233,6 +233,32 @@ func cleanupArchiveDecoder(arg archiveDecoderCleanup) {
 	}
 }
 
+func registerEventSizes(conn *sqlite3.SQLiteConn) error {
+	rows, err := conn.Query("SELECT EXISTS (SELECT 1 FROM main.sqlite_master WHERE type = 'table' AND name = 'event_records')", nil)
+	if err != nil {
+		return err
+	}
+	vals := make([]driver.Value, 1)
+	err = rows.Next(vals)
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	view := `CREATE TEMP VIEW event_sizes AS
+SELECT id, session_id, octet_length(text) AS text_bytes, octet_length(raw_json) AS raw_json_bytes,
+       octet_length(metadata) AS metadata_bytes FROM main.events`
+	if vals[0] == int64(1) {
+		view = `CREATE TEMP VIEW event_sizes AS
+SELECT id, session_id,
+       CASE WHEN block_id IS NULL THEN octet_length(text) ELSE archive_field(block_id, block_slot, 3) END AS text_bytes,
+       CASE WHEN block_id IS NULL THEN octet_length(raw_json) ELSE archive_field(block_id, block_slot, 4) END AS raw_json_bytes,
+       CASE WHEN block_id IS NULL THEN octet_length(metadata) ELSE archive_field(block_id, block_slot, 5) END AS metadata_bytes
+FROM main.event_records`
+	}
+	_, err = conn.Exec(view, nil)
+	return err
+}
+
 func registerArchiveDecoder(conn *sqlite3.SQLiteConn) error {
 	d := &archiveConnDecoder{}
 	key := reflect.ValueOf(conn).Pointer()
@@ -282,20 +308,55 @@ func (d *archiveConnDecoder) field(conn *sqlite3.SQLiteConn, blockID, slot, col 
 		return s.RawJSON, nil
 	case 2:
 		return s.Metadata, nil
+	case 3:
+		if !s.Text.Valid {
+			return nil, nil
+		}
+		return int64(len(s.Text.String)), nil
+	case 4:
+		return int64(len(s.RawJSON)), nil
+	case 5:
+		return int64(len(s.Metadata)), nil
 	default:
 		return nil, ErrArchiveBlockCorrupt
 	}
 }
 
-func (d *archiveConnDecoder) load(conn *sqlite3.SQLiteConn, blockID int64, gen uint64) error {
-	rows, err := conn.Query("SELECT format_version, payload, sha256 FROM event_blocks WHERE id = ?", []driver.Value{blockID})
+func readArchiveBlock(conn *sqlite3.SQLiteConn, blockID, remaining int64) ([]driver.Value, error) {
+	const maxEncoded = ArchiveMaxBlockBytes + 1<<20
+	if limit := conn.GetLimit(sqlite3.SQLITE_LIMIT_LENGTH); limit < maxEncoded {
+		conn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, maxEncoded)
+		defer conn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, limit)
+	}
+	rows, err := conn.Query(`SELECT format_version,
+		CASE WHEN uncompressed_bytes <= ? THEN payload END, sha256, uncompressed_bytes
+		FROM main.event_blocks WHERE id = ?`, []driver.Value{remaining, blockID})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
-	vals := make([]driver.Value, 3)
+	vals := make([]driver.Value, 4)
 	if err := rows.Next(vals); err != nil {
-		return ErrArchiveBlockCorrupt
+		return nil, ErrArchiveBlockCorrupt
+	}
+	n, ok := vals[3].(int64)
+	if !ok || n <= 0 || n > ArchiveMaxBlockBytes {
+		return nil, ErrArchiveBlockCorrupt
+	}
+	if n > remaining {
+		return nil, ErrArchiveDecodeBudget
+	}
+	return vals, nil
+}
+
+func (d *archiveConnDecoder) load(conn *sqlite3.SQLiteConn, blockID int64, gen uint64) error {
+	remaining := int64(ArchiveMaxBlockBytes)
+	if d.decodeBudget > 0 {
+		remaining = min(remaining, d.decodeBudget-d.decodedBytes)
+	}
+	vals, err := readArchiveBlock(conn, blockID, remaining)
+	if err != nil {
+		return err
 	}
 	formatVer, ok := vals[0].(int64)
 	if !ok || formatVer != ArchiveBlockFormatVersion {
@@ -318,6 +379,9 @@ func (d *archiveConnDecoder) load(conn *sqlite3.SQLiteConn, blockID int64, gen u
 	}
 	plain, err := d.decoder.DecodeAll(payload, nil)
 	if err != nil {
+		return ErrArchiveBlockCorrupt
+	}
+	if int64(len(plain)) != vals[3].(int64) {
 		return ErrArchiveBlockCorrupt
 	}
 	if d.decodeBudget > 0 && d.decodedBytes+int64(len(plain)) > d.decodeBudget {

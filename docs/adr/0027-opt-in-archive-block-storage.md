@@ -86,6 +86,14 @@ by `internal/memory` and exposed to operators via `ohya store`.
      `event_blocks`, and let `SetPackingEnabled(false)` halt packing indefinitely
      without blocking ingestion or reads.
 
+   - Reader connections expose a temporary `event_sizes` view. The
+     decoder returns byte counts for packed fields. Only the fixed
+     internal block fetch can read a larger encoded row (up to 65 MiB
+     including framing). It restores the caller's SQLite limit before
+     returning any field. Check the declared size against the remaining
+     decode budget before loading the payload and verify the actual size
+     and checksum after decompression.
+
 5. **Read-only SQL hardening (`internal/memory/query.go`, `hints.go`, `usage.go`):**
    - `memory.New` denies `store.ArchiveDeniedIdentifiers` (`event_blocks`,
      `event_records`, `archive_field`) by default across queries and `PRAGMA`s.

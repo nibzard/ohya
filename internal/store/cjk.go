@@ -21,7 +21,10 @@ func init() {
 			if err := registerCJKBigrams(conn); err != nil {
 				return err
 			}
-			return registerArchiveDecoder(conn)
+			if err := registerArchiveDecoder(conn); err != nil {
+				return err
+			}
+			return registerEventSizes(conn)
 		},
 	})
 }

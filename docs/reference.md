@@ -886,9 +886,14 @@ runs, the engine reads the program that SQLite made for it and sets the
 limit for one value or one encoded row. The limit is 4 MiB when the
 statement holds few values, and lower when it holds more. It is never
 below 64 KiB. A value above this limit returns an error that names the
-limit and the cause. Use `octet_length(raw_json)`
-to inspect stored byte counts without reading the full record, or
-`substr(text, 1, 4000)` to read a part of a long value. The engine
+limit and the cause. For byte counts, use the read-only `event_sizes` view on plain and
+packed hubs. For example, run
+`SELECT text_bytes, raw_json_bytes, metadata_bytes FROM event_sizes WHERE id = 42`.
+Use `session_id` for a Session. The reader decodes packed blocks within
+the decode budget and returns only lengths. This avoids returning a large
+field to SQLite just to measure it. Direct `octet_length(raw_json)` on a
+packed Event can exceed the value limit. For values within that limit,
+use `substr(text, 1, 4000)` to return a short excerpt. The engine
 refuses a statement before it runs when the statement opens more than
 three sorters of wide values, opens more temporary tables and sorters
 than the reserve of the budget allows (seventeen IN terms over a
