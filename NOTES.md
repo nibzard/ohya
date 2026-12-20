@@ -17,6 +17,11 @@ Each bullet below cites its source line there.
 
 ## Hub and release
 
+- On 2026-12-20, the [storage budget](notes/storage-roofline.md) showed
+  that 4× needs 4.63 GB more savings. Open question: how much can
+  exact reuse of text in original records save on this hub while
+  preserving historical parser output and query latency?
+
 - 2026-12-20 · The installed binary and hub run local build `238b23b`.
   Only the hub restarted. The systemd user override in
   `ohya-serve.service.d/auto-pack.conf` sets `OHYA_AUTO_PACK=1`.

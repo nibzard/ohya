@@ -845,3 +845,10 @@ The manual pack command checks every archive block for unused blocks.
 The first packed hub has 454,961 blocks. Background packing only reads
 live candidates through the partial index. Packing a live Event cannot
 orphan an existing block. See [ADR 0027](docs/adr/0027-opt-in-archive-block-storage.md).
+
+## 2026-12-20 · Hub storage budget
+
+The [full hub measurement](notes/storage-roofline.md) separates compressed
+frames from all other bytes. Each part alone exceeds the 10× budget.
+Compare complete databases at the same Event cutoff when testing a new
+layout. Include page waste and indexes in the comparison.
