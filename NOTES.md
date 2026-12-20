@@ -17,15 +17,31 @@ Each bullet below cites its source line there.
 
 ## Hub and release
 
-- The hub host still runs v0.10.0 after the v0.11.0 release. Setup
-  needs about 49 GB of free space for the recovery point of the 36 GB
-  hub, and 22 GB was free on 2026-12-16. Free space or grow the disk,
-  then install v0.11.0 on the hub (`docs/release-operations.md`).
-- Install the fixed binary on the hub host, then run its `ohya setup` once
-  more: the two unit files keep `StartLimitIntervalSec=60` and
-  `StartLimitBurst=5` until setup writes them again. The new binary moves
-  the hub to schema 19, and v0.10.0 then refuses that database
-  (2026-12-15, archive L66).
+- The hub of the hub host is packed since 2026-12-19 (ADR 0027 layout,
+  first real use). A build of `e9eefe1` plus the change that removes the
+  30-minute limit of `store rebuild` ran it; the services stay on
+  v0.11.0. 5,557,769 events, 454,961 blocks, 37.67 GB to 14.05 GB
+  (2.68×), peak staging 28.2 GB. Copy 31 min, search indexes and
+  checkpoint 31 min, verify 54 min: services were stopped for 1 h 56 min.
+  A comparison with the plain copy of the cutover found no difference:
+  3,100 events through `ohya sql`, 882 events with a field over 1 MB and
+  50,000 random events through the store reader, 300 whole sessions, the
+  small tables, and 15 full-text queries (same hits; BM25 scores move in
+  the 4th digit because the live index is larger). The owner deleted
+  the plain copy on 2026-12-20, so a rollback needs `ohya store
+  export-plain`. The setup recovery point of schema 16 (7.7 GB) stays.
+  Open: `ohya rederive` for the parser version warnings rewrites rows
+  and unpacks them to live, so measure the growth before running it.
+- On a packed hub the `sql` tool refuses `octet_length(raw_json)` and
+  every other read of a value that decodes to more than the statement
+  budget (1.17 MB): `string or blob too big`. A plain hub reads the
+  stored size from the record header. Event 2433136 (8.5 MB `raw_json`)
+  and 3 of 300 random whole-session aggregates fail on the packed hub
+  only. Decide whether the decoder must report sizes without decoding.
+- `ohya store analyze --deep` with the default 200 ranges exits 1 on
+  the hub of the hub host: `sample range 85: empty, oversized or invalid
+  record`. One record ends the whole analysis. `--ranges 80` passed and
+  projects about 7 to 9 GB for a packed hub (2026-12-19, unverified).
 - `ohya status` of the installed binary exits 3 with `sources_stopped`:
   one instance observes 2 stopped sources on the hub host (2026-12-15,
   archive L83).
@@ -51,9 +67,9 @@ Each bullet below cites its source line there.
   8507359 for `octet_length(raw_json)` on the plain hub and `string or
   blob too big` on the packed hub. Row hashes for IDs 2433126 through
   2433205 matched through the store reader. Preserve statement limits.
-  Compare full search hit sets through the plain maximum ID (5557831).
-  For `tailcat AND hub` and `zstd` they matched on both files (8514 and
-  5138 hits), although the top 200 by rank differed after new ingestion.
+  Full search hit sets for `tailcat AND hub` and `zstd` matched on both
+  files (8514 and 5138 hits), although the top 200 by rank differed
+  after new ingestion.
 
 - Inode number reuse in the watcher is fixed by the birth time of the
   inode ([ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md),

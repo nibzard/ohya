@@ -132,7 +132,7 @@ func run(args []string, stdout, stderr io.Writer) error {
 	case "rederive":
 		return runRederiveCommand(rest, stdout, stderr)
 	case "store":
-		return runStoreCommand(rest, stdout)
+		return runStoreCommand(rest, stdout, stderr)
 	case "doctor":
 		return runDoctorCommand(rest, stdout, stderr)
 	case "status":

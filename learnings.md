@@ -1,5 +1,25 @@
 # Project learnings
 
+## 2026-12-19 · Hub upgrade to v0.11.0 and a pack attempt
+
+- The upgrade of the 35.1 GiB hub from schema 16 to 19 took 17 minutes:
+  recovery copy, zstd (7.7 GB `hub.db.zst`), read-back, migration. Setup
+  also rewrote both unit files with `StartLimitIntervalSec=0`.
+- `ohya store rebuild` writes all of its output in one transaction, so
+  the staging WAL holds the whole copy until the checkpoint. Budget the
+  free space for the WAL and the checkpointed file together.
+- `ohya store rebuild` verifies against a new read of the source after
+  the copy. On a live hub a new event fails that check, so a run with the
+  services running measures speed only.
+- Every `ohya mcp` server keeps `hub.db`, its WAL and its shared memory
+  file open and never reopens them. SQLite deletes the WAL by name when
+  the last connection of a process closes, so stop every such process
+  before you replace `hub.db`. Rename the source before a long rebuild:
+  a client that restarts then cannot open it.
+- The packed hub was 14.05 GB, not the 7 to 9 GB that `analyze --deep`
+  projected from 40,000 events. The search indexes are the likely gap;
+  measure them before you trust the projection for another hub.
+
 ## 2026-12-17 · Ablation round 2 on a shared host
 
 - A headless 45-minute session of `glm-5.4` uses a large part of the

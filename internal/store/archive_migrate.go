@@ -26,6 +26,7 @@ type ArchiveRebuildOptions struct {
 	SpaceMarginBytes   uint64
 	FreeBytesFn        func(string) (uint64, error)
 	KeepBackupPath     string
+	Progress           func(string)
 }
 
 type ArchiveSpaceReport struct {
@@ -51,6 +52,12 @@ type ArchiveEquivalenceReport struct {
 	LocalDevices  int
 	NextEventID   int64
 	EventsDigest  string
+}
+
+func (o ArchiveRebuildOptions) progress(format string, args ...any) {
+	if o.Progress != nil {
+		o.Progress(fmt.Sprintf(format, args...))
+	}
 }
 
 func (o ArchiveRebuildOptions) packOptions() ArchivePackOptions {
@@ -635,6 +642,7 @@ func migrateArchive(ctx context.Context, sourcePath, dstPath string, opts Archiv
 	}
 
 	if opts.KeepBackupPath != "" {
+		opts.progress("writing the backup to %s", opts.KeepBackupPath)
 		if err := Backup(ctx, srcAbs, opts.KeepBackupPath, nil); err != nil {
 			return ArchiveSpaceReport{}, err
 		}
@@ -681,9 +689,11 @@ func migrateArchive(ctx context.Context, sourcePath, dstPath string, opts Archiv
 	}
 	report.PeakDestinationBytes = max(peak1, peak2)
 
+	opts.progress("verifying the copy against the source")
 	if _, err := VerifyArchiveEquivalence(ctx, src, stageDB); err != nil {
-		return ArchiveSpaceReport{}, err
+		return ArchiveSpaceReport{}, fmt.Errorf("store: the copy differs from the source; stop every process that writes the source and run again: %w", err)
 	}
+	opts.progress("publishing %s", dstAbs)
 
 	closeStage = false
 	if err := stageDB.Close(); err != nil {
@@ -728,17 +738,30 @@ func copyMigration(ctx context.Context, src, stageDB *DB, pack bool, opts Archiv
 	if err := copySupportTablesTx(ctx, srcTx, dstTx); err != nil {
 		return err
 	}
+	var total int
+	if err := srcTx.QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&total); err != nil {
+		return fmt.Errorf("store: count migration events: %w", err)
+	}
+	opts.progress("copying %d events", total)
+	shown := 0
+	tick := func(copied int) {
+		if percent := copied * 100 / max(total, 1); percent >= shown+5 {
+			shown = percent - percent%5
+			opts.progress("copied %d of %d events (%d%%)", copied, total, shown)
+		}
+	}
 	if pack {
-		if err := copyPackedEvents(ctx, srcTx, dstTx, opts.packOptions(), report); err != nil {
+		if err := copyPackedEvents(ctx, srcTx, dstTx, opts.packOptions(), report, tick); err != nil {
 			return err
 		}
-	} else if err := copyPlainEvents(ctx, srcTx, dstTx, report); err != nil {
+	} else if err := copyPlainEvents(ctx, srcTx, dstTx, report, tick); err != nil {
 		return err
 	}
 	if err := copyEventAnnotationsTx(ctx, srcTx, dstTx); err != nil {
 		return err
 	}
 	if pack {
+		opts.progress("rebuilding the search indexes")
 		for _, stmt := range []string{
 			`INSERT INTO events_fts(events_fts) VALUES ('delete-all')`,
 			`INSERT INTO events_fts(rowid, text) SELECT id, text FROM events WHERE text IS NOT NULL AND length(text) > 0`,
@@ -766,7 +789,7 @@ func copyMigration(ctx context.Context, src, stageDB *DB, pack bool, opts Archiv
 	return nil
 }
 
-func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts ArchivePackOptions, report *ArchiveSpaceReport) error {
+func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts ArchivePackOptions, report *ArchiveSpaceReport, tick func(int)) error {
 	insBlockStmt, err := dstTx.PrepareContext(ctx,
 		`INSERT INTO event_blocks (format_version, source_id, record_count, uncompressed_bytes, sha256, payload)
 		 VALUES (?, ?, ?, ?, ?, ?)`)
@@ -836,7 +859,7 @@ func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts Archiv
 
 	var source, session string
 	var tail int
-	err = streamMigrationEvents(ctx, srcTx, "source_id, session_id, id DESC", report, func(r rebuildEventRow) error {
+	err = streamMigrationEvents(ctx, srcTx, "source_id, session_id, id DESC", report, tick, func(r rebuildEventRow) error {
 		if r.sourceID != source || r.sessionID != session {
 			if err := flush(); err != nil {
 				return err
@@ -867,7 +890,7 @@ func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts Archiv
 	return flush()
 }
 
-func copyPlainEvents(ctx context.Context, srcTx, dstTx *sql.Tx, report *ArchiveSpaceReport) error {
+func copyPlainEvents(ctx context.Context, srcTx, dstTx *sql.Tx, report *ArchiveSpaceReport, tick func(int)) error {
 	insStmt, err := dstTx.PrepareContext(ctx,
 		`INSERT INTO events
 		 (id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
@@ -878,7 +901,7 @@ func copyPlainEvents(ctx context.Context, srcTx, dstTx *sql.Tx, report *ArchiveS
 	}
 	defer insStmt.Close()
 
-	return streamMigrationEvents(ctx, srcTx, "id", report, func(r rebuildEventRow) error {
+	return streamMigrationEvents(ctx, srcTx, "id", report, tick, func(r rebuildEventRow) error {
 		return r.insertLive(ctx, insStmt)
 	})
 }
@@ -892,7 +915,7 @@ func (r rebuildEventRow) insertLive(ctx context.Context, stmt *sql.Stmt) error {
 	return nil
 }
 
-func streamMigrationEvents(ctx context.Context, srcTx *sql.Tx, order string, report *ArchiveSpaceReport, write func(rebuildEventRow) error) error {
+func streamMigrationEvents(ctx context.Context, srcTx *sql.Tx, order string, report *ArchiveSpaceReport, tick func(int), write func(rebuildEventRow) error) error {
 	rows, err := srcTx.QueryContext(ctx,
 		`SELECT id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
                  text, raw_json, metadata, ordinal, duplicate_of, parser_version
@@ -911,6 +934,7 @@ func streamMigrationEvents(ctx context.Context, srcTx *sql.Tx, order string, rep
 			return err
 		}
 		report.EventsCopied++
+		tick(report.EventsCopied)
 	}
 	return rows.Err()
 }

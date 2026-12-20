@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -153,6 +154,9 @@ func TestStoreArchiveLifecycleAndCLICompatibility(t *testing.T) {
 	}
 	if rep.BlocksCreated == 0 || rep.EventsPacked == 0 || rep.BackupBytes == 0 {
 		t.Fatalf("unexpected rebuild report: %+v", rep)
+	}
+	if !regexp.MustCompile(`(?m)^ohya: \[\d+s\] copying \d+ events\n(.*\n)*ohya: \[\d+s\] publishing .*archive\.db\n\z`).MatchString(stderr) {
+		t.Fatalf("store rebuild progress on stderr:\n%s", stderr)
 	}
 
 	code, out, stderr = runCLI("store", "verify", "--source", srcPath, "--target", archivePath)

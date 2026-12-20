@@ -1465,6 +1465,40 @@ purged bytes do not return when you re-admit a source with `ohya sources
 reallow`. A recovery copy that was made before the purge still holds the
 purged data.
 
+### Packed hub storage
+
+`ohya store rebuild` writes a copy of the hub with the event payloads in
+Zstandard blocks ([ADR 0027](adr/0027-opt-in-archive-block-storage.md)).
+The layout is opt-in. The commands `rebuild`, `verify`, `export-plain`,
+and `pack` have no time limit, because a large hub takes hours. Ctrl-C
+stops a command and removes its staging file. `rebuild` and
+`export-plain` print their progress on stderr.
+
+`rebuild` checks the copy against a new read of the source. A process that
+writes the hub during the copy makes the check fail. Every process that
+opens the hub must also stop before you replace the file: SQLite removes
+the WAL file by its name when the last connection of a process closes,
+and an old process can then remove the WAL file of the new hub.
+
+1. Update each replica client to a version with the archive decoder.
+2. Stop the services (`systemctl --user stop ohya.service
+   ohya-serve.service` on Linux). Stop the `ohya mcp` servers of the agent
+   sessions on the hub host, for example with `pkill -f 'ohya mcp'`.
+3. Make sure that no process opens the hub: `fuser ~/.ohya/hub.db*` prints
+   nothing.
+4. Run `ohya store rebuild --out ~/.ohya/hub-packed.db`. It needs free
+   space for the size of the hub on the destination disk.
+5. Make sure that `hub.db-wal` and `hub.db-shm` do not exist. Then run
+   `mv ~/.ohya/hub.db ~/.ohya/hub-plain.db` and
+   `mv ~/.ohya/hub-packed.db ~/.ohya/hub.db`.
+6. Start the services, run `ohya doctor`, and reconnect the ohya MCP
+   server in each agent session (in Claude Code, run `/mcp`).
+
+Keep `hub-plain.db` until you trust the packed hub. To roll back before
+new events arrive, do steps 2 and 3 again and move the files back. After
+new events arrive, run `ohya store export-plain` instead, because the
+plain file does not hold them.
+
 ## Local observability
 
 Every long-running ohya process — `serve`, `join`, continuous `ingest`,

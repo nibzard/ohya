@@ -55,13 +55,20 @@ func defaultHubDBPath() (string, error) {
 	return filepath.Join(home, ".ohya", "hub.db"), nil
 }
 
+func storeProgress(stderr io.Writer) func(string) {
+	start := time.Now()
+	return func(line string) {
+		fmt.Fprintf(stderr, "ohya: [%s] %s\n", time.Since(start).Round(time.Second), line)
+	}
+}
+
 func printStoreJSON(out io.Writer, v any) error {
 	enc := json.NewEncoder(out)
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
 }
 
-func runStoreRebuild(args []string, out io.Writer) error {
+func runStoreRebuild(args []string, out, stderr io.Writer) error {
 	defaultDB, err := defaultHubDBPath()
 	if err != nil {
 		return err
@@ -80,12 +87,11 @@ func runStoreRebuild(args []string, out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
 	report, err := store.CompactRebuildArchive(ctx, *srcPath, *outPath, store.ArchiveRebuildOptions{
 		TargetBlockBytes: *blockBytes,
 		KeepTailEvents:   *keepTail,
 		KeepBackupPath:   *backupPath,
+		Progress:         storeProgress(stderr),
 	})
 	if err != nil {
 		return err
@@ -113,8 +119,8 @@ func runStoreVerify(args []string, out io.Writer) error {
 		return err
 	}
 	defer dst.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	report, err := store.VerifyArchiveEquivalence(ctx, src, dst)
 	if err != nil {
 		return err
@@ -122,7 +128,7 @@ func runStoreVerify(args []string, out io.Writer) error {
 	return printStoreJSON(out, report)
 }
 
-func runStoreExportPlain(args []string, out io.Writer) error {
+func runStoreExportPlain(args []string, out, stderr io.Writer) error {
 	defaultDB, err := defaultHubDBPath()
 	if err != nil {
 		return err
@@ -138,9 +144,7 @@ func runStoreExportPlain(args []string, out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
-	report, err := store.ExportUnpackedArchive(ctx, *srcPath, *outPath, store.ArchiveRebuildOptions{})
+	report, err := store.ExportUnpackedArchive(ctx, *srcPath, *outPath, store.ArchiveRebuildOptions{Progress: storeProgress(stderr)})
 	if err != nil {
 		return err
 	}
@@ -165,8 +169,6 @@ func runStorePack(args []string, out io.Writer) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
-	defer cancel()
 	hub, err := store.Open(ctx, *dbPath)
 	if err != nil {
 		return err

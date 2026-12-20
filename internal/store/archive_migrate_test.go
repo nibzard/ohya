@@ -83,13 +83,31 @@ func TestCompactRebuildArchiveAndEquivalence(t *testing.T) {
 	srcDB, _ := seedMigrationSourceHub(t, ctx, srcPath)
 	defer srcDB.Close()
 
+	var progress []string
 	report, err := CompactRebuildArchive(ctx, srcPath, dstPath, ArchiveRebuildOptions{
 		TargetBlockBytes: 1024,
 		KeepTailEvents:   0,
 		KeepBackupPath:   backupPath,
+		Progress:         func(line string) { progress = append(progress, line) },
 	})
 	if err != nil {
 		t.Fatalf("CompactRebuildArchive: %v", err)
+	}
+	wantProgress := []string{
+		"writing the backup to " + backupPath,
+		"copying 6 events",
+		"copied 1 of 6 events (15%)",
+		"copied 2 of 6 events (30%)",
+		"copied 3 of 6 events (50%)",
+		"copied 4 of 6 events (65%)",
+		"copied 5 of 6 events (80%)",
+		"copied 6 of 6 events (100%)",
+		"rebuilding the search indexes",
+		"verifying the copy against the source",
+		"publishing " + dstPath,
+	}
+	if strings.Join(progress, "\n") != strings.Join(wantProgress, "\n") {
+		t.Fatalf("progress:\n%s\nwant:\n%s", strings.Join(progress, "\n"), strings.Join(wantProgress, "\n"))
 	}
 	if report.BlocksCreated == 0 || report.EventsCopied != 6 || report.EventsPacked != 6 {
 		t.Fatalf("unexpected report counts: %+v", report)

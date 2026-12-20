@@ -31,17 +31,17 @@ var benchmarkSpec = commandSpec{
 	examples:    []string{"ohya store benchmark", "ohya store benchmark --ranges 2", `ohya store benchmark --disk "$HOME" --rounds 5 --usage 30d`},
 }
 
-func runStoreCommand(args []string, out io.Writer) error {
+func runStoreCommand(args []string, out, stderr io.Writer) error {
 	if len(args) == 0 || isHelpArg(args[0]) {
 		args = []string{"analyze", "--help"}
 	}
 	switch args[0] {
 	case "rebuild":
-		return runStoreRebuild(args[1:], out)
+		return runStoreRebuild(args[1:], out, stderr)
 	case "verify":
 		return runStoreVerify(args[1:], out)
 	case "export-plain":
-		return runStoreExportPlain(args[1:], out)
+		return runStoreExportPlain(args[1:], out, stderr)
 	case "pack":
 		return runStorePack(args[1:], out)
 	case "analyze", "benchmark":
