@@ -72,6 +72,7 @@ type EnrollmentStatus struct {
 	Generation   uint64 `json:"generation,omitempty"`
 	ErrorKind    string `json:"error_kind,omitempty"`
 	JoinCode     string `json:"join_code,omitempty"`
+	OwnerToken   string `json:"owner_token,omitempty"`
 }
 
 type Estimate struct {
@@ -186,7 +187,7 @@ func (c *Client) Estimate(ctx context.Context, dbPath, planID string) (Estimate,
 	}, nil
 }
 
-func (c *Client) CreateEnrollment(ctx context.Context, body EnrollmentRequest) (EnrollmentResponse, error) {
+func (c *Client) CreateEnrollment(ctx context.Context, body EnrollmentRequest, ownerToken string) (EnrollmentResponse, error) {
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return EnrollmentResponse{}, err
@@ -196,6 +197,9 @@ func (c *Client) CreateEnrollment(ctx context.Context, body EnrollmentRequest) (
 		return EnrollmentResponse{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if ownerToken != "" {
+		req.Header.Set("Authorization", "Bearer "+ownerToken)
+	}
 	var out EnrollmentResponse
 	if err := c.doJSON(req, &out); err != nil {
 		return EnrollmentResponse{}, err

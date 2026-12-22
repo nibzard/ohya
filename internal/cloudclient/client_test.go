@@ -63,6 +63,7 @@ func TestEstimateEnrollAndVerifiedExport(t *testing.T) {
 	archSum := sha256.Sum256(tarBuf.Bytes())
 	archHex := hex.EncodeToString(archSum[:])
 
+	var enrollAuth []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/plans":
@@ -73,13 +74,14 @@ func TestEstimateEnrollAndVerifiedExport(t *testing.T) {
 				},
 			})
 		case "/v1/enrollments":
+			enrollAuth = append(enrollAuth, r.Header.Get("Authorization"))
 			w.WriteHeader(http.StatusCreated)
 			_ = json.NewEncoder(w).Encode(EnrollmentResponse{
 				EnrollmentID: "enr-1", PollToken: "tok-1", CheckoutURL: "https://polar.sh/c/1", Region: "eu-central", Status: "pending_payment",
 			})
 		case "/v1/enrollments/enr-1":
 			_ = json.NewEncoder(w).Encode(EnrollmentStatus{
-				EnrollmentID: "enr-1", Status: "ready", HubID: "hub-1", Generation: 1, JoinCode: "ohya1.inv.addr",
+				EnrollmentID: "enr-1", Status: "ready", HubID: "hub-1", Generation: 1, JoinCode: "ohya1.inv.addr", OwnerToken: "own-1",
 			})
 		case "/v1/hubs/hub-1/export":
 			w.WriteHeader(http.StatusCreated)
@@ -104,15 +106,21 @@ func TestEstimateEnrollAndVerifiedExport(t *testing.T) {
 	if err != nil || !est.FitsQuota || est.LocalBytes == 0 {
 		t.Fatalf("Estimate = (%+v, %v)", est, err)
 	}
-	enr, err := cl.CreateEnrollment(ctx, EnrollmentRequest{AccountID: "a1", Plan: "standard_monthly"})
+	enr, err := cl.CreateEnrollment(ctx, EnrollmentRequest{AccountID: "a1", Plan: "standard_monthly"}, "")
 	if want := (EnrollmentResponse{EnrollmentID: "enr-1", PollToken: "tok-1", CheckoutURL: "https://polar.sh/c/1",
 		Region: "eu-central", Status: "pending_payment"}); err != nil || enr != want {
 		t.Fatalf("CreateEnrollment = (%+v, %v); want %+v", enr, err, want)
 	}
 	st, err := cl.PollEnrollment(ctx, enr.EnrollmentID, enr.PollToken)
 	if want := (EnrollmentStatus{EnrollmentID: "enr-1", Status: "ready", HubID: "hub-1", Generation: 1,
-		JoinCode: "ohya1.inv.addr"}); err != nil || st != want {
+		JoinCode: "ohya1.inv.addr", OwnerToken: "own-1"}); err != nil || st != want {
 		t.Fatalf("PollEnrollment = (%+v, %v); want %+v", st, err, want)
+	}
+	if _, err := cl.CreateEnrollment(ctx, EnrollmentRequest{AccountID: "a1", Plan: "standard_monthly"}, st.OwnerToken); err != nil {
+		t.Fatal(err)
+	}
+	if len(enrollAuth) != 2 || enrollAuth[0] != "" || enrollAuth[1] != "Bearer own-1" {
+		t.Fatalf("Authorization of the enrollments = %q; want none, then the owner token", enrollAuth)
 	}
 	if _, err := cl.PollEnrollment(ctx, "enr-missing", enr.PollToken); err == nil || !strings.Contains(err.Error(), "status 404") {
 		t.Fatalf("PollEnrollment of an unknown enrollment = %v; want the 404 of the server", err)
