@@ -19,7 +19,7 @@ import (
 const (
 	toolDescriptionSQLBlockCount = 12
 	garbageGuideSQLBlockCount    = 8
-	analyticsGuideSQLBlockCount  = 18
+	analyticsGuideSQLBlockCount  = 19
 )
 
 var sqlBlockOpeners = []string{"SELECT ", "WITH ", "PRAGMA ", "EXPLAIN ", "VALUES "}
@@ -111,6 +111,7 @@ func openPublishedRecipesHub(t *testing.T) (*memory.Engine, *store.DB) {
 		 (7,'claude-code:dev1:s-old','src-3',100,%d,'message','user','thirty day old record','{}'),
 		 (42,'claude-code:dev1:s-old','src-3',200,%d,'message','assistant','inspect me by id','{}'),
 		 (50,'claude-code:dev1:s-old','src-3',600,%d,'message','user',NULL,'%s'),
+		 (52,'claude-code:dev1:s-old','src-3',650,1760000030000,'message','assistant','[main abc1234] Keep the export idempotent','{}'),
 		 (100,'claude-code:dev1:s-old','src-3',300,%d,'message','assistant','reviewed already','{}'),
 		 (101,'claude-code:dev1:s-old','src-3',400,%d,'message','assistant','needs review','{}'),
 		 (102,'claude-code:dev1:s-old','src-3',500,%d,'message','assistant','also needs review','{}'),
@@ -373,11 +374,11 @@ func TestDatabaseDocRecipesRunVerbatim(t *testing.T) {
 
 	pageBlock := r.block(t, "e.id > :after_id")
 	page := firstColumnIDs(t, r.find(t, "e.id > :after_id"))
-	want := append([]int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 42, 50, 51, 60, 61, 62, 63, 64, 65, 66, 70, 101, 102, 103}, eventIDsFrom(200, 276)...)
+	want := append([]int64{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 42, 50, 51, 52, 60, 61, 62, 63, 64, 65, 66, 70, 101, 102, 103}, eventIDsFrom(200, 275)...)
 	if !slices.Equal(page, want) {
 		t.Fatalf("security-review page of DB.md = %d ids %v, want 100 ids that start at 1: event 100 is absent because dev1 reviewed it with analysis version v1; event 101 stays because its review names no analysis version, event 102 because its review is the review of another writer, and event 103 because its review is pending", len(page), page[:min(5, len(page))])
 	}
-	for afterID, want := range map[string][]int64{"275": eventIDsFrom(276, 320), "319": nil} {
+	for afterID, want := range map[string][]int64{"274": eventIDsFrom(275, 320), "319": nil} {
 		next := runPublishedRecipe(t, e, bind(strings.Replace(pageBlock, ":after_id", afterID, 1)))
 		if ids := firstColumnIDs(t, next); !slices.Equal(ids, want) {
 			t.Fatalf("security-review page of DB.md after id %s = %v, want %v: 100 ids per page", afterID, ids, want)
@@ -733,6 +734,39 @@ func assertCloseOutRecipes(t *testing.T, e *memory.Engine, r publishedRecipes) {
 		if got := rowsOf(t, runPublishedRecipe(t, e, statement), "id", "event_id"); !slices.Equal(got, want) {
 			t.Fatalf("current session %s = %v, want %v", target, got, want)
 		}
+	}
+}
+
+func TestCommitRecipeFindsTheSessionOfARebasedCommit(t *testing.T) {
+	e, hub := openPublishedRecipesHub(t)
+	const authoredAt = int64(1760000000000)
+	for i, record := range []struct {
+		session string
+		timeMS  int64
+		text    string
+	}{
+		{"claude-code:dev1:s1", authoredAt + 90_000, "git log: def5678 Keep the export idempotent"},
+		{"claude-code:dev1:s1", authoredAt + 60_000, "git commit -m 'Keep the export idempotent'"},
+		{"claude-code:dev1:s2", authoredAt + 600_001, "Keep the export idempotent"},
+		{"codex:dev1:s-codex-live", authoredAt, "Keep the export idempotent"},
+		{"claude-code:dev1:s-digest", authoredAt, "Keep the import idempotent"},
+	} {
+		if _, err := hub.Writer().Exec(`INSERT INTO events(id,session_id,source_id,source_offset,time_ms,kind,role,text,raw_json) VALUES(?,?,'src-3',?,?,'message','assistant',?,'{}')`,
+			900+i, record.session, 9000+i, record.timeMS, record.text); err != nil {
+			t.Fatal(err)
+		}
+	}
+	recipe := publishedBlockWith(t, GuideAnalyticsReviewURI, AnalyticsReviewGuide("'dev1'"), analyticsGuideSQLBlockCount, "AS seconds_from_commit")
+	rebased := strings.Replace(recipe, "abc1234", "fff9999", 1)
+	want := []string{`[52,"claude-code:dev1:s-old",30]`, `[901,"claude-code:dev1:s1",60]`}
+	for label, query := range map[string]string{"original hash": recipe, "rebased hash": rebased} {
+		if got := rowsOf(t, runPublishedRecipe(t, e, query), "id", "session_id", "seconds_from_commit"); !slices.Equal(got, want) {
+			t.Errorf("commit recipe with the %s = %v, want the nearest event of each settled session within 10 minutes: %v", label, got, want)
+		}
+	}
+	reworded := strings.Replace(recipe, "Keep the export idempotent", "Make the export repeatable", 1)
+	if got := rowsOf(t, runPublishedRecipe(t, e, reworded), "id"); !slices.Equal(got, []string{`[52]`}) {
+		t.Errorf("commit recipe with a reworded subject = %v, want event 52 by its hash", got)
 	}
 }
 

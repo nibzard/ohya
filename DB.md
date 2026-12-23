@@ -1078,6 +1078,10 @@ ledger of Looper task runs (see "The fleet ledger" in
 close-out note" in `docs/reference.md`). One reads the last note of a
 repository. The other gives a live session the event to annotate.
 
+One recipe finds the session behind a commit. It searches for the subject
+and the hash within 10 minutes of the author time, because a rebase
+changes the hash and the commit time.
+
 **Sessions by agent and time window.** Scope `sessions_settled` by `agent`
 and `last_event_at_ms` first, then inspect the chosen `session_id` through
 `events`. Replace `'claude-code'` with `'codex'`, `'pi'`,

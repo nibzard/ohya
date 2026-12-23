@@ -36,7 +36,7 @@ func addGuides(server *mcp.Server, o memory.Options, slim bool) {
 			uri:         GuideAnalyticsReviewURI,
 			name:        "analytics-and-review",
 			title:       "Analytics, filtering, and review pagination recipes",
-			description: "SQL recipes for session digests, handoffs with git drift checks, close-out notes at the start and the end of work, model and device scoping, session token totals, the ledger of Looper task runs, and paginated security-review annotation loops.",
+			description: "SQL recipes for session digests, handoffs with git drift checks, the session behind a commit, close-out notes at the start and the end of work, model and device scoping, session token totals, the ledger of Looper task runs, and paginated security-review annotation loops.",
 			text:        AnalyticsReviewGuide("'" + o.WriterID + "'"),
 		},
 	}
@@ -211,6 +211,19 @@ FROM events e WHERE e.id IN (
   ORDER BY ev.id LIMIT 50)
   AND e.duplicate_of IS NULL
 ORDER BY e.id;
+
+The session behind a commit, to learn why code exists. For a line of code, first get the commit with git blame. Read the author time, the hash and the subject with git log -1 --abbrev=7 --format='%%at %%h %%s' and the commit. Put them in place of the three example values, and double each quote character in the subject. A rebase changes the hash and the commit time but keeps the author time, so the recipe also searches for the subject near the author time. No row means that no settled session near that time holds the text. A row is a lead, not a proof: read the records around the event id before you cite the session, because it can hold only a git log of the commit:
+WITH target(at_ms) AS (VALUES (1760000000 * 1000)), hits AS (
+  SELECT e.id, e.session_id, e.time_ms, abs(e.time_ms - target.at_ms) AS gap_ms
+  FROM target, events_fts JOIN events_settled e ON e.id = events_fts.rowid
+  WHERE events_fts MATCH '"Keep the export idempotent" OR "abc1234"*'
+    AND e.time_ms BETWEEN target.at_ms - 600000 AND target.at_ms + 600000
+    AND e.duplicate_of IS NULL
+  ORDER BY gap_ms LIMIT 100)
+SELECT h.id, h.session_id, s.agent, s.device_id, s.cwd, substr(s.first_prompt, 1, 160) AS first_prompt,
+  datetime(h.time_ms/1000, 'unixepoch') AS utc_time, min(h.gap_ms) / 1000 AS seconds_from_commit
+FROM hits h JOIN sessions s ON s.id = h.session_id
+GROUP BY h.session_id ORDER BY seconds_from_commit LIMIT 5;
 
 The last close-out note of a repository, when a session left one. The note holds the status, the summary, the decisions, the lessons, and the open work of that session. Use cwd in place of repo for a session whose repo is NULL. Raise the limit to read the notes before it. The ohya skill says when to read a note and when to write one:
 SELECT s.id, s.agent, s.device_id, s.cwd, s.branch, datetime(s.last_event_at_ms/1000, 'unixepoch') AS last_utc,
