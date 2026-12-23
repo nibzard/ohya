@@ -1,6 +1,8 @@
 # 0025: Hosted hub contracts and two-repository boundary
 
-Status: accepted, 2026-12-08.
+Status: accepted, 2026-12-08. License note, 2026-12-23: `ohya` now uses the
+PolyForm Noncommercial License 1.0.0. The text below names the MIT License of
+the decision date. The boundary between the repositories does not change.
 
 ## Context
 

@@ -38,7 +38,7 @@ formula = '''class Ohya < Formula
   desc "Shared local-first memory for coding agents"
   homepage "https://github.com/nibzard/ohya"
 '''
-formula += f'  version "{options.version[1:]}"\n  license "MIT"\n\n'
+formula += f'  version "{options.version[1:]}"\n  license "PolyForm-Noncommercial-1.0.0"\n\n'
 formula += '  on_macos do\n    on_arm do\n' + archive("darwin_arm64", "      ") + '    end\n    on_intel do\n' + archive("darwin_amd64", "      ") + '    end\n  end\n\n'
 formula += '  on_linux do\n    depends_on arch: :x86_64\n' + archive("linux_amd64", "    ") + '  end\n\n'
 formula += '''  def install

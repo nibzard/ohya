@@ -71,9 +71,10 @@ In running text, write "ohya" in lowercase.
 
 ## License
 
-The ohya logo, wordmark, icons, and social preview are not open source. They
-are copyright Niko, all rights reserved. This includes `scripts/brand-logo.py`,
-which draws them. The MIT License of this repository does not apply to them. The name and the marks are also trademarks; see
+The ohya logo, wordmark, icons, and social preview are not covered by
+the PolyForm Noncommercial License of this repository. They are copyright
+Niko, all rights reserved. This includes `scripts/brand-logo.py`, which
+draws them. The name and the marks are also trademarks; see
 [TRADEMARKS.md](TRADEMARKS.md). See
 [`docs/assets/brand/LICENSE`](docs/assets/brand/LICENSE). To use them, ask
 for written permission.

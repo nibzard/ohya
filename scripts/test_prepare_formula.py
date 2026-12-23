@@ -27,6 +27,7 @@ class FormulaPreparationTest(unittest.TestCase):
             first = subprocess.run(command, capture_output=True, text=True)
             self.assertEqual(first.returncode, 0, first.stderr)
             self.assertIn('version "0.1.0"', output.read_text())
+            self.assertIn('license "PolyForm-Noncommercial-1.0.0"', output.read_text())
             again = subprocess.run(command, capture_output=True, text=True)
             self.assertNotEqual(again.returncode, 0)
             output.unlink()
