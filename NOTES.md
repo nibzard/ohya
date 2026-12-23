@@ -77,12 +77,9 @@ Each bullet below cites its source line there.
 
 - Inode number reuse in the watcher is fixed by the birth time of the
   inode ([ADR 0029](docs/adr/0029-birth-time-separates-file-incarnations.md),
-  2026-12-19). The fix was not observed with real data. Open: (1) the
-  macOS code was cross-compiled and not run; CI has no macOS runner. Run
-  `go test -tags sqlite_fts5 ./internal/watch/` on a macOS host. (2) XFS,
-  btrfs, APFS and network file systems were not examined. A file system
-  that reports a birth time which changes for a live file would make the
-  watcher replace a source.
+  2026-12-19). The fix was not observed with real data. Open: XFS, btrfs
+  and network file systems were not examined. A file system that reports a
+  later birth time for a live file would make the watcher replace a source.
 - A hub host that dies without FIN or RST is noticed only at the next
   exchange or by TCP keepalive. Unverified for the in-process netstack
   (archive L1409).

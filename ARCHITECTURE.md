@@ -147,15 +147,16 @@ against a byte model, [ADR 0023](docs/adr/0023-watcher-state-machine-test.md)):
   alone cannot tell a moved file from a new one. A checkpoint therefore
   keeps the birth time of the inode where the kernel reports one: `statx`
   with `STATX_BTIME` on Linux and `st_birthtimespec` on macOS. A
-  file with the same identity and another birth time is another file
-  incarnation. An unknown birth time on either side decides nothing: the
+  file with the same identity and a later birth time is another file
+  incarnation. An earlier one is the same file: macOS moves the birth time
+  back when a program sets an older modification time. An unknown birth time on either side decides nothing: the
   identity alone applies, and a new file with the identity of a missing
   source is still read as that source moved.
   Paths are normalized by resolving symlinks in the parent directories
   (macOS links `/tmp` to `/private/tmp`), so a file keeps one key whether
   or not it currently exists.
 - A tracked path starts a fresh source when its identity changed, when the
-  file there has the same identity but another birth time, when the
+  file there has the same identity but a later birth time, when the
   file is smaller than the acknowledged cursor, or when the fingerprint of
   the window ending at the cursor no longer matches. The outcome carries the
   reason and the replaced source with its cursor: bytes past that cursor
@@ -193,7 +194,7 @@ against a byte model, [ADR 0023](docs/adr/0023-watcher-state-machine-test.md)):
   A move whose target another staying or moving entry also claims is
   refused, and the check repeats until no target is claimed twice. A
   refused source stays missing with its checkpoint, and a later poll
-  rebinds it once the conflict is gone. A candidate with another birth
+  rebinds it once the conflict is gone. A candidate with a later birth
   time is not the tracked incarnation: the tracked source stays missing
   with its checkpoint, and the candidate is registered as a new file.
 - A path that is not observable is reported as missing, and its checkpoint

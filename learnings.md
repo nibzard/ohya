@@ -1,5 +1,11 @@
 # Project learnings
 
+## 2026-12-23 · macOS moves a birth time back
+
+On APFS, `touch -t` with an older time also lowers the birth time of the
+file, and it stays there. Compare birth times by order, not by equality.
+Run the watcher tests on a Mac before a change to file identity ships.
+
 ## 2026-12-20 · Compare retrieval against final replies
 
 In the [recall experiments](notes/recall-experiments.md), the first

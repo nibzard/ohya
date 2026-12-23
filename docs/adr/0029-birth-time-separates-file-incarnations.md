@@ -1,6 +1,7 @@
 # 0029: Birth time separates file incarnations
 
-Status: accepted, 2026-12-19.
+Status: accepted, 2026-12-19. Amended 2026-12-23: only a later birth time
+separates two files (see "Amendment").
 
 ## Context
 
@@ -94,6 +95,24 @@ tests fail. Without the check in the verified open alone, two example tests
 and two seeds fail. With the rule, all pass, and 150 s of fuzzing found no
 failure.
 
+## Amendment: an earlier birth time is the same file
+
+The first run of the tests on macOS (27.2.1, APFS) failed on 2026-12-23.
+macOS moves the birth time of a file back when a program sets a
+modification time that is older. The birth time stays there afterwards.
+Under decision 2, a restored modification time made the watcher replace a
+live source and read the file again from its start.
+
+A file that takes the inode number of a deleted file is born after it. So
+only a later birth time marks another incarnation in decisions 2 and 3. An
+earlier or equal birth time continues the source, and the size and
+fingerprint checks still apply. The checkpoint keeps the birth time that it
+holds.
+
+APFS gave a higher inode number to each new file in a probe of three
+deletions, so the reuse that this rule detects was not seen there. A clock
+that steps back between the two files hides a reuse on Linux.
+
 ## Consequences
 
 A new session file that gets the inode number of a deleted source starts
@@ -119,5 +138,4 @@ Limits that stay:
   reads no birth time and continues the source. That is the accepted limit
   of the fingerprint read.
 - The birth time was stable across an append and a truncation on ext4 and
-  tmpfs only. Other file systems were not examined. The macOS code was
-  cross-compiled and vetted, not run.
+  tmpfs. On APFS it can move back. Other file systems were not examined.

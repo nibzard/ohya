@@ -95,7 +95,7 @@ Validation on 2026-12-04, one injected bug at a time:
 | A structural change is not flushed | Fails: the checkpoint file differs from the durable model |
 | Renames are never rebound | Fails: an intact rename to an untracked path gets a fresh source |
 | `Rewind` skips the fingerprint check | Fails: a rewind succeeds on changed bytes |
-| The birth time is ignored (2026-12-19) | Fails: 89 seeds continue a source on a new file with another birth time |
+| The birth time is ignored (2026-12-19) | Fails: 89 seeds continue a source on a new file with a later birth time |
 | The size check is off by one | Passes: the fingerprint check also catches the short file |
 
 With seeds of half that length, the `Acknowledge` bug passed, so keep the

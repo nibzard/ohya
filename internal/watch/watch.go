@@ -482,7 +482,7 @@ func (w *Watcher) register(stage func(), path string, pr probe, reason string) (
 }
 
 func sameBirth(entry sourceCheckpoint, birth int64) bool {
-	return birth == 0 || entry.BirthTimeNS == 0 || birth == entry.BirthTimeNS
+	return birth == 0 || entry.BirthTimeNS == 0 || birth <= entry.BirthTimeNS
 }
 
 func (w *Watcher) ReadPending(o Outcome) ([]byte, error) {

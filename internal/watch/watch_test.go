@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -1856,9 +1857,11 @@ func TestPlatformFileBirthTimeIsStableAndOrdered(t *testing.T) {
 		t.Fatalf("chmod %s: %v", b, err)
 	}
 	hardlink(t, b, filepath.Join(dir, "link.jsonl"))
-	if got := birthTimeOf(t, b); got != bornB {
-		t.Fatalf("birth time = %d after a write, a truncation, new time stamps, a mode change and a hardlink, want %d", got, bornB)
+	got := birthTimeOf(t, b)
+	if got > bornB || (runtime.GOOS == "linux" && got != bornB) {
+		t.Fatalf("birth time = %d after a write, a truncation, new time stamps, a mode change and a hardlink, want %d, or an earlier one outside Linux", got, bornB)
 	}
+	bornB = got
 
 	info, err := os.Stat(a)
 	if err != nil {
@@ -1947,6 +1950,49 @@ func TestANewFileAtThePathOfADeletedSourceReplacesIt(t *testing.T) {
 	}
 	if !strings.Contains(outcome.Reason, "identity changed") {
 		t.Fatalf("reason = %q, want the identity explanation for another file incarnation", outcome.Reason)
+	}
+}
+
+func TestAnEarlierBirthTimeKeepsTheSource(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "line1\n")
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+	born := birthTimeOf(t, path)
+	if born == 0 {
+		t.Skip("the file system reports no birth time")
+	}
+	key := normalizePath(path)
+	entry := w.state.Sources[key]
+	entry.BirthTimeNS = born + int64(time.Hour)
+	w.state.Sources[key] = entry
+	appendFile(t, path, "line2\n")
+
+	outcome := sole(t, poll(t, w, path))
+	if outcome.Fresh || outcome.SourceID != first.SourceID || outcome.Cursor != 6 {
+		t.Fatalf("outcome = %+v, want source %s continued at cursor 6: only an inode that is born later belongs to another file", outcome, first.SourceID)
+	}
+	if got := mustReadPending(t, w, outcome); got != "line2\n" {
+		t.Fatalf("pending = %q, want the appended line", got)
+	}
+}
+
+func TestAnOlderModificationTimeKeepsTheSource(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	writeFile(t, path, "line1\n")
+	w := mustNew(t, dir)
+	first := sole(t, poll(t, w, path))
+	ingestAll(t, w, []Outcome{first})
+	older := time.Now().Add(-24 * time.Hour)
+	if err := os.Chtimes(path, older, older); err != nil {
+		t.Fatal(err)
+	}
+	outcome := sole(t, poll(t, w, path))
+	if outcome.Fresh || outcome.SourceID != first.SourceID || outcome.Cursor != 6 {
+		t.Fatalf("outcome = %+v, want source %s continued after an older modification time", outcome, first.SourceID)
 	}
 }
 

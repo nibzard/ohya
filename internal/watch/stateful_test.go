@@ -393,7 +393,7 @@ func (m *watcherMachine) checkFresh(name string, o Outcome, before modelState, s
 	}
 	old, ok := before.sources[o.ReplacedSourceID]
 	boundHere := before.bound[name] == o.ReplacedSourceID
-	movedHere := old.inode == st.inode && (old.birth == 0 || old.birth == st.birth)
+	movedHere := old.inode == st.inode && (old.birth == 0 || st.birth <= old.birth)
 	if !ok || !(boundHere || movedHere) || o.ReplacedCursor != old.cursor {
 		m.fail("fresh outcome for %s replaces %s at %d; the model bound %q there", name, o.ReplacedSourceID, o.ReplacedCursor, before.bound[name])
 	}
@@ -410,8 +410,8 @@ func (m *watcherMachine) checkContinued(name string, o Outcome, before modelStat
 	if st.inode != src.inode {
 		m.fail("outcome for %s continues %s on inode %d; the source was registered on inode %d", name, o.SourceID, st.inode, src.inode)
 	}
-	if src.birth != 0 && st.birth != src.birth {
-		m.fail("outcome for %s continues %s on a file with the inode number %d and another birth time", name, o.SourceID, st.inode)
+	if src.birth != 0 && st.birth > src.birth {
+		m.fail("outcome for %s continues %s on a file with the inode number %d and a later birth time", name, o.SourceID, st.inode)
 	}
 	if !acknowledgedBytesHeld(data, src) {
 		m.fail("outcome for %s continues %s although the acknowledged %d bytes changed", name, o.SourceID, src.cursor)
@@ -447,7 +447,7 @@ func (m *watcherMachine) checkNoSpuriousReplacement(before modelState, stamps ma
 			continue
 		}
 		o := byName[name]
-		if src.birth != 0 && st.birth != src.birth {
+		if src.birth != 0 && st.birth > src.birth {
 			if !o.Fresh || o.ReplacedSourceID != sid || o.ReplacedCursor != src.cursor {
 				m.fail("%s holds a new file with the inode number of source %s, but poll reported source %s (fresh %v, reason %q); want a fresh source that replaces it at %d",
 					name, sid, o.SourceID, o.Fresh, o.Reason, src.cursor)
@@ -476,7 +476,7 @@ func (m *watcherMachine) checkNoSpuriousReplacement(before modelState, stamps ma
 		}
 		to := targets[0]
 		_, taken := before.bound[to]
-		if src.birth != 0 && stamps[to].birth != src.birth {
+		if src.birth != 0 && stamps[to].birth > src.birth {
 			if o, reported := byName[from]; !reported || !o.Missing || o.SourceID != sid {
 				m.fail("%s was deleted and %s took its inode number, but poll reported %+v; want source %s missing", from, to, o, sid)
 			}
@@ -513,7 +513,7 @@ func acknowledgedBytesHeld(data []byte, src modelSource) bool {
 func (m *watcherMachine) liveSource(name, sid string) (modelSource, []byte, bool) {
 	src := m.mem.sources[sid]
 	st, ok := m.stamp(name)
-	if !ok || st.inode != src.inode || (src.birth != 0 && st.birth != src.birth) {
+	if !ok || st.inode != src.inode || (src.birth != 0 && st.birth > src.birth) {
 		return src, nil, false
 	}
 	data := m.read(name)
