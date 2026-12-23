@@ -12,7 +12,7 @@
 Ohya imports local session history into SQLite. Start on one machine and
 pair more devices when you want to share that history.
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![License: PolyForm Noncommercial 1.0.0](https://img.shields.io/badge/license-PolyForm%20Noncommercial%201.0.0-blue.svg)](LICENSE)
 [![Go 1.27.3+](https://img.shields.io/badge/go-1.27.3%2B-00ADD8.svg)](go.mod)
 ![Status: pre-release](https://img.shields.io/badge/status-pre--release-orange.svg)
 
@@ -552,13 +552,20 @@ make check   # every commit gate of the Makefile check target
 
 ## License
 
-The code and documentation are MIT. See [LICENSE](LICENSE).
+The code and documentation are source-available under the
+[PolyForm Noncommercial License 1.0.0](LICENSE). You can use, change, and
+share them for the noncommercial purposes that the license permits. Those
+include personal use and use by charities, schools, and government
+institutions. Commercial use needs a separate license from Niko.
+
+Versions published earlier under the MIT License keep that license. They
+include all releases up to v0.11.0.
 
 The ohya logo, wordmark, and icons in [`docs/assets/brand/`](docs/assets/brand/),
 and the script that draws them, `scripts/brand-logo.py`, are not covered by
-the MIT License. They are copyright Niko, all rights
-reserved. See [BRAND.md](BRAND.md).
+that license. They are copyright Niko, all rights reserved. See [BRAND.md](BRAND.md).
 
-"ohya"™ and the elephant mark are trademarks of Niko. You can fork the code,
-but a distributed fork must use a different name. See the
+"ohya"™ and the elephant mark are trademarks of Niko. You can fork the code
+under the terms of the license, but a distributed fork must use a different
+name. See the
 [trademark policy](TRADEMARKS.md).

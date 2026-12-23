@@ -3,10 +3,11 @@
 "ohya"™, the ohya logo, and the elephant mark are trademarks of Niko. This
 policy tells you how you can use them.
 
-The MIT License gives you rights to the code. It does not give you rights to
-the name or the logo. This policy does not limit your rights under the MIT
-License. You can always fork, change, and distribute the code under a
-different name.
+The [PolyForm Noncommercial License 1.0.0](LICENSE) gives you rights to the
+code. It does not give you rights to the name or the logo. This policy does
+not limit your rights under that license. You can fork, change, and
+distribute the code under a different name for the purposes that the license
+permits.
 
 ## You can do these without permission
 
