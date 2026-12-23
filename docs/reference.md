@@ -520,8 +520,10 @@ row/byte truncation, and `>4 MiB` blobs on demand.
 
 `ohya cloud` manages hosted hubs via subcommands `estimate` (local size and
 plan summary; its text line marks the price as tax inclusive only for a plan
-that sets `tax_inclusive`), `enroll` (create Polar checkout and poll token),
-`poll` (retrieve one-time `ohya1` join code), `status`, `replica` (enroll and sync a local copy), `export` (download
+that sets `tax_inclusive`), `enroll` (create Polar checkout and poll token; for an account that
+already has a hub, send its owner token from `--token-env`),
+`poll` (retrieve the one-time `ohya1` join code and the one-time owner
+token, in `--json` output only), `status`, `replica` (enroll and sync a local copy), `export` (download
 verified `.tar.zst` archive), and `migrate` (chunked seed upload, live
 page-delta catch-up, final delta, and handoff, with `--resume` and
 `--abort`). Each subcommand takes its endpoint from `--endpoint`, or from
@@ -596,8 +598,14 @@ higher number. This shows that the state file of the migration is an older
 copy. Abort the migration and start it again. A server of an older version
 ignores the attempt number.
 
-For a managed hub, set `OHYA_CLOUD_URL` and supply the enrollment poll
-token in `OHYA_CLOUD_TOKEN`. Run `ohya cloud replica --hub HUB_ID`.
+The poll token reads the enrollment only. The routes of a hub
+(`status`, `export`, `replica`, and `migrate`) need the owner token
+that the first poll after the hub is ready returns in `owner_token`.
+The server shows it once. Keep it like a password. The owner can replace
+all owner tokens of the hub with `POST /v1/hubs/HUB_ID/owner-tokens`.
+
+For a managed hub, set `OHYA_CLOUD_URL` and supply the owner token in
+`OHYA_CLOUD_TOKEN`. Run `ohya cloud replica --hub HUB_ID`.
 The command requests a scoped token and starts the first sync. It stores
 only the replica credential and its ID with the hub and endpoint in
 `replica_config.json` with mode `0600`. Use `--state` for a different

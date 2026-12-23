@@ -123,7 +123,7 @@ var cloudEnrollSpec = commandSpec{
 	name:        "ohya cloud enroll",
 	synopsis:    "create a hosted checkout enrollment",
 	usageLine:   "ohya cloud enroll [flags]",
-	description: "Creates a pending cloud enrollment and returns checkout URL, region, price, and opaque enrollment ID.",
+	description: "Creates a pending cloud enrollment and returns checkout URL, region, price, and opaque enrollment ID. An account that has a hub needs its owner token in --token-env.",
 	examples:    []string{"ohya cloud enroll --account acct-1 --email dev@example.com --endpoint https://cloud.ohya.example --json"},
 }
 
@@ -139,6 +139,7 @@ func runCloudEnroll(args []string, stdout, stderr io.Writer) error {
 	plan := c.fs.String("plan", "standard_monthly", "plan `id`")
 	region := c.fs.String("region", "", "region `id`")
 	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "local hub database `path`")
+	tokenEnv := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment `variable` holding the owner token of the hub of the account, if it has one")
 	asJSON := c.fs.Bool("json", false, "print one JSON object")
 	if err := c.parse(args, stdout); err != nil {
 		return err
@@ -167,7 +168,7 @@ func runCloudEnroll(args []string, stdout, stderr io.Writer) error {
 		Plan:       *plan,
 		Region:     *region,
 		LocalBytes: est.LocalBytes,
-	})
+	}, strings.TrimSpace(os.Getenv(*tokenEnv)))
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, cloudEnrollSpec.name, err)
 	}
@@ -182,7 +183,7 @@ var cloudPollSpec = commandSpec{
 	name:        "ohya cloud poll",
 	synopsis:    "poll an enrollment status",
 	usageLine:   "ohya cloud poll [flags]",
-	description: "Polls pending enrollment progress using a bearer token stored in --token-env.",
+	description: "Polls pending enrollment progress using the poll token stored in --token-env. The first poll after the hub is ready returns the owner token once, in the JSON output only.",
 	examples:    []string{"ohya cloud poll --id enr-1 --token-env OHYA_CLOUD_TOKEN --endpoint https://cloud.ohya.example --json"},
 }
 
