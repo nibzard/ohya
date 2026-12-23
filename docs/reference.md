@@ -296,7 +296,8 @@ that the hub refuses — empty, longer than 4,096 bytes, or not valid text
 — fails in the same way, so one such path never blocks the observations
 of the other sessions. A read gets 5 seconds. A directory on a file system
 that gives no answer in that time counts as a failure of that path too.
-The blocked read cannot be cancelled: it stays in its goroutine until the
+Two agents that need the same directory at the same time share one read
+and its time limit. The blocked read cannot be cancelled: it stays in its goroutine until the
 file system answers, and a later pass starts no second read of a path
 whose earlier read is still blocked.
 

@@ -401,6 +401,62 @@ func TestWaitWithinEndsWhileAReadIsBlocked(t *testing.T) {
 	}
 }
 
+func TestResolveSharesAReadThatIsStillInTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		var starts atomic.Int32
+		inspectPath = func(path string) (Observation, error) {
+			starts.Add(1)
+			<-release
+			return Observation{Path: path, Repo: "github.com/x/shared"}, nil
+		}
+		t.Cleanup(func() { inspectPath = inspect })
+		path := t.TempDir()
+		type outcome struct {
+			obs  Observation
+			err  error
+			took time.Duration
+		}
+		start := func() chan outcome {
+			done := make(chan outcome, 1)
+			go func() {
+				began := time.Now()
+				obs, err := Resolve(path)
+				done <- outcome{obs, err, time.Since(began)}
+			}()
+			synctest.Wait()
+			return done
+		}
+
+		first := start()
+		time.Sleep(time.Second)
+		second := start()
+		time.Sleep(time.Second)
+		close(release)
+		for name, done := range map[string]chan outcome{"first": first, "second": second} {
+			if got := <-done; got.err != nil || got.obs.Repo != "github.com/x/shared" {
+				t.Errorf("the %s caller = %+v, %v; want the result of the shared read", name, got.obs, got.err)
+			}
+		}
+		if starts.Load() != 1 {
+			t.Errorf("the read started %d times, want one read for both callers", starts.Load())
+		}
+
+		release = make(chan struct{})
+		first = start()
+		time.Sleep(3 * time.Second)
+		second = start()
+		if got := <-first; !errors.Is(got.err, ErrStalled) || got.took != ResolveWait {
+			t.Errorf("the first caller of a blocked read = %v after %v, want the stalled error after %v", got.err, got.took, ResolveWait)
+		}
+		if got := <-second; !errors.Is(got.err, ErrStalled) || got.took != ResolveWait-3*time.Second {
+			t.Errorf("the second caller of a blocked read = %v after %v, want the stalled error at the deadline of the read", got.err, got.took)
+		}
+		close(release)
+		synctest.Wait()
+	})
+}
+
 func TestResolveStopsWaitingWhenTheFileSystemStalls(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})

@@ -63,9 +63,10 @@ func Resolve(path string) (Observation, error) {
 }
 
 type readCall struct {
-	done chan struct{}
-	obs  Observation
-	err  error
+	done     chan struct{}
+	deadline time.Time
+	obs      Observation
+	err      error
 }
 
 var inflight struct {
@@ -76,24 +77,27 @@ var inflight struct {
 func waitWithin(path string, wait time.Duration, work func() (Observation, error)) (Observation, error) {
 	stalled := Observation{Path: path}
 	inflight.Lock()
-	if inflight.calls[path] != nil {
-		inflight.Unlock()
+	call := inflight.calls[path]
+	if call == nil {
+		call = &readCall{done: make(chan struct{}), deadline: time.Now().Add(wait)}
+		if inflight.calls == nil {
+			inflight.calls = map[string]*readCall{}
+		}
+		inflight.calls[path] = call
+		go func() {
+			call.obs, call.err = work()
+			inflight.Lock()
+			delete(inflight.calls, path)
+			inflight.Unlock()
+			close(call.done)
+		}()
+	}
+	inflight.Unlock()
+	remaining := time.Until(call.deadline)
+	if remaining <= 0 {
 		return stalled, fmt.Errorf("workspace: resolve %q: %w: an earlier read is still blocked", path, ErrStalled)
 	}
-	call := &readCall{done: make(chan struct{})}
-	if inflight.calls == nil {
-		inflight.calls = map[string]*readCall{}
-	}
-	inflight.calls[path] = call
-	inflight.Unlock()
-	go func() {
-		call.obs, call.err = work()
-		inflight.Lock()
-		delete(inflight.calls, path)
-		inflight.Unlock()
-		close(call.done)
-	}()
-	timer := time.NewTimer(wait)
+	timer := time.NewTimer(remaining)
 	defer timer.Stop()
 	select {
 	case <-call.done:
