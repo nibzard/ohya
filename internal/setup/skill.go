@@ -61,6 +61,10 @@ description: >-
 - **Keep results small & fast:** use ` + "`snippet(events_fts, 0, '[', ']', '...', 24)`" + ` for FTS matches, ` + "`substr(first_prompt, 1, 160)`" + ` for session lists, ` + "`datetime(col/1000, 'unixepoch')`" + ` for readable UTC times, ` + "`session_id = '...'`" + ` (indexed; never ` + "`LIKE '%...'`" + `), and covering subqueries over ` + "`events_settled`" + ` before sorting by ` + "`time_ms`" + `.
 - **FTS5 quoting:** wrap punctuation-bearing terms (hyphens, slashes, apostrophes) in double quotes such as ` + "`'\"auth-refresh\"'`" + `.
 
+## Why code exists
+
+When the reason for a line or a commit is unclear, read the commit message and its git notes first. When they do not answer, run "The session behind a commit" in "Analytics and Security Review Playbook" below.
+
 ## Start and end of work
 
 At the start of work in a repository, read back once. The recipes are in "Analytics and Security Review Playbook" below.
