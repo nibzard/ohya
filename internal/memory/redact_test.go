@@ -2,10 +2,10 @@ package memory
 
 import (
 	"encoding/json"
-	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"strings"
 	"testing"
 
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"github.com/nibzard/ohya/internal/secrets"
 )
 

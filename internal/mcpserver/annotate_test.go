@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nibzard/ohya/internal/memory"
-	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"github.com/nibzard/ohya/internal/store"
 )
 

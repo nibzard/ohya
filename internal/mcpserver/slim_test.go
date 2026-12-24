@@ -2,13 +2,13 @@ package mcpserver
 
 import (
 	"context"
-	"github.com/nibzard/ohya/internal/memory"
-	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 )
 
 func connectWithOptions(t *testing.T, o memory.Options, slimSchema bool) *mcp.ClientSession {

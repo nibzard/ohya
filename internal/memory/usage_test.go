@@ -5,12 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
