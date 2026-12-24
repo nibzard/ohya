@@ -67,9 +67,9 @@ rose for six questions and fell for six. One question, `c2-outage`,
 explains much of the lower mean for the other projects.
 
 The current server instructions already tell agents to scope by project.
-The first query of every run in the first repeat used a project or
-directory filter, with and without the instruction. This is a likely
-reason for the small difference.
+The first query used a project or directory filter in 20 of 24 runs with
+the current instructions, and in 24 of 24 runs with the project-first
+instruction. This is a likely reason for the small difference.
 
 Limits of this test:
 
