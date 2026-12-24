@@ -21,7 +21,7 @@ var ErrTransport = errors.New("hubsync: transport failed")
 
 var errNoCapabilityFrames = errors.New("hubsync: hub does not accept capability frames")
 
-const remoteOffer = CapRemoteStatus | CapReadOnlyCode
+const remoteOffer = CapRemoteStatus | CapRemoteInvites | CapReadOnlyCode
 
 type RemoteClient struct {
 	conn       net.Conn
@@ -51,41 +51,38 @@ func ConnAlive(conn net.Conn, br *bufio.Reader) bool {
 		return false
 	}
 	if sc, ok := conn.(syscall.Conn); ok {
-		rc, err := sc.SyscallConn()
-		if err == nil {
-			alive := false
-			cerr := rc.Control(func(fd uintptr) {
-				var buf [1]byte
-				for {
-					n, _, err := syscall.Recvfrom(int(fd), buf[:], syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
-					if errors.Is(err, syscall.EINTR) {
-						continue
-					}
-					if errors.Is(err, syscall.EAGAIN) || errors.Is(err, syscall.EWOULDBLOCK) {
-						alive = true
-						return
-					}
-					_ = n
-					return
-				}
-			})
-			if cerr == nil {
-				return alive
-			}
+		if alive, err := socketAlive(sc); err == nil {
+			return alive
 		}
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(aliveProbeTimeout))
+	defer conn.SetReadDeadline(time.Time{})
+	var err error
 	if br != nil {
-		_, err := br.Peek(1)
-		_ = conn.SetReadDeadline(time.Time{})
-		var ne net.Error
-		return errors.As(err, &ne) && ne.Timeout()
+		_, err = br.Peek(1)
+	} else {
+		_, err = conn.Read(make([]byte, 1))
 	}
-	var buf [1]byte
-	_, err := conn.Read(buf[:])
-	_ = conn.SetReadDeadline(time.Time{})
 	var ne net.Error
 	return errors.As(err, &ne) && ne.Timeout()
+}
+
+func socketAlive(conn syscall.Conn) (bool, error) {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return false, err
+	}
+	var peek error
+	err = raw.Control(func(fd uintptr) {
+		var buf [1]byte
+		for {
+			_, _, peek = syscall.Recvfrom(int(fd), buf[:], syscall.MSG_PEEK|syscall.MSG_DONTWAIT)
+			if !errors.Is(peek, syscall.EINTR) {
+				return
+			}
+		}
+	})
+	return errors.Is(peek, syscall.EAGAIN) || errors.Is(peek, syscall.EWOULDBLOCK), err
 }
 
 func (c *RemoteClient) Alive() bool {
@@ -97,51 +94,50 @@ func (c *RemoteClient) Alive() bool {
 func (c *RemoteClient) hasUnreadBytes() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.br != nil && c.br.Buffered() > 0
+	return c.br.Buffered() > 0
 }
 
 func (c *RemoteClient) negotiate(ctx context.Context) error {
-	var caps Capabilities
-	var perr *Error
-	err := c.roundTrip(ctx,
-		func(w io.Writer) error { return WriteCapabilities(w, remoteOffer) },
-		func(r io.Reader) error {
-			var rerr error
-			caps, perr, rerr = ReadWelcome(r)
-			return rerr
-		})
+	if c.negotiated {
+		return nil
+	}
+	caps, refusal, err := exchange(ctx, c,
+		func(w io.Writer) error { return WriteCapabilities(w, remoteOffer) }, ReadWelcome)
 	switch {
 	case err != nil:
 		return err
-	case perr == nil:
+	case refusal == nil:
 		c.caps = caps
-	case perr.Code == CodeMalformed, perr.Code == CodeVersion:
+	case refusal.Code == CodeMalformed, refusal.Code == CodeVersion:
 		c.caps = 0
 		err = errNoCapabilityFrames
 	default:
-		return perr
+		return refusal
 	}
 	c.negotiated = true
 	return err
 }
 
+func (c *RemoteClient) require(ctx context.Context, capability Capabilities, unsupported error) error {
+	if err := c.negotiate(ctx); err != nil && !errors.Is(err, errNoCapabilityFrames) {
+		return fmt.Errorf("hubsync: negotiate: %w", err)
+	}
+	if c.caps&capability == 0 {
+		return unsupported
+	}
+	return nil
+}
+
 func (c *RemoteClient) Query(ctx context.Context, query string) (memory.Result, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	var result memory.Result
-	var perr *Error
-	err := c.roundTrip(ctx,
-		func(w io.Writer) error { return WriteQuery(w, query) },
-		func(r io.Reader) error {
-			var rerr error
-			result, perr, rerr = ReadQueryReply(r)
-			return rerr
-		})
+	result, refusal, err := exchange(ctx, c,
+		func(w io.Writer) error { return WriteQuery(w, query) }, ReadQueryReply)
 	if err != nil {
 		return memory.Result{}, fmt.Errorf("hubsync: remote query: %w", err)
 	}
-	if perr != nil {
-		return memory.Result{}, hubRefusal(perr)
+	if refusal != nil {
+		return memory.Result{}, hubRefusal(refusal)
 	}
 	return result, nil
 }
@@ -149,25 +145,16 @@ func (c *RemoteClient) Query(ctx context.Context, query string) (memory.Result, 
 func (c *RemoteClient) Annotate(ctx context.Context, request []byte) (store.AnnotateResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.negotiated {
-		if err := c.negotiate(ctx); err != nil {
-			return store.AnnotateResult{}, fmt.Errorf("hubsync: remote annotate negotiate: %w", err)
-		}
+	if err := c.negotiate(ctx); err != nil {
+		return store.AnnotateResult{}, fmt.Errorf("hubsync: remote annotate negotiate: %w", err)
 	}
-	var result store.AnnotateResult
-	var perr *Error
-	err := c.roundTrip(ctx,
-		func(w io.Writer) error { return WriteAnnotate(w, request) },
-		func(r io.Reader) error {
-			var rerr error
-			result, perr, rerr = ReadAnnotateReply(r)
-			return rerr
-		})
+	result, refusal, err := exchange(ctx, c,
+		func(w io.Writer) error { return WriteAnnotate(w, request) }, ReadAnnotateReply)
 	if err != nil {
 		return store.AnnotateResult{}, fmt.Errorf("hubsync: remote annotate: %w", err)
 	}
-	if perr != nil {
-		return store.AnnotateResult{}, hubRefusal(perr)
+	if refusal != nil {
+		return store.AnnotateResult{}, hubRefusal(refusal)
 	}
 	return result, nil
 }
@@ -175,36 +162,21 @@ func (c *RemoteClient) Annotate(ctx context.Context, request []byte) (store.Anno
 func (c *RemoteClient) Diagnostics(ctx context.Context) (RemoteStatus, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.negotiated {
-		if err := c.negotiate(ctx); err != nil {
-			if errors.Is(err, errNoCapabilityFrames) {
-				return RemoteStatus{}, ErrRemoteStatusUnsupported
-			}
-			return RemoteStatus{}, fmt.Errorf("hubsync: remote status negotiate: %w", err)
-		}
+	if err := c.require(ctx, CapRemoteStatus, ErrRemoteStatusUnsupported); err != nil {
+		return RemoteStatus{}, err
 	}
-	if c.caps&CapRemoteStatus == 0 {
-		return RemoteStatus{}, ErrRemoteStatusUnsupported
-	}
-	var status RemoteStatus
-	var perr *Error
-	err := c.roundTrip(ctx,
-		func(w io.Writer) error { return WriteDiagnosticsRequest(w, DiagnosticsFormatVersion) },
-		func(r io.Reader) error {
-			var rerr error
-			status, perr, rerr = ReadDiagnosticsReply(r)
-			return rerr
-		})
-	if err != nil {
+	status, refusal, err := exchange(ctx, c,
+		func(w io.Writer) error { return WriteDiagnosticsRequest(w, DiagnosticsFormatVersion) }, ReadDiagnosticsReply)
+	switch {
+	case err != nil:
 		return RemoteStatus{}, fmt.Errorf("hubsync: remote status: %w", err)
+	case refusal == nil:
+		return status, nil
+	case refusal.Code == CodeNoRemote:
+		return RemoteStatus{}, ErrRemoteStatusUnsupported
+	default:
+		return RemoteStatus{}, refusal
 	}
-	if perr != nil {
-		if perr.Code == CodeNoRemote {
-			return RemoteStatus{}, ErrRemoteStatusUnsupported
-		}
-		return RemoteStatus{}, perr
-	}
-	return status, nil
 }
 
 type hubDeadline struct {
@@ -222,11 +194,40 @@ func hubRefusal(refusal *Error) error {
 	return refusal
 }
 
+func exchange[T any](ctx context.Context, c *RemoteClient, write func(io.Writer) error, read func(io.Reader) (T, *Error, error)) (T, *Error, error) {
+	var reply T
+	var refusal *Error
+	err := c.roundTrip(ctx, write, func(r io.Reader) error {
+		var err error
+		reply, refusal, err = read(r)
+		return err
+	})
+	return reply, refusal, err
+}
+
 func (c *RemoteClient) roundTrip(ctx context.Context, write func(io.Writer) error, read func(io.Reader) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	timeout := c.Timeout
+	defer boundExchange(ctx, c.conn, c.Timeout)()
+
+	c.bw.Reset(c.conn)
+	if err := write(c.bw); err != nil {
+		return unlessEnded(ctx, err)
+	}
+	if err := c.bw.Flush(); err != nil {
+		return unlessEnded(ctx, transportError(err))
+	}
+	if err := read(c.br); err != nil {
+		if errors.Is(err, errReadFrame) {
+			err = transportError(err)
+		}
+		return unlessEnded(ctx, err)
+	}
+	return nil
+}
+
+func boundExchange(ctx context.Context, conn net.Conn, timeout time.Duration) (release func()) {
 	if timeout <= 0 {
 		timeout = DefaultRemoteTimeout
 	}
@@ -234,33 +235,25 @@ func (c *RemoteClient) roundTrip(ctx context.Context, write func(io.Writer) erro
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
 	}
-	_ = c.conn.SetDeadline(deadline)
+	_ = conn.SetDeadline(deadline)
 	canceled := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
-		_ = c.conn.SetDeadline(time.Unix(1, 0))
+		_ = conn.SetDeadline(time.Unix(1, 0))
 		close(canceled)
 	})
-	defer func() {
+	return func() {
 		if !stop() {
 			<-canceled
 		}
-		_ = c.conn.SetDeadline(time.Time{})
-	}()
+		_ = conn.SetDeadline(time.Time{})
+	}
+}
 
-	c.bw.Reset(c.conn)
-	if err := write(c.bw); err != nil {
-		return unlessEnded(ctx, err)
+func transportError(err error) error {
+	if err == nil {
+		return nil
 	}
-	if err := c.bw.Flush(); err != nil {
-		return unlessEnded(ctx, fmt.Errorf("%w: %w", ErrTransport, err))
-	}
-	if err := read(c.br); err != nil {
-		if errors.Is(err, errReadFrame) {
-			err = fmt.Errorf("%w: %w", ErrTransport, err)
-		}
-		return unlessEnded(ctx, err)
-	}
-	return nil
+	return fmt.Errorf("%w: %w", ErrTransport, err)
 }
 
 func ended(ctx context.Context) error {

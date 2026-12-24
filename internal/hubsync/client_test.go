@@ -249,7 +249,7 @@ func TestRemoteSessionNegotiatesBeforeItsFirstAnnotateOnAConnection(t *testing.T
 	}
 
 	offers := hub.offered()
-	if want := CapRemoteStatus | CapReadOnlyCode; len(offers) != 1 || offers[0] != want {
+	if want := CapRemoteStatus | CapRemoteInvites | CapReadOnlyCode; len(offers) != 1 || offers[0] != want {
 		t.Fatalf("capability frames = %#x, want one offer of %#x: the negotiation of the first annotate", offers, want)
 	}
 	if got := hub.annotates.Load(); got != 2 {

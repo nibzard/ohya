@@ -19,11 +19,7 @@ type Annotate struct {
 }
 
 func readQuery(fr *frameReader) (*Query, error) {
-	n, err := fr.u32()
-	if err != nil {
-		return nil, err
-	}
-	sql, err := fr.bytes(n, MaxQueryBytes, "query")
+	sql, err := fr.bytes32(MaxQueryBytes, "query")
 	if err != nil {
 		return nil, err
 	}
@@ -34,11 +30,7 @@ func readQuery(fr *frameReader) (*Query, error) {
 }
 
 func readAnnotate(fr *frameReader) (*Annotate, error) {
-	n, err := fr.u32()
-	if err != nil {
-		return nil, err
-	}
-	request, err := fr.bytes(n, MaxAnnotateRequestBytes, "annotate request")
+	request, err := fr.bytes32(MaxAnnotateRequestBytes, "annotate request")
 	if err != nil {
 		return nil, err
 	}
@@ -49,69 +41,39 @@ func readAnnotate(fr *frameReader) (*Annotate, error) {
 }
 
 func ReadQueryReply(r io.Reader) (memory.Result, *Error, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
+	return readReply(r, markerQueryResult, "query reply", readQueryResult)
+}
+
+func readQueryResult(fr *frameReader) (memory.Result, error) {
+	payload, err := fr.bytes32(MaxQueryResultBytes, "query result")
 	if err != nil {
-		return memory.Result{}, nil, err
+		return memory.Result{}, err
 	}
-	switch marker {
-	case markerQueryResult:
-		n, err := fr.u32()
-		if err != nil {
-			return memory.Result{}, nil, err
-		}
-		payload, err := fr.bytes(n, MaxQueryResultBytes, "query result")
-		if err != nil {
-			return memory.Result{}, nil, err
-		}
-		var result memory.Result
-		if err := json.Unmarshal(payload, &result); err != nil {
-			return memory.Result{}, nil, fmt.Errorf("hubsync: decode query result: %w", err)
-		}
-		return result, nil, nil
-	case markerError:
-		perr, err := readErrorFrame(fr)
-		if err != nil {
-			return memory.Result{}, nil, err
-		}
-		return memory.Result{}, perr, nil
-	default:
-		return memory.Result{}, nil, fmt.Errorf("hubsync: bad query reply marker %q", marker)
+	var result memory.Result
+	if err := json.Unmarshal(payload, &result); err != nil {
+		return memory.Result{}, fmt.Errorf("hubsync: decode query result: %w", err)
 	}
+	return result, nil
 }
 
 func ReadAnnotateReply(r io.Reader) (store.AnnotateResult, *Error, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
+	return readReply(r, markerAnnotateRes, "annotate reply", readAnnotateResult)
+}
+
+func readAnnotateResult(fr *frameReader) (store.AnnotateResult, error) {
+	applied, err := fr.i64()
 	if err != nil {
-		return store.AnnotateResult{}, nil, err
+		return store.AnnotateResult{}, err
 	}
-	switch marker {
-	case markerAnnotateRes:
-		var r store.AnnotateResult
-		applied, err := fr.i64()
-		if err != nil {
-			return store.AnnotateResult{}, nil, err
-		}
-		unchanged, err := fr.i64()
-		if err != nil {
-			return store.AnnotateResult{}, nil, err
-		}
-		if applied < 0 || unchanged < 0 || applied > 1<<31 || unchanged > 1<<31 {
-			return store.AnnotateResult{}, nil, fmt.Errorf(
-				"hubsync: annotate result counts %d, %d are out of range", applied, unchanged)
-		}
-		r.Applied, r.Unchanged = int(applied), int(unchanged)
-		return r, nil, nil
-	case markerError:
-		perr, err := readErrorFrame(fr)
-		if err != nil {
-			return store.AnnotateResult{}, nil, err
-		}
-		return store.AnnotateResult{}, perr, nil
-	default:
-		return store.AnnotateResult{}, nil, fmt.Errorf("hubsync: bad annotate reply marker %q", marker)
+	unchanged, err := fr.i64()
+	if err != nil {
+		return store.AnnotateResult{}, err
 	}
+	if applied < 0 || unchanged < 0 || applied > 1<<31 || unchanged > 1<<31 {
+		return store.AnnotateResult{}, fmt.Errorf(
+			"hubsync: annotate result counts %d, %d are out of range", applied, unchanged)
+	}
+	return store.AnnotateResult{Applied: int(applied), Unchanged: int(unchanged)}, nil
 }
 
 func checkQuery(sql string) error {
@@ -129,10 +91,7 @@ func WriteQuery(w io.Writer, sql string) error {
 	if err := checkQuery(sql); err != nil {
 		return err
 	}
-	if err := writePayload(w, markerQuery, []byte(sql)); err != nil {
-		return fmt.Errorf("%w: hubsync: write query: %w", ErrTransport, err)
-	}
-	return nil
+	return transportError(writePayload(w, markerQuery, "query", []byte(sql)))
 }
 
 func checkAnnotate(request []byte) error {
@@ -150,10 +109,7 @@ func WriteAnnotate(w io.Writer, request []byte) error {
 	if err := checkAnnotate(request); err != nil {
 		return err
 	}
-	if err := writePayload(w, markerAnnotate, []byte(request)); err != nil {
-		return fmt.Errorf("%w: hubsync: write annotate request: %w", ErrTransport, err)
-	}
-	return nil
+	return transportError(writePayload(w, markerAnnotate, "annotate request", request))
 }
 
 func WriteQueryResult(w io.Writer, r memory.Result) error {
@@ -165,21 +121,12 @@ func WriteQueryResult(w io.Writer, r memory.Result) error {
 		return fmt.Errorf("%w: query result holds %d bytes, want at most %d; lower the engine's output limit",
 			ErrTooLarge, len(payload), MaxQueryResultBytes)
 	}
-	if err := writePayload(w, markerQueryResult, []byte(payload)); err != nil {
-		return fmt.Errorf("hubsync: write query result: %w", err)
-	}
-	return nil
+	return writePayload(w, markerQueryResult, "query result", payload)
 }
 
 func WriteAnnotateResult(w io.Writer, r store.AnnotateResult) error {
 	head := []byte{markerAnnotateRes, ProtocolVersion}
-	var wide [8]byte
-	binary.BigEndian.PutUint64(wide[:], uint64(r.Applied))
-	head = append(head, wide[:]...)
-	binary.BigEndian.PutUint64(wide[:], uint64(r.Unchanged))
-	head = append(head, wide[:]...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write annotate result: %w", err)
-	}
-	return nil
+	head = binary.BigEndian.AppendUint64(head, uint64(r.Applied))
+	head = binary.BigEndian.AppendUint64(head, uint64(r.Unchanged))
+	return writeFrame(w, "annotate result", head)
 }

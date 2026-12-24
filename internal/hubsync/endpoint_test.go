@@ -952,10 +952,8 @@ func TestBrokenFramesCloseConnection(t *testing.T) {
 	d.expectClosed()
 
 	head := []byte{'B', ProtocolVersion}
-	head = appendLen16(head, deviceA)
-	head = append(head, deviceA...)
-	head = appendLen16(head, "src-1")
-	head = append(head, "src-1"...)
+	head = appendStr16(head, deviceA)
+	head = appendStr16(head, "src-1")
 	head = append(head, 0, 0, 0, 0, 0, 0, 0, 0)
 	head = append(head, 0, 0, 0, 0, 0, 0, 0, 16)
 	head = append(head, 0, 0, 0, 1)

@@ -52,11 +52,10 @@ func readProbes(fr *frameReader) (*Probes, error) {
 }
 
 func WriteProbes(w io.Writer, p Probes) error {
+	if err := checkFields("probes frame", []boundedField{{p.DeviceID, maxDeviceIDLen, "device ID"}}); err != nil {
+		return err
+	}
 	switch {
-	case p.DeviceID == "":
-		return fmt.Errorf("hubsync: probes frame has an empty device ID")
-	case len(p.DeviceID) > maxDeviceIDLen:
-		return fmt.Errorf("%w: device ID length %d exceeds %d", ErrTooLarge, len(p.DeviceID), maxDeviceIDLen)
 	case len(p.SourceIDs) == 0:
 		return fmt.Errorf("hubsync: probes frame carries no sources")
 	case len(p.SourceIDs) > MaxProbes:
@@ -64,21 +63,25 @@ func WriteProbes(w io.Writer, p Probes) error {
 	}
 	head := make([]byte, 0, 6+len(p.DeviceID)+len(p.SourceIDs)*34)
 	head = append(head, markerProbes, ProtocolVersion)
-	head = appendLen16(head, p.DeviceID)
-	head = append(head, p.DeviceID...)
+	head = appendStr16(head, p.DeviceID)
 	head = binary.BigEndian.AppendUint16(head, uint16(len(p.SourceIDs)))
 	for _, id := range p.SourceIDs {
-		if id == "" {
-			return fmt.Errorf("hubsync: probes frame has an empty source ID")
+		if err := checkFields("probes frame", []boundedField{{id, maxSourceIDLen, "source ID"}}); err != nil {
+			return err
 		}
-		if len(id) > maxSourceIDLen {
-			return fmt.Errorf("%w: source ID length %d exceeds %d", ErrTooLarge, len(id), maxSourceIDLen)
-		}
-		head = appendLen16(head, id)
-		head = append(head, id...)
+		head = appendStr16(head, id)
 	}
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write probes: %w", err)
+	return writeFrame(w, "probes", head)
+}
+
+func checkProbe(e store.SourceProbe) error {
+	switch e.Status {
+	case store.SourceProbeUnknown, store.SourceProbeKnown, store.SourceProbeOwnership, store.SourceProbePurged:
+	default:
+		return fmt.Errorf("hubsync: probe entry carries unknown status %d", e.Status)
+	}
+	if e.Cursor < 0 || (e.Status != store.SourceProbeKnown && e.Cursor != 0) {
+		return fmt.Errorf("hubsync: probe entry cursor %d is invalid for status %d", e.Cursor, e.Status)
 	}
 	return nil
 }
@@ -94,85 +97,51 @@ func WriteProbesReply(w io.Writer, r ProbesReply) error {
 	head = append(head, markerProbesReply, ProtocolVersion)
 	head = binary.BigEndian.AppendUint16(head, uint16(len(r.Entries)))
 	for _, e := range r.Entries {
-		switch e.Status {
-		case store.SourceProbeUnknown, store.SourceProbeKnown, store.SourceProbeOwnership, store.SourceProbePurged:
-		default:
-			return fmt.Errorf("hubsync: probe entry carries unknown status %d", e.Status)
-		}
-		if e.Cursor < 0 || (e.Status != store.SourceProbeKnown && e.Cursor != 0) {
-			return fmt.Errorf("hubsync: probe entry cursor %d is invalid for status %d", e.Cursor, e.Status)
+		if err := checkProbe(e); err != nil {
+			return err
 		}
 		head = append(head, byte(e.Status))
 		head = binary.BigEndian.AppendUint64(head, uint64(e.Cursor))
-		msg := truncate(e.Message, maxMessageLen)
-		head = appendLen16(head, msg)
-		head = append(head, msg...)
+		head = appendStr16(head, truncate(e.Message, maxMessageLen))
 	}
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write probes reply: %w", err)
-	}
-	return nil
+	return writeFrame(w, "probes reply", head)
 }
 
 func ReadProbesReply(r io.Reader) (ProbesReply, *Error, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
+	return readReply(r, markerProbesReply, "probes reply", readProbeEntries)
+}
+
+func readProbeEntries(fr *frameReader) (ProbesReply, error) {
+	count, err := fr.u16()
 	if err != nil {
-		return ProbesReply{}, nil, err
+		return ProbesReply{}, err
 	}
-	switch marker {
-	case markerProbesReply:
-		count, err := fr.u16()
-		if err != nil {
-			return ProbesReply{}, nil, err
-		}
-		if count == 0 {
-			return ProbesReply{}, nil, fmt.Errorf("hubsync: probes reply carries no entries")
-		}
-		if count > MaxProbes {
-			return ProbesReply{}, nil, fmt.Errorf("%w: reply carries %d probe entries, want at most %d", ErrTooLarge, count, MaxProbes)
-		}
-		entries := make([]store.SourceProbe, 0, min(int(count), 512))
-		for range count {
-			rawStatus, err := fr.u8()
-			if err != nil {
-				return ProbesReply{}, nil, err
-			}
-			status := store.SourceProbeStatus(rawStatus)
-			switch status {
-			case store.SourceProbeUnknown, store.SourceProbeKnown, store.SourceProbeOwnership, store.SourceProbePurged:
-			default:
-				return ProbesReply{}, nil, fmt.Errorf("hubsync: probes reply carries unknown status %d", rawStatus)
-			}
-			cursor, err := fr.i64()
-			if err != nil {
-				return ProbesReply{}, nil, err
-			}
-			if cursor < 0 || (status != store.SourceProbeKnown && cursor != 0) {
-				return ProbesReply{}, nil, fmt.Errorf("hubsync: probes reply cursor %d is invalid for status %d", cursor, rawStatus)
-			}
-			msgLen, err := fr.u16()
-			if err != nil {
-				return ProbesReply{}, nil, err
-			}
-			msg, err := fr.bytes(uint32(msgLen), maxMessageLen, "probe message")
-			if err != nil {
-				return ProbesReply{}, nil, err
-			}
-			entries = append(entries, store.SourceProbe{
-				Status:  status,
-				Cursor:  cursor,
-				Message: string(msg),
-			})
-		}
-		return ProbesReply{Entries: entries}, nil, nil
-	case markerError:
-		perr, err := readErrorFrame(fr)
-		if err != nil {
-			return ProbesReply{}, nil, err
-		}
-		return ProbesReply{}, perr, nil
-	default:
-		return ProbesReply{}, nil, fmt.Errorf("hubsync: bad probes reply marker %q", marker)
+	if count == 0 {
+		return ProbesReply{}, fmt.Errorf("hubsync: probes reply carries no entries")
 	}
+	if count > MaxProbes {
+		return ProbesReply{}, fmt.Errorf("%w: reply carries %d probe entries, want at most %d", ErrTooLarge, count, MaxProbes)
+	}
+	entries := make([]store.SourceProbe, 0, min(int(count), 512))
+	for range count {
+		status, err := fr.u8()
+		if err != nil {
+			return ProbesReply{}, err
+		}
+		cursor, err := fr.i64()
+		if err != nil {
+			return ProbesReply{}, err
+		}
+		entry := store.SourceProbe{Status: store.SourceProbeStatus(status), Cursor: cursor}
+		if err := checkProbe(entry); err != nil {
+			return ProbesReply{}, err
+		}
+		message, err := fr.bytes16(maxMessageLen, "probe message")
+		if err != nil {
+			return ProbesReply{}, err
+		}
+		entry.Message = string(message)
+		entries = append(entries, entry)
+	}
+	return ProbesReply{Entries: entries}, nil
 }

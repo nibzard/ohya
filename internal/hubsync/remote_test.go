@@ -53,7 +53,7 @@ func queryAsAnOlderDevice(ctx context.Context, c *RemoteClient, sql string) (mem
 	var result memory.Result
 	var perr *Error
 	err := c.roundTrip(ctx,
-		func(w io.Writer) error { return writePayload(w, markerQuery, []byte(sql)) },
+		func(w io.Writer) error { return writePayload(w, markerQuery, "query", []byte(sql)) },
 		func(r io.Reader) error {
 			var rerr error
 			result, perr, rerr = ReadQueryReply(r)
@@ -397,7 +397,7 @@ func TestRemoteResultMeterAndWireCompatibility(t *testing.T) {
 	t.Run("old hub omitting meter fields decodes cleanly", func(t *testing.T) {
 		legacy := []byte(`{"columns":["n"],"rows":[[7]],"row_count":1,"truncated":false}`)
 		var frame bytes.Buffer
-		if err := writePayload(&frame, markerQueryResult, legacy); err != nil {
+		if err := writePayload(&frame, markerQueryResult, "query result", legacy); err != nil {
 			t.Fatal(err)
 		}
 		got, perr, err := ReadQueryReply(&frame)

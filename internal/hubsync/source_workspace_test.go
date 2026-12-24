@@ -55,10 +55,8 @@ func TestSourceWorkspaceFrameBounds(t *testing.T) {
 	}
 
 	frame := []byte{markerSourceWorkspace, ProtocolVersion}
-	frame = appendLen16(frame, testDevice)
-	frame = append(frame, testDevice...)
-	frame = appendLen16(frame, testSource)
-	frame = append(frame, testSource...)
+	frame = appendStr16(frame, testDevice)
+	frame = appendStr16(frame, testSource)
 	head := frame
 	frame = binary.BigEndian.AppendUint32(frame, maxPathLen+1)
 	if _, err := ReadFrame(bytes.NewReader(frame)); !errors.Is(err, ErrTooLarge) {

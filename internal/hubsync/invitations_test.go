@@ -44,7 +44,7 @@ func invitationTestExchange(hub net.Conn, sendReply bool) (string, error) {
 	if hello, _, err := ReadAuthFrame(hub); err != nil || hello == nil {
 		return "", fmt.Errorf("read hello: %v", err)
 	}
-	if frame, err := ReadFrame(hub); err != nil || frame.Capabilities == nil || *frame.Capabilities != CapRemoteInvites {
+	if frame, err := ReadFrame(hub); err != nil || frame.Capabilities == nil || *frame.Capabilities&CapRemoteInvites == 0 {
 		return "", fmt.Errorf("read invite capability: %v", err)
 	}
 	if err := WriteWelcome(hub, CapRemoteInvites); err != nil {

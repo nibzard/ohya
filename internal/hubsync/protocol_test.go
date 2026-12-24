@@ -115,10 +115,8 @@ func TestProtocolRoundTrip(t *testing.T) {
 func TestReadFrameRejectsBrokenFrames(t *testing.T) {
 	oversizedRecord := make([]byte, 0, 64)
 	oversizedRecord = append(oversizedRecord, 'B', ProtocolVersion)
-	oversizedRecord = appendLen16(oversizedRecord, testDevice)
-	oversizedRecord = append(oversizedRecord, testDevice...)
-	oversizedRecord = appendLen16(oversizedRecord, testSource)
-	oversizedRecord = append(oversizedRecord, testSource...)
+	oversizedRecord = appendStr16(oversizedRecord, testDevice)
+	oversizedRecord = appendStr16(oversizedRecord, testSource)
 	oversizedRecord = append(oversizedRecord, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0, 0, 1)
 	oversizedRecord = append(oversizedRecord, 0, 0, 0, 0, 0, 0, 0, 0)
 	var badLen [4]byte
@@ -126,12 +124,9 @@ func TestReadFrameRejectsBrokenFrames(t *testing.T) {
 	oversizedRecord = append(oversizedRecord, badLen[:]...)
 
 	oversizedPath := []byte{'R', ProtocolVersion}
-	oversizedPath = appendLen16(oversizedPath, testDevice)
-	oversizedPath = append(oversizedPath, testDevice...)
-	oversizedPath = appendLen16(oversizedPath, testSource)
-	oversizedPath = append(oversizedPath, testSource...)
-	oversizedPath = appendLen16(oversizedPath, "claude-code")
-	oversizedPath = append(oversizedPath, "claude-code"...)
+	oversizedPath = appendStr16(oversizedPath, testDevice)
+	oversizedPath = appendStr16(oversizedPath, testSource)
+	oversizedPath = appendStr16(oversizedPath, "claude-code")
 	oversizedPath = binary.BigEndian.AppendUint32(oversizedPath, uint32(maxPathLen+1))
 
 	for _, tc := range []struct {
@@ -163,10 +158,8 @@ func TestReadFrameRejectsBrokenFrames(t *testing.T) {
 func TestReadFrameRejectsOversizedBatch(t *testing.T) {
 	head := func(start, end int64, count uint32) []byte {
 		b := []byte{'B', ProtocolVersion}
-		b = appendLen16(b, testDevice)
-		b = append(b, testDevice...)
-		b = appendLen16(b, testSource)
-		b = append(b, testSource...)
+		b = appendStr16(b, testDevice)
+		b = appendStr16(b, testSource)
 		var wide [8]byte
 		binary.BigEndian.PutUint64(wide[:], uint64(start))
 		b = append(b, wide[:]...)
@@ -278,10 +271,8 @@ func streamedZstd(t *testing.T, size int) []byte {
 
 func rawZBatch(b Batch, rawLen int64, payload []byte) []byte {
 	out := []byte{markerZBatch, ProtocolVersion}
-	out = appendLen16(out, b.DeviceID)
-	out = append(out, b.DeviceID...)
-	out = appendLen16(out, b.SourceID)
-	out = append(out, b.SourceID...)
+	out = appendStr16(out, b.DeviceID)
+	out = appendStr16(out, b.SourceID)
 	out = binary.BigEndian.AppendUint64(out, uint64(b.Start))
 	out = binary.BigEndian.AppendUint64(out, uint64(b.End))
 	out = binary.BigEndian.AppendUint32(out, uint32(len(b.Records)))
@@ -597,8 +588,7 @@ func rawAck(status byte, cursor, inserted, stopOffset int64, stop string) []byte
 	for _, v := range []int64{cursor, inserted, stopOffset} {
 		out = binary.BigEndian.AppendUint64(out, uint64(v))
 	}
-	out = appendLen16(out, stop)
-	return append(out, stop...)
+	return appendStr16(out, stop)
 }
 
 func TestReadReplyRejectsOutOfRangeAcks(t *testing.T) {
@@ -908,8 +898,7 @@ func TestAuthFrameRoundTrip(t *testing.T) {
 
 func TestReadAuthFrameRejectsBrokenFrames(t *testing.T) {
 	oversized := []byte{'H', ProtocolVersion}
-	oversized = appendLen16(oversized, strings.Repeat("c", maxSecretLen+1))
-	oversized = append(oversized, strings.Repeat("c", maxSecretLen+1)...)
+	oversized = appendStr16(oversized, strings.Repeat("c", maxSecretLen+1))
 	pairFrame := func(deviceID string) []byte {
 		t.Helper()
 		var buf bytes.Buffer
@@ -1384,8 +1373,7 @@ func TestProbesRoundTripAndBounds(t *testing.T) {
 		t.Fatalf("oversized probes write err = %v, want ErrTooLarge", err)
 	}
 	rawTooMany := []byte{markerProbes, ProtocolVersion}
-	rawTooMany = appendLen16(rawTooMany, testDevice)
-	rawTooMany = append(rawTooMany, testDevice...)
+	rawTooMany = appendStr16(rawTooMany, testDevice)
 	rawTooMany = binary.BigEndian.AppendUint16(rawTooMany, MaxProbes+1)
 	if _, err := ReadFrame(bytes.NewReader(rawTooMany)); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("oversized probes read err = %v, want ErrTooLarge", err)

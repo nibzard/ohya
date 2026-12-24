@@ -76,23 +76,30 @@ func readBatchHead(fr *frameReader) (*Batch, uint32, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	switch {
-	case b.Start < 0:
-		return nil, 0, fmt.Errorf("hubsync: batch start %d is negative", b.Start)
-	case b.End < b.Start:
-		return nil, 0, fmt.Errorf("hubsync: batch end %d precedes its start %d", b.End, b.Start)
-	case b.End-b.Start > MaxBatchBytes:
-		return nil, 0, fmt.Errorf("%w: batch spans %d bytes, want at most %d", ErrTooLarge, b.End-b.Start, MaxBatchBytes)
-	case count > MaxRecords:
-		return nil, 0, fmt.Errorf("%w: batch carries %d records, want at most %d", ErrTooLarge, count, MaxRecords)
+	if err := checkBatchRange(b.Start, b.End, int64(count)); err != nil {
+		return nil, 0, err
 	}
 	return &b, count, nil
+}
+
+func checkBatchRange(start, end, count int64) error {
+	switch {
+	case start < 0:
+		return fmt.Errorf("hubsync: batch start %d is negative", start)
+	case end < start:
+		return fmt.Errorf("hubsync: batch end %d precedes its start %d", end, start)
+	case end-start > MaxBatchBytes:
+		return fmt.Errorf("%w: batch spans %d bytes, want at most %d", ErrTooLarge, end-start, MaxBatchBytes)
+	case count > MaxRecords:
+		return fmt.Errorf("%w: batch carries %d records, want at most %d", ErrTooLarge, count, MaxRecords)
+	}
+	return nil
 }
 
 func readBatchRecords(fr *frameReader, b *Batch, count uint32) error {
 	b.Records = make([]Record, 0, min(int(count), 1024))
 	total := int64(0)
-	for i := uint32(0); i < count; i++ {
+	for i := range int(count) {
 		offset, err := fr.i64()
 		if err != nil {
 			return err
@@ -114,7 +121,7 @@ func readBatchRecords(fr *frameReader, b *Batch, count uint32) error {
 	return nil
 }
 
-func checkBatchRecord(i uint32, offset, size, total int64) error {
+func checkBatchRecord(i int, offset, size, total int64) error {
 	switch {
 	case offset < 0:
 		return fmt.Errorf("hubsync: batch record %d has negative offset %d", i, offset)
@@ -131,7 +138,7 @@ func readSectionRecords(section []byte, b *Batch, count uint32) error {
 	b.Records = make([]Record, 0, min(int(count), 1024))
 	total := int64(0)
 	pos := 0
-	for i := uint32(0); i < count; i++ {
+	for i := range int(count) {
 		if len(section)-pos < batchRecordFrameBytes {
 			return fmt.Errorf("hubsync: compressed batch ends before record %d of %d", i, count)
 		}
@@ -185,11 +192,7 @@ func readZBatch(fr *frameReader) (*Batch, error) {
 		return nil, fmt.Errorf("%w: compressed batch declares %d payload bytes for %d records, want at most %d",
 			ErrTooLarge, rawLen, count, bound)
 	}
-	compLen, err := fr.u32()
-	if err != nil {
-		return nil, err
-	}
-	payload, err := fr.bytes(compLen, MaxBatchBytes, "compressed batch payload")
+	payload, err := fr.bytes32(MaxBatchBytes, "compressed batch payload")
 	if err != nil {
 		return nil, err
 	}
@@ -224,106 +227,77 @@ func outputTooLarge(err error) bool {
 }
 
 func ReadReply(r io.Reader) (Ack, *Error, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
+	return readReply(r, markerAck, "reply", readAck)
+}
+
+func readAck(fr *frameReader) (Ack, error) {
+	status, err := fr.u8()
 	if err != nil {
-		return Ack{}, nil, err
+		return Ack{}, err
 	}
-	switch marker {
-	case markerAck:
-		status, err := fr.u8()
-		if err != nil {
-			return Ack{}, nil, err
-		}
-		var a Ack
-		if a.Cursor, err = fr.i64(); err != nil {
-			return Ack{}, nil, err
-		}
-		if a.Inserted, err = fr.i64(); err != nil {
-			return Ack{}, nil, err
-		}
-		if a.StopOffset, err = fr.i64(); err != nil {
-			return Ack{}, nil, err
-		}
-		if status > 1 {
-			return Ack{}, nil, fmt.Errorf("hubsync: ack carries status %d, want 0 or 1", status)
-		}
-		if a.Cursor < 0 || a.Inserted < 0 || a.StopOffset < 0 {
-			return Ack{}, nil, fmt.Errorf("hubsync: ack cursor %d, inserted %d and stop offset %d must not be negative",
-				a.Cursor, a.Inserted, a.StopOffset)
-		}
-		stopLen, err := fr.u16()
-		if err != nil {
-			return Ack{}, nil, err
-		}
-		stop, err := fr.bytes(uint32(stopLen), maxMessageLen, "stop reason")
-		if err != nil {
-			return Ack{}, nil, err
-		}
-		a.Stopped = status == 1
-		a.Stop = string(stop)
-		return a, nil, nil
-	case markerError:
-		perr, err := readErrorFrame(fr)
-		if err != nil {
-			return Ack{}, nil, err
-		}
-		return Ack{}, perr, nil
-	default:
-		return Ack{}, nil, fmt.Errorf("hubsync: bad reply marker %q", marker)
+	var a Ack
+	if a.Cursor, err = fr.i64(); err != nil {
+		return Ack{}, err
 	}
+	if a.Inserted, err = fr.i64(); err != nil {
+		return Ack{}, err
+	}
+	if a.StopOffset, err = fr.i64(); err != nil {
+		return Ack{}, err
+	}
+	if status > 1 {
+		return Ack{}, fmt.Errorf("hubsync: ack carries status %d, want 0 or 1", status)
+	}
+	if a.Cursor < 0 || a.Inserted < 0 || a.StopOffset < 0 {
+		return Ack{}, fmt.Errorf("hubsync: ack cursor %d, inserted %d and stop offset %d must not be negative",
+			a.Cursor, a.Inserted, a.StopOffset)
+	}
+	stop, err := fr.bytes16(maxMessageLen, "stop reason")
+	if err != nil {
+		return Ack{}, err
+	}
+	a.Stopped = status == 1
+	a.Stop = string(stop)
+	return a, nil
 }
 
 func validateBatch(b Batch) error {
-	if b.DeviceID == "" || b.SourceID == "" {
-		return fmt.Errorf("hubsync: batch has an empty device or source ID")
+	if err := checkFields("batch", []boundedField{
+		{b.DeviceID, maxDeviceIDLen, "device ID"},
+		{b.SourceID, maxSourceIDLen, "source ID"},
+	}); err != nil {
+		return err
 	}
-	if len(b.DeviceID) > maxDeviceIDLen || len(b.SourceID) > maxSourceIDLen {
-		return fmt.Errorf("%w: batch identity exceeds its bound", ErrTooLarge)
-	}
-	if b.Start < 0 || b.End < b.Start {
-		return fmt.Errorf("hubsync: batch range [%d, %d) is invalid", b.Start, b.End)
-	}
-	if b.End-b.Start > MaxBatchBytes {
-		return fmt.Errorf("%w: batch spans %d bytes, want at most %d", ErrTooLarge, b.End-b.Start, MaxBatchBytes)
-	}
-	if len(b.Records) > MaxRecords {
-		return fmt.Errorf("%w: batch carries %d records, want at most %d", ErrTooLarge, len(b.Records), MaxRecords)
+	if err := checkBatchRange(b.Start, b.End, int64(len(b.Records))); err != nil {
+		return err
 	}
 	total := int64(0)
 	for i, r := range b.Records {
-		if int64(len(r.JSON)) > MaxRecordBytes {
-			return fmt.Errorf("%w: batch record %d is %d bytes, want at most %d",
-				ErrTooLarge, i, len(r.JSON), MaxRecordBytes)
+		size := int64(len(r.JSON))
+		if err := checkBatchRecord(i, r.Offset, size, total); err != nil {
+			return err
 		}
-		total += int64(len(r.JSON))
-		if total > MaxBatchBytes {
-			return fmt.Errorf("%w: batch records total %d bytes, want at most %d", ErrTooLarge, total, MaxBatchBytes)
-		}
+		total += size
 	}
 	return nil
 }
 
 func appendBatchHead(head []byte, b Batch) []byte {
-	head = appendLen16(head, b.DeviceID)
-	head = append(head, b.DeviceID...)
-	head = appendLen16(head, b.SourceID)
-	head = append(head, b.SourceID...)
-	var wide [8]byte
-	binary.BigEndian.PutUint64(wide[:], uint64(b.Start))
-	head = append(head, wide[:]...)
-	binary.BigEndian.PutUint64(wide[:], uint64(b.End))
-	head = append(head, wide[:]...)
+	head = appendStr16(head, b.DeviceID)
+	head = appendStr16(head, b.SourceID)
+	head = binary.BigEndian.AppendUint64(head, uint64(b.Start))
+	head = binary.BigEndian.AppendUint64(head, uint64(b.End))
 	return binary.BigEndian.AppendUint32(head, uint32(len(b.Records)))
+}
+
+func appendRecordHead(buf []byte, r Record) []byte {
+	buf = binary.BigEndian.AppendUint64(buf, uint64(r.Offset))
+	return binary.BigEndian.AppendUint32(buf, uint32(len(r.JSON)))
 }
 
 func appendRecordSection(section []byte, b Batch) []byte {
 	for _, r := range b.Records {
-		var rh [batchRecordFrameBytes]byte
-		binary.BigEndian.PutUint64(rh[:8], uint64(r.Offset))
-		binary.BigEndian.PutUint32(rh[8:], uint32(len(r.JSON)))
-		section = append(section, rh[:]...)
-		section = append(section, r.JSON...)
+		section = append(appendRecordHead(section, r), r.JSON...)
 	}
 	return section
 }
@@ -333,19 +307,16 @@ func WriteBatch(w io.Writer, b Batch) error {
 		return err
 	}
 	head := appendBatchHead([]byte{markerBatch, ProtocolVersion}, b)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write batch: %w", err)
+	if err := writeFrame(w, "batch", head); err != nil {
+		return err
 	}
 	for _, r := range b.Records {
-		var rh [batchRecordFrameBytes]byte
-		binary.BigEndian.PutUint64(rh[:8], uint64(r.Offset))
-		binary.BigEndian.PutUint32(rh[8:], uint32(len(r.JSON)))
-		if _, err := w.Write(rh[:]); err != nil {
-			return fmt.Errorf("hubsync: write batch: %w", err)
+		if err := writeFrame(w, "batch", appendRecordHead(nil, r)); err != nil {
+			return err
 		}
 		if len(r.JSON) > 0 {
-			if _, err := w.Write(r.JSON); err != nil {
-				return fmt.Errorf("hubsync: write batch: %w", err)
+			if err := writeFrame(w, "batch", r.JSON); err != nil {
+				return err
 			}
 		}
 	}
@@ -367,12 +338,8 @@ func WriteBatchCompressed(w io.Writer, b Batch) error {
 	}
 	head := appendBatchHead([]byte{markerZBatch, ProtocolVersion}, b)
 	head = binary.BigEndian.AppendUint64(head, uint64(len(section)))
-	head = binary.BigEndian.AppendUint32(head, uint32(len(comp)))
-	head = append(head, comp...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write batch: %w", err)
-	}
-	return nil
+	head = appendStr32(head, comp)
+	return writeFrame(w, "batch", head)
 }
 
 func WriteAck(w io.Writer, a Ack) error {
@@ -381,16 +348,9 @@ func WriteAck(w io.Writer, a Ack) error {
 		status = 1
 	}
 	head := []byte{markerAck, ProtocolVersion, status}
-	var wide [8]byte
 	for _, v := range []int64{a.Cursor, a.Inserted, a.StopOffset} {
-		binary.BigEndian.PutUint64(wide[:], uint64(v))
-		head = append(head, wide[:]...)
+		head = binary.BigEndian.AppendUint64(head, uint64(v))
 	}
-	stop := truncate(a.Stop, maxMessageLen)
-	head = appendLen16(head, stop)
-	head = append(head, stop...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write ack: %w", err)
-	}
-	return nil
+	head = appendStr16(head, truncate(a.Stop, maxMessageLen))
+	return writeFrame(w, "ack", head)
 }
