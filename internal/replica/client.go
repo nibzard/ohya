@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -279,15 +278,7 @@ func (c *syncer) applySeed(resp *http.Response) (State, error) {
 		}
 	}
 	if wantDB == "" {
-		if err := VerifySQLiteAndFTS(c.ctx, staged.path); err != nil {
-			return State{}, err
-		}
-		for _, suffix := range []string{"-wal", "-shm"} {
-			if err := os.Remove(staged.path + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return State{}, err
-			}
-		}
-		if gotDB, err = FileSHA256(staged.path); err != nil {
+		if gotDB, err = staged.verify(c.ctx); err != nil {
 			return State{}, err
 		}
 	}
@@ -430,15 +421,7 @@ func (s *deltaSession) publish(ctx context.Context, env deltaEnvelope, hook func
 		return State{}, errDigestMismatch
 	}
 	if s.dbSHA == "" && s.stateSHA == "" {
-		if err := VerifySQLiteAndFTS(ctx, s.staged.path); err != nil {
-			return State{}, err
-		}
-		for _, suffix := range []string{"-wal", "-shm"} {
-			if err := os.Remove(s.staged.path + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return State{}, err
-			}
-		}
-		if got, err = FileSHA256(s.staged.path); err != nil {
+		if got, err = s.staged.verify(ctx); err != nil {
 			return State{}, err
 		}
 	}

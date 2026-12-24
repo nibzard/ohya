@@ -335,6 +335,25 @@ func (s *stagedFile) discard() {
 	}
 }
 
+func (s *stagedFile) verify(ctx context.Context) (sum string, err error) {
+	if err := VerifySQLiteAndFTS(ctx, s.path); err != nil {
+		return "", err
+	}
+	if err := removeSidecars(s.path); err != nil {
+		return "", err
+	}
+	return FileSHA256(s.path)
+}
+
+func removeSidecars(dbPath string) error {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if err := os.Remove(dbPath + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *stagedFile) publish(st State, hook func() error) error {
 	if err := s.file.Sync(); err != nil {
 		return err
@@ -449,10 +468,8 @@ func FileSHA256(path string) (string, error) {
 }
 
 func publishDBFile(staging, dst string) error {
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if err := os.Remove(dst + suffix); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
+	if err := removeSidecars(dst); err != nil {
+		return err
 	}
 	return durablefile.Replace(staging, dst)
 }
