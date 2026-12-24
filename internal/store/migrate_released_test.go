@@ -536,8 +536,9 @@ func assertQueryIndexesServeTheirLookups(t *testing.T, q purgeQuerier, namespace
 		{
 			name:  "device lookup",
 			query: deviceKnownQuery,
-			args:  []any{deviceHex, deviceHex, deviceHex, deviceHex},
+			args:  []any{deviceHex, deviceHex, deviceHex, deviceHex, deviceHex},
 			wants: []string{
+				"INDEX purged_sources_device_agent (device_id=?)",
 				"INDEX sources_device_agent (device_id=?)",
 				"INDEX sessions_device (device_id=?)",
 				"INDEX event_annotations_writer (writer_id=?)",
