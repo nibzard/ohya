@@ -1,14 +1,16 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +24,7 @@ const (
 	usageDefaultDeadln = 120 * time.Second
 	usageMaxSessions   = 5000
 	usageMaxCalls      = 20000
+	usageShownKeys     = 8
 	usageClaudeAgent   = "claude-code"
 	usageCodexAgent    = "codex"
 	usageOhyaserver    = "ohya"
@@ -314,15 +317,8 @@ func usageDetail(calls []usageCall) []usageCallDetail {
 		}
 		details = append(details, d)
 	}
-	sort.Slice(details, func(i, j int) bool {
-		a, b := details[i], details[j]
-		if a.Time != b.Time {
-			return a.Time < b.Time
-		}
-		if a.Agent != b.Agent {
-			return a.Agent < b.Agent
-		}
-		return a.SessionID < b.SessionID
+	slices.SortFunc(details, func(a, b usageCallDetail) int {
+		return cmp.Or(cmp.Compare(a.Time, b.Time), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.SessionID, b.SessionID))
 	})
 	return details
 }
@@ -435,51 +431,24 @@ func transcriptSection(calls []usageCall, available, starts []usageSession, incl
 			Devices:  int64(len(agentToolDevices[key])),
 		})
 	}
-	sort.Slice(section.ByAgentTool, func(i, j int) bool {
-		a, b := section.ByAgentTool[i], section.ByAgentTool[j]
-		if a.Agent != b.Agent {
-			return a.Agent < b.Agent
-		}
-		return a.Tool < b.Tool
+	slices.SortFunc(section.ByAgentTool, func(a, b usageAgentTool) int {
+		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.Tool, b.Tool))
 	})
 	for row, n := range agentWeekCalls {
 		row.Calls = n
 		section.ByAgentDeviceWeek = append(section.ByAgentDeviceWeek, row)
 	}
-	sort.Slice(section.ByAgentDeviceWeek, func(i, j int) bool {
-		a, b := section.ByAgentDeviceWeek[i], section.ByAgentDeviceWeek[j]
-		if a.Agent != b.Agent {
-			return a.Agent < b.Agent
-		}
-		if a.DeviceID != b.DeviceID {
-			return a.DeviceID < b.DeviceID
-		}
-		if a.Week != b.Week {
-			return a.Week < b.Week
-		}
-		return a.Tool < b.Tool
+	slices.SortFunc(section.ByAgentDeviceWeek, func(a, b usageAgentWeek) int {
+		return cmp.Or(cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.DeviceID, b.DeviceID), cmp.Compare(a.Week, b.Week), cmp.Compare(a.Tool, b.Tool))
 	})
-	for key, n := range outcomeCalls {
-		section.Outcomes = append(section.Outcomes, usageToolCount{Tool: key.Tool, Key: key.Key, Calls: n})
-	}
-	sort.Slice(section.Outcomes, func(i, j int) bool {
-		a, b := section.Outcomes[i], section.Outcomes[j]
-		if a.Tool != b.Tool {
-			return a.Tool < b.Tool
-		}
-		return a.Key < b.Key
-	})
-	for tool, values := range latencies {
-		section.LatencyMS = append(section.LatencyMS, latencyStat(tool, values))
-	}
-	sort.Slice(section.LatencyMS, func(i, j int) bool { return section.LatencyMS[i].Tool < section.LatencyMS[j].Tool })
-	for tool, values := range resultSizes {
-		sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+	section.Outcomes = sortedToolCounts(outcomeCalls)
+	section.LatencyMS = latencyStats(latencies)
+	for _, tool := range slices.Sorted(maps.Keys(resultSizes)) {
+		values := resultSizes[tool]
 		section.ResultBytes = append(section.ResultBytes, usageResultSize{
-			Tool: tool, N: len(values), MaxBytes: values[len(values)-1],
+			Tool: tool, N: len(values), MaxBytes: slices.Max(values),
 		})
 	}
-	sort.Slice(section.ResultBytes, func(i, j int) bool { return section.ResultBytes[i].Tool < section.ResultBytes[j].Tool })
 	section.RawJSONCalls = rawJSONCalls
 	section.SessionsWithCalls = int64(len(sessionsWithCalls))
 
@@ -489,35 +458,47 @@ func transcriptSection(calls []usageCall, available, starts []usageSession, incl
 			claudeCalled[sessionID] = true
 		}
 	}
-	availability := usageAvailability{
+	section.ToolsAvailable = usageAvailability{
 		Agent:             usageClaudeAgent,
 		AvailableSessions: int64(len(available)),
 		Note:              "codex transcripts do not record tool availability; Claude Code prompt snapshots and deferred tool deltas list the tools",
 	}
-	var availableCalled int64
 	for _, session := range available {
-		if claudeCalled[session.ID] {
-			availableCalled++
+		if !claudeCalled[session.ID] {
+			section.ToolsAvailable.AvailableUnusedSessions++
 		}
 	}
-	availability.AvailableUnusedSessions = max(0, availability.AvailableSessions-availableCalled)
-	section.ToolsAvailable = availability
 	if includeClasses {
 		section.BySessionClass, section.ByTriggerClass = usageClassCounts(available, starts, claudeCalled)
 	}
 	return section
 }
 
-func latencyStat(tool string, values []float64) usageLatency {
-	sorted := append([]float64(nil), values...)
-	sort.Float64s(sorted)
-	return usageLatency{
-		Tool: tool,
-		N:    len(sorted),
-		P50:  percentile(sorted, 0.50),
-		P95:  percentile(sorted, 0.95),
-		Max:  sorted[len(sorted)-1],
+func sortedToolCounts(counts map[usageToolCount]int64) []usageToolCount {
+	var out []usageToolCount
+	for row, n := range counts {
+		row.Calls = n
+		out = append(out, row)
 	}
+	slices.SortFunc(out, func(a, b usageToolCount) int {
+		return cmp.Or(cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.Key, b.Key))
+	})
+	return out
+}
+
+func latencyStats(byTool map[string][]float64) []usageLatency {
+	var out []usageLatency
+	for _, tool := range slices.Sorted(maps.Keys(byTool)) {
+		sorted := slices.Sorted(slices.Values(byTool[tool]))
+		out = append(out, usageLatency{
+			Tool: tool,
+			N:    len(sorted),
+			P50:  percentile(sorted, 0.50),
+			P95:  percentile(sorted, 0.95),
+			Max:  sorted[len(sorted)-1],
+		})
+	}
+	return out
 }
 
 func percentile(sorted []float64, fraction float64) float64 {
@@ -525,13 +506,7 @@ func percentile(sorted []float64, fraction float64) float64 {
 		return 0
 	}
 	rank := int(math.Ceil(fraction * float64(len(sorted))))
-	if rank < 1 {
-		rank = 1
-	}
-	if rank > len(sorted) {
-		rank = len(sorted)
-	}
-	return sorted[rank-1]
+	return sorted[min(max(rank, 1), len(sorted))-1]
 }
 
 func isoWeek(ms int64) string {
@@ -544,11 +519,8 @@ func sortedKeyCounts(counts map[string]int64) []usageKeyCount {
 	for key, n := range counts {
 		out = append(out, usageKeyCount{Key: key, Calls: n})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Calls != out[j].Calls {
-			return out[i].Calls > out[j].Calls
-		}
-		return out[i].Key < out[j].Key
+	slices.SortFunc(out, func(a, b usageKeyCount) int {
+		return cmp.Or(cmp.Compare(b.Calls, a.Calls), cmp.Compare(a.Key, b.Key))
 	})
 	return out
 }
@@ -598,12 +570,7 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 		for _, row := range report.Transcript.Outcomes {
 			byTool[row.Tool] = append(byTool[row.Tool], fmt.Sprintf("%s %d", neutralizeControl(row.Key), row.Calls))
 		}
-		tools := make([]string, 0, len(byTool))
-		for tool := range byTool {
-			tools = append(tools, tool)
-		}
-		sort.Strings(tools)
-		for _, tool := range tools {
+		for _, tool := range slices.Sorted(maps.Keys(byTool)) {
 			fmt.Fprintf(w, " %s: %s;", neutralizeControl(tool), strings.Join(byTool[tool], ", "))
 		}
 		fmt.Fprintln(w)
@@ -687,28 +654,8 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 		}
 		fmt.Fprintf(w, "  rows %d  result max %d B  fts calls %d  raw_json calls %d\n",
 			report.Server.Rows, report.Server.ResultBytesMax, report.Server.FTSCalls, report.Server.RawJSONCalls)
-		if len(report.Server.Reads) > 0 {
-			var parts []string
-			for i, read := range report.Server.Reads {
-				if i >= 8 {
-					parts = append(parts, "…")
-					break
-				}
-				parts = append(parts, fmt.Sprintf("%s %d", read.Key, read.Calls))
-			}
-			fmt.Fprintf(w, "  reads: %s\n", strings.Join(parts, ", "))
-		}
-		if len(report.Server.Functions) > 0 {
-			var parts []string
-			for i, function := range report.Server.Functions {
-				if i >= 8 {
-					parts = append(parts, "…")
-					break
-				}
-				parts = append(parts, fmt.Sprintf("%s %d", function.Key, function.Calls))
-			}
-			fmt.Fprintf(w, "  functions: %s\n", strings.Join(parts, ", "))
-		}
+		writeKeyCounts(w, "reads", report.Server.Reads)
+		writeKeyCounts(w, "functions", report.Server.Functions)
 		if report.Server.AnnotateOps != nil {
 			fmt.Fprintf(w, "  annotate ops: upsert %d  delete %d\n",
 				report.Server.AnnotateOps.Upsert, report.Server.AnnotateOps.Delete)
@@ -720,6 +667,20 @@ func renderUsageText(w io.Writer, report *usageReport, stateDir string) {
 			fmt.Fprintf(w, "  %s\n", note)
 		}
 	}
+}
+
+func writeKeyCounts(w io.Writer, label string, counts []usageKeyCount) {
+	if len(counts) == 0 {
+		return
+	}
+	var parts []string
+	for _, count := range counts[:min(len(counts), usageShownKeys)] {
+		parts = append(parts, fmt.Sprintf("%s %d", count.Key, count.Calls))
+	}
+	if len(counts) > usageShownKeys {
+		parts = append(parts, "…")
+	}
+	fmt.Fprintf(w, "  %s: %s\n", label, strings.Join(parts, ", "))
 }
 
 func renderUsageClassTable(w io.Writer, s cliStyle, rows []usageClassCount) {

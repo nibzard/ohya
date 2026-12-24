@@ -2,13 +2,14 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 
 	"github.com/nibzard/ohya/internal/observe"
 )
@@ -19,74 +20,49 @@ func collectServerUsage(stateDir string, window usageWindow) (*usageServer, erro
 	if err != nil {
 		return nil, err
 	}
-	server := &usageServer{}
+	server := &usageServer{Found: len(matches) > 0}
+	tally := usageServerTally{
+		weeks:     map[usageServerWeek]int64{},
+		outcomes:  map[usageToolCount]int64{},
+		reads:     map[string]int64{},
+		functions: map[string]int64{},
+		latencies: map[string][]float64{},
+	}
 	instances := map[string]bool{}
-	weekCalls := map[usageServerWeek]int64{}
-	outcomeCalls := map[usageToolCount]int64{}
-	readCalls := map[string]int64{}
-	functionCalls := map[string]int64{}
-	latencies := map[string][]float64{}
 	var readErrs []error
 	for _, path := range matches {
-		instance := filepath.Base(filepath.Dir(path))
-		if !instances[instance] {
-			instances[instance] = true
-			server.Instances++
-		}
-		if err := readUsageFile(path, window, server, weekCalls, outcomeCalls, readCalls, functionCalls, latencies); err != nil {
+		instances[filepath.Dir(path)] = true
+		if err := readUsageFile(path, window, server, tally); err != nil {
 			readErrs = append(readErrs, fmt.Errorf("%s: %w", path, err))
 		}
 	}
-	server.Found = len(matches) > 0
-	for row, n := range weekCalls {
+	server.Instances = int64(len(instances))
+	for row, n := range tally.weeks {
 		row.Calls = n
 		server.ByToolClientWeek = append(server.ByToolClientWeek, row)
 	}
-	sort.Slice(server.ByToolClientWeek, func(i, j int) bool {
-		a, b := server.ByToolClientWeek[i], server.ByToolClientWeek[j]
-		if a.Tool != b.Tool {
-			return a.Tool < b.Tool
-		}
-		if a.Client != b.Client {
-			return a.Client < b.Client
-		}
-		if a.Path != b.Path {
-			return a.Path < b.Path
-		}
-		return a.Week < b.Week
+	slices.SortFunc(server.ByToolClientWeek, func(a, b usageServerWeek) int {
+		return cmp.Or(cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.Client, b.Client), cmp.Compare(a.Path, b.Path), cmp.Compare(a.Week, b.Week))
 	})
-	for key, n := range outcomeCalls {
-		server.Outcomes = append(server.Outcomes, usageToolCount{Tool: key.Tool, Key: key.Key, Calls: n})
-	}
-	sort.Slice(server.Outcomes, func(i, j int) bool {
-		a, b := server.Outcomes[i], server.Outcomes[j]
-		if a.Tool != b.Tool {
-			return a.Tool < b.Tool
-		}
-		return a.Key < b.Key
-	})
-	server.Reads = sortedKeyCounts(readCalls)
-	server.Functions = sortedKeyCounts(functionCalls)
-	for tool, values := range latencies {
-		server.LatencyMS = append(server.LatencyMS, latencyStat(tool, values))
-	}
-	sort.Slice(server.LatencyMS, func(i, j int) bool { return server.LatencyMS[i].Tool < server.LatencyMS[j].Tool })
+	server.Outcomes = sortedToolCounts(tally.outcomes)
+	server.Reads = sortedKeyCounts(tally.reads)
+	server.Functions = sortedKeyCounts(tally.functions)
+	server.LatencyMS = latencyStats(tally.latencies)
 	return server, errors.Join(readErrs...)
 }
 
-func readUsageFile(
-	path string,
-	window usageWindow,
-	server *usageServer,
-	weekCalls map[usageServerWeek]int64,
-	outcomeCalls map[usageToolCount]int64,
-	readCalls map[string]int64,
-	functionCalls map[string]int64,
-	latencies map[string][]float64,
-) error {
+type usageServerTally struct {
+	weeks     map[usageServerWeek]int64
+	outcomes  map[usageToolCount]int64
+	reads     map[string]int64
+	functions map[string]int64
+	latencies map[string][]float64
+}
+
+func readUsageFile(path string, window usageWindow, server *usageServer, tally usageServerTally) error {
 	file, err := os.Open(path)
 	if err != nil {
-		return fmt.Errorf("open %s: %w", path, err)
+		return err
 	}
 	defer file.Close()
 	scanner := bufio.NewScanner(io.LimitReader(file, 64<<20))
@@ -102,28 +78,26 @@ func readUsageFile(
 		}
 		server.Records++
 		server.Rows += record.Rows
-		if record.ResultBytes > server.ResultBytesMax {
-			server.ResultBytesMax = record.ResultBytes
-		}
+		server.ResultBytesMax = max(server.ResultBytesMax, record.ResultBytes)
 		if record.FTS {
 			server.FTSCalls++
 		}
-		weekCalls[usageServerWeek{
+		tally.weeks[usageServerWeek{
 			Tool:   record.Tool,
 			Client: record.Client,
 			Path:   record.Path,
 			Week:   isoWeek(record.TimeMS),
 		}]++
-		outcomeCalls[usageToolCount{Tool: record.Tool, Key: record.Outcome}]++
-		latencies[record.Tool] = append(latencies[record.Tool], record.PhaseMS.TotalMS)
+		tally.outcomes[usageToolCount{Tool: record.Tool, Key: record.Outcome}]++
+		tally.latencies[record.Tool] = append(tally.latencies[record.Tool], record.PhaseMS.TotalMS)
 		for _, read := range record.Reads {
-			readCalls[read]++
+			tally.reads[read]++
 			if read == "events.raw_json" || read == "events_settled.raw_json" {
 				server.RawJSONCalls++
 			}
 		}
 		for _, function := range record.Functions {
-			functionCalls[function]++
+			tally.functions[function]++
 		}
 		if record.AnnotateOps != nil {
 			if server.AnnotateOps == nil {

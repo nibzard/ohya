@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -87,10 +89,7 @@ func usageSessionRows(ctx context.Context, reader *sql.DB, query string, args ..
 			&session.StartedAtMS, &session.LastEventMS, &session.FirstPrompt); err != nil {
 			return nil, ctxErr(ctx, err)
 		}
-		session.Project = repo
-		if session.Project == "" {
-			session.Project = cwd
-		}
+		session.Project = cmp.Or(repo, cwd)
 		sessions = append(sessions, session)
 	}
 	if err := rows.Err(); err != nil {
@@ -128,11 +127,8 @@ func usageClassCounts(available, starts []usageSession, called map[string]bool) 
 		}
 	}
 	for _, sessions := range history {
-		sort.Slice(sessions, func(i, j int) bool {
-			if sessions[i].LastEventMS != sessions[j].LastEventMS {
-				return sessions[i].LastEventMS < sessions[j].LastEventMS
-			}
-			return sessions[i].ID < sessions[j].ID
+		slices.SortFunc(sessions, func(a, b usageSession) int {
+			return cmp.Or(cmp.Compare(a.LastEventMS, b.LastEventMS), cmp.Compare(a.ID, b.ID))
 		})
 	}
 	for _, session := range available {

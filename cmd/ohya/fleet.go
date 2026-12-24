@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
@@ -9,7 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -286,21 +287,9 @@ func collectFleetReport(ctx context.Context, dbPath string, window usageWindow, 
 	for _, entry := range tasks {
 		report.Tasks = append(report.Tasks, *entry)
 	}
-	sort.Slice(report.Tasks, func(i, j int) bool {
-		a, b := report.Tasks[i], report.Tasks[j]
-		if ra, rb := fleetStateRank(a.State), fleetStateRank(b.State); ra != rb {
-			return ra < rb
-		}
-		if a.lastMS != b.lastMS {
-			return a.lastMS > b.lastMS
-		}
-		if a.Task != b.Task {
-			return a.Task < b.Task
-		}
-		if a.Title != b.Title {
-			return a.Title < b.Title
-		}
-		return a.LastRunSession < b.LastRunSession
+	slices.SortFunc(report.Tasks, func(a, b fleetTask) int {
+		return cmp.Or(cmp.Compare(fleetStateRank(a.State), fleetStateRank(b.State)), cmp.Compare(b.lastMS, a.lastMS),
+			cmp.Compare(a.Task, b.Task), cmp.Compare(a.Title, b.Title), cmp.Compare(a.LastRunSession, b.LastRunSession))
 	})
 	return report, nil
 }
