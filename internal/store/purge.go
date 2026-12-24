@@ -8,14 +8,14 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/nibzard/ohya/internal/record"
 )
 
-const syntheticNativePrefix = "ohya-synthetic:"
-
-const SyntheticNativeIDGLOB = "'" + syntheticNativePrefix + "*'"
+const SyntheticNativeIDGLOB = "'" + record.SyntheticNativeIDPrefix + "*'"
 
 func isSyntheticNativeID(nativeID string) bool {
-	return strings.HasPrefix(nativeID, syntheticNativePrefix)
+	return strings.HasPrefix(nativeID, record.SyntheticNativeIDPrefix)
 }
 
 var ErrSourcePurged = errors.New("store: source was purged by the owner")

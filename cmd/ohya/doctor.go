@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/events"
 	"github.com/nibzard/ohya/internal/hubsync"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
@@ -88,7 +88,7 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 		"hub database `path`")
 	state := c.fs.String("state", "",
 		"state `directory` to inspect: device identity, pairing credential, source checkpoints; defaults to the database directory")
-	maxRecordBytes := c.fs.Int64("max-record-bytes", claudecode.DefaultMaxRecordBytes,
+	maxRecordBytes := c.fs.Int64("max-record-bytes", record.DefaultMaxBytes,
 		fmt.Sprintf("record size `bound` the stop check parses with, at most %d; pass the bound ingestion last ran with (docs/adr/0004)", int64(doctorMaxRecordBytes)))
 	deep := c.fs.Bool("deep", false, "also verify events_fts against the events table; copies the database to a temporary file under TMPDIR")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text findings (docs/adr/0005)")

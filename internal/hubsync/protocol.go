@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/workspace"
 )
 
@@ -21,7 +21,7 @@ const (
 	maxMessageLen  = 1024
 	maxSecretLen   = 128
 
-	MaxRecordBytes = claudecode.DefaultMaxRecordBytes
+	MaxRecordBytes = record.DefaultMaxBytes
 
 	MaxBatchBytes = 64 << 20
 

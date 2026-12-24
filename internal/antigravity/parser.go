@@ -1,26 +1,19 @@
 package antigravity
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
-	"unicode/utf8"
+
+	"github.com/nibzard/ohya/internal/record"
 )
 
 const AgentName = "antigravity"
 
-const SyntheticNativeIDPrefix = "ohya-synthetic:"
-
 const OutputVersion = 1
-
-const DefaultMaxRecordBytes = 32 << 20
 
 var ErrNoNative = errors.New("antigravity: no conversation id available from Options.Native, Options.SourcePath, or Options.SourceScope")
 
@@ -65,16 +58,6 @@ type Result struct {
 	Native  string
 }
 
-type ParseError struct {
-	Offset         int64
-	Reason         string
-	RecordTooLarge bool
-}
-
-func (e *ParseError) Error() string {
-	return fmt.Sprintf("antigravity: source stops at offset %d: %s", e.Offset, e.Reason)
-}
-
 const transcriptSuffix = "/.system_generated/logs/" + transcriptFileName
 
 func ConversationIDFromPath(sourcePath string) string {
@@ -101,91 +84,36 @@ func resolveNative(o Options, base int64) (string, error) {
 		return id, nil
 	}
 	if o.SourceScope != "" {
-		return SyntheticNativeIDPrefix + o.SourceScope, nil
+		return record.SyntheticNativeIDPrefix + o.SourceScope, nil
 	}
 	return "", ErrNoNative
 }
 
 func Parse(data []byte, base int64, o Options) (Result, error) {
-	limit := o.MaxRecordBytes
-	if limit <= 0 {
-		limit = DefaultMaxRecordBytes
-	}
 	res := Result{Cursor: base}
 	native, nerr := resolveNative(o, base)
 	if nerr != nil && len(data) > 0 {
 		return res, nerr
 	}
 	res.Native = native
-	rel := 0
-	for rel < len(data) {
-		idx := bytes.IndexByte(data[rel:], '\n')
-		if idx < 0 {
-			if int64(len(data)-rel) > limit {
-				return res, &ParseError{
-					Offset:         base + int64(rel),
-					Reason:         fmt.Sprintf("incomplete record already exceeds the %d-byte record size limit", limit),
-					RecordTooLarge: true,
-				}
-			}
-			return res, nil
-		}
-		line := data[rel : rel+idx]
-		offset := base + int64(rel)
-		if int64(len(line)) > limit {
-			return res, &ParseError{
-				Offset:         offset,
-				Reason:         fmt.Sprintf("record exceeds the %d-byte record size limit", limit),
-				RecordTooLarge: true,
-			}
-		}
-		rec, err := parseRecord(line, offset, native)
+	var err error
+	res.Cursor, err = record.Scan("antigravity", data, base, o.MaxRecordBytes, func(line record.Line) error {
+		rec, err := parseRecord(line, native)
 		if err != nil {
-			return res, err
+			return err
 		}
-		rec.End = offset + int64(len(line)) + 1
 		res.Records = append(res.Records, rec)
-		rel += idx + 1
-		res.Cursor = rec.End
-	}
-	return res, nil
+		return nil
+	})
+	return res, err
 }
 
-func decodeObject(line []byte, offset int64) (map[string]any, error) {
-	if !utf8.Valid(line) {
-		return nil, &ParseError{Offset: offset, Reason: "record is not valid UTF-8"}
-	}
-	dec := json.NewDecoder(bytes.NewReader(line))
-	dec.UseNumber()
-	var obj map[string]any
-	if err := dec.Decode(&obj); err != nil {
-		if _, ok := err.(*json.UnmarshalTypeError); ok {
-			return nil, &ParseError{Offset: offset, Reason: "record is not a JSON object"}
-		}
-		return nil, &ParseError{Offset: offset, Reason: "record is not valid JSON"}
-	}
-	if obj == nil {
-		return nil, &ParseError{Offset: offset, Reason: "record is not a JSON object"}
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, &ParseError{Offset: offset, Reason: "record has content after the JSON object"}
-	}
-	return obj, nil
-}
-
-func parseRecord(line []byte, offset int64, native string) (Record, error) {
-	obj, err := decodeObject(line, offset)
-	if err != nil {
-		return Record{}, err
-	}
-	rec := Record{
-		Offset: offset,
-		Raw:    string(line),
-		Native: native,
-	}
+func parseRecord(line record.Line, native string) (Record, error) {
+	obj := line.Object
+	rec := Record{Offset: line.Offset, End: line.End, Raw: line.Raw, Native: native}
 	md := map[string]any{}
 
-	rawType, _ := stringValue(obj, "type")
+	rawType, _ := record.String(obj, "type")
 	if mapped, ok := knownTypes[rawType]; ok {
 		rec.Kind = mapped
 	} else {
@@ -195,35 +123,30 @@ func parseRecord(line []byte, offset int64, native string) (Record, error) {
 		}
 	}
 
-	if src, ok := stringValue(obj, "source"); ok && src != "" {
+	if src, ok := record.String(obj, "source"); ok && src != "" {
 		md["source"] = src
 	}
-	if st, ok := stringValue(obj, "status"); ok && st != "" {
+	if st, ok := record.String(obj, "status"); ok && st != "" {
 		md["status"] = st
 	}
-	if step, ok := int64Value(obj, "step_index"); ok {
+	if step, ok := record.Int64(obj, "step_index"); ok {
 		md["stepIndex"] = step
 		rec.MessageID = "step-" + strconv.FormatInt(step, 10)
 	}
 
-	if ts, ok := stringValue(obj, "created_at"); ok {
-		if parsed, err := time.Parse(time.RFC3339Nano, ts); err == nil {
-			rec.TimeMS = parsed.UnixMilli()
-			rec.HasTime = true
-		}
-	}
+	rec.TimeMS, rec.HasTime = record.TimeMS(obj, "created_at")
 
 	switch rec.Kind {
 	case "user_input":
 		rec.Role = "user"
-		content, _ := stringValue(obj, "content")
+		content, _ := record.String(obj, "content")
 		clean := extractUserRequest(content)
 		rec.Text = clean
 		rec.Prompt = clean
 	case "planner_response":
 		rec.Role = "assistant"
-		rec.Model, _ = stringValue(obj, "model")
-		content, _ := stringValue(obj, "content")
+		rec.Model, _ = record.String(obj, "model")
+		content, _ := record.String(obj, "content")
 		text, tool, names := normalizePlannerContent(content, obj["tool_calls"])
 		rec.Text = text
 		rec.ToolName = tool
@@ -233,33 +156,33 @@ func parseRecord(line []byte, offset int64, native string) (Record, error) {
 		if usage := extractUsage(obj); len(usage) > 0 {
 			rec.Usage = usage
 			if rec.MessageID == "" {
-				rec.MessageID = "offset-" + strconv.FormatInt(offset, 10)
+				rec.MessageID = "offset-" + strconv.FormatInt(line.Offset, 10)
 			}
 		}
 	case "generic":
 		rec.Role = "tool"
-		rec.Text, _ = stringValue(obj, "content")
+		rec.Text, _ = record.String(obj, "content")
 		if types := extractMediaTypes(obj["media"]); len(types) > 0 {
 			md["mediaTypes"] = types
 		}
 	case "system_message":
 		rec.Role = "system"
-		if content, ok := stringValue(obj, "content"); ok {
+		if content, ok := record.String(obj, "content"); ok {
 			rec.Cwd = extractWorkingDirectory(content)
 		}
 	case "checkpoint":
 		rec.Role = "system"
-		rec.Text, _ = stringValue(obj, "content")
+		rec.Text, _ = record.String(obj, "content")
 		if usage := extractUsage(obj); len(usage) > 0 {
 			rec.Usage = usage
 			if rec.MessageID == "" {
-				rec.MessageID = "offset-" + strconv.FormatInt(offset, 10)
+				rec.MessageID = "offset-" + strconv.FormatInt(line.Offset, 10)
 			}
 		}
 	case "error_message":
 		rec.Role = "system"
-		content, _ := stringValue(obj, "content")
-		errMsg, _ := stringValue(obj, "error")
+		content, _ := record.String(obj, "content")
+		errMsg, _ := record.String(obj, "error")
 		if errMsg != "" {
 			md["error"] = errMsg
 		}
@@ -270,12 +193,9 @@ func parseRecord(line []byte, offset int64, native string) (Record, error) {
 		}
 	}
 
-	b, err := json.Marshal(md)
-	if err != nil {
-		return Record{}, &ParseError{Offset: offset, Reason: "record observations cannot be serialized"}
-	}
-	rec.Metadata = string(b)
-	return rec, nil
+	var err error
+	rec.Metadata, err = record.Metadata(md)
+	return rec, err
 }
 
 func extractUserRequest(content string) string {
@@ -315,18 +235,13 @@ func normalizePlannerContent(content string, rawCalls any) (text string, tool st
 		if !ok {
 			continue
 		}
-		name, _ := stringValue(call, "name")
+		name, _ := record.String(call, "name")
 		if name != "" {
 			names = append(names, name)
 		}
-		if args, ok := call["args"]; ok && args != nil {
-			if name != "" {
-				parts = append(parts, name+" "+compactJSON(args))
-			} else {
-				parts = append(parts, compactJSON(args))
-			}
-		} else if name != "" {
-			parts = append(parts, name)
+		args := call["args"]
+		if call := record.CallText(name, args, args != nil); call != "" {
+			parts = append(parts, call)
 		}
 	}
 	if len(names) == 1 {
@@ -336,9 +251,9 @@ func normalizePlannerContent(content string, rawCalls any) (text string, tool st
 }
 
 func extractUsage(obj map[string]any) json.RawMessage {
-	inTok, hasIn := int64Value(obj, "input_tokens")
-	cacheTok, hasCache := int64Value(obj, "cache_read_tokens")
-	outTok, hasOut := int64Value(obj, "output_tokens")
+	inTok, hasIn := record.Int64(obj, "input_tokens")
+	cacheTok, hasCache := record.Int64(obj, "cache_read_tokens")
+	outTok, hasOut := record.Int64(obj, "output_tokens")
 	if !hasIn && !hasCache && !hasOut {
 		return nil
 	}
@@ -371,44 +286,9 @@ func extractMediaTypes(raw any) []string {
 		if !ok {
 			continue
 		}
-		if mime, ok := stringValue(m, "mime_type"); ok && mime != "" {
+		if mime, ok := record.String(m, "mime_type"); ok && mime != "" {
 			types = append(types, mime)
 		}
 	}
 	return types
-}
-
-func compactJSON(v any) string {
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	if err := enc.Encode(v); err != nil {
-		return ""
-	}
-	return strings.TrimSuffix(buf.String(), "\n")
-}
-
-func stringValue(m map[string]any, key string) (string, bool) {
-	v, ok := m[key]
-	if !ok {
-		return "", false
-	}
-	s, ok := v.(string)
-	return s, ok
-}
-
-func int64Value(m map[string]any, key string) (int64, bool) {
-	v, ok := m[key]
-	if !ok {
-		return 0, false
-	}
-	n, ok := v.(json.Number)
-	if !ok {
-		return 0, false
-	}
-	i, err := n.Int64()
-	if err != nil {
-		return 0, false
-	}
-	return i, true
 }

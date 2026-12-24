@@ -14,6 +14,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/opencode"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -58,7 +59,7 @@ func (f *openCodeFixture) ingest() string {
 	err := runIngest(context.Background(), ingestOptions{
 		dbPath: f.hub, stateDir: f.state,
 		roots:    []agentRoot{{agent: opencode.AgentName, flag: "opencode-db", dirs: []agentDir{{dir: f.path, optional: true}}, database: f.path}},
-		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: record.DefaultMaxBytes,
 		stdout: &stdout, stderr: &stderr,
 	})
 	if err != nil {
@@ -189,7 +190,7 @@ func TestIngestOpenCodeReportsUnsupportedDatabaseAndKeepsGoing(t *testing.T) {
 	err := runIngest(context.Background(), ingestOptions{
 		dbPath: f.hub, stateDir: f.state,
 		roots:    []agentRoot{{agent: opencode.AgentName, flag: "opencode-db", dirs: []agentDir{{dir: f.path, optional: true}}, database: f.path}},
-		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: record.DefaultMaxBytes,
 		stdout: &stdout, stderr: &stderr,
 	})
 	if err != errDegraded {
@@ -208,7 +209,7 @@ func TestIngestOpenCodeHonorsExclude(t *testing.T) {
 		dbPath: f.hub, stateDir: f.state,
 		roots:    []agentRoot{{agent: opencode.AgentName, flag: "opencode-db", dirs: []agentDir{{dir: f.path, optional: true}}, database: f.path}},
 		excludes: excludeGlobs{filepath.Join(filepath.Dir(f.path), "*.db")},
-		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+		interval: time.Second, once: true, allowEmpty: true, maxRecordBytes: record.DefaultMaxBytes,
 		stdout: &stdout, stderr: &stderr,
 	})
 	if err == nil {
@@ -227,7 +228,7 @@ func TestOpenCodeSkippedSessionDegradesIngestAndStatus(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	observer := observertest.New()
 	err := runIngest(t.Context(), ingestOptions{
-		dbPath: f.hub, stateDir: f.state, once: true, jsonOut: true, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+		dbPath: f.hub, stateDir: f.state, once: true, jsonOut: true, maxRecordBytes: record.DefaultMaxBytes,
 		roots:  []agentRoot{{agent: opencode.AgentName, database: f.path}},
 		stdout: &stdout, stderr: &stderr, observer: observer,
 	})
@@ -280,7 +281,7 @@ func TestIngestRejectsAnExplicitMissingOpenCodeDatabase(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := runIngest(context.Background(), ingestOptions{
 				dbPath: e.dbPath, stateDir: e.stateDir, roots: roots,
-				interval: time.Second, once: true, allowEmpty: tc.allowEmpty, maxRecordBytes: opencode.DefaultMaxRecordBytes,
+				interval: time.Second, once: true, allowEmpty: tc.allowEmpty, maxRecordBytes: record.DefaultMaxBytes,
 				stdout: &stdout, stderr: &stderr,
 			})
 			if tc.wantErr == nil {

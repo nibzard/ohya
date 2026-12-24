@@ -22,6 +22,7 @@ import (
 	"github.com/nibzard/ohya/internal/antigravity"
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/codex"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/workspace"
 )
 
@@ -1474,7 +1475,7 @@ func TestReDeriveRenamesAnAntigravitySyntheticSessionFromTheSourcePath(t *testin
 	}
 	mustIngest(t, hub, Batch{SourceID: sourceID, Events: events})
 
-	synthetic := SessionID(deviceHex, antigravity.AgentName, antigravity.SyntheticNativeIDPrefix+sourceID)
+	synthetic := SessionID(deviceHex, antigravity.AgentName, record.SyntheticNativeIDPrefix+sourceID)
 	renamed := SessionID(deviceHex, antigravity.AgentName, agyConversationID)
 	if n := countEvents(t, hub, `SELECT count(*) FROM events WHERE session_id = ?`, synthetic); n != 2 {
 		t.Fatalf("precondition: %d events sit in the synthetic session, want 2", n)

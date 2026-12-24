@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/nibzard/ohya/internal/claudecode"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/workspace"
 )
 
@@ -620,7 +621,7 @@ func TestIngestRejectsGapsAndBadShape(t *testing.T) {
 	hub := ingestHub(t)
 	mustRegister(t, hub, "s1", "/malformed-line.jsonl")
 	events, perr := parseFixture(t, "malformed-line.jsonl", "s1")
-	var parseStop *claudecode.ParseError
+	var parseStop *record.ParseError
 	if !errors.As(perr, &parseStop) || parseStop.Offset != 1094 {
 		t.Fatalf("parse error = %v; want stop at offset 1094", perr)
 	}

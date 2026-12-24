@@ -11,10 +11,10 @@ import (
 	"slices"
 	"time"
 
-	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/durablefile"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/setup"
 )
 
@@ -152,7 +152,7 @@ func buildDiagnose(ctx context.Context, o diagnoseOptions, maxBytes int) diagnos
 		Build:           statusCLIIdentity(),
 		Limits: diagnoseLimits{
 			IngestIntervalMS:           diagnoseDefaultIngestInterval.Milliseconds(),
-			MaxRecordBytes:             claudecode.DefaultMaxRecordBytes,
+			MaxRecordBytes:             record.DefaultMaxBytes,
 			QueryDeadlineMS:            memory.DefaultDeadline.Milliseconds(),
 			QueryMaxRows:               memory.DefaultMaxRows,
 			QueryMaxOutputBytes:        memory.DefaultMaxOutputBytes,

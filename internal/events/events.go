@@ -11,10 +11,33 @@ import (
 	"github.com/nibzard/ohya/internal/codex"
 	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/store"
 )
 
-var Agents = []string{claudecode.AgentName, codex.AgentName, pi.AgentName, antigravity.AgentName, opencode.AgentName}
+type parser struct {
+	agent         string
+	outputVersion int
+	parse         func(data []byte, base int64, o Options) (Parsed, error)
+}
+
+var parsers = []parser{
+	{claudecode.AgentName, claudecode.OutputVersion, parseClaudeCode},
+	{codex.AgentName, codex.OutputVersion, parseCodex},
+	{pi.AgentName, pi.OutputVersion, parsePi},
+	{antigravity.AgentName, antigravity.OutputVersion, parseAntigravity},
+	{opencode.AgentName, opencode.OutputVersion, parseOpenCode},
+}
+
+var Agents = agentNames()
+
+func agentNames() []string {
+	names := make([]string, len(parsers))
+	for i, p := range parsers {
+		names[i] = p.agent
+	}
+	return names
+}
 
 func Supported(agent string) bool {
 	return slices.Contains(Agents, agent)
@@ -42,61 +65,82 @@ func (e *StopError) Error() string { return e.Err.Error() }
 func (e *StopError) Unwrap() error { return e.Err }
 
 func Parse(agent string, data []byte, base int64, o Options) (Parsed, error) {
-	switch agent {
-	case claudecode.AgentName:
-		res, err := claudecode.Parse(data, base, claudecode.Options{
-			SourceScope: o.SourceScope, MaxRecordBytes: o.MaxRecordBytes})
-		out := Parsed{Events: FromClaudeCodeRecords(res.Records), Cursor: res.Cursor}
-		var perr *claudecode.ParseError
-		if errors.As(err, &perr) {
-			return out, &StopError{Offset: perr.Offset, Err: err, RecordTooLarge: perr.RecordTooLarge}
-		}
-		return out, err
-	case codex.AgentName:
-		res, err := codex.Parse(data, base, codex.Options{
-			SourceScope: o.SourceScope, Native: o.FirstNative, MaxRecordBytes: o.MaxRecordBytes})
-		out := Parsed{Events: FromCodexRecords(res.Records), Cursor: res.Cursor}
-		var perr *codex.ParseError
-		if errors.As(err, &perr) {
-			return out, &StopError{Offset: perr.Offset, Err: err, RecordTooLarge: perr.RecordTooLarge}
-		}
-		return out, err
-	case pi.AgentName:
-		res, err := pi.Parse(data, base, pi.Options{
-			SourceScope: o.SourceScope, Native: o.FirstNative, MaxRecordBytes: o.MaxRecordBytes})
-		out := Parsed{Events: FromPiRecords(res.Records), Cursor: res.Cursor}
-		var perr *pi.ParseError
-		if errors.As(err, &perr) {
-			return out, &StopError{Offset: perr.Offset, Err: err, RecordTooLarge: perr.RecordTooLarge}
-		}
-		return out, err
-	case antigravity.AgentName:
-		res, err := antigravity.Parse(data, base, antigravity.Options{
-			SourceScope: o.SourceScope, SourcePath: o.SourcePath, Native: o.FirstNative, MaxRecordBytes: o.MaxRecordBytes})
-		out := Parsed{Events: FromAntigravityRecords(res.Records), Cursor: res.Cursor}
-		var perr *antigravity.ParseError
-		if errors.As(err, &perr) {
-			return out, &StopError{Offset: perr.Offset, Err: err, RecordTooLarge: perr.RecordTooLarge}
-		}
-		return out, err
-	case opencode.AgentName:
-		res, err := opencode.Parse(data, base, opencode.Options{MaxRecordBytes: o.MaxRecordBytes})
-		out := Parsed{Events: FromOpenCodeRecords(res.Records), Cursor: res.Cursor}
-		var perr *opencode.ParseError
-		if errors.As(err, &perr) {
-			return out, &StopError{Offset: perr.Offset, Err: err, RecordTooLarge: perr.RecordTooLarge}
-		}
-		return out, err
-	default:
+	i := slices.Index(Agents, agent)
+	if i < 0 {
 		return Parsed{}, fmt.Errorf("events: agent %q has no parser", agent)
 	}
+	out, err := parsers[i].parse(data, base, o)
+	var stop *record.ParseError
+	if errors.As(err, &stop) {
+		return out, &StopError{Offset: stop.Offset, Err: err, RecordTooLarge: stop.RecordTooLarge}
+	}
+	return out, err
 }
 
-type usageFields struct {
+func parseClaudeCode(data []byte, base int64, o Options) (Parsed, error) {
+	res, err := claudecode.Parse(data, base, claudecode.Options{
+		SourceScope: o.SourceScope, MaxRecordBytes: o.MaxRecordBytes})
+	return Parsed{Events: eventsFrom(res.Records, FromClaudeCode), Cursor: res.Cursor}, err
+}
+
+func parseCodex(data []byte, base int64, o Options) (Parsed, error) {
+	res, err := codex.Parse(data, base, codex.Options{
+		SourceScope: o.SourceScope, Native: o.FirstNative, MaxRecordBytes: o.MaxRecordBytes})
+	return Parsed{Events: eventsFrom(res.Records, FromCodex), Cursor: res.Cursor}, err
+}
+
+func parsePi(data []byte, base int64, o Options) (Parsed, error) {
+	res, err := pi.Parse(data, base, pi.Options{
+		SourceScope: o.SourceScope, Native: o.FirstNative, MaxRecordBytes: o.MaxRecordBytes})
+	return Parsed{Events: eventsFrom(res.Records, FromPi), Cursor: res.Cursor}, err
+}
+
+func parseAntigravity(data []byte, base int64, o Options) (Parsed, error) {
+	res, err := antigravity.Parse(data, base, antigravity.Options{
+		SourceScope: o.SourceScope, SourcePath: o.SourcePath, Native: o.FirstNative, MaxRecordBytes: o.MaxRecordBytes})
+	return Parsed{Events: eventsFrom(res.Records, FromAntigravity), Cursor: res.Cursor}, err
+}
+
+func parseOpenCode(data []byte, base int64, o Options) (Parsed, error) {
+	res, err := opencode.Parse(data, base, opencode.Options{MaxRecordBytes: o.MaxRecordBytes})
+	return Parsed{Events: eventsFrom(res.Records, FromOpenCode), Cursor: res.Cursor}, err
+}
+
+func eventsFrom[R any](records []R, from func(R) store.Event) []store.Event {
+	events := make([]store.Event, len(records))
+	for i, r := range records {
+		events[i] = from(r)
+	}
+	return events
+}
+
+func decodeUsage[U interface{ usage() (store.Usage, bool) }](raw json.RawMessage) (store.Usage, bool) {
+	var u U
+	if len(raw) == 0 || string(raw) == "null" || json.Unmarshal(raw, &u) != nil {
+		return store.Usage{}, false
+	}
+	return u.usage()
+}
+
+type claudeCodeUsage struct {
 	InputTokens              int64 `json:"input_tokens"`
 	CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
 	CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
 	OutputTokens             int64 `json:"output_tokens"`
+}
+
+func (u claudeCodeUsage) usage() (store.Usage, bool) {
+	valid := u.InputTokens >= 0 && u.CacheCreationInputTokens >= 0 &&
+		u.CacheReadInputTokens >= 0 && u.OutputTokens >= 0
+	if !valid {
+		return store.Usage{}, false
+	}
+	return store.Usage{
+		InputTokens:              u.InputTokens,
+		CacheCreationInputTokens: u.CacheCreationInputTokens,
+		CacheReadInputTokens:     u.CacheReadInputTokens,
+		OutputTokens:             u.OutputTokens,
+	}, true
 }
 
 func FromClaudeCode(r claudecode.Record) store.Event {
@@ -108,51 +152,29 @@ func FromClaudeCode(r claudecode.Record) store.Event {
 		Cwd: r.Cwd, GitBranch: r.GitBranch, Model: r.Model,
 		MessageID: r.MessageID, ParserVersion: claudecode.OutputVersion,
 	}
-	if r.Kind == "user" && !r.IsSidechain {
-		contentForm := r.ContentForm
-		isSidechain := r.IsSidechain
-		if contentForm == "" && r.Metadata != "" {
-			var observed struct {
-				ContentForm string `json:"contentForm"`
-				IsSidechain bool   `json:"isSidechain"`
-			}
-			_ = json.Unmarshal([]byte(r.Metadata), &observed)
-			contentForm = observed.ContentForm
-			isSidechain = observed.IsSidechain
-		}
-		if contentForm == "string" && !isSidechain {
-			e.Prompt = r.Text
-		}
+	if r.Kind == "user" && !r.IsSidechain && r.ContentForm == "string" {
+		e.Prompt = r.Text
 	}
-	if len(r.Usage) > 0 && string(r.Usage) != "null" {
-		var u usageFields
-		if err := json.Unmarshal(r.Usage, &u); err == nil &&
-			u.InputTokens >= 0 && u.CacheCreationInputTokens >= 0 &&
-			u.CacheReadInputTokens >= 0 && u.OutputTokens >= 0 {
-			e.Usage = store.Usage{
-				InputTokens:              u.InputTokens,
-				CacheCreationInputTokens: u.CacheCreationInputTokens,
-				CacheReadInputTokens:     u.CacheReadInputTokens,
-				OutputTokens:             u.OutputTokens,
-			}
-			e.HasUsage = true
-		}
-	}
+	e.Usage, e.HasUsage = decodeUsage[claudeCodeUsage](r.Usage)
 	return e
-}
-
-func FromClaudeCodeRecords(records []claudecode.Record) []store.Event {
-	events := make([]store.Event, len(records))
-	for i, r := range records {
-		events[i] = FromClaudeCode(r)
-	}
-	return events
 }
 
 type codexUsage struct {
 	InputTokens       int64 `json:"input_tokens"`
 	CachedInputTokens int64 `json:"cached_input_tokens"`
 	OutputTokens      int64 `json:"output_tokens"`
+}
+
+func (u codexUsage) usage() (store.Usage, bool) {
+	valid := u.CachedInputTokens >= 0 && u.OutputTokens >= 0 && u.CachedInputTokens <= u.InputTokens
+	if !valid {
+		return store.Usage{}, false
+	}
+	return store.Usage{
+		InputTokens:          u.InputTokens - u.CachedInputTokens,
+		CacheReadInputTokens: u.CachedInputTokens,
+		OutputTokens:         u.OutputTokens,
+	}, true
 }
 
 func FromCodex(r codex.Record) store.Event {
@@ -166,27 +188,8 @@ func FromCodex(r codex.Record) store.Event {
 		HasOrdinal: r.HasOrdinal, Ordinal: r.Ordinal,
 		ParserVersion: codex.OutputVersion,
 	}
-	if len(r.Usage) > 0 && string(r.Usage) != "null" {
-		var u codexUsage
-		if err := json.Unmarshal(r.Usage, &u); err == nil &&
-			u.CachedInputTokens >= 0 && u.OutputTokens >= 0 && u.CachedInputTokens <= u.InputTokens {
-			e.Usage = store.Usage{
-				InputTokens:          u.InputTokens - u.CachedInputTokens,
-				CacheReadInputTokens: u.CachedInputTokens,
-				OutputTokens:         u.OutputTokens,
-			}
-			e.HasUsage = true
-		}
-	}
+	e.Usage, e.HasUsage = decodeUsage[codexUsage](r.Usage)
 	return e
-}
-
-func FromCodexRecords(records []codex.Record) []store.Event {
-	events := make([]store.Event, len(records))
-	for i, r := range records {
-		events[i] = FromCodex(r)
-	}
-	return events
 }
 
 type piUsage struct {
@@ -196,6 +199,19 @@ type piUsage struct {
 	CacheWrite  int64 `json:"cacheWrite"`
 	Reasoning   int64 `json:"reasoning"`
 	TotalTokens int64 `json:"totalTokens"`
+}
+
+func (u piUsage) usage() (store.Usage, bool) {
+	valid := u.sumMatches()
+	if !valid {
+		return store.Usage{}, false
+	}
+	return store.Usage{
+		InputTokens:              u.Input,
+		CacheReadInputTokens:     u.CacheRead,
+		CacheCreationInputTokens: u.CacheWrite,
+		OutputTokens:             u.Output,
+	}, true
 }
 
 func FromPi(r pi.Record) store.Event {
@@ -212,22 +228,11 @@ func FromPi(r pi.Record) store.Event {
 		MessageID: messageID, Prompt: r.Prompt,
 		ParserVersion: pi.OutputVersion,
 	}
-	if len(r.Usage) > 0 && string(r.Usage) != "null" {
-		var u piUsage
-		if err := json.Unmarshal(r.Usage, &u); err == nil && piUsageSumMatches(u) {
-			e.Usage = store.Usage{
-				InputTokens:              u.Input,
-				CacheReadInputTokens:     u.CacheRead,
-				CacheCreationInputTokens: u.CacheWrite,
-				OutputTokens:             u.Output,
-			}
-			e.HasUsage = true
-		}
-	}
+	e.Usage, e.HasUsage = decodeUsage[piUsage](r.Usage)
 	return e
 }
 
-func piUsageSumMatches(u piUsage) bool {
+func (u piUsage) sumMatches() bool {
 	if u.Input < 0 || u.Output < 0 || u.CacheRead < 0 || u.CacheWrite < 0 || u.TotalTokens < 0 {
 		return false
 	}
@@ -241,18 +246,22 @@ func piUsageSumMatches(u piUsage) bool {
 	return rem == 0
 }
 
-func FromPiRecords(records []pi.Record) []store.Event {
-	events := make([]store.Event, len(records))
-	for i, r := range records {
-		events[i] = FromPi(r)
-	}
-	return events
-}
-
 type antigravityUsage struct {
 	InputTokens     int64 `json:"input_tokens"`
 	CacheReadTokens int64 `json:"cache_read_tokens"`
 	OutputTokens    int64 `json:"output_tokens"`
+}
+
+func (u antigravityUsage) usage() (store.Usage, bool) {
+	valid := u.InputTokens >= 0 && u.CacheReadTokens >= 0 && u.OutputTokens >= 0
+	if !valid {
+		return store.Usage{}, false
+	}
+	return store.Usage{
+		InputTokens:          u.InputTokens,
+		CacheReadInputTokens: u.CacheReadTokens,
+		OutputTokens:         u.OutputTokens,
+	}, true
 }
 
 func FromAntigravity(r antigravity.Record) store.Event {
@@ -265,27 +274,8 @@ func FromAntigravity(r antigravity.Record) store.Event {
 		MessageID: r.MessageID, Prompt: r.Prompt,
 		ParserVersion: antigravity.OutputVersion,
 	}
-	if len(r.Usage) > 0 && string(r.Usage) != "null" {
-		var u antigravityUsage
-		if err := json.Unmarshal(r.Usage, &u); err == nil &&
-			u.InputTokens >= 0 && u.CacheReadTokens >= 0 && u.OutputTokens >= 0 {
-			e.Usage = store.Usage{
-				InputTokens:          u.InputTokens,
-				CacheReadInputTokens: u.CacheReadTokens,
-				OutputTokens:         u.OutputTokens,
-			}
-			e.HasUsage = true
-		}
-	}
+	e.Usage, e.HasUsage = decodeUsage[antigravityUsage](r.Usage)
 	return e
-}
-
-func FromAntigravityRecords(records []antigravity.Record) []store.Event {
-	events := make([]store.Event, len(records))
-	for i, r := range records {
-		events[i] = FromAntigravity(r)
-	}
-	return events
 }
 
 type openCodeUsage struct {
@@ -296,6 +286,19 @@ type openCodeUsage struct {
 		Read  int64 `json:"read"`
 		Write int64 `json:"write"`
 	} `json:"cache"`
+}
+
+func (u openCodeUsage) usage() (store.Usage, bool) {
+	valid := u.Input >= 0 && u.Output >= 0 && u.Cache.Read >= 0 && u.Cache.Write >= 0
+	if !valid {
+		return store.Usage{}, false
+	}
+	return store.Usage{
+		InputTokens:              u.Input,
+		CacheReadInputTokens:     u.Cache.Read,
+		CacheCreationInputTokens: u.Cache.Write,
+		OutputTokens:             u.Output,
+	}, true
 }
 
 func FromOpenCode(r opencode.Record) store.Event {
@@ -309,26 +312,8 @@ func FromOpenCode(r opencode.Record) store.Event {
 		MessageID: r.MessageID, Prompt: r.Prompt,
 		ParserVersion: opencode.OutputVersion,
 	}
-	if len(r.Usage) > 0 && string(r.Usage) != "null" && r.MessageID != "" {
-		var u openCodeUsage
-		if err := json.Unmarshal(r.Usage, &u); err == nil &&
-			u.Input >= 0 && u.Output >= 0 && u.Cache.Read >= 0 && u.Cache.Write >= 0 {
-			e.Usage = store.Usage{
-				InputTokens:              u.Input,
-				CacheReadInputTokens:     u.Cache.Read,
-				CacheCreationInputTokens: u.Cache.Write,
-				OutputTokens:             u.Output,
-			}
-			e.HasUsage = true
-		}
+	if r.MessageID != "" {
+		e.Usage, e.HasUsage = decodeUsage[openCodeUsage](r.Usage)
 	}
 	return e
-}
-
-func FromOpenCodeRecords(records []opencode.Record) []store.Event {
-	events := make([]store.Event, len(records))
-	for i, r := range records {
-		events[i] = FromOpenCode(r)
-	}
-	return events
 }
