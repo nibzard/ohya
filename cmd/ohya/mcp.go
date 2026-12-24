@@ -196,7 +196,9 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 		func(ctx context.Context) (net.Conn, error) { return node.Dial(ctx, hubAddr) },
 		cred.Secret, remoteMCPSessionOptions(cred, telem))
 	defer session.Close()
-	server := mcpserver.New(session, memory.Options{WriterID: cred.DeviceID, MaxOutputBytes: maxBytes}, slimSchema)
+	backend := newRemoteFallbackBackend(session, stateDir, memory.Options{MaxOutputBytes: maxBytes, Usage: telem.usageSink(), Observer: telem.observer()})
+	defer backend.close()
+	server := mcpserver.New(backend, memory.Options{WriterID: cred.DeviceID, MaxOutputBytes: maxBytes}, slimSchema)
 	err = mcpserver.Run(ctx, server)
 	drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
 	_ = node.Drain(drainCtx)
@@ -205,6 +207,77 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 		err = cerr
 	}
 	return err
+}
+
+const replicaFallbackHint = "the primary hub is unreachable; these rows come from the local replica and can be old; see replica_age_seconds"
+
+type remoteFallbackBackend struct {
+	primary    mcpserver.Backend
+	joinDir    string
+	replicaDir string
+	options    memory.Options
+
+	mu           sync.Mutex
+	replica      *replicaMCPBackend
+	closeReplica func()
+}
+
+func newRemoteFallbackBackend(primary mcpserver.Backend, joinDir string, opts memory.Options) *remoteFallbackBackend {
+	return &remoteFallbackBackend{primary: primary, joinDir: joinDir, replicaDir: replicaDirOfJoinState(joinDir), options: opts}
+}
+
+func (b *remoteFallbackBackend) Query(ctx context.Context, query string) (memory.Result, error) {
+	res, err := b.primary.Query(ctx, query)
+	if err == nil {
+		bindReplicaToJoinedHub(ctx, b.primary, b.joinDir, b.replicaDir)
+		return res, nil
+	}
+	if !hubUnreachable(err) || !hasLocalReplica(b.replicaDir) {
+		return res, err
+	}
+	if !replicaOfJoinedHub(b.joinDir, b.replicaDir) {
+		return res, fmt.Errorf("%w; %s", err, unboundReplicaHint)
+	}
+	rep, rerr := b.replicaBackend()
+	if rerr != nil {
+		return res, err
+	}
+	rres, rerr := rep.Query(ctx, query)
+	if rerr != nil {
+		return rres, rerr
+	}
+	if rres.Hint == "" {
+		rres.Hint = replicaFallbackHint
+	} else {
+		rres.Hint = replicaFallbackHint + "; " + rres.Hint
+	}
+	return rres, nil
+}
+
+func (b *remoteFallbackBackend) replicaBackend() (*replicaMCPBackend, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.replica != nil {
+		return b.replica, nil
+	}
+	rep, closeRep, err := openReplicaReadBackend(b.replicaDir, b.options)
+	if err != nil {
+		return nil, err
+	}
+	b.replica, b.closeReplica = rep, closeRep
+	return rep, nil
+}
+
+func (b *remoteFallbackBackend) AnnotateAs(ctx context.Context, writerID string, raw json.RawMessage) (store.AnnotateResult, error) {
+	return b.primary.AnnotateAs(ctx, writerID, raw)
+}
+
+func (b *remoteFallbackBackend) close() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closeReplica != nil {
+		b.closeReplica()
+	}
 }
 
 type replicaReader struct {
@@ -241,10 +314,11 @@ func openReplicaMCPBackend(replicaDir, joinDir string, dialOverride func(hubAddr
 		sessionOptions.DeviceID = cred.DeviceID
 	}
 	opts.WriterID = writerID
-	b := &replicaMCPBackend{replicaDir: replicaDir, options: opts, writerID: writerID}
-	if err := b.reopen(); err != nil {
+	b, closeReader, err := openReplicaReadBackend(replicaDir, opts)
+	if err != nil {
 		return nil, nil, err
 	}
+	b.writerID = writerID
 
 	var rem annotateBackend
 	var closeRem func()
@@ -258,11 +332,22 @@ func openReplicaMCPBackend(replicaDir, joinDir string, dialOverride func(hubAddr
 		if b.closeRem != nil {
 			b.closeRem()
 		}
+		closeReader()
+	}
+	return b, closeAll, nil
+}
+
+func openReplicaReadBackend(replicaDir string, opts memory.Options) (*replicaMCPBackend, func(), error) {
+	b := &replicaMCPBackend{replicaDir: replicaDir, options: opts, writerID: opts.WriterID}
+	if err := b.reopen(); err != nil {
+		return nil, nil, err
+	}
+	closeReader := func() {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		_ = b.reader.database.Close()
 	}
-	return b, closeAll, nil
+	return b, closeReader, nil
 }
 
 func (b *replicaMCPBackend) reopen() error {

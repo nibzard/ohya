@@ -492,6 +492,13 @@ the device identity, pairing credential, and the saved hub address. The hub
 derives the annotation writer from the authenticated device, so a caller
 cannot choose it.
 
+When the hub is unreachable, `ohya mcp --remote` answers `sql` from the
+local replica, with the same rule as the recall commands below. The result
+holds `source: "replica"`, `replica_age_seconds`, and a `hint` that says the
+primary hub is unreachable and the rows can be old. The next call tries the
+hub again. `annotate` always goes to the hub and fails when the hub is
+unreachable. Nothing writes to the replica.
+
 `ohya mcp --replica` serves read-only `sql` queries against the local
 `~/.ohya/replica/replica.db` while routing `annotate` writes to the joined
 primary hub (failing explicitly when offline or unpaired), and annotates query
@@ -643,7 +650,13 @@ decoder. Older clients can sync a packed database but fail to query
 `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` accept `--replica`
 to query `replica.db` directly; `--remote` with `--replica` is a usage error
 (exit 2), as in `ohya mcp`. With `--remote`, a command falls back to the
-local read-only replica when the primary is unreachable. It exits 0, prints
+local read-only replica when the primary is unreachable. The replica is the
+`replica` directory next to the join state directory, for example
+`~/.ohya/replica` for `~/.ohya/join`. The fallback serves only a replica of
+the joined hub: after the first successful remote query, a device with a
+replica asks the hub for its ID once and saves it as `hub-id.json` in the
+join state directory. A replica of another hub, or a device without a saved
+hub ID, gets `hub_unreachable` with a hint about the binding. A fallback exits 0, prints
 one warning line on stderr in the text mode and in the JSON mode, and its
 JSON data holds `source: "replica"` and `replica_age_seconds`. A result from
 a replica holds no `ingest` field: the state of the ingest on the hub is not

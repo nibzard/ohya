@@ -871,3 +871,13 @@ layout. Include page waste and indexes in the comparison.
 The [first-principles report](notes/first-principles.md) proposes comparing
 the same task with documentation, Ohya, and directly supplied evidence.
 This separates the value of history from the cost of finding it.
+
+## 2026-12-24 · Offline recall through MCP
+
+The join state of a device holds the hub address and the credential. The
+replica holds the hub ID of the control plane. Nothing tied the two, so a
+device with a replica of another hub could answer from the wrong hub
+offline. The hub reports its ID in its diagnostics. The device asks once,
+while the hub is reachable, and saves `hub-id.json`. The fallback of
+`ohya mcp --remote` and of the recall commands uses one rule in
+`cmd/ohya/fallback.go`. See [plan 011](plans/011-offline-recall.md).

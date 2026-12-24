@@ -494,7 +494,7 @@ func resolveRecallTargetWithReplica(home, state, dbPath string, remoteFlag, repl
 	if err != nil {
 		return recallTarget{}, err
 	}
-	t.replicaDir = defaultReplicaDir(home, "")
+	t.replicaDir = replicaDirOfJoinState(t.stateDir)
 	return t, nil
 }
 
@@ -690,28 +690,29 @@ func printReplicaBanner(w io.Writer, replicaDir string) {
 
 func recallQueryWithFallback(ctx context.Context, backend recallBackend, target recallTarget, query string) (memory.Result, error) {
 	res, err := recallQuery(ctx, backend, query)
+	if !target.remote || target.replica {
+		return res, err
+	}
 	if err == nil {
+		bindReplicaToJoinedHub(ctx, backend, target.stateDir, target.replicaDir)
 		return res, nil
 	}
-	var cErr *classifiedError
-	isUnreachable := errors.Is(err, hubsync.ErrTransport) || (errors.As(err, &cErr) && cErr.code == "hub_unreachable")
-	if isUnreachable && target.remote && !target.replica && hasLocalReplica(target.replicaDir) {
-		repBackend, closeRep, rerr := openLocalReplicaBackend(target.replicaDir)
-		if rerr == nil {
-			defer closeRep()
-			res, rerr = recallQuery(ctx, repBackend, query)
-			if rerr != nil {
-				return res, rerr
-			}
-			res.Source = "replica"
-			if st, stErr := replica.LoadState(target.replicaDir); stErr == nil {
-				age := replica.AgeSeconds(st, time.Now())
-				res.ReplicaAgeSeconds = &age
-			}
-			return res, nil
-		}
+	if !hubUnreachable(err) || !hasLocalReplica(target.replicaDir) {
+		return res, err
 	}
-	return res, err
+	if !replicaOfJoinedHub(target.stateDir, target.replicaDir) {
+		return res, classify(err, "hub_unreachable", unboundReplicaHint)
+	}
+	repBackend, closeRep, rerr := openLocalReplicaBackend(target.replicaDir)
+	if rerr != nil {
+		return res, err
+	}
+	defer closeRep()
+	rres, rerr := recallQuery(ctx, repBackend, query)
+	if rerr != nil {
+		return rres, rerr
+	}
+	return markReplicaResult(rres, target.replicaDir), nil
 }
 
 func printIngestWarning(w io.Writer, results ...memory.Result) {

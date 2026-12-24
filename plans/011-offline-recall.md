@@ -2,7 +2,7 @@
 
 Written 2026-12-20 against `main` `2dc49b5` (v0.11.0+, schema 19).
 
-Status: proposed.
+Status: G1 done (2026-12-24). G2, G3, and G4 are open.
 
 ## Case
 
@@ -60,6 +60,13 @@ Tests:
 
 Docs: `docs/reference.md` "Remote recall", and the MCP tool text where
 it names the source of a result.
+
+Result: the join state and the replica shared no hub identity. A device
+with a replica now asks the hub for its ID once, after the first
+successful remote query, and saves it as `hub-id.json` in the join state.
+The fallback serves only a replica with the same hub ID. The replica is
+the `replica` directory next to the join state. A device that has never
+reached its hub since this change gets no fallback.
 
 ### G2 — Background replica sync (P1)
 
