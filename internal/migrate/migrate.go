@@ -222,6 +222,9 @@ func Abort(ctx context.Context, opts Options) error {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return err
 	}
+	if st.HubID != opts.HubID {
+		return fmt.Errorf("migrate: %s records a migration of hub %s, not of hub %s", stateFile, st.HubID, opts.HubID)
+	}
 	httpClient := opts.HTTP
 	if httpClient == nil {
 		httpClient = newHTTPClient()

@@ -17,6 +17,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -836,6 +837,33 @@ func TestMigrationAbortEndsTheMigrationAndItsFiles(t *testing.T) {
 	opts.Resume = true
 	if _, err := Run(ctx, opts); !errors.Is(err, ErrNothingToResume) {
 		t.Fatalf("a resume after an abort returned %v; want ErrNothingToResume", err)
+	}
+}
+
+func TestMigrationAbortRefusesTheMigrationOfAnotherHub(t *testing.T) {
+	ctx := context.Background()
+	localDir := t.TempDir()
+	dbPath := newHub(t, localDir)
+	addBlobs(t, dbPath, 1)
+	mock, srv := newMockServer(t)
+	mock.failChunk = 1
+	opts := Options{
+		Endpoint: srv.URL, HubID: "hub-1", Token: "tok-1", DBPath: dbPath, StateDir: localDir,
+		ChunkBytes: 32 << 10, HTTP: srv.Client(),
+	}
+	if _, err := Run(ctx, opts); err == nil {
+		t.Fatal("expected the first run to fail at chunk 1")
+	}
+	before := readState(t, localDir)
+	opts.HubID = "hub-2"
+	if err := Abort(ctx, opts); err == nil || !strings.Contains(err.Error(), "hub-1") || !strings.Contains(err.Error(), "hub-2") {
+		t.Fatalf("Abort for hub-2 = %v; want a refusal that names hub-1 and hub-2", err)
+	}
+	if _, aborts, _ := mock.counters(); aborts != 0 {
+		t.Fatalf("aborts = %d; the server must not end the migration of another hub", aborts)
+	}
+	if st := readState(t, localDir); !reflect.DeepEqual(st, before) {
+		t.Fatalf("the refused abort changed the state from %+v to %+v", before, st)
 	}
 }
 
