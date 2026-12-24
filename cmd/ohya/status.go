@@ -26,6 +26,7 @@ import (
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
+	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
@@ -179,11 +180,45 @@ type statusData struct {
 	Topology        statusTopology     `json:"topology"`
 	Storage         statusStorage      `json:"storage"`
 	RemoteHub       *statusRemoteHub   `json:"remote_hub,omitempty"`
+	Replica         *statusReplica     `json:"replica,omitempty"`
 	Instances       []statusInstance   `json:"instances"`
 	Retained        *statusRetained    `json:"retained,omitempty"`
 	OtherStates     []statusOtherState `json:"other_states,omitempty"`
 	Findings        []statusFinding    `json:"findings"`
 	Coverage        statusCoverage     `json:"coverage"`
+}
+
+type statusReplica struct {
+	Dir         string           `json:"dir"`
+	HubID       string           `json:"hub_id"`
+	AgeSeconds  int64            `json:"age_seconds"`
+	LastAttempt *replica.Attempt `json:"last_attempt,omitempty"`
+}
+
+func replicaStatus(setupState string, now time.Time) *statusReplica {
+	dir := filepath.Join(setupState, "replica")
+	st, err := replica.LoadState(dir)
+	if err != nil {
+		return nil
+	}
+	out := &statusReplica{Dir: dir, HubID: st.HubID, AgeSeconds: replica.AgeSeconds(st, now)}
+	if a, err := replica.LoadAttempt(dir); err == nil {
+		out.LastAttempt = &a
+	}
+	return out
+}
+
+func formatReplicaRow(s cliStyle, r statusReplica) [2]string {
+	text := fmt.Sprintf("hub=%s age=%s", r.HubID, ageText(r.AgeSeconds*1000))
+	if a := r.LastAttempt; a != nil {
+		ago := ageText(max(int64(0), time.Now().UnixMilli()-a.AtMS))
+		if a.OK {
+			text += " " + s.dim("(last sync ok "+ago+" ago)")
+		} else {
+			text += " " + s.yellow("last sync failed "+ago+" ago: "+a.Code)
+		}
+	}
+	return [2]string{"Replica", text}
 }
 
 type remoteStatusFetchResult struct {
@@ -495,6 +530,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 			slices.Sort(data.Coverage.Present)
 		}
 	}
+	data.Replica = replicaStatus(o.setupState, time.UnixMilli(o.nowMS()))
 	switch {
 	case len(views) > 0 && len(allInstances) == 0:
 		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
@@ -1029,6 +1065,9 @@ func writeStatusText(w io.Writer, data statusData) {
 	meta = append(meta, [2]string{"Storage", formatStatusStorage(s, data)})
 	if data.RemoteHub != nil {
 		meta = append(meta, formatRemoteHubRows(s, *data.RemoteHub)...)
+	}
+	if data.Replica != nil {
+		meta = append(meta, formatReplicaRow(s, *data.Replica))
 	}
 	if len(data.Topology.Services) > 0 {
 		parts := make([]string, 0, len(data.Topology.Services))

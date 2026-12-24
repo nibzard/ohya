@@ -881,3 +881,11 @@ offline. The hub reports its ID in its diagnostics. The device asks once,
 while the hub is reachable, and saves `hub-id.json`. The fallback of
 `ohya mcp --remote` and of the recall commands uses one rule in
 `cmd/ohya/fallback.go`. See [plan 011](plans/011-offline-recall.md).
+
+## 2026-12-24 · Background replica sync
+
+`ohya-replica.service` is a long-running `ohya replica sync --every 5m0s`.
+A systemd timer has no launchd twin in the setup template, so a loop
+keeps one unit shape for both platforms. A device without a network fails
+each attempt. The loop prints only a change of the result, and the
+back-off grows to 1 hour, so an offline laptop writes few log lines.

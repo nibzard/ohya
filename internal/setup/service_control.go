@@ -51,6 +51,10 @@ func serviceReceiptPath(state string, hub bool) string {
 	return filepath.Join(state, "setup", "service.json")
 }
 
+func replicaServiceReceiptPath(state string) string {
+	return filepath.Join(state, "setup", "replica-service.json")
+}
+
 func HasServiceReceipt(state string, hub bool) bool {
 	_, err := os.Stat(serviceReceiptPath(state, hub))
 	return err == nil

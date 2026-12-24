@@ -41,6 +41,10 @@ func HubServicePlan(platform, home, state, binary string, args []string) (Servic
 	return planService(serviceTemplate{unit: "ohya-serve.service", label: "com.nibzard.ohya.serve", description: "ohya memory hub for devices"}, platform, home, state, binary, args)
 }
 
+func ReplicaServicePlan(platform, home, state, binary string, args []string) (Service, error) {
+	return planService(serviceTemplate{unit: "ohya-replica.service", label: "com.nibzard.ohya.replica", description: "ohya replica sync for offline recall"}, platform, home, state, binary, args)
+}
+
 type serviceTemplate struct {
 	unit        string
 	label       string

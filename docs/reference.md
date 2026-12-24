@@ -620,7 +620,8 @@ only the replica credential and its ID with the hub and endpoint in
 directory. Each directory belongs to one hub and endpoint.
 
 After enrollment, unset `OHYA_CLOUD_TOKEN`. Use `ohya replica sync` for
-subsequent updates. If the first download fails, retry the same command.
+subsequent updates, or run `ohya setup` again to keep the replica fresh
+in the background (see "Replica sync service" below). If the first download fails, retry the same command.
 A saved configuration takes precedence over requesting a new token.
 A failure before the token response arrives can leave a token on the
 server without a corresponding file on the device.
@@ -1835,6 +1836,29 @@ as unsupported until verified. Remote
 setup accepts `--join-code-env` and saves the hub connection for reruns. The download bootstrap exists
 as `install.sh`, but no release assets are published yet. Existing agent sessions need a reload or a new session after
 registration. Native service verification remains a release gate.
+
+### Replica sync service
+
+When `STATE/replica/replica_config.json` exists (`~/.ohya/replica` by
+default), `ohya setup` installs one more owned user service:
+`ohya-replica.service` on systemd, `com.nibzard.ohya.replica.plist` on
+launchd. It runs `ohya replica sync --every 5m0s`, so the replica is at
+most about 5 minutes older than the hub when the network goes away.
+Enroll the replica first, then run `ohya setup` again.
+
+`ohya replica sync --every DURATION` repeats the sync until it is stopped.
+After a failure it doubles the wait, up to 1 hour, and a success returns
+to the interval. A device without a network is a normal state: the loop
+prints one line when the result changes, not one line for each attempt.
+The sync lock keeps a manual `ohya replica sync` and the service apart. A
+failed attempt keeps the published `replica.db`.
+
+Each sync, also a manual one, writes `last_attempt.json` in the replica
+directory: the time, the result, the error code and hint, and the time of
+the first attempt with the same result. `ohya status` shows a **Replica**
+row with the hub, the age of the replica, and the last attempt. The JSON
+data holds `replica`. `ohya uninstall` stops and removes the service and
+keeps `replica.db`.
 
 ### Hub setup
 

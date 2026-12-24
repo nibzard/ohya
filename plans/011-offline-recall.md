@@ -2,7 +2,7 @@
 
 Written 2026-12-20 against `main` `2dc49b5` (v0.11.0+, schema 19).
 
-Status: G1 done (2026-12-24). G2, G3, and G4 are open.
+Status: G1 and G2 done (2026-12-24). G3 and G4 are open.
 
 ## Case
 
@@ -89,6 +89,13 @@ A device with a replica keeps it fresh without a manual command.
 Tests: setup owns, edits, and removes the unit like `ohya.service`. A
 failed sync keeps the published `replica.db`. The status shows the last
 error.
+
+Result: `ohya-replica.service` runs `ohya replica sync --every 5m0s`.
+The choice is a long-running loop, not a systemd timer, because
+`internal/setup` already owns long-running units on systemd and launchd
+with one template. Each sync writes `last_attempt.json`, which
+`ohya status` reads. Setup installs the unit only when the replica is
+enrolled, so enroll first and then run `ohya setup` again.
 
 ### G3 — Local overlay of unacknowledged sessions (P2, needs ADR)
 

@@ -56,6 +56,11 @@ func Inspect(ctx context.Context, state string, run func(context.Context, []stri
 	} else if !os.IsNotExist(err) {
 		results = append(results, inspected("hub-service", err, false))
 	}
+	if r, err := loadFileReceipt(replicaServiceReceiptPath(state)); err == nil {
+		results = append(results, inspectServiceReceipt(ctx, r, run, "replica-service", ReplicaServicePlan))
+	} else if !os.IsNotExist(err) {
+		results = append(results, inspected("replica-service", err, false))
+	}
 	for _, name := range []string{"claude", "codex", "pi", "agy"} {
 		path := filepath.Join(state, "setup", "clients", name+".json")
 		raw, err := readRegular(path)

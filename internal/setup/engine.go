@@ -72,6 +72,8 @@ type Options struct {
 
 	HubServiceArgs []string
 	CheckHub       func(context.Context) error
+
+	ReplicaServiceArgs []string
 }
 
 func (o Options) progress(line string) {
@@ -126,6 +128,13 @@ func Run(ctx context.Context, o Options) (Report, error) {
 			return report, err
 		}
 	}
+	var replicaService Service
+	if !o.NoService && o.ReplicaServiceArgs != nil {
+		replicaService, err = ReplicaServicePlan(platform, o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ReplicaServiceArgs)
+		if err != nil {
+			return report, err
+		}
+	}
 	var profiles []Profile
 	if !o.NoModifyPath {
 		profiles, err = ProfilePlan(o.Clients.Home, o.Shell, filepath.Dir(o.Clients.Binary))
@@ -149,6 +158,9 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		}
 		if hubService.Path != "" {
 			report.add(o, Result{Component: "hub-service", Status: "planned", Detail: hubService.Path})
+		}
+		if replicaService.Path != "" {
+			report.add(o, Result{Component: "replica-service", Status: "planned", Detail: replicaService.Path})
 		}
 		for _, c := range clients {
 			detail := c.Config
@@ -229,6 +241,12 @@ func Run(ctx context.Context, o Options) (Report, error) {
 					return report, nil
 				}
 				report.add(o, check)
+			}
+		}
+		if report.Complete() && replicaService.Path != "" {
+			report.add(o, configureOwnedService(ctx, o, replicaService, "replica-service", "replica-service.json", false)...)
+			if !report.Complete() {
+				return report, nil
 			}
 		}
 	}
@@ -342,6 +360,16 @@ func Remove(ctx context.Context, state string, run func(context.Context, []strin
 		report.Results = append(report.Results, result)
 	} else if !isMissing(err) {
 		return report, fmt.Errorf("read hub service receipt: %w", err)
+	}
+	replicaServiceReceipt := replicaServiceReceiptPath(state)
+	if r, err := loadFileReceipt(replicaServiceReceipt); err == nil {
+		result, err := removeOwnedService(ctx, r, run, "replica-service", replicaServiceReceipt, ReplicaServicePlan)
+		if err != nil {
+			return report, err
+		}
+		report.Results = append(report.Results, result)
+	} else if !isMissing(err) {
+		return report, fmt.Errorf("read replica service receipt: %w", err)
 	}
 	profiles, err := RemoveProfiles(state)
 	if err != nil {

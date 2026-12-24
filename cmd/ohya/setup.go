@@ -266,6 +266,9 @@ func runSetupCommandWith(args []string, stdout, stderr io.Writer, rt setupRuntim
 			return checkHubSetup(ctx, absState)
 		}
 	}
+	if args, ok := replicaServiceArgs(absState); ok {
+		options.ReplicaServiceArgs = args
+	}
 	options.InstallBinary = rt.installBinary
 	options.Prepare = func(ctx context.Context) error {
 		if err := setup.SavePreferences(absState, preferences); err != nil {
