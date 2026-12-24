@@ -101,13 +101,7 @@ func (d *DB) RegisterSource(ctx context.Context, id, deviceID, agent, path strin
 	case path == "":
 		return fmt.Errorf("store: register source %s: empty path: %w", id, ErrBatchRejected)
 	}
-	txStart := time.Now()
-	defer func() {
-		d.observer.Observe("sqlite_transaction_duration", time.Since(txStart))
-		if outcome, count := sqliteOutcome(err); count {
-			d.observer.Add("sqlite_outcomes", 1, outcome)
-		}
-	}()
+	defer d.observeTransaction(time.Now(), &err)
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: register source %s: %w", id, err)
@@ -186,6 +180,8 @@ type SourceProbe struct {
 	Message string
 }
 
+const probeChunkSources = 500
+
 func (d *DB) ProbeSourcesForDevice(ctx context.Context, deviceID string, sourceIDs []string) ([]SourceProbe, error) {
 	if deviceID == "" {
 		return nil, fmt.Errorf("store: probe sources: empty device ID: %w", ErrBatchRejected)
@@ -213,13 +209,10 @@ func (d *DB) ProbeSourcesForDevice(ctx context.Context, deviceID string, sourceI
 	}
 	defer tx.Rollback()
 
-	const chunkSize = 500
 	found := make(map[string]bool, len(unique))
-	for start := 0; start < len(unique); start += chunkSize {
-		chunk := unique[start:min(start+chunkSize, len(unique))]
+	for chunk := range slices.Chunk(unique, probeChunkSources) {
 		query := `SELECT id, device_id, cursor_bytes FROM sources WHERE id IN (` + placeholders(len(chunk)) + `)`
-		args := stringArgs(chunk)
-		rows, err := tx.QueryContext(ctx, query, args...)
+		rows, err := tx.QueryContext(ctx, query, stringArgs(chunk)...)
 		if err != nil {
 			return nil, fmt.Errorf("store: probe sources: %w", err)
 		}
@@ -233,11 +226,7 @@ func (d *DB) ProbeSourcesForDevice(ctx context.Context, deviceID string, sourceI
 			found[id] = true
 			probe := SourceProbe{Status: SourceProbeKnown, Cursor: cursor}
 			if storedDevice != deviceID {
-				probe = SourceProbe{
-					Status: SourceProbeOwnership,
-					Message: fmt.Sprintf("store: source %s: source belongs to device %s, but the batch claims device %s: %v",
-						id, storedDevice, deviceID, ErrSourceOwnership),
-				}
+				probe = SourceProbe{Status: SourceProbeOwnership, Message: foreignSourceError(id, storedDevice, deviceID).Error()}
 			}
 			for _, idx := range indexByID[id] {
 				out[idx] = probe
@@ -260,11 +249,9 @@ func (d *DB) ProbeSourcesForDevice(ctx context.Context, deviceID string, sourceI
 			missing = append(missing, id)
 		}
 	}
-	for start := 0; start < len(missing); start += chunkSize {
-		chunk := missing[start:min(start+chunkSize, len(missing))]
+	for chunk := range slices.Chunk(missing, probeChunkSources) {
 		query := `SELECT source_id, device_id, scope, purged_at_ms FROM purged_sources WHERE source_id IN (` + placeholders(len(chunk)) + `)`
-		args := stringArgs(chunk)
-		rows, err := tx.QueryContext(ctx, query, args...)
+		rows, err := tx.QueryContext(ctx, query, stringArgs(chunk)...)
 		if err != nil {
 			return nil, fmt.Errorf("store: probe purged sources: %w", err)
 		}
@@ -274,18 +261,9 @@ func (d *DB) ProbeSourcesForDevice(ctx context.Context, deviceID string, sourceI
 				rows.Close()
 				return nil, fmt.Errorf("store: probe purged sources: %w", err)
 			}
-			var probe SourceProbe
+			probe := SourceProbe{Status: SourceProbePurged, Message: p.refusal().Error()}
 			if p.DeviceID != deviceID {
-				probe = SourceProbe{
-					Status: SourceProbeOwnership,
-					Message: fmt.Sprintf("store: source %s: source belongs to device %s, but the batch claims device %s: %v",
-						p.SourceID, p.DeviceID, deviceID, ErrSourceOwnership),
-				}
-			} else {
-				probe = SourceProbe{
-					Status:  SourceProbePurged,
-					Message: p.refusal().Error(),
-				}
+				probe = SourceProbe{Status: SourceProbeOwnership, Message: foreignSourceError(p.SourceID, p.DeviceID, deviceID).Error()}
 			}
 			for _, idx := range indexByID[p.SourceID] {
 				out[idx] = probe
@@ -301,17 +279,7 @@ func (d *DB) ProbeSourcesForDevice(ctx context.Context, deviceID string, sourceI
 }
 
 func placeholders(n int) string {
-	if n <= 0 {
-		return ""
-	}
-	buf := make([]byte, 2*n-1)
-	for i := range n {
-		if i > 0 {
-			buf[2*i-1] = ','
-		}
-		buf[2*i] = '?'
-	}
-	return string(buf)
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
 }
 
 func stringArgs(ss []string) []any {
@@ -320,6 +288,24 @@ func stringArgs(ss []string) []any {
 		args[i] = s
 	}
 	return args
+}
+
+func foreignSourceError(id, owner, claimed string) error {
+	return fmt.Errorf("store: source %s: source belongs to device %s, but the batch claims device %s: %w",
+		id, owner, claimed, ErrSourceOwnership)
+}
+
+func absentSourceError(ctx context.Context, q queryRunner, id, deviceID string) error {
+	purged, err := readPurged(ctx, q, id)
+	switch {
+	case err != nil:
+		return fmt.Errorf("store: source %s: %w", id, err)
+	case purged.SourceID == "":
+		return fmt.Errorf("store: source %s is not registered; register a source before its first batch: %w", id, ErrSourceNotRegistered)
+	case deviceID != "" && purged.DeviceID != deviceID:
+		return foreignSourceError(id, purged.DeviceID, deviceID)
+	}
+	return purged.refusal()
 }
 
 func sourceState(ctx context.Context, db *sql.DB, id, deviceID string) (SourceState, error) {
@@ -342,25 +328,13 @@ func sourceState(ctx context.Context, db *sql.DB, id, deviceID string) (SourceSt
 		 FROM sources src WHERE src.id = ?`, id).
 		Scan(&storedDevice, &st.Agent, &st.Path, &st.Cursor, &native)
 	if errors.Is(err, sql.ErrNoRows) {
-		purged, perr := readPurged(ctx, tx, id)
-		if perr != nil {
-			return SourceState{}, fmt.Errorf("store: source %s: %w", id, perr)
-		}
-		if purged.SourceID != "" {
-			if deviceID != "" && purged.DeviceID != deviceID {
-				return SourceState{}, fmt.Errorf("store: source %s: source belongs to device %s, but the batch claims device %s: %w",
-					id, purged.DeviceID, deviceID, ErrSourceOwnership)
-			}
-			return SourceState{}, purged.refusal()
-		}
-		return SourceState{}, fmt.Errorf("store: source %s is not registered: %w", id, ErrSourceNotRegistered)
+		return SourceState{}, absentSourceError(ctx, tx, id, deviceID)
 	}
 	if err != nil {
 		return SourceState{}, fmt.Errorf("store: read source %s: %w", id, err)
 	}
 	if deviceID != "" && storedDevice != deviceID {
-		return SourceState{}, fmt.Errorf("store: source %s: source belongs to device %s, but the batch claims device %s: %w",
-			id, storedDevice, deviceID, ErrSourceOwnership)
+		return SourceState{}, foreignSourceError(id, storedDevice, deviceID)
 	}
 	st.FirstNativeID = native.String
 	return st, nil
@@ -377,13 +351,7 @@ func (d *DB) Ingest(ctx context.Context, b Batch) (res IngestResult, err error) 
 		return IngestResult{}, err
 	}
 
-	txStart := time.Now()
-	defer func() {
-		d.observer.Observe("sqlite_transaction_duration", time.Since(txStart))
-		if outcome, count := sqliteOutcome(err); count {
-			d.observer.Add("sqlite_outcomes", 1, outcome)
-		}
-	}()
+	defer d.observeTransaction(time.Now(), &err)
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("store: ingest source %s: begin: %w", b.SourceID, err)
@@ -397,26 +365,13 @@ func (d *DB) Ingest(ctx context.Context, b Batch) (res IngestResult, err error) 
 		`SELECT cursor_bytes, device_id, agent, workspace_path FROM sources WHERE id = ?`, b.SourceID).
 		Scan(&cursor, &deviceID, &agent, &sourceWorkspace)
 	if errors.Is(err, sql.ErrNoRows) {
-		purged, perr := readPurged(ctx, tx, b.SourceID)
-		if perr != nil {
-			return IngestResult{}, fmt.Errorf("store: ingest source %s: %w", b.SourceID, perr)
-		}
-		if purged.SourceID != "" {
-			if purged.DeviceID != b.DeviceID {
-				return IngestResult{}, fmt.Errorf("store: ingest source %s: source belongs to device %s, but the batch claims device %s: %w",
-					b.SourceID, purged.DeviceID, b.DeviceID, ErrSourceOwnership)
-			}
-			return IngestResult{}, purged.refusal()
-		}
-		return IngestResult{}, fmt.Errorf("store: ingest: source %s is not registered; register a source before its first batch: %w",
-			b.SourceID, ErrSourceNotRegistered)
+		return IngestResult{}, fmt.Errorf("store: ingest: %w", absentSourceError(ctx, tx, b.SourceID, b.DeviceID))
 	}
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("store: ingest source %s: read source: %w", b.SourceID, err)
 	}
 	if b.DeviceID != deviceID {
-		return IngestResult{}, fmt.Errorf("store: ingest source %s: source belongs to device %s, but the batch claims device %s: %w",
-			b.SourceID, deviceID, b.DeviceID, ErrSourceOwnership)
+		return IngestResult{}, fmt.Errorf("store: ingest: %w", foreignSourceError(b.SourceID, deviceID, b.DeviceID))
 	}
 
 	var ahead bool

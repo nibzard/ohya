@@ -48,7 +48,7 @@ func assertSettledViewDefinition(t *testing.T, db *sql.DB, view, column string) 
 	}
 }
 
-func queryStrings(t *testing.T, db *sql.DB, query string) []string {
+func mustQueryStrings(t *testing.T, db *sql.DB, query string) []string {
 	t.Helper()
 	rows, err := db.Query(query)
 	if err != nil {
@@ -143,8 +143,8 @@ func TestOpenUpgradesSchema16ToTheSettledViewsWithoutOr(t *testing.T) {
 			t.Fatalf("at schema 16 the definition of %s does not join the two cases:\n%s", view.name, definition)
 		}
 	}
-	wantSessions := queryStrings(t, old, `SELECT id FROM sessions_settled ORDER BY id`)
-	wantEvents := queryStrings(t, old, `SELECT id FROM events_settled ORDER BY id`)
+	wantSessions := mustQueryStrings(t, old, `SELECT id FROM sessions_settled ORDER BY id`)
+	wantEvents := mustQueryStrings(t, old, `SELECT id FROM events_settled ORDER BY id`)
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -184,10 +184,10 @@ func TestOpenUpgradesSchema16ToTheSettledViewsWithoutOr(t *testing.T) {
 	for _, view := range settledViews {
 		assertSettledViewDefinition(t, db, view.name, view.column)
 	}
-	if got := queryStrings(t, db, `SELECT id FROM sessions_settled ORDER BY id`); !slices.Equal(got, wantSessions) {
+	if got := mustQueryStrings(t, db, `SELECT id FROM sessions_settled ORDER BY id`); !slices.Equal(got, wantSessions) {
 		t.Fatalf("sessions_settled holds %v after the upgrade; want %v", got, wantSessions)
 	}
-	if got := queryStrings(t, db, `SELECT id FROM events_settled ORDER BY id`); !slices.Equal(got, wantEvents) {
+	if got := mustQueryStrings(t, db, `SELECT id FROM events_settled ORDER BY id`); !slices.Equal(got, wantEvents) {
 		t.Fatalf("events_settled holds %v after the upgrade; want %v", got, wantEvents)
 	}
 }

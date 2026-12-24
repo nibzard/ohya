@@ -219,6 +219,13 @@ func lockContended(err error) bool {
 	return outcome == "busy" || outcome == "locked"
 }
 
+func (d *DB) observeTransaction(started time.Time, err *error) {
+	d.observer.Observe("sqlite_transaction_duration", time.Since(started))
+	if outcome, count := sqliteOutcome(*err); count {
+		d.observer.Add("sqlite_outcomes", 1, outcome)
+	}
+}
+
 func sqliteOutcome(err error) (string, bool) {
 	if err == nil {
 		return "ok", true

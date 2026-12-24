@@ -472,17 +472,17 @@ type explainedQuery struct {
 }
 
 type explainingQuerier struct {
-	purgeQuerier
+	queryRunner
 	t    *testing.T
 	seen []explainedQuery
 }
 
 func (q *explainingQuerier) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
-	q.seen = append(q.seen, explainedQuery{query: query, plan: explainQuery(q.t, q.purgeQuerier, query, args...)})
-	return q.purgeQuerier.QueryContext(ctx, query, args...)
+	q.seen = append(q.seen, explainedQuery{query: query, plan: explainQuery(q.t, q.queryRunner, query, args...)})
+	return q.queryRunner.QueryContext(ctx, query, args...)
 }
 
-func explainQuery(t *testing.T, q purgeQuerier, query string, args ...any) string {
+func explainQuery(t *testing.T, q queryRunner, query string, args ...any) string {
 	t.Helper()
 	rows, err := q.QueryContext(context.Background(), "EXPLAIN QUERY PLAN "+query, args...)
 	if err != nil {
@@ -504,9 +504,9 @@ func explainQuery(t *testing.T, q purgeQuerier, query string, args ...any) strin
 	return strings.Join(lines, "\n")
 }
 
-func assertQueryIndexesServeTheirLookups(t *testing.T, q purgeQuerier, namespace, key string, wantSessions int) {
+func assertQueryIndexesServeTheirLookups(t *testing.T, q queryRunner, namespace, key string, wantSessions int) {
 	t.Helper()
-	recorded := &explainingQuerier{t: t, purgeQuerier: q}
+	recorded := &explainingQuerier{t: t, queryRunner: q}
 	plan, err := planPurge(context.Background(), recorded, PurgeSelector{MarkedNamespace: namespace, MarkedKey: key})
 	if err != nil {
 		t.Fatalf("plan the purge marked %s.%s: %v", namespace, key, err)

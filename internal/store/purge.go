@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -162,30 +163,54 @@ func msRFC3339(ms int64) string {
 	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
 }
 
-func readPurged(ctx context.Context, q purgeQuerier, id string) (PurgedSourceInfo, error) {
+const purgedSourceColumns = `source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id, workspace_path,
+	scope, purged_at_ms`
+
+func scanPurged(scan func(...any) error) (PurgedSourceInfo, error) {
 	var p PurgedSourceInfo
 	var native, firstNative, workspace sql.NullString
-	err := q.QueryRowContext(ctx,
-		`SELECT source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id, workspace_path,
-		        scope, purged_at_ms
-		 FROM purged_sources WHERE source_id = ?`, id).
-		Scan(&p.SourceID, &p.DeviceID, &p.Agent, &p.Path, &p.Cursor, &native, &firstNative, &workspace,
-			&p.Scope, &p.PurgedAtMS)
-	if errors.Is(err, sql.ErrNoRows) {
-		return PurgedSourceInfo{}, nil
+	if err := scan(&p.SourceID, &p.DeviceID, &p.Agent, &p.Path, &p.Cursor, &native, &firstNative, &workspace,
+		&p.Scope, &p.PurgedAtMS); err != nil {
+		return PurgedSourceInfo{}, err
 	}
-	if err != nil {
-		return PurgedSourceInfo{}, fmt.Errorf("store: read purged source %s: %w", id, err)
-	}
-	p.NativeID = native.String
-	p.FirstNativeID = firstNative.String
-	p.Workspace = workspace.String
+	p.NativeID, p.FirstNativeID, p.Workspace = native.String, firstNative.String, workspace.String
 	return p, nil
 }
 
-type purgeQuerier interface {
-	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
-	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+func readPurged(ctx context.Context, q queryRunner, id string) (PurgedSourceInfo, error) {
+	p, err := scanPurged(q.QueryRowContext(ctx,
+		`SELECT `+purgedSourceColumns+` FROM purged_sources WHERE source_id = ?`, id).Scan)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return PurgedSourceInfo{}, fmt.Errorf("store: read purged source %s: %w", id, err)
+	}
+	return p, nil
+}
+
+func insertPurgedTx(ctx context.Context, tx *sql.Tx, p PurgedSourceInfo) error {
+	if _, err := tx.ExecContext(ctx,
+		`INSERT INTO purged_sources (`+purgedSourceColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		p.SourceID, p.DeviceID, p.Agent, p.Path, p.Cursor, nullString(p.NativeID), nullString(p.FirstNativeID),
+		nullString(p.Workspace), p.Scope, p.PurgedAtMS); err != nil {
+		return fmt.Errorf("store: purge source %s: record tombstone: %w", p.SourceID, err)
+	}
+	return nil
+}
+
+func queryStrings(ctx context.Context, q queryRunner, query string, args ...any) ([]string, error) {
+	rows, err := q.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var s string
+		if err := rows.Scan(&s); err != nil {
+			return nil, err
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
 }
 
 func (d *DB) PlanPurge(ctx context.Context, sel PurgeSelector) (PurgePlan, error) {
@@ -203,12 +228,12 @@ func (d *DB) PlanPurge(ctx context.Context, sel PurgeSelector) (PurgePlan, error
 	return planPurge(ctx, tx, sel)
 }
 
-func planPurge(ctx context.Context, q purgeQuerier, sel PurgeSelector) (PurgePlan, error) {
+func planPurge(ctx context.Context, q queryRunner, sel PurgeSelector) (PurgePlan, error) {
 	filter, args := sel.sessionFilter()
 	return planPurgeWhere(ctx, q, filter, args)
 }
 
-func planPurgeWhere(ctx context.Context, q purgeQuerier, filter string, args []any) (PurgePlan, error) {
+func planPurgeWhere(ctx context.Context, q queryRunner, filter string, args []any) (PurgePlan, error) {
 	plan := PurgePlan{Sessions: []PurgeSession{}, Sources: []PurgeSource{}}
 
 	sessionRows, err := q.QueryContext(ctx,
@@ -280,7 +305,7 @@ func planPurgeWhere(ctx context.Context, q purgeQuerier, filter string, args []a
 	return plan, nil
 }
 
-func checkSourceSessionsSelected(ctx context.Context, q purgeQuerier, sourceID string, selected map[string]bool) error {
+func checkSourceSessionsSelected(ctx context.Context, q queryRunner, sourceID string, selected map[string]bool) error {
 	rows, err := q.QueryContext(ctx,
 		`SELECT DISTINCT s.id, s.native_id
 		 FROM events e JOIN sessions s ON s.id = e.session_id
@@ -310,13 +335,7 @@ func (d *DB) ApplyPurge(ctx context.Context, sel PurgeSelector) (plan PurgePlan,
 	if err := sel.validate(); err != nil {
 		return PurgePlan{}, PurgeResult{}, err
 	}
-	txStart := time.Now()
-	defer func() {
-		d.observer.Observe("sqlite_transaction_duration", time.Since(txStart))
-		if outcome, count := sqliteOutcome(err); count {
-			d.observer.Add("sqlite_outcomes", 1, outcome)
-		}
-	}()
+	defer d.observeTransaction(time.Now(), &err)
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return PurgePlan{}, PurgeResult{}, fmt.Errorf("store: purge: begin: %w", err)
@@ -352,51 +371,25 @@ type PurgeResult struct {
 }
 
 func purgeOneSourceTx(ctx context.Context, tx *sql.Tx, src PurgeSource, scope string, nowMS int64, archive bool) error {
-	var (
-		deviceID, agent, path string
-		firstNative           sql.NullString
-		workspace             sql.NullString
-	)
+	tombstone := PurgedSourceInfo{SourceID: src.ID, Cursor: src.Cursor, NativeID: src.NativeID, Scope: scope, PurgedAtMS: nowMS}
+	var recordedNative, offsetZeroNative, workspace sql.NullString
 	err := tx.QueryRowContext(ctx,
-		`SELECT device_id, agent, path, first_native_id, workspace_path
-		 FROM sources WHERE id = ?`, src.ID).
-		Scan(&deviceID, &agent, &path, &firstNative, &workspace)
+		`SELECT device_id, agent, path, first_native_id, workspace_path,
+		        (SELECT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id
+		         WHERE e.source_id = src.id AND e.source_offset = 0)
+		 FROM sources src WHERE id = ?`, src.ID).
+		Scan(&tombstone.DeviceID, &tombstone.Agent, &tombstone.Path, &recordedNative, &workspace, &offsetZeroNative)
 	if err != nil {
 		return fmt.Errorf("store: purge source %s: read source: %w", src.ID, err)
 	}
+	tombstone.FirstNativeID = cmp.Or(recordedNative.String, offsetZeroNative.String, src.NativeID)
+	tombstone.Workspace = workspace.String
 
-	if !firstNative.Valid || firstNative.String == "" {
-		var offsetZero sql.NullString
-		err := tx.QueryRowContext(ctx,
-			`SELECT s.native_id FROM events e JOIN sessions s ON s.id = e.session_id
-			 WHERE e.source_id = ? AND e.source_offset = 0`, src.ID).Scan(&offsetZero)
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("store: purge source %s: read first native ID: %w", src.ID, err)
-		}
-		if offsetZero.Valid && offsetZero.String != "" {
-			firstNative = offsetZero
-		}
-	}
-
-	sessionRows, err := tx.QueryContext(ctx,
+	sessions, err := queryStrings(ctx, tx,
 		`SELECT DISTINCT session_id FROM events WHERE source_id = ? ORDER BY session_id`, src.ID)
 	if err != nil {
 		return fmt.Errorf("store: purge source %s: read sessions: %w", src.ID, err)
 	}
-	var sessions []string
-	for sessionRows.Next() {
-		var sid string
-		if err := sessionRows.Scan(&sid); err != nil {
-			sessionRows.Close()
-			return fmt.Errorf("store: purge source %s: read session: %w", src.ID, err)
-		}
-		sessions = append(sessions, sid)
-	}
-	if err := sessionRows.Err(); err != nil {
-		sessionRows.Close()
-		return fmt.Errorf("store: purge source %s: read sessions: %w", src.ID, err)
-	}
-	sessionRows.Close()
 
 	if _, err := tx.ExecContext(ctx,
 		`DELETE FROM event_annotations WHERE event_id IN
@@ -431,24 +424,7 @@ func purgeOneSourceTx(ctx context.Context, tx *sql.Tx, src PurgeSource, scope st
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sources WHERE id = ?`, src.ID); err != nil {
 		return fmt.Errorf("store: purge source %s: delete source: %w", src.ID, err)
 	}
-	var native, first any
-	if src.NativeID != "" {
-		native = src.NativeID
-	}
-	if firstNative.Valid && firstNative.String != "" {
-		first = firstNative.String
-	} else if src.NativeID != "" {
-		first = src.NativeID
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO purged_sources
-		   (source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id, workspace_path,
-		    scope, purged_at_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		src.ID, deviceID, agent, path, src.Cursor, native, first, workspace, scope, nowMS); err != nil {
-		return fmt.Errorf("store: purge source %s: record tombstone: %w", src.ID, err)
-	}
-	return nil
+	return insertPurgedTx(ctx, tx, tombstone)
 }
 
 func dropSessionIfEmpty(ctx context.Context, tx *sql.Tx, sid string) (bool, error) {
@@ -503,13 +479,7 @@ func (d *DB) ReallowSource(ctx context.Context, id string) (info PurgedSourceInf
 	if id == "" {
 		return PurgedSourceInfo{}, fmt.Errorf("store: reallow: empty source ID: %w", ErrNotPurged)
 	}
-	txStart := time.Now()
-	defer func() {
-		d.observer.Observe("sqlite_transaction_duration", time.Since(txStart))
-		if outcome, count := sqliteOutcome(err); count {
-			d.observer.Add("sqlite_outcomes", 1, outcome)
-		}
-	}()
+	defer d.observeTransaction(time.Now(), &err)
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return PurgedSourceInfo{}, fmt.Errorf("store: reallow %s: begin: %w", id, err)
@@ -526,16 +496,10 @@ func (d *DB) ReallowSource(ctx context.Context, id string) (info PurgedSourceInf
 		`DELETE FROM purged_sources WHERE source_id = ?`, id); err != nil {
 		return PurgedSourceInfo{}, fmt.Errorf("store: reallow %s: remove tombstone: %w", id, err)
 	}
-	var firstNative any
-	if p.FirstNativeID != "" {
-		firstNative = p.FirstNativeID
-	} else if p.NativeID != "" {
-		firstNative = p.NativeID
-	}
 	if _, err := tx.ExecContext(ctx,
 		`INSERT INTO sources (id, device_id, agent, path, cursor_bytes, first_native_id, workspace_path, updated_at_ms)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		p.SourceID, p.DeviceID, p.Agent, p.Path, p.Cursor, firstNative, nullString(p.Workspace),
+		p.SourceID, p.DeviceID, p.Agent, p.Path, p.Cursor, nullString(cmp.Or(p.FirstNativeID, p.NativeID)), nullString(p.Workspace),
 		time.Now().UnixMilli()); err != nil {
 		return PurgedSourceInfo{}, fmt.Errorf("store: reallow %s: restore source: %w", id, err)
 	}
@@ -547,23 +511,17 @@ func (d *DB) ReallowSource(ctx context.Context, id string) (info PurgedSourceInf
 
 func (d *DB) ListPurgedSources(ctx context.Context) ([]PurgedSourceInfo, error) {
 	rows, err := d.readerPool().QueryContext(ctx,
-		`SELECT source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id, workspace_path,
-		        scope, purged_at_ms
-		 FROM purged_sources ORDER BY purged_at_ms ASC, source_id ASC`)
+		`SELECT `+purgedSourceColumns+` FROM purged_sources ORDER BY purged_at_ms ASC, source_id ASC`)
 	if err != nil {
 		return nil, fmt.Errorf("store: list purged sources: %w", err)
 	}
 	defer rows.Close()
 	var out []PurgedSourceInfo
 	for rows.Next() {
-		var p PurgedSourceInfo
-		var native, firstNative, workspace sql.NullString
-		if err := rows.Scan(&p.SourceID, &p.DeviceID, &p.Agent, &p.Path, &p.Cursor, &native, &firstNative, &workspace, &p.Scope, &p.PurgedAtMS); err != nil {
+		p, err := scanPurged(rows.Scan)
+		if err != nil {
 			return nil, fmt.Errorf("store: list purged sources: %w", err)
 		}
-		p.NativeID = native.String
-		p.FirstNativeID = firstNative.String
-		p.Workspace = workspace.String
 		out = append(out, p)
 	}
 	return out, rows.Err()
@@ -585,13 +543,7 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 	if info.PurgedAtMS <= 0 {
 		info.PurgedAtMS = time.Now().UnixMilli()
 	}
-	txStart := time.Now()
-	defer func() {
-		d.observer.Observe("sqlite_transaction_duration", time.Since(txStart))
-		if outcome, count := sqliteOutcome(err); count {
-			d.observer.Add("sqlite_outcomes", 1, outcome)
-		}
-	}()
+	defer d.observeTransaction(time.Now(), &err)
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: reconcile purged source %s: begin: %w", info.SourceID, err)
@@ -603,20 +555,12 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 	archive := d.ArchiveEnabled()
 	switch {
 	case err == nil:
-		if liveCursor > info.Cursor {
-			info.Cursor = liveCursor
-		}
+		info.Cursor = max(info.Cursor, liveCursor)
 		if err := purgeSourcesSharingSessionsTx(ctx, tx, info, archive); err != nil {
 			return err
 		}
-		if err := purgeOneSourceTx(ctx, tx, PurgeSource{
-			ID:       info.SourceID,
-			DeviceID: info.DeviceID,
-			Agent:    info.Agent,
-			Path:     info.Path,
-			Cursor:   info.Cursor,
-			NativeID: info.NativeID,
-		}, info.Scope, info.PurgedAtMS, archive); err != nil {
+		src := PurgeSource{ID: info.SourceID, Cursor: info.Cursor, NativeID: info.NativeID}
+		if err := purgeOneSourceTx(ctx, tx, src, info.Scope, info.PurgedAtMS, archive); err != nil {
 			return err
 		}
 	case errors.Is(err, sql.ErrNoRows):
@@ -624,25 +568,15 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 		if rerr != nil {
 			return rerr
 		}
-		if existing.SourceID != "" {
-			newCursor := max(existing.Cursor, info.Cursor)
-			if newCursor > existing.Cursor {
-				if _, err := tx.ExecContext(ctx,
-					`UPDATE purged_sources SET cursor_bytes = ?, purged_at_ms = ? WHERE source_id = ?`,
-					newCursor, max(existing.PurgedAtMS, info.PurgedAtMS), info.SourceID); err != nil {
-					return fmt.Errorf("store: reconcile purged source %s: update tombstone: %w", info.SourceID, err)
-				}
+		if existing.SourceID == "" {
+			if err := insertPurgedTx(ctx, tx, info); err != nil {
+				return err
 			}
-		} else {
+		} else if info.Cursor > existing.Cursor {
 			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO purged_sources
-				   (source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id, workspace_path,
-				    scope, purged_at_ms)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				info.SourceID, info.DeviceID, info.Agent, info.Path, info.Cursor,
-				nullString(info.NativeID), nullString(info.FirstNativeID), nullString(info.Workspace),
-				info.Scope, info.PurgedAtMS); err != nil {
-				return fmt.Errorf("store: reconcile purged source %s: insert tombstone: %w", info.SourceID, err)
+				`UPDATE purged_sources SET cursor_bytes = ?, purged_at_ms = ? WHERE source_id = ?`,
+				info.Cursor, max(existing.PurgedAtMS, info.PurgedAtMS), info.SourceID); err != nil {
+				return fmt.Errorf("store: reconcile purged source %s: update tombstone: %w", info.SourceID, err)
 			}
 		}
 	default:
