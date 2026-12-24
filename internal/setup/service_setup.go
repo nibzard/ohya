@@ -34,13 +34,9 @@ const (
 	serviceStarting
 )
 
-func configureService(ctx context.Context, o Options, service Service) []Result {
-	return configureOwnedService(ctx, o, service, "service", "service.json", true)
-}
-
-func configureOwnedService(ctx context.Context, o Options, service Service, component, receiptName string, withRecovery bool) (results []Result) {
-	result := Result{Component: component, Status: "failed"}
-	receipt := filepath.Join(o.Clients.State, "setup", receiptName)
+func configureService(ctx context.Context, o Options, kind ServiceKind, service Service) (results []Result) {
+	result := Result{Component: kind.Component, Status: "failed"}
+	receipt := kind.receiptPath(o.Clients.State)
 	if service.StderrPath != "" {
 		if err := PrepareStderrLog(service.StderrPath); err != nil {
 			result.Detail = err.Error()
@@ -113,7 +109,7 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 		}
 		phase = serviceStopped
 	}
-	if withRecovery {
+	if kind.Component == MemoryService.Component {
 		recovery, err = recoveryPoint(ctx, o)
 		if recovery.Component != "" {
 			results = append(results, recovery)
@@ -153,10 +149,7 @@ func configureOwnedService(ctx context.Context, o Options, service Service, comp
 		return results
 	}
 	result.Status = "running"
-	result.Detail = "History imports in the background; run ohya doctor to check sources."
-	if component == "hub-service" {
-		result.Detail = "The hub serves devices; run ohya devices invite for another code."
-	}
+	result.Detail = kind.running
 	return results
 }
 
@@ -167,7 +160,7 @@ func rollbackServiceSetup(ctx context.Context, o Options, service Service, recei
 			previous = owned
 		}
 		if err := restoreService(ctx, o, service, receipt, previous); err != nil {
-			return "; the " + serviceKind(service.Stop[0]) + " is stopped and could not restart: " + err.Error(), false
+			return "; the " + serviceName(service.Stop[0]) + " is stopped and could not restart: " + err.Error(), false
 		}
 		return "; previous service restored", true
 	}

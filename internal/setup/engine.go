@@ -117,21 +117,21 @@ func Run(ctx context.Context, o Options) (Report, error) {
 	}
 	var service Service
 	if !o.NoService {
-		service, err = ServicePlan(platform, o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
+		service, err = MemoryService.Plan(platform, o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
 		if err != nil {
 			return report, err
 		}
 	}
 	var hubService Service
 	if !o.NoService && o.HubServiceArgs != nil {
-		hubService, err = HubServicePlan(platform, o.Clients.Home, o.Clients.State, o.Clients.Binary, o.HubServiceArgs)
+		hubService, err = HubService.Plan(platform, o.Clients.Home, o.Clients.State, o.Clients.Binary, o.HubServiceArgs)
 		if err != nil {
 			return report, err
 		}
 	}
 	var replicaService Service
 	if !o.NoService && o.ReplicaServiceArgs != nil {
-		replicaService, err = ReplicaServicePlan(platform, o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ReplicaServiceArgs)
+		replicaService, err = ReplicaService.Plan(platform, o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ReplicaServiceArgs)
 		if err != nil {
 			return report, err
 		}
@@ -227,9 +227,9 @@ func Run(ctx context.Context, o Options) (Report, error) {
 		report.add(o, result)
 	}
 	if !o.NoService {
-		report.add(o, configureService(ctx, o, service)...)
+		report.add(o, configureService(ctx, o, MemoryService, service)...)
 		if report.Complete() && hubService.Path != "" {
-			report.add(o, configureOwnedService(ctx, o, hubService, "hub-service", "hub-service.json", false)...)
+			report.add(o, configureService(ctx, o, HubService, hubService)...)
 			if !report.Complete() {
 				return report, nil
 			}
@@ -245,7 +245,7 @@ func Run(ctx context.Context, o Options) (Report, error) {
 			}
 		}
 		if report.Complete() && replicaService.Path != "" {
-			report.add(o, configureOwnedService(ctx, o, replicaService, "replica-service", "replica-service.json", false)...)
+			report.add(o, configureService(ctx, o, ReplicaService, replicaService)...)
 			if !report.Complete() {
 				return report, nil
 			}
@@ -342,35 +342,19 @@ func Remove(ctx context.Context, state string, run func(context.Context, []strin
 	if run == nil {
 		run = RunServiceCommand
 	}
-	serviceReceipt := serviceReceiptPath(state, false)
-	if r, err := loadFileReceipt(serviceReceipt); err == nil {
-		result, err := removeOwnedService(ctx, r, run, "service", serviceReceipt, ServicePlan)
+	for _, kind := range serviceKinds {
+		r, err := loadFileReceipt(kind.receiptPath(state))
+		if isMissing(err) {
+			continue
+		}
+		if err != nil {
+			return report, fmt.Errorf("read %s receipt: %w", kind.name, err)
+		}
+		result, err := removeOwnedService(ctx, kind, r, kind.receiptPath(state), run)
 		if err != nil {
 			return report, err
 		}
 		report.Results = append(report.Results, result)
-	} else if !isMissing(err) {
-		return report, fmt.Errorf("read service receipt: %w", err)
-	}
-	hubServiceReceipt := serviceReceiptPath(state, true)
-	if r, err := loadFileReceipt(hubServiceReceipt); err == nil {
-		result, err := removeOwnedService(ctx, r, run, "hub-service", hubServiceReceipt, HubServicePlan)
-		if err != nil {
-			return report, err
-		}
-		report.Results = append(report.Results, result)
-	} else if !isMissing(err) {
-		return report, fmt.Errorf("read hub service receipt: %w", err)
-	}
-	replicaServiceReceipt := replicaServiceReceiptPath(state)
-	if r, err := loadFileReceipt(replicaServiceReceipt); err == nil {
-		result, err := removeOwnedService(ctx, r, run, "replica-service", replicaServiceReceipt, ReplicaServicePlan)
-		if err != nil {
-			return report, err
-		}
-		report.Results = append(report.Results, result)
-	} else if !isMissing(err) {
-		return report, fmt.Errorf("read replica service receipt: %w", err)
 	}
 	profiles, err := RemoveProfiles(state)
 	if err != nil {
@@ -403,16 +387,12 @@ func Remove(ctx context.Context, state string, run func(context.Context, []strin
 	return report, nil
 }
 
-func removeOwnedService(ctx context.Context, r fileReceipt, run func(context.Context, []string) error, component, receiptPath string, plan func(string, string, string, string, []string) (Service, error)) (Result, error) {
-	platform := "linux"
-	if filepath.Ext(r.Path) == ".plist" {
-		platform = "darwin"
-	}
-	service, err := plan(platform, "/", "/", "/ohya", nil)
+func removeOwnedService(ctx context.Context, kind ServiceKind, r fileReceipt, receiptPath string, run func(context.Context, []string) error) (Result, error) {
+	service, err := kind.installed("/", r)
 	if err != nil {
 		return Result{}, err
 	}
-	result := Result{Component: component, Status: "removed"}
+	result := Result{Component: kind.Component, Status: "removed"}
 	current, readErr := readRegular(r.Path)
 	if readErr != nil && !isMissing(readErr) {
 		return result, readErr

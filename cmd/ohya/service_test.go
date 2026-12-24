@@ -59,10 +59,10 @@ func seedCLIOwnedService(t *testing.T, hub bool) (state, unit string) {
 	root := t.TempDir()
 	home := filepath.Join(root, "home")
 	state = filepath.Join(root, "state")
-	planFn := setup.ServicePlan
+	planFn := setup.MemoryService.Plan
 	receiptName := "service.json"
 	if hub {
-		planFn = setup.HubServicePlan
+		planFn = setup.HubService.Plan
 		receiptName = "hub-service.json"
 	}
 	service, err := planFn("linux", home, state, "/usr/local/bin/ohya", []string{"ingest"})

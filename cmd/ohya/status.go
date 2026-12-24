@@ -470,7 +470,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 			data.Topology.Ambiguity = append(data.Topology.Ambiguity,
 				fmt.Sprintf("a local database exists at %s while %s; the hub owns the live data and this file is not it", o.dbPath, reason))
 		}
-	} else if setup.HasServiceReceipt(o.setupState, true) {
+	} else if setup.HubService.HasReceipt(o.setupState) {
 		if _, err := os.Stat(filepath.Join(o.setupState, "join", "observe")); err == nil {
 			data.Topology.Ambiguity = append(data.Topology.Ambiguity,
 				"this state directory also holds a hub service receipt; the hub's devices publish under its own join state directories")
@@ -686,17 +686,14 @@ func statusServices(ctx context.Context, o statusOptions) []statusService {
 		state = o.setupState
 	}
 	var out []statusService
-	for _, hub := range []bool{false, true} {
-		if !setup.HasServiceReceipt(state, hub) {
+	for _, kind := range []setup.ServiceKind{setup.MemoryService, setup.HubService} {
+		if !kind.HasReceipt(state) {
 			continue
 		}
-		entry := statusService{Name: "service"}
-		if hub {
-			entry.Name = "hub-service"
-		}
+		entry := statusService{Name: kind.Component}
 		service, err := setup.ControlService(ctx, setup.ServiceActionStatus, setup.ServiceControlOptions{
 			State:         state,
-			Hub:           hub,
+			Kind:          kind,
 			LoadedService: o.loadedRun,
 			RunService:    o.checkRun,
 		})

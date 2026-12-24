@@ -31,14 +31,14 @@ func resultOf(results []Result, component string) (Result, bool) {
 func TestReplicaServicePlans(t *testing.T) {
 	want := map[string]string{"linux": "ohya-replica.service", "darwin": "com.nibzard.ohya.replica.plist"}
 	for platform, name := range want {
-		s, err := ReplicaServicePlan(platform, "/home/a", "/home/a/.ohya", "/home/a/ohya", []string{"replica", "sync", "--every", "5m0s"})
+		s, err := ReplicaService.Plan(platform, "/home/a", "/home/a/.ohya", "/home/a/ohya", []string{"replica", "sync", "--every", "5m0s"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if filepath.Base(s.Path) != name || !strings.Contains(string(s.Content), "--every") {
 			t.Fatalf("%s replica service = %s:\n%s", platform, s.Path, s.Content)
 		}
-		for _, other := range []func(string, string, string, string, []string) (Service, error){ServicePlan, HubServicePlan} {
+		for _, other := range []func(string, string, string, string, []string) (Service, error){MemoryService.Plan, HubService.Plan} {
 			o, err := other(platform, "/home/a", "/home/a/.ohya", "/home/a/ohya", nil)
 			if err != nil {
 				t.Fatal(err)
@@ -125,7 +125,7 @@ func TestRemoveKeepsAnEditedReplicaService(t *testing.T) {
 	if _, err := Run(context.Background(), o); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := ReplicaServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ReplicaServiceArgs)
+	plan, err := ReplicaService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ReplicaServiceArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,5 +134,24 @@ func TestRemoveKeepsAnEditedReplicaService(t *testing.T) {
 	}
 	if _, err := Remove(context.Background(), o.Clients.State, func(context.Context, []string) error { return nil }); err == nil || !strings.Contains(err.Error(), "has been edited") {
 		t.Fatalf("remove of an edited replica service = %v; want the refusal", err)
+	}
+}
+
+func TestReplicaServiceReportsItsOwnWork(t *testing.T) {
+	o := replicaServiceOptions(t)
+	report, err := Run(context.Background(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, ok := resultOf(report.Results, "replica-service")
+	if !ok || r.Status != "running" || !strings.Contains(r.Detail, "ohya replica status") {
+		t.Fatalf("replica service result = %+v (found %v); want a detail about the replica", r, ok)
+	}
+	plan, err := ReplicaService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ReplicaServiceArgs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := serviceName(plan.Check); got != "replica service" {
+		t.Fatalf("the errors of the replica unit name the %q, want the replica service", got)
 	}
 }

@@ -88,7 +88,7 @@ func TestParseUnitExecStartRoundTripsServicePlan(t *testing.T) {
 	if err := os.WriteFile(binary, nil, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	s, err := ServicePlan("linux", dir, dir, binary, []string{"ingest", "--state", dir, "--codex-root", ""})
+	s, err := MemoryService.Plan("linux", dir, dir, binary, []string{"ingest", "--state", dir, "--codex-root", ""})
 	if err != nil {
 		t.Fatal(err)
 	}

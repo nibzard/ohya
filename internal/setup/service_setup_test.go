@@ -19,7 +19,7 @@ func TestSetupRestoresServiceAfterFailedUpgrade(t *testing.T) {
 			o := engineOptions(t)
 			o.NoService = false
 			o.NoAgents = true
-			old, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
+			old, err := MemoryService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -71,7 +71,7 @@ func TestSetupRestartsAServiceItStoppedWhenItsUnitFileIsMissing(t *testing.T) {
 			o := engineOptions(t)
 			o.NoService = false
 			o.NoAgents = true
-			old, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
+			old, err := MemoryService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -132,7 +132,7 @@ func TestSetupCleansUpInitialInstallAfterStartFailure(t *testing.T) {
 			o := engineOptions(t)
 			o.NoService = false
 			o.NoAgents = true
-			service, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
+			service, err := MemoryService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -187,7 +187,7 @@ func TestSetupCleansUpInitialInstallAfterStartFailure(t *testing.T) {
 func TestSetupUpgradeFailureNotesMigratedSchemaAndRecoveryPoint(t *testing.T) {
 	o := serviceOptionsWithDatabase(t)
 	createSchema9Database(t, o.Database)
-	old, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
+	old, err := MemoryService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,7 +234,7 @@ func TestSetupCleansUpInitialInstallDisablesFailedOrInactiveLinuxUnit(t *testing
 			o.NoService = false
 			o.NoAgents = true
 			o.Platform = "linux"
-			service, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
+			service, err := MemoryService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -311,7 +311,7 @@ func TestSetupRestoresRegisteredBinaryOnServiceFailure(t *testing.T) {
 			o := engineOptions(t)
 			o.NoService = false
 			o.NoAgents = true
-			old, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
+			old, err := MemoryService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, []string{"ingest", "--state", "/previous"})
 			if err != nil {
 				t.Fatal(err)
 			}

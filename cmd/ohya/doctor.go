@@ -620,7 +620,7 @@ func checkHubUnit(ctx context.Context, u setup.UnitExecStart) []finding {
 	if problem := serveArgsProblem(u.Args[1:]); problem != nil {
 		remedy := fmt.Sprintf("rerun ohya setup --hub to rewrite %s with this build's serve flags and restart the service", u.Unit)
 		ownedUnit := "ohya-serve.service"
-		if plan, err := setup.HubServicePlan("linux", "/", "/", "/ohya", nil); err == nil {
+		if plan, err := setup.HubService.Plan("linux", "/", "/", "/ohya", nil); err == nil {
 			ownedUnit = filepath.Base(plan.Path)
 		}
 		if u.Unit != ownedUnit {

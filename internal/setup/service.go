@@ -33,25 +33,78 @@ func systemdQuote(value string) string {
 	return strconv.Quote(value)
 }
 
-func ServicePlan(platform, home, state, binary string, args []string) (Service, error) {
-	return planService(serviceTemplate{unit: "ohya.service", label: "com.nibzard.ohya", description: "ohya agent memory"}, platform, home, state, binary, args)
-}
+type ServiceKind struct {
+	Component string
+	name      string
+	receipt   string
+	running   string
+	setupHint string
 
-func HubServicePlan(platform, home, state, binary string, args []string) (Service, error) {
-	return planService(serviceTemplate{unit: "ohya-serve.service", label: "com.nibzard.ohya.serve", description: "ohya memory hub for devices"}, platform, home, state, binary, args)
-}
-
-func ReplicaServicePlan(platform, home, state, binary string, args []string) (Service, error) {
-	return planService(serviceTemplate{unit: "ohya-replica.service", label: "com.nibzard.ohya.replica", description: "ohya replica sync for offline recall"}, platform, home, state, binary, args)
-}
-
-type serviceTemplate struct {
 	unit        string
 	label       string
 	description string
 }
 
-func planService(t serviceTemplate, platform, home, state, binary string, args []string) (Service, error) {
+var (
+	MemoryService = ServiceKind{
+		Component:   "service",
+		name:        "memory service",
+		receipt:     "service.json",
+		running:     "History imports in the background; run ohya doctor to check sources.",
+		setupHint:   "run ohya setup",
+		unit:        "ohya.service",
+		label:       "com.nibzard.ohya",
+		description: "ohya agent memory",
+	}
+	HubService = ServiceKind{
+		Component:   "hub-service",
+		name:        "hub service",
+		receipt:     "hub-service.json",
+		running:     "The hub serves devices; run ohya devices invite for another code.",
+		setupHint:   "run ohya setup --hub",
+		unit:        "ohya-serve.service",
+		label:       "com.nibzard.ohya.serve",
+		description: "ohya memory hub for devices",
+	}
+	ReplicaService = ServiceKind{
+		Component:   "replica-service",
+		name:        "replica service",
+		receipt:     "replica-service.json",
+		running:     "The replica syncs in the background; run ohya replica status to check it.",
+		setupHint:   "run ohya setup",
+		unit:        "ohya-replica.service",
+		label:       "com.nibzard.ohya.replica",
+		description: "ohya replica sync for offline recall",
+	}
+	serviceKinds = []ServiceKind{MemoryService, HubService, ReplicaService}
+)
+
+func (k ServiceKind) receiptPath(state string) string {
+	return filepath.Join(state, "setup", k.receipt)
+}
+
+func (k ServiceKind) HasReceipt(state string) bool {
+	_, err := os.Stat(k.receiptPath(state))
+	return err == nil
+}
+
+func (k ServiceKind) installed(state string, r fileReceipt) (Service, error) {
+	platform := "linux"
+	if filepath.Ext(r.Path) == ".plist" {
+		platform = "darwin"
+	}
+	service, err := k.Plan(platform, "/", state, "/ohya", nil)
+	if err != nil {
+		return Service{}, err
+	}
+	service.Path = r.Path
+	if platform == "darwin" {
+		service.Start[0][3] = r.Path
+	}
+	return service, nil
+}
+
+func (k ServiceKind) Plan(platform, home, state, binary string, args []string) (Service, error) {
 	if !filepath.IsAbs(home) || !filepath.IsAbs(state) || !filepath.IsAbs(binary) {
 		return Service{}, fmt.Errorf("service paths must be absolute")
 	}
@@ -66,12 +119,12 @@ func planService(t serviceTemplate, platform, home, state, binary string, args [
 		for _, arg := range args {
 			words = append(words, systemdQuote(arg))
 		}
-		content := "[Unit]\nDescription=" + t.description + "\nStartLimitIntervalSec=0\n\n[Service]\nType=simple\nExecStart=" + strings.Join(words, " ") + "\nWorkingDirectory=" + strings.ReplaceAll(home, "%", "%%") + "\nRestart=on-failure\nRestartSec=5\nRestartSteps=6\nRestartMaxDelaySec=5min\nUMask=0077\nStandardOutput=journal\nStandardError=journal\nLogRateLimitIntervalSec=60\nLogRateLimitBurst=20\n\n[Install]\nWantedBy=default.target\n"
-		return Service{Path: filepath.Join(home, ".config", "systemd", "user", t.unit), Content: []byte(content), Start: [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", t.unit}, {"systemctl", "--user", "restart", t.unit}}, Stop: [][]string{{"systemctl", "--user", "disable", "--now", t.unit}}, Loaded: []string{"systemctl", "--user", "show", "--property=ActiveState", "--value", t.unit}, Check: []string{"systemctl", "--user", "show", "--property=ActiveState,SubState,MainPID", t.unit}}, nil
+		content := "[Unit]\nDescription=" + k.description + "\nStartLimitIntervalSec=0\n\n[Service]\nType=simple\nExecStart=" + strings.Join(words, " ") + "\nWorkingDirectory=" + strings.ReplaceAll(home, "%", "%%") + "\nRestart=on-failure\nRestartSec=5\nRestartSteps=6\nRestartMaxDelaySec=5min\nUMask=0077\nStandardOutput=journal\nStandardError=journal\nLogRateLimitIntervalSec=60\nLogRateLimitBurst=20\n\n[Install]\nWantedBy=default.target\n"
+		return Service{Path: filepath.Join(home, ".config", "systemd", "user", k.unit), Content: []byte(content), Start: [][]string{{"systemctl", "--user", "daemon-reload"}, {"systemctl", "--user", "enable", k.unit}, {"systemctl", "--user", "restart", k.unit}}, Stop: [][]string{{"systemctl", "--user", "disable", "--now", k.unit}}, Loaded: []string{"systemctl", "--user", "show", "--property=ActiveState", "--value", k.unit}, Check: []string{"systemctl", "--user", "show", "--property=ActiveState,SubState,MainPID", k.unit}}, nil
 	case "darwin":
-		stderrPath := filepath.Join(state, "logs", t.label+".stderr.log")
+		stderrPath := filepath.Join(state, "logs", k.label+".stderr.log")
 		var b strings.Builder
-		b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>" + t.label + "</string><key>ProgramArguments</key><array>")
+		b.WriteString("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>Label</key><string>" + k.label + "</string><key>ProgramArguments</key><array>")
 		for _, arg := range append([]string{binary}, args...) {
 			b.WriteString("<string>")
 			if err := xml.EscapeText(&b, []byte(arg)); err != nil {
@@ -88,9 +141,9 @@ func planService(t serviceTemplate, platform, home, state, binary string, args [
 			return Service{}, err
 		}
 		b.WriteString("</string></dict></dict></plist>\n")
-		path := filepath.Join(home, "Library", "LaunchAgents", t.label+".plist")
+		path := filepath.Join(home, "Library", "LaunchAgents", k.label+".plist")
 		domain := "gui/" + strconv.Itoa(os.Getuid())
-		return Service{Path: path, Content: []byte(b.String()), StderrPath: stderrPath, Start: [][]string{{"launchctl", "bootstrap", domain, path}, {"launchctl", "kickstart", "-k", domain + "/" + t.label}}, Stop: [][]string{{"launchctl", "bootout", domain + "/" + t.label}}, Loaded: []string{"launchctl", "print", domain + "/" + t.label}, Check: []string{"launchctl", "print", domain + "/" + t.label}}, nil
+		return Service{Path: path, Content: []byte(b.String()), StderrPath: stderrPath, Start: [][]string{{"launchctl", "bootstrap", domain, path}, {"launchctl", "kickstart", "-k", domain + "/" + k.label}}, Stop: [][]string{{"launchctl", "bootout", domain + "/" + k.label}}, Loaded: []string{"launchctl", "print", domain + "/" + k.label}, Check: []string{"launchctl", "print", domain + "/" + k.label}}, nil
 	default:
 		return Service{}, fmt.Errorf("user services are not supported on %s", platform)
 	}
@@ -237,12 +290,15 @@ func serviceRunning(platform, output, name string) error {
 	return nil
 }
 
-func serviceKind(args []string) string {
-	joined := strings.Join(args, " ")
-	if strings.Contains(joined, "ohya-serve.service") || strings.Contains(joined, "com.nibzard.ohya.serve") {
-		return "hub service"
+func serviceName(args []string) string {
+	for _, k := range serviceKinds {
+		for _, arg := range args {
+			if arg == k.unit || strings.HasSuffix(arg, "/"+k.label) {
+				return k.name
+			}
+		}
 	}
-	return "memory service"
+	return "service"
 }
 
 func ServiceMainPID(ctx context.Context, unit string) (int, error) {
@@ -272,7 +328,7 @@ func RunServiceLoaded(ctx context.Context, args []string) error {
 		return err
 	}
 	if args[0] == "systemctl" && !systemdUnitHeld(strings.TrimSpace(output)) {
-		return errors.New(serviceKind(args) + " is stopped")
+		return errors.New(serviceName(args) + " is stopped")
 	}
 	return nil
 }
@@ -286,10 +342,10 @@ func RunServiceCommand(ctx context.Context, args []string) error {
 		return waitLaunchdRelease(ctx, args[2])
 	}
 	if args[0] == "launchctl" && len(args) > 1 && args[1] == "print" {
-		return serviceRunning("darwin", output, serviceKind(args))
+		return serviceRunning("darwin", output, serviceName(args))
 	}
 	if args[0] == "systemctl" && strings.Contains(strings.Join(args, " "), "--property=ActiveState,SubState,MainPID") {
-		return serviceRunning("linux", output, serviceKind(args))
+		return serviceRunning("linux", output, serviceName(args))
 	}
 	return nil
 }

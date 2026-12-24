@@ -112,10 +112,13 @@ func runServiceAction(action setup.ServiceAction, spec commandSpec, args []strin
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
+	kind := setup.MemoryService
+	if *hub {
+		kind = setup.HubService
+	}
 	res, err := setup.ControlService(ctx, action, setup.ServiceControlOptions{
 		State:         *state,
-		Home:          home,
-		Hub:           *hub,
+		Kind:          kind,
 		LoadedService: serviceControlHooks.loaded,
 		RunService:    serviceControlHooks.run,
 		Wait:          serviceControlHooks.wait,

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 var (
@@ -25,8 +24,7 @@ const (
 
 type ServiceControlOptions struct {
 	State         string
-	Home          string
-	Hub           bool
+	Kind          ServiceKind
 	LoadedService func(context.Context, []string) error
 	RunService    func(context.Context, []string) error
 	Wait          func(context.Context, Service, func(context.Context, []string) error) error
@@ -44,35 +42,11 @@ type ServiceStatus struct {
 	Detail    string `json:"detail,omitempty"`
 }
 
-func serviceReceiptPath(state string, hub bool) string {
-	if hub {
-		return filepath.Join(state, "setup", "hub-service.json")
-	}
-	return filepath.Join(state, "setup", "service.json")
-}
-
-func replicaServiceReceiptPath(state string) string {
-	return filepath.Join(state, "setup", "replica-service.json")
-}
-
-func HasServiceReceipt(state string, hub bool) bool {
-	_, err := os.Stat(serviceReceiptPath(state, hub))
-	return err == nil
-}
-
 func ControlService(ctx context.Context, action ServiceAction, o ServiceControlOptions) (ServiceStatus, error) {
 	switch action {
 	case ServiceActionStatus, ServiceActionStart, ServiceActionStop, ServiceActionRestart:
 	default:
 		return ServiceStatus{}, fmt.Errorf("unknown service action %q", action)
-	}
-	serviceName := "service"
-	planFn := ServicePlan
-	setupHint := "run ohya setup"
-	if o.Hub {
-		serviceName = "hub-service"
-		planFn = HubServicePlan
-		setupHint = "run ohya setup --hub"
 	}
 	loadedFn := o.LoadedService
 	if loadedFn == nil {
@@ -93,17 +67,14 @@ func ControlService(ctx context.Context, action ServiceAction, o ServiceControlO
 		}
 		defer unlock()
 	}
-	receipt, err := loadFileReceipt(serviceReceiptPath(o.State, o.Hub))
+	status := ServiceStatus{Service: o.Kind.Component, Action: string(action)}
+	receipt, err := loadFileReceipt(o.Kind.receiptPath(o.State))
 	if errors.Is(err, os.ErrNotExist) {
 		if action == ServiceActionStatus {
-			return ServiceStatus{
-				Service:   serviceName,
-				Action:    string(action),
-				Installed: false,
-				Detail:    "not configured; " + setupHint,
-			}, nil
+			status.Detail = "not configured; " + o.Kind.setupHint
+			return status, nil
 		}
-		return ServiceStatus{}, fmt.Errorf("%w: %s", ErrServiceNotConfigured, serviceName)
+		return ServiceStatus{}, fmt.Errorf("%w: %s", ErrServiceNotConfigured, o.Kind.Component)
 	}
 	if err != nil {
 		return ServiceStatus{}, err
@@ -113,131 +84,43 @@ func ControlService(ctx context.Context, action ServiceAction, o ServiceControlO
 	if readErr != nil && !unitMissing {
 		return ServiceStatus{}, readErr
 	}
-	edited := !unitMissing && !bytes.Equal(current, receipt.Content) && !bytes.Equal(current, receipt.Previous)
-
-	platform := "linux"
-	if filepath.Ext(receipt.Path) == ".plist" {
-		platform = "darwin"
-	}
-	home := o.Home
-	if home == "" {
-		home = "/"
-	}
-	service, err := planFn(platform, home, o.State, "/ohya", nil)
+	service, err := o.Kind.installed(o.State, receipt)
 	if err != nil {
 		return ServiceStatus{}, err
 	}
-	service.Path = receipt.Path
-	if platform == "darwin" && len(service.Start) > 0 && len(service.Start[0]) == 4 {
-		service.Start[0][3] = receipt.Path
-	}
+	status.Path = receipt.Path
+	status.Installed = !unitMissing
+	status.Edited = !unitMissing && !bytes.Equal(current, receipt.Content) && !bytes.Equal(current, receipt.Previous)
+	status.Loaded = loadedFn(ctx, service.Loaded) == nil
+	status.Running = status.Loaded && runFn(ctx, service.Check) == nil
 
-	loaded := loadedFn(ctx, service.Loaded) == nil
-	running := false
-	if loaded {
-		running = runFn(ctx, service.Check) == nil
-	}
-
-	switch action {
-	case ServiceActionStatus:
-		res := ServiceStatus{
-			Service:   serviceName,
-			Action:    string(action),
-			Installed: !unitMissing,
-			Edited:    edited,
-			Loaded:    loaded,
-			Running:   running,
-			Path:      receipt.Path,
-		}
+	switch {
+	case action == ServiceActionStatus:
 		switch {
 		case unitMissing:
-			res.Detail = "service unit file is missing; " + setupHint + " to recreate it"
-		case loaded && !running:
-			res.Detail = "the service is loaded but its check command reports no running process"
-		case edited:
-			res.Detail = "unit file was edited after setup; preserved"
+			status.Detail = "service unit file is missing; " + o.Kind.setupHint + " to recreate it"
+		case status.Loaded && !status.Running:
+			status.Detail = "the service is loaded but its check command reports no running process"
+		case status.Edited:
+			status.Detail = "unit file was edited after setup; preserved"
 		}
-		return res, nil
+		return status, nil
+	case action == ServiceActionStop && !status.Loaded:
+		status.Detail = "already stopped"
+		return status, nil
+	case action != ServiceActionStop && unitMissing:
+		return ServiceStatus{}, fmt.Errorf("%w: %s", ErrServiceUnitMissing, receipt.Path)
+	case action == ServiceActionStart && status.Running:
+		status.Detail = "already running"
+		return status, nil
+	}
 
-	case ServiceActionStart:
-		if unitMissing {
-			return ServiceStatus{}, fmt.Errorf("%w: %s", ErrServiceUnitMissing, receipt.Path)
-		}
-		if loaded && running {
-			return ServiceStatus{
-				Service:   serviceName,
-				Action:    string(action),
-				Installed: true,
-				Edited:    edited,
-				Loaded:    true,
-				Running:   true,
-				Changed:   false,
-				Path:      receipt.Path,
-				Detail:    "already running",
-			}, nil
-		}
-		if loaded {
-			if err := runServiceCommands(ctx, service.Stop, runFn); err != nil {
-				return ServiceStatus{}, err
-			}
-		}
-		if err := PrepareStderrLog(service.StderrPath); err != nil {
-			return ServiceStatus{}, err
-		}
-		if err := runServiceCommands(ctx, service.Start, runFn); err != nil {
-			return ServiceStatus{}, err
-		}
-		if err := waitFn(ctx, service, runFn); err != nil {
-			return ServiceStatus{}, err
-		}
-		return ServiceStatus{
-			Service:   serviceName,
-			Action:    string(action),
-			Installed: true,
-			Edited:    edited,
-			Loaded:    true,
-			Running:   true,
-			Changed:   true,
-			Path:      receipt.Path,
-		}, nil
-
-	case ServiceActionStop:
-		if !loaded && !running {
-			return ServiceStatus{
-				Service:   serviceName,
-				Action:    string(action),
-				Installed: !unitMissing,
-				Edited:    edited,
-				Loaded:    false,
-				Running:   false,
-				Changed:   false,
-				Path:      receipt.Path,
-				Detail:    "already stopped",
-			}, nil
-		}
+	if status.Loaded {
 		if err := runServiceCommands(ctx, service.Stop, runFn); err != nil {
 			return ServiceStatus{}, err
 		}
-		return ServiceStatus{
-			Service:   serviceName,
-			Action:    string(action),
-			Installed: !unitMissing,
-			Edited:    edited,
-			Loaded:    false,
-			Running:   false,
-			Changed:   true,
-			Path:      receipt.Path,
-		}, nil
-
-	case ServiceActionRestart:
-		if unitMissing {
-			return ServiceStatus{}, fmt.Errorf("%w: %s", ErrServiceUnitMissing, receipt.Path)
-		}
-		if loaded {
-			if err := runServiceCommands(ctx, service.Stop, runFn); err != nil {
-				return ServiceStatus{}, err
-			}
-		}
+	}
+	if action != ServiceActionStop {
 		if err := PrepareStderrLog(service.StderrPath); err != nil {
 			return ServiceStatus{}, err
 		}
@@ -247,18 +130,11 @@ func ControlService(ctx context.Context, action ServiceAction, o ServiceControlO
 		if err := waitFn(ctx, service, runFn); err != nil {
 			return ServiceStatus{}, err
 		}
-		return ServiceStatus{
-			Service:   serviceName,
-			Action:    string(action),
-			Installed: true,
-			Edited:    edited,
-			Loaded:    true,
-			Running:   true,
-			Changed:   true,
-			Path:      receipt.Path,
-		}, nil
 	}
-	return ServiceStatus{}, fmt.Errorf("unknown service action %q", action)
+	status.Loaded = action != ServiceActionStop
+	status.Running = status.Loaded
+	status.Changed = true
+	return status, nil
 }
 
 func runServiceCommands(ctx context.Context, commands [][]string, run func(context.Context, []string) error) error {
