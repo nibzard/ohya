@@ -304,18 +304,29 @@ func (d *DB) checkPairing(ctx context.Context, q rowReader, invitationSecret, de
 		return "", ErrInvitationExpired
 	}
 
-	var devState string
-	err = q.QueryRowContext(ctx,
-		`SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&devState)
+	devState, err := deviceState(ctx, q, deviceID)
 	switch {
-	case err == nil && devState == "revoked":
+	case errors.Is(err, ErrDeviceUnknown):
+		return invID, nil
+	case err != nil:
+		return "", fmt.Errorf("registry: pair: %w", err)
+	case devState == "revoked":
 		return "", ErrDeviceRevoked
-	case err == nil:
+	default:
 		return "", ErrDevicePaired
-	case !errors.Is(err, sql.ErrNoRows):
-		return "", fmt.Errorf("registry: pair: read device: %w", err)
 	}
-	return invID, nil
+}
+
+func deviceState(ctx context.Context, q rowReader, deviceID string) (string, error) {
+	var state string
+	err := q.QueryRowContext(ctx, `SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&state)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", fmt.Errorf("%w (device %s)", ErrDeviceUnknown, deviceID)
+	case err != nil:
+		return "", fmt.Errorf("read the state of device %s: %w", deviceID, err)
+	}
+	return state, nil
 }
 
 func (d *DB) invitationUser(ctx context.Context, q rowReader, invID string) string {
@@ -344,16 +355,12 @@ func (d *DB) Authenticate(ctx context.Context, credentialSecret string) (string,
 }
 
 func (d *DB) Authorize(ctx context.Context, deviceID string) error {
-	var state string
-	err := d.writer.QueryRowContext(ctx,
-		`SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&state)
-	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("registry: authorize: %w (device %s)", ErrDeviceUnknown, deviceID)
-	case err != nil:
+	state, err := deviceState(ctx, d.writer, deviceID)
+	if err == nil && state != "active" {
+		err = fmt.Errorf("%w (device %s)", ErrDeviceRevoked, deviceID)
+	}
+	if err != nil {
 		return fmt.Errorf("registry: authorize: %w", err)
-	case state != "active":
-		return fmt.Errorf("registry: authorize: %w (device %s)", ErrDeviceRevoked, deviceID)
 	}
 	return nil
 }
@@ -368,14 +375,10 @@ func (d *DB) Revoke(ctx context.Context, deviceID string) error {
 	if n, err := res.RowsAffected(); err == nil && n > 0 {
 		return nil
 	}
-	var state string
-	err = d.writer.QueryRowContext(ctx,
-		`SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&state)
+	state, err := deviceState(ctx, d.writer, deviceID)
 	switch {
-	case errors.Is(err, sql.ErrNoRows):
-		return fmt.Errorf("registry: revoke: %w (device %s)", ErrDeviceUnknown, deviceID)
 	case err != nil:
-		return fmt.Errorf("registry: revoke %s: %w", deviceID, err)
+		return fmt.Errorf("registry: revoke: %w", err)
 	case state == "revoked":
 		return fmt.Errorf("registry: revoke: %w (device %s)", ErrAlreadyRevoked, deviceID)
 	default:
@@ -396,8 +399,7 @@ func (d *DB) ReconcileRevocation(ctx context.Context, deviceID string, revokedAt
 	}
 	defer tx.Rollback()
 
-	var state string
-	err = tx.QueryRowContext(ctx, `SELECT state FROM devices WHERE device_id = ?`, deviceID).Scan(&state)
+	state, err := deviceState(ctx, tx, deviceID)
 	switch {
 	case err == nil && state == "revoked":
 		return nil
@@ -407,7 +409,7 @@ func (d *DB) ReconcileRevocation(ctx context.Context, deviceID string, revokedAt
 			revokedAtMS, deviceID); err != nil {
 			return fmt.Errorf("registry: reconcile revocation %s: update: %w", deviceID, err)
 		}
-	case errors.Is(err, sql.ErrNoRows):
+	case errors.Is(err, ErrDeviceUnknown):
 		invID, err := newSecret()
 		if err != nil {
 			return err
@@ -457,13 +459,7 @@ func (d *DB) List(ctx context.Context) ([]DeviceInfo, error) {
 		if err := rows.Scan(&info.DeviceID, &info.State, &info.PairedVia, &info.PairedAtMS, &revoked, &lastPath, &lastSync, &info.CanInvite); err != nil {
 			return nil, fmt.Errorf("registry: list devices: %w", err)
 		}
-		if revoked.Valid {
-			info.RevokedAtMS = revoked.Int64
-		}
-		info.LastPath = lastPath.String
-		if lastSync.Valid {
-			info.LastSyncAtMS = lastSync.Int64
-		}
+		info.RevokedAtMS, info.LastPath, info.LastSyncAtMS = revoked.Int64, lastPath.String, lastSync.Int64
 		out = append(out, info)
 	}
 	if err := rows.Err(); err != nil {
