@@ -37,15 +37,48 @@ Three traces still contain rows from the Session that wrote the questions.
 Their queries selected later Events on purpose. A cutoff in the prompt
 does not isolate the answer key.
 
-Before the next attempt:
-
-1. Wait for the provider limit to reset. The error gives 2026-12-30
-   20:09:59 without a time zone.
-2. Copy the hub. Purge the Sessions that contain the answers from the
-   copy only. Pass the copy with `-hub-db`.
-3. Run one question first. Stop the batch at the first provider limit.
-4. Reject each trace that contains the ID of an authoring Session.
-
 The questions and traces are local in
-`recall-runs/20261224-project-first/`, which Git ignores. The authoring
-Session is `fd368d0d-928e-4da7-9f38-35d3f405cb0d`.
+`recall-runs/20261224-project-first/`, which Git ignores.
+
+## Result on 2026-12-24: do not add the instruction
+
+I repeated the test on `claude-sonnet-5-6` with the same 12 questions.
+Each run was a separate headless session without user instructions. The
+runs read a copy of the hub. I purged the authoring Session from that
+copy first. No trace contains its ID. All 48 runs finished.
+
+| Questions | Instruction | Correct | Mean tool calls | Mean output tokens | Mean context tokens |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Single project | Current | 16/16 | 3.4 | 1,369 | 97,735 |
+| Single project | Project first | 16/16 | 4.4 | 1,805 | 115,265 |
+| Other project | Current | 6/8 | 10.4 | 4,410 | 332,898 |
+| Other project | Project first | 8/8 | 7.9 | 3,241 | 197,028 |
+
+Context tokens add the input of all turns, including cached input.
+
+The instruction did not reduce accuracy. The two extra answers come from
+one question, in both repeats. With the current instructions the agent
+found the correct Event in another project. It did not accept it, because
+the question implied the current project. Other projects had similar
+failures, so the question was partly ambiguous.
+
+The cost shows no clear direction. With the instruction, context tokens
+rose for six questions and fell for six. One question, `c2-outage`,
+explains much of the lower mean for the other projects.
+
+The current server instructions already tell agents to scope by project.
+The first query of every run in the first repeat used a project or
+directory filter, with and without the instruction. This is a likely
+reason for the small difference.
+
+Limits of this test:
+
+- Twelve questions cannot show a small effect. Accuracy was near the
+  maximum on both sides.
+- The author chose facts from recorded replies and knew the answers.
+- I corrected one grading rule after the runs. It rejected "caching" and
+  accepted "cache". The correction changed one run on each side.
+- The runs used one model and one hub.
+
+The traces are local in `recall-runs/20261224-claude/`. A later test needs
+harder questions, where the current instructions fail more often.
