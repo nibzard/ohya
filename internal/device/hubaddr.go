@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/nibzard/ohya/internal/durablefile"
 )
 
 const HubAddressFileName = "hub-address.json"
@@ -32,14 +30,7 @@ func SaveHubAddress(dir, addr string) error {
 	if len(addr) > maxHubAddressBytes {
 		return fmt.Errorf("device: save hub address: length %d is above %d", len(addr), maxHubAddressBytes)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("device: create state directory %s: %w", dir, err)
-	}
-	data, err := json.MarshalIndent(hubAddressFile{Version: hubAddressVersion, Address: addr}, "", "  ")
-	if err != nil {
-		return fmt.Errorf("device: encode hub address: %w", err)
-	}
-	return durablefile.Write(filepath.Join(dir, HubAddressFileName), append(data, '\n'))
+	return save(dir, HubAddressFileName, hubAddressFile{Version: hubAddressVersion, Address: addr})
 }
 
 func LoadHubAddress(dir string) (string, error) {

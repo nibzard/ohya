@@ -7,8 +7,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-
-	"github.com/nibzard/ohya/internal/durablefile"
 )
 
 const CredentialFileName = "credential.json"
@@ -39,18 +37,7 @@ func SaveCredential(dir string, c Credential) error {
 	if c.Secret == "" || len(c.Secret) > maxSecretLen {
 		return fmt.Errorf("device: save credential: secret length %d is empty or above %d", len(c.Secret), maxSecretLen)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("device: create state directory %s: %w", dir, err)
-	}
-	data, err := json.MarshalIndent(credentialFile{
-		Version:  credentialVersion,
-		DeviceID: c.DeviceID,
-		Secret:   c.Secret,
-	}, "", "  ")
-	if err != nil {
-		return fmt.Errorf("device: encode credential: %w", err)
-	}
-	return durablefile.Write(filepath.Join(dir, CredentialFileName), append(data, '\n'))
+	return save(dir, CredentialFileName, credentialFile{Version: credentialVersion, DeviceID: c.DeviceID, Secret: c.Secret})
 }
 
 func LoadCredential(dir string) (Credential, error) {

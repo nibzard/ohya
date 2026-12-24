@@ -7,8 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/nibzard/ohya/internal/durablefile"
 )
 
 const HubIDFileName = "hub-id.json"
@@ -30,11 +28,7 @@ func SaveHubID(dir, hubID string) error {
 	if len(hubID) > maxHubIDBytes {
 		return fmt.Errorf("device: save hub id: length %d is above %d", len(hubID), maxHubIDBytes)
 	}
-	data, err := json.MarshalIndent(hubIDFile{Version: hubIDVersion, HubID: hubID}, "", "  ")
-	if err != nil {
-		return fmt.Errorf("device: encode hub id: %w", err)
-	}
-	return durablefile.Write(filepath.Join(dir, HubIDFileName), append(data, '\n'))
+	return save(dir, HubIDFileName, hubIDFile{Version: hubIDVersion, HubID: hubID})
 }
 
 func LoadHubID(dir string) (string, error) {
