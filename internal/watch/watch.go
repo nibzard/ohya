@@ -31,21 +31,20 @@ type Options struct {
 }
 
 type Watcher struct {
-	stateDir     string
-	agent        string
-	window       int64
-	state        checkpointFile
-	lastPass     map[string]probe
-	missing      map[string]bool
-	probes       map[string]probe
-	dirCache     map[string]resolvedDir
-	dirAncestors map[string]resolvedDir
-	dirty        bool
-	acksPending  bool
-	interval     time.Duration
-	lastSave     time.Time
-	now          func() time.Time
-	observer     observe.Observer
+	stateDir    string
+	agent       string
+	window      int64
+	state       checkpointFile
+	lastPass    map[string]probe
+	missing     map[string]bool
+	probes      map[string]probe
+	dirs        map[string]resolvedDir
+	dirty       bool
+	acksPending bool
+	interval    time.Duration
+	lastSave    time.Time
+	now         func() time.Time
+	observer    observe.Observer
 }
 
 type Outcome struct {
@@ -80,7 +79,7 @@ func New(stateDir, agent string, o Options) (*Watcher, error) {
 	}
 	return &Watcher{stateDir: stateDir, agent: agent, window: window, state: state,
 		lastPass: map[string]probe{}, missing: map[string]bool{},
-		probes: map[string]probe{}, dirCache: map[string]resolvedDir{}, dirAncestors: map[string]resolvedDir{},
+		probes: map[string]probe{}, dirs: map[string]resolvedDir{},
 		interval: max(o.CheckpointInterval, 0), now: time.Now, observer: observer}, nil
 }
 
@@ -103,9 +102,6 @@ func (w *Watcher) buildProbe(norm string, info fs.FileInfo) probe {
 			id = prev.identity
 		} else {
 			id = formatFileIdentity(dev, ino)
-			if entry, ok := w.state.Sources[norm]; ok && entry.FileIdentity == id {
-				id = entry.FileIdentity
-			}
 		}
 	}
 	return probe{
@@ -121,28 +117,15 @@ func (w *Watcher) buildProbe(norm string, info fs.FileInfo) probe {
 }
 
 func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
-	if w.probes == nil {
-		w.probes = make(map[string]probe, len(candidates))
-	} else {
-		clear(w.probes)
-	}
-	if w.dirCache == nil {
-		w.dirCache = make(map[string]resolvedDir)
-	} else {
-		clear(w.dirCache)
-	}
-	if w.dirAncestors == nil {
-		w.dirAncestors = make(map[string]resolvedDir)
-	} else {
-		clear(w.dirAncestors)
-	}
+	clear(w.probes)
+	clear(w.dirs)
 	probes := w.probes
 	unclaimedProbes := 0
 	for _, p := range candidates {
 		if p == "" {
 			continue
 		}
-		norm := normalizePathWithAncestors(p, w.dirCache, w.dirAncestors)
+		norm := normalizePathIn(p, w.dirs)
 		if _, seen := probes[norm]; seen {
 			continue
 		}
@@ -274,20 +257,8 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 
 	processTracked := func(key string, entry sourceCheckpoint) error {
 		pr, live := probes[key]
-		if !live {
-			missing++
-			delete(w.lastPass, key)
-			if !w.missing[key] {
-				w.missing[key] = true
-				w.observer.Add("watch_source_events", 1, "missing")
-			}
-			outcomes = append(outcomes, Outcome{
-				Path: key, SourceID: entry.SourceID,
-				Cursor: entry.CursorBytes, Missing: true,
-			})
-			return nil
-		}
-		if pr.identity != entry.FileIdentity && pr.identity != "" && claimed[pr.identity] {
+		heldByAnother := pr.identity != entry.FileIdentity && pr.identity != "" && claimed[pr.identity]
+		if !live || heldByAnother {
 			missing++
 			delete(w.lastPass, key)
 			if !w.missing[key] {
@@ -339,14 +310,10 @@ func (w *Watcher) Poll(candidates []string) ([]Outcome, error) {
 				w.state.Sources[key] = entry
 				changed = true
 			}
-			var from string
-			if renamedFrom != nil {
-				from = renamedFrom[key]
-			}
 			outcomes = append(outcomes, Outcome{
 				Path: key, SourceID: entry.SourceID,
 				Cursor: entry.CursorBytes, End: pr.size, ModTime: pr.modTime,
-				RenamedFrom: from,
+				RenamedFrom: renamedFrom[key],
 			})
 			return nil
 		}
@@ -590,13 +557,10 @@ func (w *Watcher) checkpoint(p string, entry sourceCheckpoint, end int64) error 
 	window := min(end, w.window)
 	sum := ""
 	if window > 0 {
-		buf := make([]byte, window)
-		if _, err := f.ReadAt(buf, end-window); err != nil {
-			return fmt.Errorf("watch: read %s at %d: %w", p, end-window, err)
+		if sum, err = fingerprintReader(f, p, end, window); err != nil {
+			return err
 		}
 		w.observer.Add("watch_read_bytes", uint64(window))
-		digest := sha256.Sum256(buf)
-		sum = hex.EncodeToString(digest[:])
 	}
 	entry.CursorBytes = end
 	entry.SizeBytes = info.Size()
@@ -684,15 +648,11 @@ func fingerprintFile(path string, entry sourceCheckpoint, cursor, window int64) 
 
 func fingerprintReader(r io.ReaderAt, path string, cursor, window int64) (string, error) {
 	buf := make([]byte, window)
-	n, err := r.ReadAt(buf, cursor-window)
-	if err != nil {
+	if _, err := r.ReadAt(buf, cursor-window); err != nil {
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			return "", errShortRead
 		}
 		return "", fmt.Errorf("watch: read %s: %w", path, err)
-	}
-	if int64(n) < window {
-		return "", errShortRead
 	}
 	digest := sha256.Sum256(buf)
 	return hex.EncodeToString(digest[:]), nil
@@ -712,87 +672,48 @@ type resolvedDir struct {
 }
 
 func normalizePath(p string) string {
-	return normalizePathWithAncestors(p, nil, nil)
+	return normalizePathIn(p, map[string]resolvedDir{})
 }
 
-func normalizePathWithAncestors(p string, cache, ancestors map[string]resolvedDir) string {
-	var abs string
-	if filepath.IsAbs(p) {
-		abs = filepath.Clean(p)
-	} else {
-		var err error
-		abs, err = filepath.Abs(p)
-		if err != nil {
-			return filepath.Clean(p)
-		}
-	}
-	dir, base := filepath.Split(abs)
-	cleanDir := filepath.Clean(dir)
-	var entry resolvedDir
-	if cache != nil {
-		var cached bool
-		entry, cached = cache[cleanDir]
-		if !cached {
-			entry = evalDirWithAncestors(cleanDir, ancestors)
-			cache[cleanDir] = entry
-		}
-	} else {
-		entry = evalDirWithAncestors(cleanDir, ancestors)
-	}
-	if entry.ok {
-		if len(abs) == len(entry.path)+1+len(base) &&
-			abs[:len(entry.path)] == entry.path &&
-			abs[len(entry.path)] == filepath.Separator &&
-			abs[len(entry.path)+1:] == base {
-			return abs
-		}
-		return filepath.Join(entry.path, base)
-	}
-	return abs
-}
-
-func evalDirWithAncestors(cleanDir string, ancestors map[string]resolvedDir) resolvedDir {
-	if ancestors == nil {
-		resolved, err := filepath.EvalSymlinks(cleanDir)
-		return resolvedDir{path: resolved, ok: err == nil}
-	}
-	if entry, ok := ancestors[cleanDir]; ok {
-		return entry
-	}
-	parent := filepath.Dir(cleanDir)
-	if parent == cleanDir {
-		resolved, err := filepath.EvalSymlinks(cleanDir)
-		entry := resolvedDir{path: resolved, ok: err == nil}
-		ancestors[cleanDir] = entry
-		return entry
-	}
-	parentEntry := evalDirWithAncestors(parent, ancestors)
-	if !parentEntry.ok {
-		entry := resolvedDir{ok: false}
-		ancestors[cleanDir] = entry
-		return entry
-	}
-	base := filepath.Base(cleanDir)
-	candidate := cleanDir
-	if !(len(cleanDir) == len(parentEntry.path)+1+len(base) &&
-		cleanDir[:len(parentEntry.path)] == parentEntry.path &&
-		cleanDir[len(parentEntry.path)] == filepath.Separator &&
-		cleanDir[len(parentEntry.path)+1:] == base) {
-		candidate = filepath.Join(parentEntry.path, base)
-	}
-	info, err := os.Lstat(candidate)
+func normalizePathIn(p string, dirs map[string]resolvedDir) string {
+	abs, err := filepath.Abs(p)
 	if err != nil {
-		entry := resolvedDir{ok: false}
-		ancestors[cleanDir] = entry
-		return entry
+		return filepath.Clean(p)
 	}
-	if info.Mode()&fs.ModeSymlink != 0 {
-		resolved, err := filepath.EvalSymlinks(candidate)
-		entry := resolvedDir{path: resolved, ok: err == nil}
-		ancestors[cleanDir] = entry
-		return entry
+	dir := resolveDir(filepath.Dir(abs), dirs)
+	if !dir.ok {
+		return abs
 	}
-	entry := resolvedDir{path: candidate, ok: true}
-	ancestors[cleanDir] = entry
-	return entry
+	return movedInto(abs, dir.path)
+}
+
+func movedInto(path, dir string) string {
+	base := filepath.Base(path)
+	if len(path) == len(dir)+1+len(base) && strings.HasPrefix(path, dir) {
+		return path
+	}
+	return filepath.Join(dir, base)
+}
+
+func resolveDir(dir string, dirs map[string]resolvedDir) resolvedDir {
+	if known, ok := dirs[dir]; ok {
+		return known
+	}
+	resolved := resolvedDir{path: dir, ok: true}
+	if parent := filepath.Dir(dir); parent != dir {
+		resolved = resolveDir(parent, dirs)
+		if resolved.ok {
+			resolved = resolveChild(movedInto(dir, resolved.path))
+		}
+	}
+	dirs[dir] = resolved
+	return resolved
+}
+
+func resolveChild(path string) resolvedDir {
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		path, err = filepath.EvalSymlinks(path)
+	}
+	return resolvedDir{path: path, ok: err == nil}
 }

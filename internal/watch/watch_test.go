@@ -928,11 +928,7 @@ func TestNormalizePathResolvesSymlinkedDirectories(t *testing.T) {
 	}
 }
 
-func normalizePathCached(p string, cache map[string]resolvedDir) string {
-	return normalizePathWithAncestors(p, cache, nil)
-}
-
-func TestNormalizePathCachedMatchesNormalizePath(t *testing.T) {
+func TestNormalizePathInResolvesEachDirectoryOnce(t *testing.T) {
 	dir := t.TempDir()
 	realA := filepath.Join(dir, "real-a")
 	realB := filepath.Join(dir, "real-b")
@@ -954,14 +950,22 @@ func TestNormalizePathCachedMatchesNormalizePath(t *testing.T) {
 		filepath.Join(dir, "missing-dir", "five.jsonl"),
 		filepath.Join(dir, "missing-dir", "six.jsonl"),
 	}
-	cache := make(map[string]resolvedDir)
+	dirs := map[string]resolvedDir{}
 	for _, p := range inputs {
-		if got, want := normalizePathCached(p, cache), normalizePath(p); got != want {
-			t.Fatalf("normalizePathCached(%q) = %q, want %q", p, got, want)
+		want := p
+		if resolved, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+			want = filepath.Join(resolved, filepath.Base(p))
+		}
+		if got := normalizePathIn(p, dirs); got != want {
+			t.Fatalf("normalizePathIn(%q) = %q, want %q", p, got, want)
 		}
 	}
-	if len(cache) != 3 {
-		t.Fatalf("cache entries = %d, want 3 unique directories", len(cache))
+	if err := os.Remove(linkA); err != nil {
+		t.Fatal(err)
+	}
+	want := filepath.Join(dirs[linkA].path, "later.jsonl")
+	if got := normalizePathIn(filepath.Join(linkA, "later.jsonl"), dirs); got != want || got == filepath.Join(linkA, "later.jsonl") {
+		t.Fatalf("a resolved directory was read again: got %q, want %q", got, want)
 	}
 }
 
