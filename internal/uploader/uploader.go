@@ -126,6 +126,14 @@ type stopMark struct {
 	modTime     time.Time
 }
 
+func (s stopMark) at(o watch.Outcome) bool {
+	return s.offset == o.Cursor && s.end == o.End && s.modTime.Equal(o.ModTime)
+}
+
+func markOf(o watch.Outcome, offset int64) stopMark {
+	return stopMark{offset: offset, end: o.End, modTime: o.ModTime}
+}
+
 type purgedState struct {
 	end        int64
 	modTime    time.Time
@@ -198,6 +206,32 @@ func (u *Uploader) event(level observe.Level, code observe.EventCode, outcome st
 	u.events.Event("uploader", level, code, outcome, counts)
 }
 
+func (u *Uploader) checkpointFailed() {
+	u.observer.Add("upload_failures", 1, "checkpoint")
+	u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
+}
+
+func (u *Uploader) observeSources() {
+	u.observer.Set("watch_sources", float64(len(u.stops)), "stopped")
+	u.observer.Set("watch_sources", float64(len(u.blocked)+len(u.purged)), "blocked")
+}
+
+func (u *Uploader) forget(sourceID string) {
+	delete(u.seen, sourceID)
+	delete(u.lossReported, sourceID)
+	delete(u.stops, sourceID)
+	delete(u.blocked, sourceID)
+	delete(u.purged, sourceID)
+	delete(u.paused, sourceID)
+	delete(u.idle, sourceID)
+	delete(u.ready, sourceID)
+	delete(u.unregistered, sourceID)
+	delete(u.sourceTold, sourceID)
+	delete(u.registeredPath, sourceID)
+	delete(u.gapReported, sourceID)
+	delete(u.checkpointFail, sourceID)
+}
+
 func (u *Uploader) Close() error {
 	if u.conn == nil {
 		return nil
@@ -219,8 +253,7 @@ func (u *Uploader) Run(ctx context.Context, discover func() ([]string, error)) (
 	defer func() {
 		if ferr := u.watcher.Flush(); ferr != nil {
 			u.logf("persist acknowledgments on shutdown: %v", ferr)
-			u.observer.Add("upload_failures", 1, "checkpoint")
-			u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
+			u.checkpointFailed()
 			err = errors.Join(err, ferr)
 		}
 	}()
@@ -267,15 +300,12 @@ func (u *Uploader) Sync(ctx context.Context, candidates []string) (stats Stats, 
 	if err != nil {
 		return stats, err
 	}
-	u.observer.Set("watch_sources", float64(len(u.stops)), "stopped")
-	u.observer.Set("watch_sources", float64(len(u.blocked)+len(u.purged)), "blocked")
+	u.observeSources()
 	defer func() {
-		u.observer.Set("watch_sources", float64(len(u.stops)), "stopped")
-		u.observer.Set("watch_sources", float64(len(u.blocked)+len(u.purged)), "blocked")
+		u.observeSources()
 		if ferr := u.watcher.FlushDue(); ferr != nil {
 			u.logf("persist acknowledgments: %v", ferr)
-			u.observer.Add("upload_failures", 1, "checkpoint")
-			u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
+			u.checkpointFailed()
 			if err == nil {
 				err = ferr
 			}
@@ -340,18 +370,10 @@ func (u *Uploader) syncWorkspaces(ctx context.Context, inserted bool) error {
 }
 
 func (u *Uploader) exchangeWorkspaces(ctx context.Context, observed []workspace.Observation) ([]string, error) {
-	var reply hubsync.WorkspacesReply
-	perr, err := u.roundTrip(ctx,
-		func(w io.Writer) error {
-			return hubsync.WriteWorkspaces(w, hubsync.Workspaces{
-				DeviceID: u.credential.DeviceID, Agent: u.opts.Agent, Observations: observed})
-		},
-		func(r io.Reader) (*hubsync.Error, error) {
-			var perr *hubsync.Error
-			var err error
-			reply, perr, err = hubsync.ReadWorkspacesReply(r)
-			return perr, err
-		})
+	reply, perr, err := exchange(ctx, u, func(w io.Writer) error {
+		return hubsync.WriteWorkspaces(w, hubsync.Workspaces{
+			DeviceID: u.credential.DeviceID, Agent: u.opts.Agent, Observations: observed})
+	}, hubsync.ReadWorkspacesReply)
 	if err != nil {
 		return nil, err
 	}
@@ -374,18 +396,7 @@ func (u *Uploader) noteLoss(o watch.Outcome) (missingAtStartup bool) {
 			u.logf("%s: source %s was replaced (%s): any bytes it gained after acknowledged offset %d and before this poll were never uploaded and are lost (no outgoing spool)",
 				o.Path, old, o.Reason, o.ReplacedCursor)
 		}
-		delete(u.seen, old)
-		delete(u.lossReported, old)
-		delete(u.stops, old)
-		delete(u.blocked, old)
-		delete(u.purged, old)
-		delete(u.paused, old)
-		delete(u.idle, old)
-		delete(u.ready, old)
-		delete(u.sourceTold, old)
-		delete(u.registeredPath, old)
-		delete(u.gapReported, old)
-		delete(u.checkpointFail, old)
+		u.forget(old)
 	case o.Missing:
 		if u.lossReported[o.SourceID] {
 			return false
@@ -481,10 +492,7 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 		o.Cursor = cursor
 	}
 	for o.Cursor < o.End {
-		if s, ok := u.stops[o.SourceID]; ok && s.offset == o.Cursor && s.end == o.End && s.modTime.Equal(o.ModTime) {
-			return nil
-		}
-		if s, ok := u.idle[o.SourceID]; ok && s.offset == o.Cursor && s.end == o.End && s.modTime.Equal(o.ModTime) {
+		if u.stops[o.SourceID].at(o) || u.idle[o.SourceID].at(o) {
 			return nil
 		}
 		b, stop, err := u.buildBatch(o)
@@ -496,14 +504,14 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 			if stop != nil {
 				u.stopAt(o, stop.offset, stop.reason)
 			} else {
-				u.idle[o.SourceID] = stopMark{offset: o.Cursor, end: o.End, modTime: o.ModTime}
+				u.idle[o.SourceID] = markOf(o, o.Cursor)
 			}
 			return nil
 		}
 		delete(u.idle, o.SourceID)
 		u.observer.Add("upload_batches", 1, "attempted")
 		u.observer.Add("upload_payload_bytes", uint64(b.End-b.Start))
-		ack, perr, err := u.exchange(ctx, func(w io.Writer) error { return u.sendBatch(w, b) })
+		ack, perr, err := u.request(ctx, func(w io.Writer) error { return u.sendBatch(w, b) })
 		if err != nil {
 			return err
 		}
@@ -514,9 +522,6 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 				return err
 			}
 			o.Cursor = cursor
-			if err := u.sendSourceWorkspace(ctx, o); err != nil {
-				return err
-			}
 			continue
 		}
 		if ack.Cursor > b.End {
@@ -526,21 +531,17 @@ func (u *Uploader) syncSource(ctx context.Context, o watch.Outcome, stats *Stats
 		u.observer.Add("upload_batches", 1, "successful")
 		delete(u.paused, o.SourceID)
 		if ack.Cursor < o.Cursor {
-			cursor, ok, err := u.reconcile(ctx, o, ack.Cursor)
+			cursor, ok, err := u.resume(ctx, o, ack.Cursor)
 			if err != nil || !ok {
 				return err
 			}
 			o.Cursor = cursor
-			if err := u.sendSourceWorkspace(ctx, o); err != nil {
-				return err
-			}
 			continue
 		}
 		if ack.Cursor > o.Cursor {
 			if err := u.watcher.Acknowledge(o.Path, o.SourceID, ack.Cursor); err != nil {
 				u.logf("%s: persist acknowledgment: %v", o.Path, err)
-				u.observer.Add("upload_failures", 1, "checkpoint")
-				u.event(observe.LevelWarn, observe.EventCheckpointFailed, "upload", nil)
+				u.checkpointFailed()
 				return nil
 			}
 			delete(u.stops, o.SourceID)
@@ -597,7 +598,7 @@ func (u *Uploader) prepare(ctx context.Context, o watch.Outcome) (int64, bool, e
 }
 
 func (u *Uploader) register(ctx context.Context, o watch.Outcome) (bool, error) {
-	_, perr, err := u.exchange(ctx, func(w io.Writer) error {
+	_, perr, err := u.request(ctx, func(w io.Writer) error {
 		return hubsync.WriteRegistration(w, hubsync.Registration{
 			DeviceID: u.credential.DeviceID, SourceID: o.SourceID, Agent: u.opts.Agent, Path: o.Path})
 	})
@@ -644,7 +645,7 @@ func (u *Uploader) sendSourceWorkspace(ctx context.Context, o watch.Outcome) err
 		u.logf("%s: source %s has a working directory the wire does not carry: %v", o.Path, o.SourceID, err)
 		return nil
 	}
-	_, perr, err := u.exchange(ctx, func(w io.Writer) error {
+	_, perr, err := u.request(ctx, func(w io.Writer) error {
 		_, err := w.Write(frame.Bytes())
 		return err
 	})
@@ -661,7 +662,7 @@ func (u *Uploader) sendSourceWorkspace(ctx context.Context, o watch.Outcome) err
 }
 
 func (u *Uploader) probe(ctx context.Context, sourceID string, at int64) (int64, *hubsync.Error, error) {
-	ack, perr, err := u.exchange(ctx, func(w io.Writer) error {
+	ack, perr, err := u.request(ctx, func(w io.Writer) error {
 		return hubsync.WriteBatch(w, hubsync.Batch{
 			DeviceID: u.credential.DeviceID, SourceID: sourceID, Start: at, End: at})
 	})
@@ -674,55 +675,35 @@ func (u *Uploader) probeSources(ctx context.Context, outcomes []watch.Outcome) e
 	}
 	now := time.Now()
 	var pending []int
-	for i := range outcomes {
-		o := outcomes[i]
+	for i, o := range outcomes {
 		if _, blocked := u.blocked[o.SourceID]; blocked || u.ready[o.SourceID] {
 			continue
 		}
+		due := o.Cursor > 0
 		if p, isPurged := u.purged[o.SourceID]; isPurged {
-			if o.Missing || !u.shouldRecheckPurged(o, p, now) {
-				continue
-			}
+			due = !o.Missing && u.shouldRecheckPurged(o, p, now)
+		}
+		if due {
 			pending = append(pending, i)
-			continue
 		}
-		if o.Cursor == 0 {
-			continue
-		}
-		pending = append(pending, i)
 	}
-	if len(pending) == 0 {
-		return nil
-	}
-	for start := 0; start < len(pending); start += hubsync.MaxProbes {
-		chunk := pending[start:min(start+hubsync.MaxProbes, len(pending))]
+	for chunk := range slices.Chunk(pending, hubsync.MaxProbes) {
 		ids := make([]string, len(chunk))
 		for i, idx := range chunk {
 			ids[i] = outcomes[idx].SourceID
 		}
-		var reply hubsync.ProbesReply
-		perr, err := u.roundTrip(ctx,
-			func(w io.Writer) error {
-				return hubsync.WriteProbes(w, hubsync.Probes{
-					DeviceID: u.credential.DeviceID, SourceIDs: ids})
-			},
-			func(r io.Reader) (*hubsync.Error, error) {
-				var perr *hubsync.Error
-				var err error
-				reply, perr, err = hubsync.ReadProbesReply(r)
-				return perr, err
-			})
+		reply, perr, err := exchange(ctx, u, func(w io.Writer) error {
+			return hubsync.WriteProbes(w, hubsync.Probes{DeviceID: u.credential.DeviceID, SourceIDs: ids})
+		}, hubsync.ReadProbesReply)
 		if err != nil {
 			return err
 		}
 		if perr != nil {
-			switch perr.Code {
-			case hubsync.CodeInternal:
+			if perr.Code == hubsync.CodeInternal {
 				u.logf("hub failed to probe %d sources, retrying next pass: %s", len(ids), perr.Message)
 				return nil
-			default:
-				return connError(perr)
 			}
+			return connError(perr)
 		}
 		if len(reply.Entries) != len(chunk) {
 			return u.protocolReadError(ctx, fmt.Errorf("hubsync: probes reply holds %d entries for %d sources", len(reply.Entries), len(chunk)))
@@ -766,14 +747,16 @@ func (u *Uploader) probeSources(ctx context.Context, outcomes []watch.Outcome) e
 
 func (u *Uploader) recordMissingGap(o watch.Outcome, hub int64) {
 	u.ready[o.SourceID] = true
-	if hub < o.Cursor {
-		delete(u.sourceTold, o.SourceID)
-		if u.gapReported[o.SourceID] != hub+1 {
-			u.gapReported[o.SourceID] = hub + 1
-			u.logf("%s: unrecoverable gap: the hub lost bytes [%d, %d) of source %s (hub restored from a backup?), and the file is no longer retained to replay them",
-				o.Path, hub, o.Cursor, o.SourceID)
-		}
+	if hub >= o.Cursor {
+		return
 	}
+	delete(u.sourceTold, o.SourceID)
+	if u.gapReported[o.SourceID] == hub+1 {
+		return
+	}
+	u.gapReported[o.SourceID] = hub + 1
+	u.logf("%s: unrecoverable gap: the hub lost bytes [%d, %d) of source %s (hub restored from a backup?), and the file is no longer retained to replay them",
+		o.Path, hub, o.Cursor, o.SourceID)
 }
 
 func (u *Uploader) reconcile(ctx context.Context, o watch.Outcome, hub int64) (int64, bool, error) {
@@ -839,15 +822,9 @@ func (u *Uploader) checkGap(ctx context.Context, o watch.Outcome) error {
 		if perr.Code != hubsync.CodeUnknownSource {
 			return u.sourceRefused(o, perr)
 		}
-		delete(u.sourceTold, o.SourceID)
 		hub = 0
 	}
-	u.ready[o.SourceID] = true
-	if hub < o.Cursor && u.gapReported[o.SourceID] != hub+1 {
-		u.gapReported[o.SourceID] = hub + 1
-		u.logf("%s: unrecoverable gap: the hub lost bytes [%d, %d) of source %s (hub restored from a backup?), and the file is no longer retained to replay them",
-			o.Path, hub, o.Cursor, o.SourceID)
-	}
+	u.recordMissingGap(o, hub)
 	return nil
 }
 
@@ -859,7 +836,7 @@ func (u *Uploader) batchRefused(ctx context.Context, o watch.Outcome, perr *hubs
 			return 0, false, err
 		}
 		if perr2 == nil && hub != o.Cursor {
-			return u.reconcile(ctx, o, hub)
+			return u.resume(ctx, o, hub)
 		}
 		if isPurgeError(o.SourceID, perr2) {
 			return 0, false, u.sourceRefused(o, perr2)
@@ -900,15 +877,7 @@ func (u *Uploader) shouldRecheckPurged(o watch.Outcome, p purgedState, now time.
 
 func (u *Uploader) markPurged(o watch.Outcome, reason string) {
 	_, already := u.purged[o.SourceID]
-	var nextCheck time.Time
-	if u.opts.PurgeRecheckInterval > 0 {
-		nextCheck = time.Now().Add(u.opts.PurgeRecheckInterval)
-	}
-	u.purged[o.SourceID] = purgedState{
-		end:       o.End,
-		modTime:   o.ModTime,
-		nextCheck: nextCheck,
-	}
+	u.purged[o.SourceID] = purgedState{end: o.End, modTime: o.ModTime, nextCheck: nextAfter(u.opts.PurgeRecheckInterval)}
 	delete(u.blocked, o.SourceID)
 	delete(u.ready, o.SourceID)
 	delete(u.unregistered, o.SourceID)
@@ -924,20 +893,17 @@ func (u *Uploader) sourceRefused(o watch.Outcome, perr *hubsync.Error) error {
 	case hubsync.CodeInternal:
 		u.logf("%s: hub failed to commit source %s, retrying next pass: %s", o.Path, o.SourceID, perr.Message)
 		return nil
-	case hubsync.CodeRejected:
+	case hubsync.CodeRejected, hubsync.CodeOwnership, hubsync.CodeUnsupported:
 		if isPurgeError(o.SourceID, perr) {
 			u.markPurged(o, perr.Error())
-			return nil
+		} else {
+			u.block(o, perr.Code, perr.Error())
 		}
-		u.block(o, perr.Code, perr.Error())
 		return nil
 	case hubsync.CodeUnknownSource:
 		delete(u.ready, o.SourceID)
 		delete(u.sourceTold, o.SourceID)
 		u.unregistered[o.SourceID] = true
-		return nil
-	case hubsync.CodeOwnership, hubsync.CodeUnsupported:
-		u.block(o, perr.Code, perr.Error())
 		return nil
 	case hubsync.CodeQuotaExceeded:
 		u.markQuotaExceeded(o, perr.Message)
@@ -950,13 +916,16 @@ func (u *Uploader) sourceRefused(o watch.Outcome, perr *hubsync.Error) error {
 	}
 }
 
+func nextAfter(interval time.Duration) time.Time {
+	if interval <= 0 {
+		return time.Time{}
+	}
+	return time.Now().Add(interval)
+}
+
 func (u *Uploader) pause(o watch.Outcome, reason string) bool {
 	prev, held := u.paused[o.SourceID]
-	var nextCheck time.Time
-	if u.opts.QuotaRecheckInterval > 0 {
-		nextCheck = time.Now().Add(u.opts.QuotaRecheckInterval)
-	}
-	u.paused[o.SourceID] = pausedState{reason: reason, retryAt: nextCheck}
+	u.paused[o.SourceID] = pausedState{reason: reason, retryAt: nextAfter(u.opts.QuotaRecheckInterval)}
 	return held && prev.reason == reason
 }
 
@@ -982,7 +951,7 @@ func (u *Uploader) block(o watch.Outcome, code hubsync.ErrorCode, reason string)
 
 func (u *Uploader) stopAt(o watch.Outcome, offset int64, reason string) {
 	prev, seen := u.stops[o.SourceID]
-	u.stops[o.SourceID] = stopMark{offset: offset, end: o.End, modTime: o.ModTime}
+	u.stops[o.SourceID] = markOf(o, offset)
 	if !seen || prev.offset != offset {
 		u.logf("%s: source %s stops at offset %d: %s", o.Path, o.SourceID, offset, reason)
 		u.event(observe.LevelWarn, observe.EventSourceStopped, "", map[string]int64{"stopped_sources": int64(len(u.stops))})
@@ -1047,12 +1016,9 @@ func (u *Uploader) keepalive(ctx context.Context) error {
 		return err
 	}
 	if perr != nil {
-		u.Close()
-		if perr.Code != hubsync.CodeMalformed && perr.Code != hubsync.CodeVersion {
-			u.protocolFailure(perr)
-			return connError(perr)
+		if err := u.withoutCapabilities(perr); err != nil {
+			return err
 		}
-		u.capsOff = true
 		return ErrDisconnected
 	}
 	u.noteOnline()
@@ -1087,14 +1053,20 @@ func (u *Uploader) connect(ctx context.Context) error {
 			u.noteOnline()
 			return nil
 		}
-		u.Close()
-		if perr.Code != hubsync.CodeMalformed && perr.Code != hubsync.CodeVersion {
-			u.protocolFailure(perr)
-			return connError(perr)
+		if err := u.withoutCapabilities(perr); err != nil {
+			return err
 		}
-		u.capsOff = true
 		u.logf("the hub does not accept capability negotiation (%v); uploading plain frames until this process restarts", perr)
 	}
+}
+
+func (u *Uploader) withoutCapabilities(perr *hubsync.Error) error {
+	if perr.Code != hubsync.CodeMalformed && perr.Code != hubsync.CodeVersion {
+		return u.connectionRefused(perr)
+	}
+	u.Close()
+	u.capsOff = true
+	return nil
 }
 
 func (u *Uploader) offer() hubsync.Capabilities {
@@ -1146,34 +1118,14 @@ func (u *Uploader) dialHello(ctx context.Context) error {
 	return nil
 }
 
-func (u *Uploader) negotiate(ctx context.Context, offer hubsync.Capabilities) (hubsync.Capabilities, *hubsync.Error, error) {
-	c := u.conn
-	deadline := time.Now().Add(u.opts.RequestTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	_ = c.c.SetDeadline(deadline)
-	stop := context.AfterFunc(ctx, func() { _ = c.c.SetDeadline(time.Unix(1, 0)) })
-	defer stop()
-	if err := hubsync.WriteCapabilities(c.c, offer); err != nil {
-		_ = c.c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
-		if _, perr, rerr := hubsync.ReadReply(c.br); rerr == nil && perr != nil {
-			u.Close()
-			u.protocolFailure(perr)
-			return 0, nil, connError(perr)
-		}
-		u.Close()
-		u.observer.Add("upload_failures", 1, "write")
-		return 0, nil, u.disconnected(ctx, err)
-	}
-	caps, perr, err := hubsync.ReadWelcome(c.br)
-	if err != nil {
-		u.Close()
-		u.observer.Add("upload_failures", 1, "read")
-		return 0, nil, u.disconnected(ctx, err)
-	}
-	c.lastUsed = time.Now()
-	return caps, perr, nil
+func (u *Uploader) negotiate(ctx context.Context, offer hubsync.Capabilities) (caps hubsync.Capabilities, perr *hubsync.Error, err error) {
+	err = u.attempt(ctx,
+		func(w io.Writer) error { return hubsync.WriteCapabilities(w, offer) },
+		func(r io.Reader) (err error) {
+			caps, perr, err = hubsync.ReadWelcome(r)
+			return err
+		})
+	return caps, perr, err
 }
 
 type countWriter struct {
@@ -1199,21 +1151,32 @@ func (u *Uploader) sendBatch(w io.Writer, b hubsync.Batch) error {
 	return err
 }
 
-func (u *Uploader) exchange(ctx context.Context, write func(io.Writer) error) (hubsync.Ack, *hubsync.Error, error) {
-	var ack hubsync.Ack
-	perr, err := u.roundTrip(ctx, write, func(r io.Reader) (*hubsync.Error, error) {
-		var perr *hubsync.Error
-		var err error
-		ack, perr, err = hubsync.ReadReply(r)
-		return perr, err
-	})
-	return ack, perr, err
+func (u *Uploader) request(ctx context.Context, write func(io.Writer) error) (hubsync.Ack, *hubsync.Error, error) {
+	return exchange(ctx, u, write, hubsync.ReadReply)
 }
 
-func (u *Uploader) roundTrip(ctx context.Context, write func(io.Writer) error, read func(io.Reader) (*hubsync.Error, error)) (*hubsync.Error, error) {
-	c := u.conn
+func exchange[T any](ctx context.Context, u *Uploader, write func(io.Writer) error, read func(io.Reader) (T, *hubsync.Error, error)) (reply T, perr *hubsync.Error, err error) {
 	start := time.Now()
 	defer func() { u.observer.Observe("upload_round_trip_duration", time.Since(start)) }()
+	err = u.attempt(ctx, write, func(r io.Reader) (err error) {
+		reply, perr, err = read(r)
+		return err
+	})
+	if err != nil {
+		return reply, nil, err
+	}
+	if perr != nil {
+		switch perr.Code {
+		case hubsync.CodeAuth, hubsync.CodeVersion, hubsync.CodeMalformed, hubsync.CodeTooLarge, hubsync.CodeBusy:
+			return reply, nil, u.connectionRefused(perr)
+		}
+	}
+	u.noteOnline()
+	return reply, perr, nil
+}
+
+func (u *Uploader) attempt(ctx context.Context, write func(io.Writer) error, read func(io.Reader) error) error {
+	c := u.conn
 	deadline := time.Now().Add(u.opts.RequestTimeout)
 	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
 		deadline = d
@@ -1230,29 +1193,23 @@ func (u *Uploader) roundTrip(ctx context.Context, write func(io.Writer) error, r
 	if err != nil {
 		_ = c.c.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 		if _, perr, rerr := hubsync.ReadReply(c.br); rerr == nil && perr != nil {
-			u.Close()
-			u.protocolFailure(perr)
-			return nil, connError(perr)
+			return u.connectionRefused(perr)
 		}
 		u.Close()
 		u.observer.Add("upload_failures", 1, "write")
-		return nil, u.disconnected(ctx, err)
+		return u.disconnected(ctx, err)
 	}
-	perr, err := read(c.br)
-	if err != nil {
-		return nil, u.protocolReadError(ctx, err)
+	if err := read(c.br); err != nil {
+		return u.protocolReadError(ctx, err)
 	}
 	c.lastUsed = time.Now()
-	if perr != nil {
-		switch perr.Code {
-		case hubsync.CodeAuth, hubsync.CodeVersion, hubsync.CodeMalformed, hubsync.CodeTooLarge, hubsync.CodeBusy:
-			u.protocolFailure(perr)
-			u.Close()
-			return nil, connError(perr)
-		}
-	}
-	u.noteOnline()
-	return perr, nil
+	return nil
+}
+
+func (u *Uploader) connectionRefused(perr *hubsync.Error) error {
+	u.Close()
+	u.protocolFailure(perr)
+	return connError(perr)
 }
 
 func (u *Uploader) protocolReadError(ctx context.Context, err error) error {
@@ -1316,7 +1273,7 @@ func (u *Uploader) updateBacklog(outcomes []watch.Outcome) {
 		if _, blocked := u.blocked[o.SourceID]; o.Missing || blocked || u.isPurged(o.SourceID) {
 			continue
 		}
-		if s, ok := u.stops[o.SourceID]; ok && s.offset == o.Cursor && s.end == o.End && s.modTime.Equal(o.ModTime) {
+		if u.stops[o.SourceID].at(o) {
 			continue
 		}
 		if measured == nil {
