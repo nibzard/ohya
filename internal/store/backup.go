@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
+
+	"github.com/nibzard/ohya/internal/durablefile"
 )
 
 const backupStepPages = 128
@@ -101,12 +103,7 @@ func BackupWithOptions(ctx context.Context, source, destination string, opts Bac
 	if err = file.Sync(); err != nil {
 		return err
 	}
-	dir, err := os.Open(filepath.Dir(destination))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return durablefile.SyncDir(filepath.Dir(destination))
 }
 
 func requireDeleteJournal(ctx context.Context, conn *sql.Conn) error {

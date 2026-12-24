@@ -10,7 +10,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"syscall"
 
 	"github.com/nibzard/ohya/internal/durablefile"
 )
@@ -25,6 +24,10 @@ type Result struct {
 	Path     string `json:"path"`
 	Recovery string `json:"recovery,omitempty"`
 	Changed  bool   `json:"changed"`
+}
+
+func ReceiptPath(dir string) string {
+	return filepath.Join(dir, ".ohya-install.json")
 }
 
 func digest(path string) (string, error) {
@@ -45,22 +48,6 @@ func digest(path string) (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil
-}
-
-func copyFile(source, destination string, mode os.FileMode) error {
-	input, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(output, input)
-	syncErr := output.Sync()
-	closeErr := output.Close()
-	return errors.Join(copyErr, syncErr, closeErr)
 }
 
 func Binary(ctx context.Context, source, dir string) (Result, error) {
@@ -89,7 +76,6 @@ func Binary(ctx context.Context, source, dir string) (Result, error) {
 	if err != nil && !os.IsNotExist(err) {
 		return result, err
 	}
-	receiptPath := filepath.Join(dir, ".ohya-install.json")
 	receipt, err := readReceipt(dir)
 	switch {
 	case err == nil:
@@ -116,7 +102,7 @@ func Binary(ctx context.Context, source, dir string) (Result, error) {
 			return result, err
 		}
 		result.Recovery = filepath.Join(backup, "ohya")
-		if err := copyFile(path, result.Recovery, 0700); err != nil {
+		if err := durablefile.CopyExclusive(path, result.Recovery, 0700); err != nil {
 			return result, err
 		}
 	}
@@ -126,7 +112,7 @@ func Binary(ctx context.Context, source, dir string) (Result, error) {
 	}
 	defer os.RemoveAll(staging)
 	staged := filepath.Join(staging, "ohya")
-	if err := copyFile(source, staged, 0755); err != nil {
+	if err := durablefile.CopyExclusive(source, staged, 0755); err != nil {
 		return result, err
 	}
 	stagedDigest, err := digest(staged)
@@ -150,18 +136,10 @@ func Binary(ctx context.Context, source, dir string) (Result, error) {
 	if err != nil {
 		return result, err
 	}
-	if err := durablefile.Write(receiptPath, raw); err != nil {
+	if err := durablefile.Write(ReceiptPath(dir), raw); err != nil {
 		return result, err
 	}
-	if err := os.Rename(staged, path); err != nil {
-		return result, err
-	}
-	parent, err := os.Open(dir)
-	if err != nil {
-		return result, err
-	}
-	defer parent.Close()
-	if err := parent.Sync(); err != nil {
+	if err := durablefile.Replace(staged, path); err != nil {
 		return result, err
 	}
 	result.Changed = true
@@ -169,19 +147,11 @@ func Binary(ctx context.Context, source, dir string) (Result, error) {
 }
 
 func lockDirectory(dir string) (func(), error) {
-	lock, err := os.OpenFile(filepath.Join(dir, ".ohya-install.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		lock.Close()
-		return nil, errors.New("another installer owns this destination")
-	}
-	return func() { _ = syscall.Flock(int(lock.Fd()), syscall.LOCK_UN); _ = lock.Close() }, nil
+	return durablefile.Lock(filepath.Join(dir, ".ohya-install.lock"), errors.New("another installer owns this destination"))
 }
 
 func readReceipt(dir string) (Receipt, error) {
-	path := filepath.Join(dir, ".ohya-install.json")
+	path := ReceiptPath(dir)
 	info, err := os.Lstat(path)
 	if err != nil {
 		return Receipt{}, err
@@ -216,7 +186,7 @@ func Remove(ctx context.Context, dir string) (bool, error) {
 	if !filepath.IsAbs(dir) {
 		return false, errors.New("installation directory must be absolute")
 	}
-	if _, err := os.Lstat(filepath.Join(dir, ".ohya-install.json")); os.IsNotExist(err) {
+	if _, err := os.Lstat(ReceiptPath(dir)); os.IsNotExist(err) {
 		return false, nil
 	} else if err != nil {
 		return false, err
@@ -246,13 +216,8 @@ func Remove(ctx context.Context, dir string) (bool, error) {
 			return false, err
 		}
 	}
-	if err := os.Remove(filepath.Join(dir, ".ohya-install.json")); err != nil {
+	if err := os.Remove(ReceiptPath(dir)); err != nil {
 		return false, err
 	}
-	parent, err := os.Open(dir)
-	if err != nil {
-		return false, err
-	}
-	defer parent.Close()
-	return true, parent.Sync()
+	return true, durablefile.SyncDir(dir)
 }

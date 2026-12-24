@@ -53,7 +53,7 @@ func runInstallCommandWith(args []string, stdout, stderr io.Writer, home, source
 	target := filepath.Join(dir, "ohya")
 	if !dry {
 		rt.installBinary = func(ctx context.Context) error {
-			receiptPath := filepath.Join(dir, ".ohya-install.json")
+			receiptPath := install.ReceiptPath(dir)
 			previousReceipt, receiptErr := os.ReadFile(receiptPath)
 			if receiptErr != nil && !os.IsNotExist(receiptErr) {
 				return receiptErr
@@ -95,7 +95,7 @@ func restoreInstalledBinary(targetPath, recoveryPath, receiptPath string, previo
 	}
 	defer os.RemoveAll(staging)
 	staged := filepath.Join(staging, filepath.Base(targetPath))
-	if err := copyExecutableFile(recoveryPath, staged, 0755); err != nil {
+	if err := durablefile.CopyExclusive(recoveryPath, staged, 0755); err != nil {
 		return err
 	}
 	if err := os.Rename(staged, targetPath); err != nil {
@@ -106,28 +106,7 @@ func restoreInstalledBinary(targetPath, recoveryPath, receiptPath string, previo
 			return err
 		}
 	}
-	parent, err := os.Open(dir)
-	if err != nil {
-		return err
-	}
-	defer parent.Close()
-	return parent.Sync()
-}
-
-func copyExecutableFile(source, destination string, mode os.FileMode) error {
-	input, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer input.Close()
-	output, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return err
-	}
-	_, copyErr := io.Copy(output, input)
-	syncErr := output.Sync()
-	closeErr := output.Close()
-	return errors.Join(copyErr, syncErr, closeErr)
+	return durablefile.SyncDir(dir)
 }
 
 func parseInstallArgs(args []string, defaultDir string) (dir, version string, dry bool, setupArgs []string, err error) {

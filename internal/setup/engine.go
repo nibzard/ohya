@@ -15,6 +15,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/nibzard/ohya/internal/durablefile"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -578,7 +579,7 @@ func recoveryPoint(ctx context.Context, o Options) (Result, error) {
 		return result, err
 	}
 	for _, parent := range []string{dir, filepath.Dir(dir)} {
-		if err := syncDir(parent); err != nil {
+		if err := durablefile.SyncDir(parent); err != nil {
 			return Result{Component: "backup", Status: "failed", Detail: "could not sync the recovery point directory"}, err
 		}
 	}
@@ -666,7 +667,7 @@ func compressRecoveryCopy(ctx context.Context, o Options, plain, compressed stri
 	if err := os.Remove(plain); err != nil {
 		return err
 	}
-	return syncDir(filepath.Dir(compressed))
+	return durablefile.SyncDir(filepath.Dir(compressed))
 }
 
 func writeCompressed(ctx context.Context, plain, compressed string, progress func(done, total int64)) (size int64, err error) {
@@ -754,15 +755,6 @@ func (r *progressReader) Read(p []byte) (int, error) {
 		r.progress(r.read, r.total)
 	}
 	return n, err
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
 }
 
 func removeAbandonedStaging(dir string) error {

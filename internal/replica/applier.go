@@ -20,6 +20,7 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	_ "github.com/mattn/go-sqlite3"
+	"github.com/nibzard/ohya/internal/durablefile"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -453,20 +454,5 @@ func publishDBFile(staging, dst string) error {
 			return err
 		}
 	}
-	if err := os.Rename(staging, dst); err != nil {
-		return err
-	}
-	return syncDir(dst)
-}
-
-func syncDir(path string) error {
-	d, err := os.Open(filepath.Dir(path))
-	if err != nil {
-		return err
-	}
-	if err := d.Sync(); err != nil {
-		_ = d.Close()
-		return err
-	}
-	return d.Close()
+	return durablefile.Replace(staging, dst)
 }

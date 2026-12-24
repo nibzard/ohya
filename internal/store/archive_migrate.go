@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"slices"
 	"syscall"
+
+	"github.com/nibzard/ohya/internal/durablefile"
 )
 
 var ErrArchiveSpace = errors.New("store: insufficient free space for archive rebuild")
@@ -540,16 +542,8 @@ func finishStagedFile(stagePath, dstAbs string) (int64, error) {
 	if err := os.Link(stagePath, dstAbs); err != nil {
 		return 0, fmt.Errorf("store: publish rebuilt database %s: %w", dstAbs, err)
 	}
-	dir, err := os.Open(filepath.Dir(dstAbs))
-	if err != nil {
-		return 0, fmt.Errorf("store: open destination dir: %w", err)
-	}
-	if err := dir.Sync(); err != nil {
-		_ = dir.Close()
-		return 0, fmt.Errorf("store: sync destination dir: %w", err)
-	}
-	if err := dir.Close(); err != nil {
-		return 0, err
+	if err := durablefile.SyncDir(filepath.Dir(dstAbs)); err != nil {
+		return 0, fmt.Errorf("store: %w", err)
 	}
 	info, err := os.Stat(dstAbs)
 	if err != nil {
