@@ -515,6 +515,9 @@ func TestParseValueKeepsTheWhitespaceInsideAValue(t *testing.T) {
 		{"a   #tail", "a"},
 		{"a b ;tail", "a b"},
 		{"\"a # b\" #tail", "a # b"},
+		{"foo \"bar\"", "foo bar"},
+		{"foo  \"bar\"  baz", "foo  bar  baz"},
+		{"\"a \" #tail", "a "},
 		{"a\\tb", "a\tb"},
 		{"a\\\\b", "a\\b"},
 	} {
@@ -527,8 +530,8 @@ func TestParseValueKeepsTheWhitespaceInsideAValue(t *testing.T) {
 func TestConfigValueReadsOneKey(t *testing.T) {
 	config := "[core \"nested\"]\n\tworktree = /sub\n" +
 		repoConfig("\tworktree = ../../../lib\n[Core]\n\tWORKTREE = /elsewhere\n")
-	if got := configValue(config, "core", "worktree"); got != "../../../lib" {
-		t.Errorf("configValue = %q, want the first core.worktree", got)
+	if got := configValue(config, "core", "worktree"); got != "/elsewhere" {
+		t.Errorf("configValue = %q, want the last core.worktree, as git reads it", got)
 	}
 	if got := configValue(config, "core", "bare"); got != "false" {
 		t.Errorf("configValue = %q, want false", got)
