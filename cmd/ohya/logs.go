@@ -22,6 +22,7 @@ import (
 
 const (
 	logsFormatVersion      = 1
+	currentLogName         = "events.jsonl"
 	logsDefaultSince       = 10 * time.Minute
 	logsDefaultLimit       = 100
 	logsMaxLimit           = 1000
@@ -121,13 +122,8 @@ func runLogsCommand(args []string, stdout, stderr io.Writer) error {
 	if *level != "" && !validLogLevel(*level) {
 		return c.usageErrorf("--level must be one of debug, info, warn, error")
 	}
-	if *role != "" {
-		if _, ok := observe.ParseRole(*role); !ok {
-			return c.usageErrorf("--role must be one of serve, join, ingest, mcp")
-		}
-	}
-	if *instance != "" && !observe.ValidInstanceID(*instance) {
-		return c.usageErrorf("--instance must be the id of one instance: 32 lowercase hex characters")
+	if err := checkInstanceFilter(c, *role, *instance); err != nil {
+		return err
 	}
 	stateDir, _, err := resolveObserveStateDir(*state, *db)
 	if err != nil {
@@ -189,28 +185,12 @@ func (o logsOptions) matches(entry observe.LogEntry, sinceMS int64) bool {
 }
 
 func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error {
-	var views []observe.InstanceView
-	instanceNotFound := false
-	if o.instanceID != "" {
-		view, err := observe.LoadInstanceView(filepath.Join(o.stateDir, "observe"), o.instanceID)
-		switch {
-		case errors.Is(err, observe.ErrInstanceNotFound):
-			instanceNotFound = true
-		case err != nil:
-			return err
-		default:
-			views = []observe.InstanceView{view}
-		}
-	} else {
-		var truncated bool
-		var err error
-		views, truncated, err = observe.DiscoverInstances(filepath.Join(o.stateDir, "observe"))
-		if err != nil {
-			return err
-		}
-		if truncated {
-			return fmt.Errorf("more than %d instances publish under %s; pass --instance to select one", observe.MaxLiveInstances, o.stateDir)
-		}
+	views, truncated, viewFindings, err := loadInstanceViews(o.stateDir, o.instanceID)
+	if err != nil {
+		return err
+	}
+	if truncated {
+		return fmt.Errorf("more than %d instances publish under %s; pass --instance to select one", observe.MaxLiveInstances, o.stateDir)
 	}
 	selected := []observe.InstanceView{}
 	for _, view := range views {
@@ -219,10 +199,10 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 		}
 		selected = append(selected, view)
 	}
-	if instanceNotFound && o.follow {
-		return errors.New(instanceNotFoundFinding(o.stateDir, o.instanceID).Evidence)
-	}
 	if o.follow {
+		if len(viewFindings) > 0 {
+			return errors.New(viewFindings[0].Evidence)
+		}
 		if len(selected) != 1 {
 			return fmt.Errorf("--follow needs exactly one instance, matched %d; pass --instance or --role to select one", len(selected))
 		}
@@ -238,7 +218,7 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 		GeneratedUTC:    time.UnixMilli(nowMS).UTC().Format(time.RFC3339),
 		Instances:       []logsInstance{},
 		Entries:         []observe.LogEntry{},
-		Findings:        []statusFinding{},
+		Findings:        append([]statusFinding{}, viewFindings...),
 	}
 	sinceMS := nowMS - o.since.Milliseconds()
 	var all []observe.LogEntry
@@ -294,8 +274,6 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 	data.Entries = make([]observe.LogEntry, 0, len(all)-start)
 	data.Entries = append(data.Entries, all[start:]...)
 	switch {
-	case instanceNotFound:
-		data.Findings = append(data.Findings, instanceNotFoundFinding(o.stateDir, o.instanceID))
 	case len(selected) == 0 && len(views) > 0:
 		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
 		data.Findings = append(data.Findings, noMatchingInstanceFinding(o.stateDir, o.role, len(views)))
@@ -327,26 +305,29 @@ func runLogs(ctx context.Context, o logsOptions, stdout, stderr io.Writer) error
 	return nil
 }
 
-func readInstanceLogs(dir string) (entries []observe.LogEntry, files []string, skipped int, readTruncated bool) {
-	out := []observe.LogEntry{}
-	names := []string{}
-	rotated := make([]string, 0, observe.LogRotatedFiles)
+func rotatedLogNames() []string {
+	names := make([]string, 0, observe.LogRotatedFiles)
 	for i := observe.LogRotatedFiles; i >= 1; i-- {
-		rotated = append(rotated, fmt.Sprintf("events.jsonl.%d", i))
+		names = append(names, fmt.Sprintf("%s.%d", currentLogName, i))
 	}
-	for _, name := range append(rotated, "events.jsonl") {
+	return names
+}
+
+func readInstanceLogs(dir string) (entries []observe.LogEntry, files []string, skipped int, readTruncated bool) {
+	files = []string{}
+	for _, name := range append(rotatedLogNames(), currentLogName) {
 		path := filepath.Join(dir, name)
 		info, err := os.Lstat(path)
 		if err != nil || !info.Mode().IsRegular() {
 			continue
 		}
-		names = append(names, name)
+		files = append(files, name)
 		fileEntries, fileSkipped, truncated := readLogFile(path)
 		skipped += fileSkipped
 		readTruncated = readTruncated || truncated
-		out = append(out, fileEntries...)
+		entries = append(entries, fileEntries...)
 	}
-	return out, names, skipped, readTruncated
+	return entries, files, skipped, readTruncated
 }
 
 func readLogFile(path string) (entries []observe.LogEntry, skipped int, truncated bool) {
@@ -363,11 +344,10 @@ func readLogFile(path string) (entries []observe.LogEntry, skipped int, truncate
 			continue
 		}
 		if len(line) > 0 {
-			var entry observe.LogEntry
-			if jerr := json.Unmarshal(line, &entry); jerr != nil || entry.Validate() != nil {
-				skipped++
-			} else {
+			if entry, ok := decodeLogEntry(line); ok {
 				entries = append(entries, entry)
+			} else {
+				skipped++
 			}
 		}
 		if err != nil {
@@ -381,6 +361,12 @@ func readLogFile(path string) (entries []observe.LogEntry, skipped int, truncate
 		truncated = true
 	}
 	return entries, skipped, truncated
+}
+
+func decodeLogEntry(line []byte) (observe.LogEntry, bool) {
+	var entry observe.LogEntry
+	err := json.Unmarshal(line, &entry)
+	return entry, err == nil && entry.Validate() == nil
 }
 
 var errOversizeLogLine = errors.New("log line exceeds the bounded line size")
@@ -399,16 +385,9 @@ func readLogLine(reader *bufio.Reader) (line []byte, err error) {
 		if rerr == nil {
 			return buf[:len(buf)-1], nil
 		}
-		if errors.Is(rerr, bufio.ErrBufferFull) {
-			continue
+		if !errors.Is(rerr, bufio.ErrBufferFull) {
+			return buf, rerr
 		}
-		if errors.Is(rerr, io.EOF) {
-			if len(buf) > 0 {
-				return buf, io.EOF
-			}
-			return nil, io.EOF
-		}
-		return buf, rerr
 	}
 }
 
@@ -484,7 +463,7 @@ type logsFollowData struct {
 }
 
 func followLogs(ctx context.Context, view observe.InstanceView, o logsOptions, stdout io.Writer) error {
-	path := filepath.Join(view.Dir, "events.jsonl")
+	path := filepath.Join(view.Dir, currentLogName)
 	file, err := os.Open(path)
 	if err != nil {
 		return fmt.Errorf("instance %s has no readable events.jsonl yet", shortID(view.InstanceID))
@@ -507,10 +486,12 @@ func followLogs(ctx context.Context, view observe.InstanceView, o logsOptions, s
 		fmt.Fprintln(stdout, s.wrapHanging(entryTextStyled(s, entry), 2))
 	}
 	sinceMS := o.nowMS() - o.since.Milliseconds()
-	backlog, offset, err := tail.replay()
+	backlog := tail.rotated()
+	current, offset, err := tail.replay()
 	if err != nil {
 		return fmt.Errorf("follow instance %s: %w", shortID(view.InstanceID), err)
 	}
+	backlog = append(backlog, current...)
 	var replay []observe.LogEntry
 	for _, entry := range backlog {
 		if o.matches(entry, sinceMS) {
@@ -527,11 +508,7 @@ func followLogs(ctx context.Context, view observe.InstanceView, o logsOptions, s
 		return fmt.Errorf("follow instance %s: %w", shortID(view.InstanceID), err)
 	}
 	for {
-		entries, err := tail.poll()
-		if err != nil {
-			return fmt.Errorf("follow instance %s: %w", shortID(view.InstanceID), err)
-		}
-		for _, entry := range entries {
+		for _, entry := range tail.poll() {
 			emit(entry)
 		}
 		select {
@@ -550,6 +527,20 @@ type logTailer struct {
 	partial []byte
 }
 
+func (t *logTailer) rotated() []observe.LogEntry {
+	var entries []observe.LogEntry
+	for _, name := range rotatedLogNames() {
+		path := filepath.Join(filepath.Dir(t.path), name)
+		info, err := os.Lstat(path)
+		if err != nil || !info.Mode().IsRegular() || os.SameFile(info, t.info) {
+			continue
+		}
+		fileEntries, _, _ := readLogFile(path)
+		entries = append(entries, fileEntries...)
+	}
+	return entries
+}
+
 func (t *logTailer) replay() ([]observe.LogEntry, int64, error) {
 	if _, err := t.file.Seek(0, io.SeekStart); err != nil {
 		return nil, 0, err
@@ -565,8 +556,7 @@ func (t *logTailer) replay() ([]observe.LogEntry, int64, error) {
 		case errors.Is(err, io.EOF) && len(line) > 0:
 			torn = line
 		case err == nil:
-			var entry observe.LogEntry
-			if jerr := json.Unmarshal(line, &entry); jerr == nil && entry.Validate() == nil {
+			if entry, ok := decodeLogEntry(line); ok {
 				entries = append(entries, entry)
 			}
 		}
@@ -593,16 +583,13 @@ func (t *logTailer) resume(offset int64) error {
 	return nil
 }
 
-func (t *logTailer) poll() ([]observe.LogEntry, error) {
-	if current, err := os.Stat(t.path); err == nil && !os.SameFile(current, t.info) {
-		entries, _ := t.read()
-		if err := t.reopen(); err != nil {
-			return entries, nil
-		}
-		fresh, _ := t.read()
-		return append(entries, fresh...), nil
+func (t *logTailer) poll() []observe.LogEntry {
+	current, err := os.Stat(t.path)
+	entries := t.read()
+	if err != nil || os.SameFile(current, t.info) || t.reopen() != nil {
+		return entries
 	}
-	return t.read()
+	return append(entries, t.read()...)
 }
 
 func (t *logTailer) reopen() error {
@@ -623,7 +610,7 @@ func (t *logTailer) reopen() error {
 	return nil
 }
 
-func (t *logTailer) read() ([]observe.LogEntry, error) {
+func (t *logTailer) read() []observe.LogEntry {
 	entries := []observe.LogEntry{}
 	for {
 		line, err := readLogLine(t.reader)
@@ -639,13 +626,12 @@ func (t *logTailer) read() ([]observe.LogEntry, error) {
 		case err == nil:
 			line = append(t.partial, line...)
 			t.partial = nil
-			var entry observe.LogEntry
-			if jerr := json.Unmarshal(line, &entry); jerr == nil && entry.Validate() == nil {
+			if entry, ok := decodeLogEntry(line); ok {
 				entries = append(entries, entry)
 			}
 		}
 		if err != nil {
-			return entries, nil
+			return entries
 		}
 	}
 }

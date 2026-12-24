@@ -608,10 +608,7 @@ func TestLogTailerReplayResumesWhereTheReplayEnded(t *testing.T) {
 	if err := tail.resume(offset); err != nil {
 		t.Fatal(err)
 	}
-	streamed, err := tail.read()
-	if err != nil {
-		t.Fatal(err)
-	}
+	streamed := tail.read()
 	want := []string{string(observe.EventTransportOffline), string(observe.EventSummary)}
 	if got := entryCodes(streamed); !slices.Equal(got, want) {
 		t.Fatalf("stream after the replay = %v, want %v", got, want)
@@ -630,10 +627,7 @@ func TestLogTailerJoinsALineThatArrivesInTwoParts(t *testing.T) {
 	}
 	read := func(want ...string) {
 		t.Helper()
-		entries, err := tail.read()
-		if err != nil {
-			t.Fatal(err)
-		}
+		entries := tail.read()
 		if got := entryCodes(entries); !slices.Equal(got, want) {
 			t.Fatalf("read = %v, want %v", got, want)
 		}
@@ -704,5 +698,37 @@ func TestLogsFollowStreamsAnEntryAppendedDuringTheReplay(t *testing.T) {
 		if got := strings.Count(stdout.String(), string(code)); got != 1 {
 			t.Errorf("%s appeared %d times, want once:\n%s", code, got, stdout.String())
 		}
+	}
+}
+
+func TestLogsFollowReplaysTheWindowAcrossARotation(t *testing.T) {
+	id := strings.Repeat("6", 32)
+	now := time.Now()
+	instanceDir := seedLogInstance(t, t.TempDir(), id, "ingest", now.UnixMilli(), []observe.LogEntry{
+		logEntryAt(id, "ingest", observe.LevelInfo, observe.EventHeartbeat, now.Add(-time.Minute)),
+	})
+	AppendLogEntries(t, instanceDir, "events.jsonl.1", []observe.LogEntry{
+		logEntryAt(id, "ingest", observe.LevelInfo, observe.EventStartup, now.Add(-2*time.Minute)),
+	})
+	AppendLogEntries(t, instanceDir, "events.jsonl.2", []observe.LogEntry{
+		logEntryAt(id, "ingest", observe.LevelInfo, observe.EventShutdown, now.Add(-2*time.Hour)),
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	var stdout syncBuf
+	if err := followLogs(ctx, observe.InstanceView{InstanceID: id, Dir: instanceDir}, logsOptions{
+		since: time.Hour,
+		limit: 100,
+		nowMS: func() int64 { return now.UnixMilli() },
+	}, &stdout); err != nil {
+		t.Fatal(err)
+	}
+	startup := strings.Index(stdout.String(), string(observe.EventStartup))
+	heartbeat := strings.Index(stdout.String(), string(observe.EventHeartbeat))
+	if startup < 0 || heartbeat < startup {
+		t.Errorf("the replay must hold the rotated entry of the window before the current one:\n%s", stdout.String())
+	}
+	if strings.Contains(stdout.String(), string(observe.EventShutdown)) {
+		t.Errorf("the replay holds an entry older than the window:\n%s", stdout.String())
 	}
 }
