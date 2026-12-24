@@ -2,6 +2,7 @@ package observe
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 )
@@ -114,7 +115,7 @@ func TestSeriesBoundMatchesCatalogue(t *testing.T) {
 func TestUsageOutcomesAreQueryOutcomeLabelValues(t *testing.T) {
 	declared := labelSets["query_outcome"]
 	for outcome := range usageOutcomes {
-		if !labelContains(declared.Values, outcome) {
+		if !slices.Contains(declared.Values, outcome) {
 			t.Errorf("usage outcome %q is not a declared query_outcome label value; the recorder folds it into %q", outcome, declared.Fallback)
 		}
 	}

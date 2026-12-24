@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -58,6 +59,7 @@ type LogWriterConfig struct {
 
 type LogWriter struct {
 	cfg          LogWriterConfig
+	observer     Observer
 	dir          string
 	queue        chan LogEntry
 	stop         chan struct{}
@@ -107,15 +109,19 @@ func NewLogWriter(cfg LogWriterConfig) (*LogWriter, error) {
 		return nil, err
 	}
 	w := &LogWriter{
-		cfg:     cfg,
-		dir:     dir,
-		queue:   make(chan LogEntry, cfg.QueueDepth),
-		stop:    make(chan struct{}),
-		done:    make(chan struct{}),
-		pending: make(map[string]LogEntry),
+		cfg:         cfg,
+		observer:    Disabled,
+		dir:         dir,
+		queue:       make(chan LogEntry, cfg.QueueDepth),
+		stop:        make(chan struct{}),
+		done:        make(chan struct{}),
+		pending:     make(map[string]LogEntry),
+		lastSummary: make(map[string]uint64, len(summaryCounters)),
+		writeLine:   cfg.writeLine,
 	}
-	w.lastSummary = make(map[string]uint64, len(summaryCounters))
-	w.writeLine = cfg.writeLine
+	if cfg.Recorder != nil {
+		w.observer = cfg.Recorder
+	}
 	if w.writeLine == nil {
 		w.writeLine = writeLogFiles
 	}
@@ -132,12 +138,7 @@ func (w *LogWriter) Event(component string, level Level, code EventCode, outcome
 		Level:         level,
 		EventCode:     string(code),
 		Outcome:       outcome,
-	}
-	if counts != nil {
-		entry.Counts = make(map[string]int64, len(counts))
-		for name, value := range counts {
-			entry.Counts[name] = value
-		}
+		Counts:        maps.Clone(counts),
 	}
 	if err := entry.Validate(); err != nil {
 		w.drop()
@@ -159,9 +160,7 @@ func (w *LogWriter) Event(component string, level Level, code EventCode, outcome
 			w.pending[key] = held
 			w.mu.Unlock()
 			w.coalesced.Add(1)
-			if w.cfg.Recorder != nil {
-				w.cfg.Recorder.Add("instrumentation_log_coalesced", 1)
-			}
+			w.observer.Add("instrumentation_log_coalesced", 1)
 			return true
 		}
 	}
@@ -171,9 +170,7 @@ func (w *LogWriter) Event(component string, level Level, code EventCode, outcome
 			w.pending[key] = entry
 		}
 		w.mu.Unlock()
-		if w.cfg.Recorder != nil {
-			w.cfg.Recorder.Set("instrumentation_queue_depth", float64(len(w.queue)))
-		}
+		w.observer.Set("instrumentation_queue_depth", float64(len(w.queue)))
 		return true
 	default:
 		w.mu.Unlock()
@@ -194,9 +191,7 @@ func (w *LogWriter) drop() {
 	w.mu.Lock()
 	w.droppedSince++
 	w.mu.Unlock()
-	if w.cfg.Recorder != nil {
-		w.cfg.Recorder.Add("instrumentation_log_dropped", 1)
-	}
+	w.observer.Add("instrumentation_log_dropped", 1)
 }
 
 func (w *LogWriter) Close() error {
@@ -276,9 +271,7 @@ func (w *LogWriter) claim(entry LogEntry) LogEntry {
 		}
 	}
 	w.mu.Unlock()
-	if w.cfg.Recorder != nil {
-		w.cfg.Recorder.Set("instrumentation_queue_depth", float64(len(w.queue)))
-	}
+	w.observer.Set("instrumentation_queue_depth", float64(len(w.queue)))
 	return entry
 }
 
@@ -301,9 +294,7 @@ func (w *LogWriter) write(entry LogEntry) {
 }
 
 func (w *LogWriter) recordFailure(err error) {
-	if w.cfg.Recorder != nil {
-		w.cfg.Recorder.Add("instrumentation_write_errors", 1, "log")
-	}
+	w.observer.Add("instrumentation_write_errors", 1, "log")
 	w.mu.Lock()
 	first := w.err == nil
 	if first {
@@ -357,7 +348,7 @@ func writeLogFiles(w *LogWriter, entry LogEntry, line []byte) error {
 	path := filepath.Join(w.dir, logsFileName)
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode().IsRegular() && info.Size() > 0 && info.Size()+int64(len(line))+1 > w.cfg.MaxFileBytes {
-			if err := w.rotate(); err != nil {
+			if err := rotateFiles(path, w.cfg.RotatedFiles); err != nil {
 				return err
 			}
 		}
@@ -408,20 +399,19 @@ func openAppendAtLineEnd(path string) (*os.File, int64, error) {
 	return file, info.Size() + 1, nil
 }
 
-func (w *LogWriter) rotate() error {
-	oldest := filepath.Join(w.dir, logsFileName+"."+fmt.Sprint(w.cfg.RotatedFiles))
-	if err := os.Remove(oldest); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("observe: drop oldest log file: %w", err)
+func rotateFiles(path string, keep int) error {
+	name := filepath.Base(path)
+	numbered := func(i int) string { return fmt.Sprintf("%s.%d", path, i) }
+	if err := os.Remove(numbered(keep)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("observe: drop the oldest rotation of %s: %w", name, err)
 	}
-	for i := w.cfg.RotatedFiles; i > 1; i-- {
-		from := filepath.Join(w.dir, fmt.Sprintf("%s.%d", logsFileName, i-1))
-		to := filepath.Join(w.dir, fmt.Sprintf("%s.%d", logsFileName, i))
-		if err := os.Rename(from, to); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("observe: rotate log files: %w", err)
+	for i := keep; i > 1; i-- {
+		if err := os.Rename(numbered(i-1), numbered(i)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("observe: rotate %s: %w", name, err)
 		}
 	}
-	if err := os.Rename(filepath.Join(w.dir, logsFileName), filepath.Join(w.dir, logsFileName+".1")); err != nil {
-		return fmt.Errorf("observe: rotate log file: %w", err)
+	if err := os.Rename(path, numbered(1)); err != nil {
+		return fmt.Errorf("observe: rotate %s: %w", name, err)
 	}
 	return nil
 }

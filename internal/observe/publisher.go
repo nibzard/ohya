@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -70,7 +71,7 @@ func writeErrorCode(err error) string {
 
 func (e WriteError) validate(target string) error {
 	set, declared := labelSets["write_target"]
-	if !declared || !labelContains(set.Values, target) {
+	if !declared || !slices.Contains(set.Values, target) {
 		return fmt.Errorf("observe: snapshot write error target %q is outside the write target set", target)
 	}
 	if !writeErrorCodes[e.Code] {
@@ -198,15 +199,10 @@ func (p *Publisher) tick() {
 
 func (p *Publisher) cleanStale() {
 	nowMS := p.cfg.Clock.WallMS()
-	p.mu.Lock()
-	lastClean := p.lastCleanWallMS
-	p.mu.Unlock()
-	if lastClean != 0 && nowMS-lastClean < p.cfg.CleanInterval.Milliseconds() {
+	if p.lastCleanWallMS != 0 && nowMS-p.lastCleanWallMS < p.cfg.CleanInterval.Milliseconds() {
 		return
 	}
-	p.mu.Lock()
 	p.lastCleanWallMS = nowMS
-	p.mu.Unlock()
 	if err := CleanStaleInstances(p.cfg.Dir, p.cfg.Clock); err != nil {
 		p.recordWriteError("other", err)
 	}
@@ -364,12 +360,7 @@ func (p *Publisher) pruneHistory(nowMS int64) {
 func (p *Publisher) sampleFiles() {
 	for label, path := range p.cfg.SampleFiles {
 		info, err := os.Stat(path)
-		switch {
-		case err != nil:
-			continue
-		case !info.Mode().IsRegular():
-			continue
-		default:
+		if err == nil && info.Mode().IsRegular() {
 			p.cfg.Recorder.Set("sqlite_file_bytes", float64(info.Size()), label)
 		}
 	}
@@ -409,26 +400,22 @@ func writeInstanceFile(path string, data []byte) error {
 		return fmt.Errorf("observe: create temporary file in %s: %w", dir, err)
 	}
 	name := tmp.Name()
+	defer os.Remove(name)
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(name)
 		return fmt.Errorf("observe: write temporary file: %w", err)
 	}
 	if err := tmp.Chmod(0o600); err != nil {
 		_ = tmp.Close()
-		_ = os.Remove(name)
 		return fmt.Errorf("observe: restrict temporary file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
 		return fmt.Errorf("observe: close temporary file: %w", err)
 	}
 	if info, err := os.Lstat(path); err == nil && info.Mode()&os.ModeSymlink != 0 {
-		_ = os.Remove(name)
 		return fmt.Errorf("%w: %s", errSymlink, path)
 	}
 	if err := os.Rename(name, path); err != nil {
-		_ = os.Remove(name)
 		return fmt.Errorf("observe: replace instance file: %w", err)
 	}
 	return nil

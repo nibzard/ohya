@@ -20,7 +20,7 @@ const (
 	ResourceHeapSysBytes   = "heap_sys_bytes"
 	ResourceGoroutines     = "goroutines"
 	ResourceGCCount        = "gc_count"
-	ResourceGCCPausMS      = "gc_pause_ms"
+	ResourceGCPauseMS      = "gc_pause_ms"
 	ResourceCPUSeconds     = "cpu_seconds"
 	ResourceRSSBytes       = "rss_bytes"
 )
@@ -94,13 +94,8 @@ func NewInstance(scope string, revision string, dirty bool, clock Clock, roles .
 }
 
 func (i Instance) Validate() error {
-	if len(i.InstanceID) != 32 {
-		return errors.New("observe: instance id must be 32 hex characters")
-	}
-	for _, c := range i.InstanceID {
-		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
-			return errors.New("observe: instance id must be lowercase hex")
-		}
+	if !ValidInstanceID(i.InstanceID) {
+		return errors.New("observe: instance id must be 32 lowercase hex characters")
 	}
 	if i.PID <= 0 {
 		return errors.New("observe: instance needs a process id")

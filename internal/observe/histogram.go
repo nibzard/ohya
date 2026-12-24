@@ -2,6 +2,7 @@ package observe
 
 import (
 	"math"
+	"slices"
 	"sort"
 	"time"
 )
@@ -69,9 +70,5 @@ func histogramBucket(ms float64) int {
 }
 
 func (h *histogram) data() HistogramData {
-	buckets := make([]uint64, len(h.buckets))
-	copy(buckets, h.buckets)
-	bounds := make([]float64, len(DurationBoundsMS))
-	copy(bounds, DurationBoundsMS)
-	return HistogramData{BoundsMS: bounds, Buckets: buckets, Count: h.count, SumMS: h.sum}
+	return HistogramData{BoundsMS: slices.Clone(DurationBoundsMS), Buckets: slices.Clone(h.buckets), Count: h.count, SumMS: h.sum}
 }

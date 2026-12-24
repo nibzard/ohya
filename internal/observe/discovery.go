@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 )
 
@@ -119,10 +120,5 @@ func (v InstanceView) Roles() []string {
 }
 
 func (v InstanceView) HasRole(role string) bool {
-	for _, r := range v.Roles() {
-		if r == role {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(v.Roles(), role)
 }
