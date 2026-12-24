@@ -447,7 +447,8 @@ a checkpoint is registered first. A hub cursor ahead of the
 checkpoint is a lost acknowledgment and is persisted without resending; one
 behind it is a cursor regression, answered by `watch.Rewind` and a replay of
 the retained file, or reported as an unrecoverable gap when the file is gone
-or changed. Each pass first checks, without blocking, that an idle
+or changed. A hub cursor past the end of the file holds only that source
+until a later pass. Each pass first checks, without blocking, that an idle
 connection is still open, so a hub restart is noticed even when nothing is
 pending, and a connection that is idle for 3 minutes gets one keepalive
 frame before the pass. The uploader's checkpoint state must be dedicated to

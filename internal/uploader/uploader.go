@@ -777,11 +777,12 @@ func (u *Uploader) recordMissingGap(o watch.Outcome, hub int64) {
 }
 
 func (u *Uploader) reconcile(ctx context.Context, o watch.Outcome, hub int64) (int64, bool, error) {
-	if hub < 0 || hub > o.End {
-		return 0, false, u.protocolReadError(ctx, fmt.Errorf("hubsync: hub cursor %d is outside [0, %d] for source %s",
-			hub, o.End, o.SourceID))
-	}
 	switch {
+	case hub < 0:
+		return 0, false, u.protocolReadError(ctx, fmt.Errorf("hubsync: hub cursor %d is below 0 for source %s", hub, o.SourceID))
+	case hub > o.End:
+		u.checkpointFailure(o, fmt.Sprintf("hub cursor %d is past the end %d of the file; the file lost bytes that the hub stores", hub, o.End))
+		return 0, false, nil
 	case hub > o.Cursor:
 		if err := u.watcher.Acknowledge(o.Path, o.SourceID, hub); err != nil {
 			u.checkpointFailure(o, fmt.Sprintf("hub cursor %d is ahead of the checkpoint %d but cannot be acknowledged: %v",
