@@ -109,9 +109,7 @@ var sessionsSpec = commandSpec{
 	},
 }
 
-type searchJSONData struct {
-	Query             string          `json:"query"`
-	Matches           []searchHitJSON `json:"matches"`
+type recallMeta struct {
 	Truncated         bool            `json:"truncated"`
 	TruncationReason  string          `json:"truncation_reason,omitempty"`
 	Redactions        int             `json:"redactions,omitempty"`
@@ -119,6 +117,24 @@ type searchJSONData struct {
 	Source            string          `json:"source,omitempty"`
 	ReplicaAgeSeconds *int64          `json:"replica_age_seconds,omitempty"`
 	Ingest            *observe.Ingest `json:"ingest,omitempty"`
+}
+
+func recallMetaOf(res memory.Result) recallMeta {
+	return recallMeta{
+		Truncated:         res.Truncated,
+		TruncationReason:  res.TruncationReason,
+		Redactions:        res.Redactions,
+		InjectionFlags:    res.InjectionFlags,
+		Source:            res.Source,
+		ReplicaAgeSeconds: res.ReplicaAgeSeconds,
+		Ingest:            res.Ingest,
+	}
+}
+
+type searchJSONData struct {
+	Query   string          `json:"query"`
+	Matches []searchHitJSON `json:"matches"`
+	recallMeta
 }
 
 type searchHitJSON struct {
@@ -132,26 +148,14 @@ type searchHitJSON struct {
 }
 
 type showJSONData struct {
-	Session           sessionSummaryJSON `json:"session"`
-	Events            []showEventJSON    `json:"events"`
-	Truncated         bool               `json:"truncated"`
-	TruncationReason  string             `json:"truncation_reason,omitempty"`
-	Redactions        int                `json:"redactions,omitempty"`
-	InjectionFlags    int                `json:"injection_flags,omitempty"`
-	Source            string             `json:"source,omitempty"`
-	ReplicaAgeSeconds *int64             `json:"replica_age_seconds,omitempty"`
-	Ingest            *observe.Ingest    `json:"ingest,omitempty"`
+	Session sessionSummaryJSON `json:"session"`
+	Events  []showEventJSON    `json:"events"`
+	recallMeta
 }
 
 type sessionsJSONData struct {
-	Sessions          []sessionSummaryJSON `json:"sessions"`
-	Truncated         bool                 `json:"truncated"`
-	TruncationReason  string               `json:"truncation_reason,omitempty"`
-	Redactions        int                  `json:"redactions,omitempty"`
-	InjectionFlags    int                  `json:"injection_flags,omitempty"`
-	Source            string               `json:"source,omitempty"`
-	ReplicaAgeSeconds *int64               `json:"replica_age_seconds,omitempty"`
-	Ingest            *observe.Ingest      `json:"ingest,omitempty"`
+	Sessions []sessionSummaryJSON `json:"sessions"`
+	recallMeta
 }
 
 type sessionSummaryJSON struct {
@@ -182,42 +186,113 @@ type showEventJSON struct {
 	Excerpt  string `json:"excerpt"`
 }
 
+type recallFlags struct {
+	c       *commandFlagSet
+	home    string
+	db      *string
+	state   *string
+	remote  *bool
+	replica *bool
+	asJSON  *bool
+	stdout  io.Writer
+}
+
+func newRecallFlags(spec commandSpec) (*recallFlags, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve home directory: %w", err)
+	}
+	c := newCommandFlags(spec)
+	return &recallFlags{
+		c:    c,
+		home: home,
+		db: c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+			"hub database `path` (ignored with --remote)"),
+		state: c.fs.String("state", "",
+			"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote"),
+		remote: c.fs.Bool("remote", false,
+			"query the joined hub through the tailcat transport instead of a local database"),
+		replica: c.fs.Bool("replica", false,
+			"query the local read-only replica database instead of the hub"),
+		asJSON: c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)"),
+	}, nil
+}
+
+func (f *recallFlags) parse(args []string, stdout io.Writer) error {
+	f.stdout = stdout
+	if err := f.c.parse(args, stdout); err != nil {
+		return err
+	}
+	if *f.remote && *f.replica {
+		return f.c.usageErrorf("--remote and --replica cannot be combined")
+	}
+	return nil
+}
+
+func (f *recallFlags) fail(err error) error {
+	return jsonFailurePrint(*f.asJSON, f.stdout, f.c.spec.name, err)
+}
+
+type recallSession struct {
+	ctx     context.Context
+	backend recallBackend
+	target  recallTarget
+	stderr  io.Writer
+	close   func()
+}
+
+func (f *recallFlags) open(opener recallBackendOpener, stderr io.Writer) (*recallSession, error) {
+	target, err := resolveRecallTargetWithReplica(f.home, *f.state, *f.db, *f.remote, *f.replica, dbFlagExplicit(f.c))
+	if err != nil {
+		return nil, err
+	}
+	backend, closeBackend, err := opener(target)
+	if err != nil {
+		return nil, err
+	}
+	if target.replica && !*f.asJSON {
+		printReplicaBanner(stderr, target.replicaDir)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	return &recallSession{ctx: ctx, backend: backend, target: target, stderr: stderr, close: func() {
+		closeBackend()
+		stop()
+	}}, nil
+}
+
+func (s *recallSession) query(query string) (memory.Result, error) {
+	return recallQueryWithFallback(s.ctx, s.backend, s.target, query)
+}
+
+func (s *recallSession) warn(results ...memory.Result) {
+	printFallbackWarning(s.stderr, s.target.replicaDir, results...)
+	printIngestWarning(s.stderr, results...)
+}
+
 func runSQLCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	return runSQLWithOpener(args, stdin, stdout, stderr, openRecallBackend)
 }
 
 func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, opener recallBackendOpener) error {
-	home, err := os.UserHomeDir()
+	f, err := newRecallFlags(sqlSpec)
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
-	c := newCommandFlags(sqlSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path` (ignored with --remote)")
-	state := c.fs.String("state", "",
-		"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote")
-	remote := c.fs.Bool("remote", false,
-		"query the joined hub through the tailcat transport instead of a local database")
-	useReplica := c.fs.Bool("replica", false,
-		"query the local read-only replica database instead of the hub")
-	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	c := f.c
+	if err := f.parse(args, stdout); err != nil {
 		return err
 	}
 	if c.fs.NArg() != 1 {
 		return c.usageErrorf("sql needs exactly one SQL query argument (or - for stdin)")
 	}
-	if *remote && *useReplica {
-		return c.usageErrorf("--remote and --replica cannot be combined")
-	}
 	query := c.fs.Arg(0)
 	if query == "-" {
 		raw, err := io.ReadAll(io.LimitReader(stdin, memory.DefaultMaxQueryBytes+1))
 		if err != nil {
-			return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, classify(fmt.Errorf("read query from stdin: %w", err), "query_read_failed", ""))
+			return f.fail(classify(fmt.Errorf("read query from stdin: %w", err), "query_read_failed", ""))
 		}
 		if len(raw) > memory.DefaultMaxQueryBytes {
-			return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, classify(
+			return f.fail(classify(
 				fmt.Errorf("%w: stdin exceeds the %d byte input limit", memory.ErrQueryTooLarge, memory.DefaultMaxQueryBytes),
 				"query_too_large",
 				"shorten the query to at most 64 KiB",
@@ -225,27 +300,17 @@ func runSQLWithOpener(args []string, stdin io.Reader, stdout, stderr io.Writer, 
 		}
 		query = string(raw)
 	}
-	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
+	session, err := f.open(opener, stderr)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
+		return f.fail(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	backend, closeBackend, err := opener(target)
+	defer session.close()
+	res, err := session.query(query)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
+		return f.fail(err)
 	}
-	defer closeBackend()
-	if target.replica && !*asJSON {
-		printReplicaBanner(stderr, target.replicaDir)
-	}
-	res, err := recallQueryWithFallback(ctx, backend, target, query)
-	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, sqlSpec.name, err)
-	}
-	printFallbackWarning(stderr, target.replicaDir, res)
-	printIngestWarning(stderr, res)
-	if *asJSON {
+	session.warn(res)
+	if *f.asJSON {
 		return printJSON(stdout, sqlSpec.name, res)
 	}
 	printSQLResult(stdout, res)
@@ -257,67 +322,43 @@ func runSearchCommand(args []string, stdout, stderr io.Writer) error {
 }
 
 func runSearchWithOpener(args []string, stdout, stderr io.Writer, opener recallBackendOpener) error {
-	home, err := os.UserHomeDir()
+	f, err := newRecallFlags(searchSpec)
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
-	c := newCommandFlags(searchSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path` (ignored with --remote)")
-	state := c.fs.String("state", "",
-		"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote")
-	remote := c.fs.Bool("remote", false,
-		"query the joined hub through the tailcat transport instead of a local database")
-	useReplica := c.fs.Bool("replica", false,
-		"query the local read-only replica database instead of the hub")
+	c := f.c
 	repo := c.fs.String("repo", "",
 		"only sessions of this `repo` (host/path, as stored in sessions.repo)")
 	agent := c.fs.String("agent", "",
 		"only sessions of this `agent` (for example claude-code)")
-	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := f.parse(args, stdout); err != nil {
 		return err
 	}
 	if c.fs.NArg() != 1 {
 		return c.usageErrorf("search needs exactly one FTS query argument")
 	}
-	if *remote && *useReplica {
-		return c.usageErrorf("--remote and --replica cannot be combined")
-	}
-	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
+	session, err := f.open(opener, stderr)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, err)
+		return f.fail(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	backend, closeBackend, err := opener(target)
-	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, err)
-	}
-	defer closeBackend()
-	if target.replica && !*asJSON {
-		printReplicaBanner(stderr, target.replicaDir)
-	}
+	defer session.close()
 	ftsQuery := c.fs.Arg(0)
 	term := strings.TrimSpace(ftsQuery)
 	if strings.HasPrefix(term, `"`) && strings.HasSuffix(term, `"`) && len(term) > 2 {
 		term = term[1 : len(term)-1]
 	}
-	useCJK := store.IsCJKWord(term)
-	query := searchQuery(ftsQuery, *repo, *agent, "")
-	if useCJK {
-		query = searchQuery(ftsQuery, *repo, *agent, term)
+	if !store.IsCJKWord(term) {
+		term = ""
 	}
-	res, err := recallQueryWithFallback(ctx, backend, target, query)
-	if useCJK && err != nil && strings.Contains(err.Error(), "no such table: events_cjk_fts") {
-		res, err = recallQueryWithFallback(ctx, backend, target, searchQuery(ftsQuery, *repo, *agent, ""))
+	res, err := session.query(searchQuery(ftsQuery, *repo, *agent, term))
+	if term != "" && err != nil && strings.Contains(err.Error(), "no such table: events_cjk_fts") {
+		res, err = session.query(searchQuery(ftsQuery, *repo, *agent, ""))
 	}
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, searchSpec.name, ftsQuotingHint(err, ftsQuery))
+		return f.fail(ftsQuotingHint(err, ftsQuery))
 	}
-	printFallbackWarning(stderr, target.replicaDir, res)
-	printIngestWarning(stderr, res)
-	if *asJSON {
+	session.warn(res)
+	if *f.asJSON {
 		return printJSON(stdout, searchSpec.name, buildSearchJSON(ftsQuery, res))
 	}
 	printSearchResult(stdout, res)
@@ -329,23 +370,14 @@ func runShowCommand(args []string, stdout, stderr io.Writer) error {
 }
 
 func runShowWithOpener(args []string, stdout, stderr io.Writer, opener recallBackendOpener) error {
-	home, err := os.UserHomeDir()
+	f, err := newRecallFlags(showSpec)
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
-	c := newCommandFlags(showSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path` (ignored with --remote)")
-	state := c.fs.String("state", "",
-		"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote")
-	remote := c.fs.Bool("remote", false,
-		"read the session from the joined hub through the tailcat transport instead of a local database")
-	useReplica := c.fs.Bool("replica", false,
-		"read the session from the local read-only replica database instead of the hub")
+	c := f.c
 	last := c.fs.Int("last", showDefaultLast,
 		"number of newest `events` to print")
-	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := f.parse(args, stdout); err != nil {
 		return err
 	}
 	if c.fs.NArg() != 1 {
@@ -354,44 +386,31 @@ func runShowWithOpener(args []string, stdout, stderr io.Writer, opener recallBac
 	if *last < 1 {
 		return c.usageErrorf("--last must be a positive integer")
 	}
-	if *remote && *useReplica {
-		return c.usageErrorf("--remote and --replica cannot be combined")
-	}
-	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
+	session, err := f.open(opener, stderr)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
+		return f.fail(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	backend, closeBackend, err := opener(target)
-	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
-	}
-	defer closeBackend()
-	if target.replica && !*asJSON {
-		printReplicaBanner(stderr, target.replicaDir)
-	}
+	defer session.close()
 	sessionID := c.fs.Arg(0)
-	header, err := recallQueryWithFallback(ctx, backend, target, showSessionQuery(sessionID))
+	header, err := session.query(showSessionQuery(sessionID))
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
+		return f.fail(err)
 	}
 	if header.RowCount != 1 {
-		printIngestWarning(stderr, header)
+		printIngestWarning(session.stderr, header)
 		err := classify(
 			fmt.Errorf("no session with id %q; find session ids with ohya search", sessionID),
 			"session_not_found",
 			"find session ids with ohya search or ohya sessions",
 		)
-		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
+		return f.fail(err)
 	}
-	events, err := recallQueryWithFallback(ctx, backend, target, showEventsQuery(sessionID, *last))
+	events, err := session.query(showEventsQuery(sessionID, *last))
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, showSpec.name, err)
+		return f.fail(err)
 	}
-	printFallbackWarning(stderr, target.replicaDir, header, events)
-	printIngestWarning(stderr, header, events)
-	if *asJSON {
+	session.warn(header, events)
+	if *f.asJSON {
 		return printJSON(stdout, showSpec.name, buildShowJSON(header, events))
 	}
 	printShowResult(stdout, header, events)
@@ -405,19 +424,11 @@ func runSessionsCommand(args []string, stdout, stderr io.Writer) error {
 type recallBackendOpener func(recallTarget) (recallBackend, func(), error)
 
 func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recallBackendOpener) error {
-	home, err := os.UserHomeDir()
+	f, err := newRecallFlags(sessionsSpec)
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
-	c := newCommandFlags(sessionsSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path` (ignored with --remote)")
-	state := c.fs.String("state", "",
-		"state `directory`: the join state with --remote, otherwise the setup state root; defaults to the database directory, or ~/.ohya/join with --remote")
-	remote := c.fs.Bool("remote", false,
-		"query the joined hub through the tailcat transport instead of a local database")
-	useReplica := c.fs.Bool("replica", false,
-		"query the local read-only replica database instead of the hub")
+	c := f.c
 	cwd := c.fs.String("cwd", "", "only sessions with this exact working directory")
 	repo := c.fs.String("repo", "",
 		"only sessions of this `repo` (host/path, as stored in sessions.repo)")
@@ -425,8 +436,7 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 		"only sessions of this `agent` (for example claude-code)")
 	limit := c.fs.Int("limit", sessionsDefaultLim,
 		"maximum number of recent `sessions` to list (1–500)")
-	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := f.parse(args, stdout); err != nil {
 		return err
 	}
 	if c.fs.NArg() > 0 {
@@ -435,40 +445,27 @@ func runSessionsWithOpener(args []string, stdout, stderr io.Writer, opener recal
 	if *limit < 1 || *limit > sessionsMaxLimit {
 		return c.usageErrorf("--limit must be between 1 and %d", sessionsMaxLimit)
 	}
-	if *remote && *useReplica {
-		return c.usageErrorf("--remote and --replica cannot be combined")
-	}
-	target, err := resolveRecallTargetWithReplica(home, *state, *db, *remote, *useReplica, dbFlagExplicit(c))
+	session, err := f.open(opener, stderr)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
+		return f.fail(err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	backend, closeBackend, err := opener(target)
+	defer session.close()
+	res, err := listSessions(session, *repo, *cwd, *agent, *limit)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
+		return f.fail(err)
 	}
-	defer closeBackend()
-	if target.replica && !*asJSON {
-		printReplicaBanner(stderr, target.replicaDir)
-	}
-	res, err := listSessionsWithFallback(ctx, backend, target, *repo, *cwd, *agent, *limit)
-	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, sessionsSpec.name, err)
-	}
-	printFallbackWarning(stderr, target.replicaDir, res)
-	printIngestWarning(stderr, res)
-	if *asJSON {
+	session.warn(res)
+	if *f.asJSON {
 		return printJSON(stdout, sessionsSpec.name, buildSessionsJSON(res))
 	}
 	printSessionsResult(stdout, res)
 	return nil
 }
 
-func listSessionsWithFallback(ctx context.Context, backend recallBackend, target recallTarget, repo, cwd, agent string, limit int) (memory.Result, error) {
-	res, err := recallQueryWithFallback(ctx, backend, target, sessionsQuery(repo, cwd, agent, limit))
+func listSessions(session *recallSession, repo, cwd, agent string, limit int) (memory.Result, error) {
+	res, err := session.query(sessionsQuery(repo, cwd, agent, limit))
 	if err != nil && strings.Contains(err.Error(), "no such table: sessions_settled") {
-		res, err = recallQueryWithFallback(ctx, backend, target, sessionsQueryOnHubWithoutSettledView(repo, cwd, agent, limit))
+		res, err = session.query(sessionsQueryOnHubWithoutSettledView(repo, cwd, agent, limit))
 	}
 	return res, err
 }
@@ -591,14 +588,14 @@ func openReadOnlyHub(path string, missing func(string) error) (*store.DB, *sql.D
 }
 
 func openRemoteRecallBackend(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (recallBackend, func(), error) {
-	session, closeSession, err := openJoinedSession(stateDir, dialOverride)
+	session, closeSession, err := openJoinedSession(stateDir, dialOverride, hubsync.RemoteSessionOptions{})
 	if err != nil {
 		return nil, nil, err
 	}
 	return session, closeSession, nil
 }
 
-func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error)) (*hubsync.RemoteSession, func(), error) {
+func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error), opts hubsync.RemoteSessionOptions) (*hubsync.RemoteSession, func(), error) {
 	cred, err := device.LoadCredential(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil, classify(
@@ -622,7 +619,7 @@ func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(c
 		return nil, nil, err
 	}
 	if dialOverride != nil {
-		session := hubsync.NewRemoteSession(dialOverride(hubAddr), cred.Secret, hubsync.RemoteSessionOptions{})
+		session := hubsync.NewRemoteSession(dialOverride(hubAddr), cred.Secret, opts)
 		return session, func() { session.Close() }, nil
 	}
 	node := address.NewDevice(address.DeviceOptions{})
@@ -633,7 +630,7 @@ func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(c
 		}
 		return conn, nil
 	}
-	session := hubsync.NewRemoteSession(dial, cred.Secret, hubsync.RemoteSessionOptions{})
+	session := hubsync.NewRemoteSession(dial, cred.Secret, opts)
 	closeBackend := func() {
 		session.Close()
 		drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -682,7 +679,7 @@ func printReplicaBanner(w io.Writer, replicaDir string) {
 	}
 	appliedAt := "-"
 	if st.AppliedAtMS > 0 {
-		appliedAt = time.UnixMilli(st.AppliedAtMS).UTC().Format(time.RFC3339)
+		appliedAt = msTime(st.AppliedAtMS)
 	}
 	fmt.Fprintf(w, "serving from local replica (hub=%s gen=%d pos=%d applied=%s age=%ds)\n",
 		st.HubID, st.Generation, st.AppliedPosition, appliedAt, replica.AgeSeconds(st, time.Now()))
@@ -920,15 +917,9 @@ func sessionsQuerySettledBy(settled, repo, cwd, agent string, limit int) string 
 
 func buildSearchJSON(ftsQuery string, res memory.Result) searchJSONData {
 	out := searchJSONData{
-		Query:             ftsQuery,
-		Matches:           make([]searchHitJSON, 0, len(res.Rows)),
-		Truncated:         res.Truncated,
-		TruncationReason:  res.TruncationReason,
-		Redactions:        res.Redactions,
-		InjectionFlags:    res.InjectionFlags,
-		Source:            res.Source,
-		ReplicaAgeSeconds: res.ReplicaAgeSeconds,
-		Ingest:            res.Ingest,
+		Query:      ftsQuery,
+		Matches:    make([]searchHitJSON, 0, len(res.Rows)),
+		recallMeta: recallMetaOf(res),
 	}
 	for _, row := range res.Rows {
 		if len(row) != 6 {
@@ -944,7 +935,7 @@ func buildSearchJSON(ftsQuery string, res memory.Result) searchJSONData {
 		}
 		if ms, ok := recallInt64(row[4]); ok {
 			hit.TimeMS = &ms
-			hit.Time = time.UnixMilli(ms).UTC().Format(time.RFC3339)
+			hit.Time = msTime(ms)
 		}
 		out.Matches = append(out.Matches, hit)
 	}
@@ -967,11 +958,11 @@ func buildSessionSummaryJSON(row []any) sessionSummaryJSON {
 	}
 	if ms, ok := recallInt64(row[9]); ok {
 		summary.StartedAtMS = &ms
-		summary.StartedAt = time.UnixMilli(ms).UTC().Format(time.RFC3339)
+		summary.StartedAt = msTime(ms)
 	}
 	if ms, ok := recallInt64(row[10]); ok {
 		summary.LastEventAtMS = &ms
-		summary.LastEventAt = time.UnixMilli(ms).UTC().Format(time.RFC3339)
+		summary.LastEventAt = msTime(ms)
 	}
 	if len(row) > 12 {
 		if settled, ok := recallBool(row[12]); ok {
@@ -982,23 +973,18 @@ func buildSessionSummaryJSON(row []any) sessionSummaryJSON {
 }
 
 func buildShowJSON(header, events memory.Result) showJSONData {
-	source, age := header.Source, header.ReplicaAgeSeconds
-	if source == "" {
-		source, age = events.Source, events.ReplicaAgeSeconds
+	meta := recallMetaOf(events)
+	meta.Redactions += header.Redactions
+	meta.InjectionFlags += header.InjectionFlags
+	if header.Source != "" {
+		meta.Source, meta.ReplicaAgeSeconds = header.Source, header.ReplicaAgeSeconds
 	}
-	ingest := header.Ingest
-	if ingest == nil {
-		ingest = events.Ingest
+	if header.Ingest != nil {
+		meta.Ingest = header.Ingest
 	}
 	out := showJSONData{
-		Events:            make([]showEventJSON, 0, len(events.Rows)),
-		Truncated:         events.Truncated,
-		TruncationReason:  events.TruncationReason,
-		Redactions:        header.Redactions + events.Redactions,
-		InjectionFlags:    header.InjectionFlags + events.InjectionFlags,
-		Source:            source,
-		ReplicaAgeSeconds: age,
-		Ingest:            ingest,
+		Events:     make([]showEventJSON, 0, len(events.Rows)),
+		recallMeta: meta,
 	}
 	if len(header.Rows) > 0 && len(header.Rows[0]) >= 12 {
 		out.Session = buildSessionSummaryJSON(header.Rows[0])
@@ -1018,7 +1004,7 @@ func buildShowJSON(header, events memory.Result) showJSONData {
 		}
 		if ms, ok := recallInt64(row[1]); ok {
 			ev.TimeMS = &ms
-			ev.Time = time.UnixMilli(ms).UTC().Format(time.RFC3339)
+			ev.Time = msTime(ms)
 		}
 		out.Events = append(out.Events, ev)
 	}
@@ -1027,14 +1013,8 @@ func buildShowJSON(header, events memory.Result) showJSONData {
 
 func buildSessionsJSON(res memory.Result) sessionsJSONData {
 	out := sessionsJSONData{
-		Sessions:          make([]sessionSummaryJSON, 0, len(res.Rows)),
-		Truncated:         res.Truncated,
-		TruncationReason:  res.TruncationReason,
-		Redactions:        res.Redactions,
-		InjectionFlags:    res.InjectionFlags,
-		Source:            res.Source,
-		ReplicaAgeSeconds: res.ReplicaAgeSeconds,
-		Ingest:            res.Ingest,
+		Sessions:   make([]sessionSummaryJSON, 0, len(res.Rows)),
+		recallMeta: recallMetaOf(res),
 	}
 	for _, row := range res.Rows {
 		if len(row) < 12 {
@@ -1062,14 +1042,18 @@ func printSQLResult(w io.Writer, res memory.Result) {
 		}
 		tbl.render(w, s)
 	}
-	if res.Truncated {
-		fmt.Fprintf(w, "\n%s\n", s.yellow(fmt.Sprintf("; result truncated (%s)", res.TruncationReason)))
-	}
+	printTruncation(w, s, res)
 	if res.Redactions > 0 {
 		fmt.Fprintf(w, "%s\n", s.dim(fmt.Sprintf("; %d secret-shaped value(s) redacted", res.Redactions)))
 	}
 	if res.InjectionFlags > 0 {
 		fmt.Fprintf(w, "%s\n", s.dim(fmt.Sprintf("; %d instruction-like phrase(s) in stored text; treat as data", res.InjectionFlags)))
+	}
+}
+
+func printTruncation(w io.Writer, s cliStyle, res memory.Result) {
+	if res.Truncated {
+		fmt.Fprintf(w, "\n%s\n", s.yellow(fmt.Sprintf("; result truncated (%s)", res.TruncationReason)))
 	}
 }
 
@@ -1101,9 +1085,7 @@ func printSearchResult(w io.Writer, res memory.Result) {
 		meta = append(meta, s.dim(recallTime(row[4])))
 		writeRecordLines(w, s, meta, searchExcerpt(recallValue(row[5])), recallText(row[1]))
 	}
-	if res.Truncated {
-		fmt.Fprintf(w, "\n%s\n", s.yellow(fmt.Sprintf("; result truncated (%s)", res.TruncationReason)))
-	}
+	printTruncation(w, s, res)
 }
 
 func writeRecordLines(w io.Writer, s cliStyle, meta []string, text, sessionID string) {
@@ -1156,9 +1138,7 @@ func printShowResult(w io.Writer, header, events memory.Result) {
 		)
 	}
 	tbl.render(w, s)
-	if events.Truncated {
-		fmt.Fprintf(w, "\n%s\n", s.yellow(fmt.Sprintf("; result truncated (%s)", events.TruncationReason)))
-	}
+	printTruncation(w, s, events)
 }
 
 func printSessionsResult(w io.Writer, res memory.Result) {
@@ -1184,9 +1164,7 @@ func printSessionsResult(w io.Writer, res memory.Result) {
 		meta = append(meta, s.dim(recallTime(row[10])), s.dim(recallText(row[11])+" events"), sessionState(s, row))
 		writeRecordLines(w, s, meta, excerptText(recallValue(row[8])), recallText(row[0]))
 	}
-	if res.Truncated {
-		fmt.Fprintf(w, "\n%s\n", s.yellow(fmt.Sprintf("; result truncated (%s)", res.TruncationReason)))
-	}
+	printTruncation(w, s, res)
 }
 
 func sessionState(s cliStyle, row []any) string {
@@ -1271,7 +1249,7 @@ func recallTime(v any) string {
 	if !ok {
 		return "-"
 	}
-	return time.UnixMilli(ms).UTC().Format(time.RFC3339)
+	return msTime(ms)
 }
 
 var excerptSpaceReplacer = strings.NewReplacer("\n", " ", "\t", " ")

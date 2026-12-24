@@ -12,13 +12,11 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
-	"time"
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
-	"github.com/nibzard/ohya/internal/transport/address"
 )
 
 var annotateSpec = commandSpec{
@@ -171,49 +169,11 @@ func openAnnotateBackend(ctx context.Context, target annotateTarget) (annotateBa
 }
 
 func openRemoteAnnotateBackend(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error), opts hubsync.RemoteSessionOptions) (annotateBackend, func(), error) {
-	cred, err := device.LoadCredential(stateDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, classify(
-			fmt.Errorf("this state directory holds no pairing credential; run ohya join first"),
-			"not_paired",
-			"run ohya join with a one-time code from the hub first",
-		)
-	}
+	session, closeSession, err := openJoinedSession(stateDir, dialOverride, opts)
 	if err != nil {
 		return nil, nil, err
 	}
-	hubAddr, err := device.LoadHubAddress(stateDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, classify(
-			fmt.Errorf("this state directory holds no hub address; run ohya join with an ohya1 code once to save it"),
-			"not_paired",
-			"run ohya join with an ohya1 code once to save the hub address",
-		)
-	}
-	if err != nil {
-		return nil, nil, err
-	}
-	if dialOverride != nil {
-		session := hubsync.NewRemoteSession(dialOverride(hubAddr), cred.Secret, opts)
-		return session, func() { session.Close() }, nil
-	}
-	node := address.NewDevice(address.DeviceOptions{})
-	dial := func(ctx context.Context) (net.Conn, error) {
-		conn, err := node.Dial(ctx, hubAddr)
-		if err != nil {
-			return nil, fmt.Errorf("reach the hub: %w; check that ohya serve runs on the hub and this device can reach a relay (outbound HTTPS, TCP 443)", err)
-		}
-		return conn, nil
-	}
-	session := hubsync.NewRemoteSession(dial, cred.Secret, opts)
-	closeBackend := func() {
-		session.Close()
-		drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_ = node.Drain(drainCtx)
-		cancel()
-		_ = node.Close()
-	}
-	return session, closeBackend, nil
+	return session, closeSession, nil
 }
 
 func annotateApply(ctx context.Context, backend annotateBackend, writerID string, raw json.RawMessage) (store.AnnotateResult, error) {
