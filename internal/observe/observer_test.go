@@ -2,6 +2,9 @@ package observe
 
 import (
 	"encoding/json"
+	"runtime"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 )
@@ -125,5 +128,34 @@ func TestGaugeGroupSumsPerSlotWatchGauges(t *testing.T) {
 	}
 	if got := snap.Counters["discovery_candidates"]; got != 6 {
 		t.Errorf("discovery_candidates = %d, want 6", got)
+	}
+}
+
+type yieldingObserver struct {
+	disabledObserver
+	mu   sync.Mutex
+	last float64
+}
+
+func (o *yieldingObserver) Set(_ string, value float64, _ ...string) {
+	runtime.Gosched()
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.last = value
+}
+
+func TestGaugeGroupPublishesTheNewestSumLast(t *testing.T) {
+	const slots = 8
+	for range 500 {
+		base := &yieldingObserver{}
+		group := NewGaugeGroup(base)
+		var wg sync.WaitGroup
+		for i := range slots {
+			wg.Go(func() { group.Slot(strconv.Itoa(i)).Set("watch_sources", 1) })
+		}
+		wg.Wait()
+		if base.last != slots {
+			t.Fatalf("the last published sum is %v, want %d", base.last, slots)
+		}
 	}
 }
