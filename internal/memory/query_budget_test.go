@@ -1076,25 +1076,6 @@ func TestBudgetOutOfMemoryErrors(t *testing.T) {
 }
 
 func TestBudgetStatementNeedsPlan(t *testing.T) {
-	for _, c := range []struct{ query, want string }{
-		{"", ""},
-		{" \t\n", ""},
-		{"select 1", "SELECT"},
-		{"\n\t explain select 1", "EXPLAIN"},
-		{"-- plan\nPRAGMA table_info(events)", "PRAGMA"},
-		{"/* plan */ select 1", "SELECT"},
-		{"/* a /* nested */ select 1", "SELECT"},
-		{"/* unterminated select 1", ""},
-		{"-- unterminated select 1", ""},
-		{"/* */ -- x\n/* y */ PRAGMA table_info(events)", "PRAGMA"},
-		{"PRAGMA", "PRAGMA"},
-		{"explainx", "EXPLAINX"},
-		{";select 1", ""},
-	} {
-		if got := firstKeyword(c.query); got != c.want {
-			t.Errorf("firstKeyword(%q) = %q, want %q", c.query, got, c.want)
-		}
-	}
 	for _, c := range []struct {
 		query string
 		want  bool
@@ -1105,6 +1086,12 @@ func TestBudgetStatementNeedsPlan(t *testing.T) {
 		{"PRAGMA", false},
 		{"explainx", true},
 		{"", true},
+		{" \t\n", true},
+		{"\n\t explain select 1", false},
+		{"/* a /* nested */ select 1", true},
+		{"-- unterminated select 1", true},
+		{"/* */ -- x\n/* y */ PRAGMA table_info(events)", false},
+		{";select 1", true},
 		{"/* plan */ SELECT 1", true},
 		{"\n\nWITH x AS (SELECT 1) SELECT * FROM x", true},
 	} {

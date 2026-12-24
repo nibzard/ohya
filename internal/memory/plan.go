@@ -143,36 +143,10 @@ func (p statementPlan) limit(ceiling int) (statementLimit, error) {
 }
 
 func statementNeedsPlan(query string) bool {
-	switch firstKeyword(query) {
-	case "EXPLAIN", "PRAGMA":
-		return false
-	default:
-		return true
+	for first := range sqlTokens(query) {
+		return !first.isKeyword("EXPLAIN") && !first.isKeyword("PRAGMA")
 	}
-}
-
-func firstKeyword(query string) string {
-	for i := 0; i < len(query); {
-		switch c := query[i]; {
-		case strings.IndexByte(" \t\n\r\v\f", c) >= 0:
-			i++
-		case c == '-' && i+1 < len(query) && query[i+1] == '-':
-			i = lineCommentEnd(query, i)
-		case c == '/' && i+1 < len(query) && query[i+1] == '*':
-			i = blockCommentEnd(query, i)
-		default:
-			start := i
-			for i < len(query) && keywordByte(query[i]) {
-				i++
-			}
-			return strings.ToUpper(query[start:i])
-		}
-	}
-	return ""
-}
-
-func keywordByte(c byte) bool {
-	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_'
+	return true
 }
 
 func readStatementPlan(ctx context.Context, conn *sqlite3.SQLiteConn, query string) (statementPlan, error) {

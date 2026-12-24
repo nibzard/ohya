@@ -349,23 +349,33 @@ func FuzzFTSTermHint(f *testing.F) {
 	})
 }
 
-func TestSQLWordsHoldNoEmptyToken(t *testing.T) {
+func TestLikeOnAValueWithoutAColumnNameTargetsEvents(t *testing.T) {
 	for _, q := range []string{
 		`SELECT "" LIKE 'a'`,
 		`SELECT """" LIKE 'a'`,
 		`SELECT 1 WHERE NOT "" LIKE 'a'`,
-		`SELECT "" AS "" FROM ""`,
+		`SELECT "" AS "" FROM "" WHERE "" LIKE 'a'`,
 		`SELECT '' LIKE 'a'`,
+		`SELECT repo, x'00' LIKE 'a'`,
 	} {
-		words := sqlWords(q)
-		if len(words) == 0 {
-			t.Fatalf("sqlWords(%q) returned no token", q)
+		if !likeTargetsEvents(q) {
+			t.Errorf("likeTargetsEvents(%q) = false, want true", q)
 		}
-		for _, w := range words {
-			if w == "" {
-				t.Fatalf("sqlWords(%q) holds an empty token: %q", q, words)
-			}
+	}
+	for _, q := range []string{
+		`SELECT 1 FROM sessions WHERE repo LIKE 'a'`,
+		`SELECT 1 FROM sessions WHERE NOT (lower(repo)) NOT LIKE 'a'`,
+		`SELECT 1 FROM sessions WHERE [cwd] LIKE 'a' -- text LIKE 'b'`,
+	} {
+		if likeTargetsEvents(q) {
+			t.Errorf("likeTargetsEvents(%q) = true, want false", q)
 		}
+	}
+}
+
+func TestFTSTermHintAcceptsLettersOutsideASCII(t *testing.T) {
+	if got := findFTSSyntaxTerm("café auth-refresh", ""); got != "auth-refresh" {
+		t.Fatalf("term = %q, want the term with the operator", got)
 	}
 }
 

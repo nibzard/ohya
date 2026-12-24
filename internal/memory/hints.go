@@ -268,57 +268,9 @@ func levenshtein(a, b string) int {
 
 func mentionedSchemaTables(query string, schema queryableSchema) map[string]bool {
 	out := map[string]bool{}
-	i, n := 0, len(query)
-	for i < n {
-		c := query[i]
-		switch {
-		case isSQLSpace(c):
-			i++
-		case c == '-' && i+1 < n && query[i+1] == '-':
-			i += 2
-			for i < n && query[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < n && query[i+1] == '*':
-			if end := strings.Index(query[i+2:], "*/"); end >= 0 {
-				i += 2 + end + 2
-			} else {
-				i = n
-			}
-		case c == '\'':
-			_, i = readSQLQuoted(query, i, '\'')
-		case c == '"' || c == '`':
-			tok, next := readSQLQuoted(query, i, c)
-			i = next
-			lower := strings.ToLower(tok)
-			if schema.tables[lower] != nil {
-				out[lower] = true
-			}
-		case c == '[':
-			start := i + 1
-			i++
-			for i < n && query[i] != ']' {
-				i++
-			}
-			lower := strings.ToLower(query[start:i])
-			if i < n {
-				i++
-			}
-			if schema.tables[lower] != nil {
-				out[lower] = true
-			}
-		case isSQLIdentStart(c):
-			start := i
-			i++
-			for i < n && isSQLIdentPart(query[i]) {
-				i++
-			}
-			lower := strings.ToLower(query[start:i])
-			if schema.tables[lower] != nil {
-				out[lower] = true
-			}
-		default:
-			i++
+	for token := range sqlTokens(query) {
+		if name, ok := token.name(); ok && schema.tables[name] != nil {
+			out[name] = true
 		}
 	}
 	return out
@@ -381,88 +333,17 @@ func extractMissingColumn(errMsg string) (string, bool) {
 
 func extractMatchLiterals(query string) []string {
 	var out []string
-	i, n := 0, len(query)
 	expectMatch := false
-	for i < n {
-		c := query[i]
-		switch {
-		case isSQLSpace(c):
-			i++
-		case c == '-' && i+1 < n && query[i+1] == '-':
-			i += 2
-			for i < n && query[i] != '\n' {
-				i++
-			}
-		case c == '/' && i+1 < n && query[i+1] == '*':
-			if end := strings.Index(query[i+2:], "*/"); end >= 0 {
-				i += 2 + end + 2
-			} else {
-				i = n
-			}
-		case c == '\'':
-			lit, next := readSQLQuoted(query, i, '\'')
-			i = next
-			if expectMatch {
-				out = append(out, lit)
-				expectMatch = false
-			}
-		case c == '"' || c == '`':
-			_, i = readSQLQuoted(query, i, c)
-			expectMatch = false
-		case c == '[':
-			i++
-			for i < n && query[i] != ']' {
-				i++
-			}
-			if i < n {
-				i++
-			}
-			expectMatch = false
-		case c == '(':
-			i++
-		case isSQLIdentStart(c):
-			start := i
-			i++
-			for i < n && isSQLIdentPart(query[i]) {
-				i++
-			}
-			expectMatch = strings.EqualFold(query[start:i], "MATCH")
-		default:
-			i++
-			expectMatch = false
+	for token := range sqlTokens(query) {
+		if token.isPunctuation("(") {
+			continue
 		}
+		if expectMatch && token.kind == sqlString {
+			out = append(out, token.text)
+		}
+		expectMatch = token.isKeyword("MATCH")
 	}
 	return out
-}
-
-func readSQLQuoted(s string, start int, quote byte) (string, int) {
-	var b strings.Builder
-	i, n := start+1, len(s)
-	for i < n {
-		if s[i] == quote {
-			if i+1 < n && s[i+1] == quote {
-				b.WriteByte(quote)
-				i += 2
-				continue
-			}
-			return b.String(), i + 1
-		}
-		b.WriteByte(s[i])
-		i++
-	}
-	return b.String(), n
-}
-
-func isSQLSpace(c byte) bool {
-	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
-}
-
-func isSQLIdentStart(c byte) bool {
-	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-}
-
-func isSQLIdentPart(c byte) bool {
-	return isSQLIdentStart(c) || (c >= '0' && c <= '9')
 }
 
 func ftsUnquotedTokens(lit string) []string {
@@ -476,18 +357,7 @@ func ftsUnquotedTokens(lit string) []string {
 			break
 		}
 		if lit[i] == '"' {
-			i++
-			for i < n {
-				if lit[i] == '"' {
-					if i+1 < n && lit[i+1] == '"' {
-						i += 2
-						continue
-					}
-					i++
-					break
-				}
-				i++
-			}
+			_, i = quotedText(lit, i)
 			continue
 		}
 		start := i
@@ -519,10 +389,14 @@ func findFTSSyntaxTerm(lit, near string) string {
 	return ""
 }
 
+func isFTSWordByte(c byte) bool {
+	return isSQLWordStart(c) || (c >= '0' && c <= '9')
+}
+
 func hasFTSOperatorPunct(tok string) bool {
 	for i := 0; i < len(tok); i++ {
 		c := tok[i]
-		if !isSQLIdentPart(c) && c != '*' {
+		if !isFTSWordByte(c) && c != '*' {
 			return true
 		}
 	}
@@ -553,7 +427,7 @@ func tokenMatchesFTSColumnOp(tok, col string) bool {
 		if tok[i] == '-' {
 			start := i + 1
 			end := start
-			for end < n && isSQLIdentPart(tok[end]) {
+			for end < n && isFTSWordByte(tok[end]) {
 				end++
 			}
 			if end > start && strings.EqualFold(tok[start:end], col) {
@@ -563,7 +437,7 @@ func tokenMatchesFTSColumnOp(tok, col string) bool {
 		if tok[i] == ':' {
 			end := i
 			start := end
-			for start > 0 && isSQLIdentPart(tok[start-1]) {
+			for start > 0 && isFTSWordByte(tok[start-1]) {
 				start--
 			}
 			if end > start && strings.EqualFold(tok[start:end], col) {
@@ -596,126 +470,44 @@ var nonEventLikeColumns = map[string]bool{
 	"workspace_path":  true,
 }
 
-func sqlWords(query string) []string {
-	var words []string
-	i, n := 0, len(query)
-	for i < n {
-		c := query[i]
-		if isSQLSpace(c) {
-			i++
-			continue
-		}
-		if c == '-' && i+1 < n && query[i+1] == '-' {
-			i += 2
-			for i < n && query[i] != '\n' {
-				i++
-			}
-			continue
-		}
-		if c == '/' && i+1 < n && query[i+1] == '*' {
-			i += 2
-			for i+1 < n && (query[i] != '*' || query[i+1] != '/') {
-				i++
-			}
-			i = min(i+2, n)
-			continue
-		}
-		if c == '\'' {
-			_, next := readSQLQuoted(query, i, '\'')
-			words = append(words, "'")
-			i = next
-			continue
-		}
-		if c == '"' {
-			val, next := readSQLQuoted(query, i, '"')
-			if val != "" {
-				words = append(words, val)
-			}
-			i = next
-			continue
-		}
-		if isSQLIdentStart(c) {
-			start := i
-			i++
-			for i < n && isSQLIdentPart(query[i]) {
-				i++
-			}
-			words = append(words, query[start:i])
-			continue
-		}
-		words = append(words, string(c))
-		i++
-	}
-	return words
-}
-
 func queryFiltersRepo(query string, trace *queryTrace) bool {
-	if trace == nil {
+	if trace == nil || !trace.readColumn("sessions", "repo") && !trace.readColumn("sessions_settled", "repo") {
 		return false
 	}
-	if !trace.readColumn("sessions", "repo") && !trace.readColumn("sessions_settled", "repo") {
-		return false
-	}
-	words := sqlWords(query)
-	inWhere := false
-	for idx, w := range words {
-		if strings.EqualFold(w, "where") {
+	inWhere, afterRepo := false, false
+	for token := range sqlTokens(query) {
+		if afterRepo && (token.isPunctuation("=") || token.isKeyword("LIKE") || token.isKeyword("IN")) {
+			return true
+		}
+		switch {
+		case token.isKeyword("WHERE"):
 			inWhere = true
-			continue
-		}
-		if inWhere && (strings.EqualFold(w, "group") || strings.EqualFold(w, "order") || strings.EqualFold(w, "limit")) {
+		case token.isKeyword("GROUP"), token.isKeyword("ORDER"), token.isKeyword("LIMIT"):
 			inWhere = false
-			continue
 		}
-		if inWhere && strings.EqualFold(w, "repo") && idx+1 < len(words) {
-			next := strings.ToLower(words[idx+1])
-			if next == "=" || next == "like" || next == "in" {
-				return true
-			}
-		}
+		name, ok := token.name()
+		afterRepo = inWhere && ok && name == "repo"
 	}
 	return false
 }
 
 func likeTargetsEvents(query string) bool {
-	words := sqlWords(query)
 	foundLike := false
-	for idx, w := range words {
-		if !strings.EqualFold(w, "like") {
+	column := ""
+	for token := range sqlTokens(query) {
+		if token.isKeyword("LIKE") {
+			foundLike = true
+			if !nonEventLikeColumns[column] {
+				return true
+			}
+		}
+		if token.isKeyword("NOT") {
 			continue
 		}
-		foundLike = true
-		pos := idx - 1
-		if pos >= 0 && strings.EqualFold(words[pos], "not") {
-			pos--
-		}
-		depth := 0
-		col := ""
-		for pos >= 0 {
-			tok := words[pos]
-			if tok == ")" {
-				depth++
-				pos--
-				continue
-			}
-			if tok == "(" {
-				if depth > 0 {
-					depth--
-				}
-				pos--
-				continue
-			}
-			if tok == "'" {
-				break
-			}
-			if isSQLIdentStart(tok[0]) {
-				col = strings.ToLower(tok)
-				break
-			}
-			pos--
-		}
-		if !nonEventLikeColumns[col] {
-			return true
+		if name, ok := token.name(); ok {
+			column = name
+		} else if token.kind != sqlPunctuation {
+			column = ""
 		}
 	}
 	return !foundLike
