@@ -183,6 +183,30 @@ func TestReconcilePurgedSourceRefusesToLoseAnUnselectedSession(t *testing.T) {
 	}
 }
 
+func TestReconcilePurgedSourceRemovesEverySessionOfTheSource(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegisterAs(t, hub, "src-two", deviceHex, "claude-code", "/c/two.jsonl")
+	first := mkEvent(0, rawUser("first session"))
+	first.NativeID = "real-1"
+	second := mkEvent(first.End, rawUser("second session"))
+	second.NativeID = "real-2"
+	mustIngest(t, hub, Batch{SourceID: "src-two", DeviceID: deviceHex, Events: []Event{first, second}})
+
+	if err := hub.ReconcilePurgedSource(ctx, PurgedSourceInfo{SourceID: "src-two", DeviceID: deviceHex,
+		Agent: "claude-code", Path: "/c/two.jsonl", Cursor: second.End, PurgedAtMS: 2000}); err != nil {
+		t.Fatalf("reconcile the purge of a source that holds two sessions: %v", err)
+	}
+	for _, table := range []string{"events", "sessions", "sources"} {
+		if n := hubCount(t, hub, `SELECT count(*) FROM `+table); n != 0 {
+			t.Fatalf("%s keeps %d rows after the reconcile, want none", table, n)
+		}
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM purged_sources WHERE source_id = 'src-two'`); n != 1 {
+		t.Fatalf("src-two has %d tombstones, want one", n)
+	}
+}
+
 func TestReconcilePurgeRemovesASessionThatDiffersFromTheSyntheticPrefixInCaseOnlyAsAUnit(t *testing.T) {
 	ctx := context.Background()
 	hub := ingestHub(t)

@@ -658,38 +658,18 @@ func (d *DB) ReconcilePurgedSource(ctx context.Context, info PurgedSourceInfo) (
 }
 
 func purgeSourcesSharingSessionsTx(ctx context.Context, tx *sql.Tx, info PurgedSourceInfo, archive bool) error {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT DISTINCT s.id FROM events e JOIN sessions s ON s.id = e.session_id
-		 WHERE e.source_id = ? AND s.native_id NOT GLOB `+SyntheticNativeIDGLOB, info.SourceID)
+	plan, err := planPurgeWhere(ctx, tx,
+		`s.id IN (SELECT e.session_id FROM events e WHERE e.source_id = ?)
+		 AND s.native_id NOT GLOB `+SyntheticNativeIDGLOB, []any{info.SourceID})
 	if err != nil {
-		return fmt.Errorf("store: reconcile purged source %s: read sessions: %w", info.SourceID, err)
+		return fmt.Errorf("store: reconcile purged source %s: %w", info.SourceID, err)
 	}
-	var sessionIDs []string
-	for rows.Next() {
-		var sessionID string
-		if err := rows.Scan(&sessionID); err != nil {
-			rows.Close()
-			return fmt.Errorf("store: reconcile purged source %s: read session: %w", info.SourceID, err)
+	for _, src := range plan.Sources {
+		if src.ID == info.SourceID {
+			continue
 		}
-		sessionIDs = append(sessionIDs, sessionID)
-	}
-	if err := rows.Err(); err != nil {
-		rows.Close()
-		return fmt.Errorf("store: reconcile purged source %s: read sessions: %w", info.SourceID, err)
-	}
-	rows.Close()
-	for _, sessionID := range sessionIDs {
-		plan, err := planPurgeWhere(ctx, tx, "s.id = ?", []any{sessionID})
-		if err != nil {
-			return fmt.Errorf("store: reconcile purged source %s: %w", info.SourceID, err)
-		}
-		for _, src := range plan.Sources {
-			if src.ID == info.SourceID {
-				continue
-			}
-			if err := purgeOneSourceTx(ctx, tx, src, info.Scope, info.PurgedAtMS, archive); err != nil {
-				return err
-			}
+		if err := purgeOneSourceTx(ctx, tx, src, info.Scope, info.PurgedAtMS, archive); err != nil {
+			return err
 		}
 	}
 	return nil
