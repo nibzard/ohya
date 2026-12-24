@@ -195,11 +195,8 @@ func runIngestCommand(args []string, stdout, stderr io.Writer) error {
 		"in continuous mode, publish local snapshots and metrics under the state directory's observe/ tree: on or off")
 	maxRecordBytes := c.fs.Int64("max-record-bytes", record.DefaultMaxBytes,
 		"maximum `bytes` of one record's JSON text; a larger record stops its source (docs/adr/0004)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if !*once && *interval <= 0 {
 		return c.usageErrorf("--interval must be positive")

@@ -92,11 +92,8 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 		fmt.Sprintf("record size `bound` the stop check parses with, at most %d; pass the bound ingestion last ran with (docs/adr/0004)", int64(doctorMaxRecordBytes)))
 	deep := c.fs.Bool("deep", false, "also verify events_fts against the events table; copies the database to a temporary file under TMPDIR")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text findings (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *maxRecordBytes <= 0 {
 		return c.usageErrorf("--max-record-bytes must be positive")

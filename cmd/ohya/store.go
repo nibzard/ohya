@@ -2,11 +2,9 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -49,7 +47,7 @@ func runStoreCommand(args []string, out, stderr io.Writer) error {
 		return usageError{"ohya store", "expected analyze, benchmark, rebuild, verify, export-plain, or pack"}
 	}
 	benchmark := args[0] == "benchmark"
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
 		return err
 	}
@@ -58,7 +56,7 @@ func runStoreCommand(args []string, out, stderr io.Writer) error {
 		spec = benchmarkSpec
 	}
 	c := newCommandFlags(spec)
-	path := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "hub database path")
+	path := c.fs.String("db", defaultDB, "hub database path")
 	var deep bool
 	var repo, disk string
 	var ranges int
@@ -116,7 +114,5 @@ func runStoreCommand(args []string, out, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	encoder := json.NewEncoder(out)
-	encoder.SetIndent("", "  ")
-	return encoder.Encode(report)
+	return printStoreJSON(out, report)
 }

@@ -82,12 +82,12 @@ type logsOptions struct {
 }
 
 func runLogsCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(logsSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+	db := c.fs.String("db", defaultDB,
 		"hub database `path` used to resolve the default state directory")
 	state := c.fs.String("state", "",
 		"state `directory` whose observe/ tree holds application logs; defaults to the database directory")
@@ -107,11 +107,8 @@ func runLogsCommand(args []string, stdout, stderr io.Writer) error {
 		"keep streaming new entries from one instance after replaying its lookback window; follows rotation")
 	asJSON := c.fs.Bool("json", false,
 		"print JSON instead of the text report; with --follow emit one envelope per line (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *since <= 0 {
 		return c.usageErrorf("--since must be positive")

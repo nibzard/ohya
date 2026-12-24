@@ -87,13 +87,13 @@ type metricsOptions struct {
 }
 
 func runMetricsCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(metricsSpec)
 	window := c.fs.String("window", "5m", "measurement `window`: 1m, 5m, 1h, or 24h")
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+	db := c.fs.String("db", defaultDB,
 		"hub database `path` used to resolve the default state directory")
 	state := c.fs.String("state", "",
 		"state `directory` whose observe/ tree holds history samples; defaults to the database directory")
@@ -104,11 +104,8 @@ func runMetricsCommand(args []string, stdout, stderr io.Writer) error {
 	all := c.fs.Bool("all", false,
 		"include retained terminated instances with no samples in the window")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text report (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	requestedMS, ok := parseMetricsWindow(*window)
 	if !ok {

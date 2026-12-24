@@ -595,26 +595,34 @@ func openRemoteRecallBackend(stateDir string, dialOverride func(hubAddr string) 
 	return session, closeSession, nil
 }
 
-func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error), opts hubsync.RemoteSessionOptions) (*hubsync.RemoteSession, func(), error) {
+func loadJoinedHub(stateDir string) (device.Credential, string, error) {
 	cred, err := device.LoadCredential(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, classify(
+		return device.Credential{}, "", classify(
 			fmt.Errorf("this state directory holds no pairing credential; run ohya join first"),
 			"not_paired",
 			"run ohya join with a one-time code from the hub first",
 		)
 	}
 	if err != nil {
-		return nil, nil, err
+		return device.Credential{}, "", err
 	}
 	hubAddr, err := device.LoadHubAddress(stateDir)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil, classify(
+		return device.Credential{}, "", classify(
 			fmt.Errorf("this state directory holds no hub address; run ohya join with an ohya1 code once to save it"),
 			"not_paired",
 			"run ohya join with an ohya1 code once to save the hub address",
 		)
 	}
+	if err != nil {
+		return device.Credential{}, "", err
+	}
+	return cred, hubAddr, nil
+}
+
+func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error), opts hubsync.RemoteSessionOptions) (*hubsync.RemoteSession, func(), error) {
+	cred, hubAddr, err := loadJoinedHub(stateDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -633,9 +641,7 @@ func openJoinedSession(stateDir string, dialOverride func(hubAddr string) func(c
 	session := hubsync.NewRemoteSession(dial, cred.Secret, opts)
 	closeBackend := func() {
 		session.Close()
-		drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-		_ = node.Drain(drainCtx)
-		cancel()
+		drainDevice(node)
 		_ = node.Close()
 	}
 	return session, closeBackend, nil

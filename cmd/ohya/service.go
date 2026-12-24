@@ -103,11 +103,8 @@ func runServiceAction(action setup.ServiceAction, spec commandSpec, args []strin
 	hub := c.fs.Bool("hub", false,
 		"target the hub serving service (ohya serve) instead of the memory service")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

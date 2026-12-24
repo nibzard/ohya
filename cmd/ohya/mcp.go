@@ -56,11 +56,8 @@ func runMcpCommand(args []string, stdout, stderr io.Writer) error {
 		"serve a concise schema-and-invariants sql tool description and expose core recall recipes at ohya://guides/recipes (pass --slim-schema=false for inline recipes)")
 	maxBytes := c.fs.Int("max-bytes", mcpserver.DefaultMaxOutputBytes,
 		"maximum row JSON bytes returned per sql call")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *maxBytes <= 0 {
 		return c.usageErrorf("--max-bytes must be positive")
@@ -109,9 +106,6 @@ func cleanStop(ctx context.Context, err error) error {
 }
 
 func runMcp(ctx context.Context, dbPath, stateDir string, observeOn, slimSchema bool, maxBytes int) error {
-	if maxBytes <= 0 {
-		maxBytes = mcpserver.DefaultMaxOutputBytes
-	}
 	if _, err := os.Stat(dbPath); errors.Is(err, fs.ErrNotExist) {
 		return missingHubDatabase(dbPath)
 	}
@@ -172,20 +166,7 @@ func remoteMCPSessionOptions(cred device.Credential, telem *telemetry) hubsync.R
 }
 
 func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bool, maxBytes int) error {
-	if maxBytes <= 0 {
-		maxBytes = mcpserver.DefaultMaxOutputBytes
-	}
-	cred, err := device.LoadCredential(stateDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("this state directory holds no pairing credential; run ohya join first")
-	}
-	if err != nil {
-		return err
-	}
-	hubAddr, err := device.LoadHubAddress(stateDir)
-	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("this state directory holds no hub address; run ohya join with an ohya1 code once to save it")
-	}
+	cred, hubAddr, err := loadJoinedHub(stateDir)
 	if err != nil {
 		return err
 	}
@@ -200,9 +181,7 @@ func runMcpRemote(ctx context.Context, stateDir string, observeOn, slimSchema bo
 	defer backend.close()
 	server := mcpserver.New(backend, memory.Options{WriterID: cred.DeviceID, MaxOutputBytes: maxBytes}, slimSchema)
 	err = mcpserver.Run(ctx, server)
-	drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-	_ = node.Drain(drainCtx)
-	cancel()
+	drainDevice(node)
 	if cerr := node.Close(); err == nil {
 		err = cerr
 	}
@@ -303,7 +282,6 @@ type replicaMCPBackend struct {
 
 	writerID string
 	remote   annotateBackend
-	closeRem func()
 }
 
 func openReplicaMCPBackend(replicaDir, joinDir string, dialOverride func(hubAddr string) func(context.Context) (net.Conn, error), opts memory.Options) (*replicaMCPBackend, func(), error) {
@@ -318,23 +296,15 @@ func openReplicaMCPBackend(replicaDir, joinDir string, dialOverride func(hubAddr
 	if err != nil {
 		return nil, nil, err
 	}
-	b.writerID = writerID
-
-	var rem annotateBackend
-	var closeRem func()
-	if r, cr, rerr := openRemoteAnnotateBackend(joinDir, dialOverride, sessionOptions); rerr == nil {
-		rem = r
-		closeRem = cr
+	remote, closeRemote, err := openRemoteAnnotateBackend(joinDir, dialOverride, sessionOptions)
+	if err != nil {
+		return b, closeReader, nil
 	}
-	b.remote, b.closeRem = rem, closeRem
-
-	closeAll := func() {
-		if b.closeRem != nil {
-			b.closeRem()
-		}
+	b.remote = remote
+	return b, func() {
+		closeRemote()
 		closeReader()
-	}
-	return b, closeAll, nil
+	}, nil
 }
 
 func openReplicaReadBackend(replicaDir string, opts memory.Options) (*replicaMCPBackend, func(), error) {
@@ -424,9 +394,6 @@ func (b *replicaMCPBackend) AnnotateAs(ctx context.Context, writerID string, raw
 }
 
 func runMcpReplica(ctx context.Context, replicaDir, joinDir string, observeOn, slimSchema bool, maxBytes int) error {
-	if maxBytes <= 0 {
-		maxBytes = mcpserver.DefaultMaxOutputBytes
-	}
 	telem := startTelemetry(replicaDir, observeOn, nil, observe.RoleMCP)
 	defer telem.close()
 	opts := memory.Options{

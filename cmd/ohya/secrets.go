@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -60,19 +59,16 @@ func missingSecretsDatabase(path string) error {
 }
 
 func runSecretsScanCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
-	}
-	c := newCommandFlags(secretsScanSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path`; run the scan on the hub that holds the records")
-	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	c := newCommandFlags(secretsScanSpec)
+	db := c.fs.String("db", defaultDB,
+		"hub database `path`; run the scan on the hub that holds the records")
+	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
+		return err
 	}
 	hub, reader, err := openReadOnlyHub(*db, missingSecretsDatabase)
 	if err != nil {

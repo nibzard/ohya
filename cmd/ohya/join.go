@@ -254,18 +254,15 @@ func runJoin(ctx context.Context, o joinOptions) error {
 			errs <- up.Run(runCtx, discover)
 		}()
 	}
+	var runErr error
 	select {
 	case <-ctx.Done():
-		cancel()
-		wg.Wait()
-		drainDevice(node)
-		return nil
-	case err := <-errs:
-		cancel()
-		wg.Wait()
-		drainDevice(node)
-		return err
+	case runErr = <-errs:
 	}
+	cancel()
+	wg.Wait()
+	drainDevice(node)
+	return runErr
 }
 
 type hubDialer interface {
@@ -340,9 +337,9 @@ func pair(ctx context.Context, node hubDialer, hubAddr, invitation, deviceID str
 }
 
 func drainDevice(node *address.Device) {
-	drainCtx, cancel := context.WithTimeout(context.Background(), time.Second)
-	_ = node.Drain(drainCtx)
-	cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_ = node.Drain(ctx)
 }
 
 func reportJoinTransport(ctx context.Context, node *address.Device, hubAddr string, stderr io.Writer) {

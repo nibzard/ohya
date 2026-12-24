@@ -50,7 +50,7 @@ var packSpec = commandSpec{
 func defaultHubDBPath() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("resolve home directory: %w", err)
 	}
 	return filepath.Join(home, ".ohya", "hub.db"), nil
 }

@@ -145,11 +145,8 @@ func runSetupCommandWith(args []string, stdout, stderr io.Writer, rt setupRuntim
 	if config := getenv("CLAUDE_CONFIG_DIR"); config != "" {
 		*flags.roots.claude = filepath.Join(config, "projects")
 	}
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *flags.ttl < time.Millisecond {
 		return c.usageErrorf("--ttl must be at least 1ms")
@@ -337,11 +334,8 @@ func runUninstallCommand(args []string, stdout, stderr io.Writer) error {
 	state := c.fs.String("state", filepath.Join(home, ".ohya"), "memory state `directory`")
 	keepBinary := c.fs.Bool("keep-binary", false, "preserve an executable owned by the standalone installer")
 	asJSON := c.fs.Bool("json", false, "print one versioned JSON result")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	absState, err := filepath.Abs(*state)
 	if err != nil {

@@ -8,7 +8,6 @@ import (
 	"io"
 	"maps"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -240,12 +239,12 @@ type usageAnnotateOps struct {
 }
 
 func runUsageCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(usageSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+	db := c.fs.String("db", defaultDB,
 		"hub database `path`")
 	state := c.fs.String("state", "",
 		"state `directory` whose observe/ tree holds server usage records; defaults to the database directory")
@@ -259,11 +258,8 @@ func runUsageCommand(args []string, stdout, stderr io.Writer) error {
 		"print one JSON object instead of the text report (docs/adr/0005)")
 	localDetail := c.fs.Bool("local-detail", false,
 		"also print per-call lines with query text from local transcripts")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *deadline <= 0 {
 		return c.usageErrorf("--deadline must be positive")

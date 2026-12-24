@@ -69,11 +69,8 @@ func runReplicaEnroll(args []string, stdout io.Writer) error {
 	hubID := c.fs.String("hub-id", "", "target `hub-id`")
 	token := c.fs.String("token", "", "scoped read-only replica `token`")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *endpoint == "" || *hubID == "" || *token == "" {
 		return c.usageErrorf("--endpoint, --hub-id, and --token are required")
@@ -109,11 +106,8 @@ func runReplicaSync(args []string, stdout, stderr io.Writer) error {
 	state := c.fs.String("state", "", "replica state `directory` (defaults to ~/.ohya/replica)")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
 	every := c.fs.Duration("every", 0, "repeat the sync after this `interval` until stopped; a failure doubles the wait up to 1h, and only a change of the result prints a line")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *every < 0 {
 		return c.usageErrorf("--every must not be negative")
@@ -234,11 +228,8 @@ func runReplicaStatus(args []string, stdout io.Writer) error {
 	c := newCommandFlags(spec)
 	state := c.fs.String("state", "", "replica state `directory` (defaults to ~/.ohya/replica)")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	dir := defaultReplicaDir(home, *state)
 	st, err := replica.LoadState(dir)

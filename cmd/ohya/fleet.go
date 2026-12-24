@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -95,12 +94,12 @@ type fleetTask struct {
 }
 
 func runFleetCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(fleetSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+	db := c.fs.String("db", defaultDB,
 		"hub database `path`")
 	since := c.fs.String("since", fleetDefaultSince,
 		"window `length` before --until, as a Go duration or Nd for days")
@@ -112,11 +111,8 @@ func runFleetCommand(args []string, stdout, stderr io.Writer) error {
 		"bound the whole report")
 	asJSON := c.fs.Bool("json", false,
 		"print one JSON object instead of the text report (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *deadline <= 0 {
 		return c.usageErrorf("--deadline must be positive")

@@ -104,11 +104,8 @@ func runDiagnoseCommand(args []string, stdout, stderr io.Writer) error {
 		"`path` of the JSON artifact to write (required)")
 	force := c.fs.Bool("force", false,
 		"overwrite an existing output file")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *output == "" {
 		return c.usageErrorf("--output is required")

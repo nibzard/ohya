@@ -262,11 +262,8 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) error {
 	all := c.fs.Bool("all", false,
 		"include retained terminated instances in the report")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text report (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if err := checkInstanceFilter(c, *role, *instance); err != nil {
 		return err
@@ -1331,17 +1328,7 @@ func resolveRemoteStatusJoinState(o statusOptions) string {
 }
 
 func fetchRemoteHubStatus(ctx context.Context, joinState string) (remoteStatusFetchResult, error) {
-	cred, err := device.LoadCredential(joinState)
-	if errors.Is(err, fs.ErrNotExist) {
-		return remoteStatusFetchResult{}, fmt.Errorf("this state directory holds no pairing credential; run ohya join first")
-	}
-	if err != nil {
-		return remoteStatusFetchResult{}, err
-	}
-	hubAddr, err := device.LoadHubAddress(joinState)
-	if errors.Is(err, fs.ErrNotExist) {
-		return remoteStatusFetchResult{}, fmt.Errorf("this state directory holds no hub address; run ohya join with an ohya1 code once to save it")
-	}
+	cred, hubAddr, err := loadJoinedHub(joinState)
 	if err != nil {
 		return remoteStatusFetchResult{}, err
 	}
@@ -1349,9 +1336,7 @@ func fetchRemoteHubStatus(ctx context.Context, joinState string) (remoteStatusFe
 	defer cancel()
 	node := address.NewDevice(address.DeviceOptions{})
 	defer func() {
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), time.Second)
-		_ = node.Drain(drainCtx)
-		drainCancel()
+		drainDevice(node)
 		_ = node.Close()
 	}()
 	dial := func(ctx context.Context) (net.Conn, error) {
