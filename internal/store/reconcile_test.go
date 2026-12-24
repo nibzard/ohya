@@ -5,10 +5,9 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
-func TestBackupWithOptionsAndReconcilePurgedSource(t *testing.T) {
+func TestBackupAndReconcilePurgedSource(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	db, source := createBackupSource(t, dir, "hub.db", true)
@@ -35,18 +34,12 @@ func TestBackupWithOptionsAndReconcilePurgedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dest := filepath.Join(dir, "paced.db")
+	dest := filepath.Join(dir, "backup.db")
 	var lastDone, lastTotal int64
-	if err := BackupWithOptions(ctx, source, dest, BackupOptions{
-		StepPages:      64,
-		Yield:          time.Millisecond,
-		MaxBytesPerSec: 64 << 20,
-		Progress: func(done, total int64) {
-			lastDone = done
-			lastTotal = total
-		},
+	if err := Backup(ctx, source, dest, func(done, total int64) {
+		lastDone, lastTotal = done, total
 	}); err != nil {
-		t.Fatalf("BackupWithOptions: %v", err)
+		t.Fatalf("Backup: %v", err)
 	}
 	if lastDone == 0 || lastDone != lastTotal {
 		t.Fatalf("unexpected progress: done=%d total=%d", lastDone, lastTotal)

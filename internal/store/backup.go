@@ -23,18 +23,7 @@ const backupMinBytesPerSecond = 256 << 10
 
 const backupMinBudget = 2 * time.Minute
 
-type BackupOptions struct {
-	StepPages      int
-	Yield          time.Duration
-	MaxBytesPerSec int64
-	Progress       func(done, total int64)
-}
-
 func Backup(ctx context.Context, source, destination string, progress func(done, total int64)) (err error) {
-	return BackupWithOptions(ctx, source, destination, BackupOptions{Progress: progress})
-}
-
-func BackupWithOptions(ctx context.Context, source, destination string, opts BackupOptions) (err error) {
 	destination, err = filepath.Abs(destination)
 	if err != nil {
 		return fmt.Errorf("store: backup: resolve destination %s: %w", destination, err)
@@ -86,12 +75,10 @@ func BackupWithOptions(ctx context.Context, source, destination string, opts Bac
 			copyCtx, cancel := context.WithTimeout(ctx, backupBudget(pageCount*pageSize))
 			defer cancel()
 			var report func(copied, total int64)
-			if opts.Progress != nil && pageSize > 0 {
-				report = func(copied, total int64) {
-					opts.Progress(copied*pageSize, total*pageSize)
-				}
+			if progress != nil {
+				report = func(copied, total int64) { progress(copied*pageSize, total*pageSize) }
 			}
-			return copySnapshotWithOptions(copyCtx, destinationConn, sourceConn, pageSize, opts, report)
+			return copySnapshot(copyCtx, destinationConn, sourceConn, report)
 		})
 	})
 	if err != nil {
@@ -118,10 +105,6 @@ func requireDeleteJournal(ctx context.Context, conn *sql.Conn) error {
 }
 
 func copySnapshot(ctx context.Context, destination, source *sqlite3.SQLiteConn, progress func(copied, total int64)) (err error) {
-	return copySnapshotWithOptions(ctx, destination, source, 0, BackupOptions{}, progress)
-}
-
-func copySnapshotWithOptions(ctx context.Context, destination, source *sqlite3.SQLiteConn, pageSize int64, opts BackupOptions, progress func(copied, total int64)) (err error) {
 	read, err := source.Begin()
 	if err != nil {
 		return fmt.Errorf("begin the source read: %w", err)
@@ -139,7 +122,7 @@ func copySnapshotWithOptions(ctx context.Context, destination, source *sqlite3.S
 	if err != nil {
 		return fmt.Errorf("start the copy: %w", err)
 	}
-	return copyPagesWithOptions(ctx, backup, pageSize, opts, progress)
+	return copyPages(ctx, backup, progress)
 }
 
 type backupCopy interface {
@@ -149,25 +132,15 @@ type backupCopy interface {
 	Close() error
 }
 
-func copyPagesWithOptions(ctx context.Context, copy backupCopy, pageSize int64, opts BackupOptions, progress func(copied, total int64)) error {
-	stepPages := opts.StepPages
-	if stepPages <= 0 {
-		stepPages = backupStepPages
-	}
-	yield := opts.Yield
-	if yield <= 0 {
-		yield = backupStepYield
-	}
-	started := time.Now()
+func copyPages(ctx context.Context, copy backupCopy, progress func(copied, total int64)) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			_ = copy.Close()
 			return err
 		}
-		done, err := copy.Step(stepPages)
-		copied := int64(copy.PageCount() - copy.Remaining())
+		done, err := copy.Step(backupStepPages)
 		if progress != nil {
-			progress(copied, int64(copy.PageCount()))
+			progress(int64(copy.PageCount()-copy.Remaining()), int64(copy.PageCount()))
 		}
 		if err != nil && !lockContended(err) {
 			_ = copy.Close()
@@ -176,14 +149,7 @@ func copyPagesWithOptions(ctx context.Context, copy backupCopy, pageSize int64, 
 		if err == nil && done {
 			return copy.Close()
 		}
-		wait := yield
-		if opts.MaxBytesPerSec > 0 && pageSize > 0 && copied > 0 {
-			wantElapsed := time.Duration(float64(copied*pageSize) / float64(opts.MaxBytesPerSec) * float64(time.Second))
-			if delta := wantElapsed - time.Since(started); delta > wait {
-				wait = delta
-			}
-		}
-		timer := time.NewTimer(wait)
+		timer := time.NewTimer(backupStepYield)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -205,9 +171,5 @@ func sourcePageMetrics(ctx context.Context, conn *sql.Conn) (pageSize, pageCount
 }
 
 func backupBudget(totalBytes int64) time.Duration {
-	budget := time.Duration(totalBytes/backupMinBytesPerSecond) * time.Second
-	if budget < backupMinBudget {
-		return backupMinBudget
-	}
-	return budget
+	return max(backupMinBudget, time.Duration(totalBytes/backupMinBytesPerSecond)*time.Second)
 }

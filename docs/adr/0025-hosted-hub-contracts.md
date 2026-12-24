@@ -27,7 +27,7 @@ the open-source `ohya` core and the private `ohya-cloud` control plane.
     `--generation`, `--derp-region-file`),
   - wire protocol quota rejection (`CodeQuotaExceeded = 15`) and read-only
     refusal (`CodeReadOnly = 16`, gated by the capability `CapReadOnlyCode`),
-  - paced backup (`store.BackupWithOptions`) and restore reconciliation
+  - online backup (`store.Backup`) and restore reconciliation
     (`store.ReconcilePurgedSource`, `registry.ReconcileRevocation`),
   - cloud client enrollment, seeded migration, verified export, and optional
     local read-only replica (`internal/cloudclient`, `internal/migrate`,

@@ -294,10 +294,6 @@ func (f *fakeBackup) Close() error {
 	return nil
 }
 
-func copyPages(ctx context.Context, copy backupCopy, progress func(copied, total int64)) error {
-	return copyPagesWithOptions(ctx, copy, 0, BackupOptions{}, progress)
-}
-
 func TestCopyPagesWaitsOutABusyOrLockedStep(t *testing.T) {
 	backup := &fakeBackup{outcomes: []error{
 		busyError(), sqlite3.Error{Code: sqlite3.ErrLocked}, nil, nil, nil,

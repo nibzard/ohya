@@ -419,7 +419,7 @@ and keep the caller's limit in place for field results.
   a read never sees that the client went away, and the test hangs.
   [Test](internal/migrate/migrate_test.go)
 - The backup interface of SQLite needs a source in the write-ahead log
-  mode. A test that copies a hub with `store.BackupWithOptions` must set
+  mode. A test that copies a hub with `store.Backup` must set
   `PRAGMA journal_mode = WAL` on its fixture. The installed database of
   the cloud is in the delete mode until the hub process opens it.
 - The total of the allocations is not the memory that a process holds.

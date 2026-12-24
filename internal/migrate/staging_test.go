@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/klauspost/compress/zstd"
 	_ "github.com/mattn/go-sqlite3"
@@ -76,7 +75,7 @@ func insertBlobs(t *testing.T, db *sql.DB, rows int) {
 
 func snapshot(t *testing.T, dbPath, dst string) {
 	t.Helper()
-	err := store.BackupWithOptions(context.Background(), dbPath, dst, store.BackupOptions{StepPages: 1 << 20, Yield: time.Microsecond})
+	err := store.Backup(context.Background(), dbPath, dst, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
