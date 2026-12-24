@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/nibzard/ohya/internal/secrets"
@@ -213,24 +214,13 @@ func printSecretsScan(w io.Writer, report *secretsReport) {
 		fmt.Fprintf(w, "%s %s  %s\n",
 			s.dim("session"), s.bold(neutralizeControl(session.id)),
 			s.dim(fmt.Sprintf("matches=%d  events=%d  patterns=%s",
-				sessionMatches(session), len(session.events), joinIDs(sessionIDs(session)))))
+				sessionMatches(session), len(session.events), strings.Join(sessionIDs(session), ","))))
 		for _, event := range session.events {
 			fmt.Fprintf(w, "  event %d  matches=%d  patterns=%s\n",
-				event.id, event.matches, s.yellow(joinIDs(event.ids)))
+				event.id, event.matches, s.yellow(strings.Join(event.ids, ",")))
 		}
 	}
 	fmt.Fprintf(w, "\n%s\n", s.dim("best effort: a fixed pattern table, no classifier; matched text is never printed; removing stored secrets is a separate owner action"))
-}
-
-func joinIDs(ids []string) string {
-	out := ""
-	for i, id := range ids {
-		if i > 0 {
-			out += ","
-		}
-		out += id
-	}
-	return out
 }
 
 type secretsScanJSONPattern struct {

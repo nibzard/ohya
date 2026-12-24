@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"io"
+	"slices"
 )
 
 const (
@@ -20,12 +21,9 @@ type statusFinding struct {
 }
 
 func findingsDegraded(findings []statusFinding) bool {
-	for _, f := range findings {
-		if f.Severity == sevWarn || f.Severity == sevError {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(findings, func(f statusFinding) bool {
+		return f.Severity == sevWarn || f.Severity == sevError
+	})
 }
 
 func writeStatusFindingsText(w io.Writer, s cliStyle, findings []statusFinding) {

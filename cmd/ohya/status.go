@@ -268,13 +268,8 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) error {
 	if c.fs.NArg() > 0 {
 		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
-	if *role != "" {
-		if _, ok := observe.ParseRole(*role); !ok {
-			return c.usageErrorf("--role must be one of serve, join, ingest, mcp")
-		}
-	}
-	if *instance != "" && !observe.ValidInstanceID(*instance) {
-		return c.usageErrorf("--instance must be the id of one instance: 32 lowercase hex characters")
+	if err := checkInstanceFilter(c, *role, *instance); err != nil {
+		return err
 	}
 	if *state != "" && !dbFlagExplicit(c) {
 		*db = filepath.Join(*state, "hub.db")
@@ -371,32 +366,12 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 	data.Topology.Services = statusServices(ctx, o)
 	joined := mode == "remote"
 
-	var views []observe.InstanceView
-	if o.instanceID != "" {
-		view, err := observe.LoadInstanceView(filepath.Join(o.stateDir, "observe"), o.instanceID)
-		switch {
-		case errors.Is(err, observe.ErrInstanceNotFound):
-			data.Findings = append(data.Findings, instanceNotFoundFinding(o.stateDir, o.instanceID))
-		case err != nil:
-			return statusData{}, err
-		default:
-			views = []observe.InstanceView{view}
-		}
-	} else {
-		var truncated bool
-		views, truncated, err = observe.DiscoverInstances(filepath.Join(o.stateDir, "observe"))
-		if err != nil {
-			return statusData{}, err
-		}
-		if truncated {
-			data.Coverage.TruncatedDiscovery = true
-			data.Findings = append(data.Findings, statusFinding{
-				Code: "discovery_truncated", Severity: sevWarn,
-				Evidence: fmt.Sprintf("more than %d live instances publish under %s", observe.MaxLiveInstances, o.stateDir),
-				Hint:     "pass --instance or --role to select one instance explicitly",
-			})
-		}
+	views, truncated, viewFindings, err := loadInstanceViews(o.stateDir, o.instanceID)
+	if err != nil {
+		return statusData{}, err
 	}
+	data.Coverage.TruncatedDiscovery = truncated
+	data.Findings = append(data.Findings, viewFindings...)
 	nowMS := o.nowMS()
 	data.GeneratedWallMS = nowMS
 	data.GeneratedUTC = time.UnixMilli(nowMS).UTC().Format(time.RFC3339)
@@ -440,9 +415,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 		data.Instances = append(data.Instances, inst)
 		primaryCount++
 	}
-	if o.all && len(retainedInstances) > 0 {
-		data.Instances = append(data.Instances, retainedInstances...)
-	}
+	data.Instances = append(data.Instances, retainedInstances...)
 	if retained.Total > 0 {
 		data.Retained = retained
 	}
@@ -563,39 +536,11 @@ func isTerminatedStatus(inst statusInstance) bool {
 }
 
 func isEphemeralRoles(roles []string) bool {
-	if len(roles) == 0 {
-		return false
-	}
-	for _, r := range roles {
-		if r != string(observe.RoleMCP) {
-			return false
-		}
-	}
-	return true
+	return everyRole(roles, func(role string) bool { return role == string(observe.RoleMCP) })
 }
 
-func allRolesCovered(roles []string, liveByRole map[string][]string) bool {
-	if len(roles) == 0 {
-		return false
-	}
-	for _, r := range roles {
-		if len(liveByRole[r]) == 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func allRolesMarked(roles []string, seen map[string]bool) bool {
-	if len(roles) == 0 {
-		return false
-	}
-	for _, r := range roles {
-		if !seen[r] {
-			return false
-		}
-	}
-	return true
+func everyRole(roles []string, holds func(string) bool) bool {
+	return len(roles) > 0 && !slices.ContainsFunc(roles, func(role string) bool { return !holds(role) })
 }
 
 func hasLiveDaemon(liveByRole map[string][]string) bool {
@@ -620,16 +565,13 @@ func hasConfiguredServiceForRoles(roles []string, services []statusService) bool
 }
 
 func isRetainedStatusInstance(inst statusInstance, liveByRole map[string][]string, services []statusService, unreplacedDeadSeen map[string]bool) bool {
-	if isEphemeralRoles(inst.Roles) {
-		return true
-	}
-	if allRolesCovered(inst.Roles, liveByRole) {
+	if isEphemeralRoles(inst.Roles) || everyRole(inst.Roles, func(role string) bool { return len(liveByRole[role]) > 0 }) {
 		return true
 	}
 	if inst.Stopped && hasLiveDaemon(liveByRole) && !hasConfiguredServiceForRoles(inst.Roles, services) {
 		return true
 	}
-	return allRolesMarked(inst.Roles, unreplacedDeadSeen)
+	return everyRole(inst.Roles, func(role string) bool { return unreplacedDeadSeen[role] })
 }
 
 func firstRoleName(roles []string) string {
@@ -853,14 +795,7 @@ func statusBacklogFromGauges(gauges map[string]float64) *statusBacklog {
 	if hasTail {
 		backlog.PartialTailBytes = &tail
 	}
-	for key, value := range gauges {
-		if after, ok := strings.CutPrefix(key, "upload_backlog_bytes{agent="); ok {
-			if backlog.UploadBytes == nil {
-				backlog.UploadBytes = map[string]float64{}
-			}
-			backlog.UploadBytes[strings.TrimSuffix(after, "}")] = value
-		}
-	}
+	backlog.UploadBytes = statusAgentGauge(gauges, "upload_backlog_bytes")
 	return backlog
 }
 
@@ -1438,8 +1373,5 @@ func fetchRemoteHubStatus(ctx context.Context, joinState string) (remoteStatusFe
 		}
 		res.RelayRegion = report.RegionCode
 	}
-	if err != nil {
-		return res, err
-	}
-	return res, nil
+	return res, err
 }

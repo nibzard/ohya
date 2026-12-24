@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/claudecode"
+	"github.com/nibzard/ohya/internal/durablefile"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/setup"
@@ -209,7 +210,6 @@ func buildDiagnose(ctx context.Context, o diagnoseOptions, maxBytes int) diagnos
 		data.Omitted = append(data.Omitted, "logs")
 	}
 	if o.remote {
-		data.Capabilities.RemoteAggregates = false
 		data.Findings = append(data.Findings, statusFinding{
 			Code:     "remote_diagnostics_unsupported",
 			Severity: sevWarn,
@@ -285,28 +285,5 @@ func writeDiagnoseArtifact(path string, raw []byte, force bool) error {
 	if _, err := os.Lstat(dir); err != nil {
 		return fmt.Errorf("output directory %s does not exist: %w", dir, err)
 	}
-	tmp, err := os.CreateTemp(dir, ".ohya-diagnose-*")
-	if err != nil {
-		return fmt.Errorf("create temporary artifact: %w", err)
-	}
-	name := tmp.Name()
-	if _, err := tmp.Write(raw); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("write artifact: %w", err)
-	}
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(name)
-		return fmt.Errorf("restrict artifact: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("close artifact: %w", err)
-	}
-	if err := os.Rename(name, path); err != nil {
-		_ = os.Remove(name)
-		return fmt.Errorf("publish artifact: %w", err)
-	}
-	return nil
+	return durablefile.Write(path, raw)
 }

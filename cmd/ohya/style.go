@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -183,31 +184,18 @@ func (s cliStyle) processState(state string, fresh bool) string {
 func (s cliStyle) serviceState(loaded, running *bool) string {
 	switch {
 	case running != nil && *running:
-		if s.color {
-			return s.green("running")
-		}
-		return "running"
+		return s.green("running")
 	case loaded != nil && !*loaded:
-		if s.color {
-			return s.dim("stopped")
-		}
-		return "stopped"
+		return s.dim("stopped")
 	case loaded != nil && *loaded:
-		if s.color {
-			return s.yellow("loaded (not running)")
-		}
-		return "loaded (not running)"
+		return s.yellow("loaded (not running)")
 	default:
-		if s.color {
-			return s.dim("unknown")
-		}
-		return "unknown"
+		return s.dim("unknown")
 	}
 }
 
 func (s cliStyle) logLevel(level string) string {
-	upper := strings.ToUpper(level)
-	padded := fmt.Sprintf("%-5s", upper)
+	padded := fmt.Sprintf("%-5s", strings.ToUpper(level))
 	switch level {
 	case "error":
 		return s.boldRed(padded)
@@ -221,10 +209,7 @@ func (s cliStyle) logLevel(level string) string {
 }
 
 func (s cliStyle) bullet() string {
-	if s.color {
-		return s.dim("·")
-	}
-	return "·"
+	return s.dim("·")
 }
 
 func visibleWidth(text string) int {
@@ -284,19 +269,11 @@ func truncateVisible(text string, width int) string {
 }
 
 func padRight(text string, width int) string {
-	pad := width - visibleWidth(text)
-	if pad <= 0 {
-		return text
-	}
-	return text + strings.Repeat(" ", pad)
+	return text + strings.Repeat(" ", max(0, width-visibleWidth(text)))
 }
 
 func padLeft(text string, width int) string {
-	pad := width - visibleWidth(text)
-	if pad <= 0 {
-		return text
-	}
-	return strings.Repeat(" ", pad) + text
+	return strings.Repeat(" ", max(0, width-visibleWidth(text))) + text
 }
 
 type cliTable struct {
@@ -314,15 +291,10 @@ func (t *cliTable) render(w io.Writer, s cliStyle) {
 	if len(t.rows) == 0 && len(t.headers) == 0 {
 		return
 	}
-	indent := t.indent
-	if indent == "" {
-		indent = "  "
-	}
+	indent := cmp.Or(t.indent, "  ")
 	numCols := len(t.headers)
 	for _, row := range t.rows {
-		if len(row) > numCols {
-			numCols = len(row)
-		}
+		numCols = max(numCols, len(row))
 	}
 	widths := make([]int, numCols)
 	for i, h := range t.headers {
@@ -330,9 +302,7 @@ func (t *cliTable) render(w io.Writer, s cliStyle) {
 	}
 	for _, row := range t.rows {
 		for i, cell := range row {
-			if vw := visibleWidth(cell); vw > widths[i] {
-				widths[i] = vw
-			}
+			widths[i] = max(widths[i], visibleWidth(cell))
 		}
 	}
 	if s.width > 0 {
@@ -354,22 +324,16 @@ func (t *cliTable) render(w io.Writer, s cliStyle) {
 				b.WriteString("  ")
 			}
 			cell := truncateVisible(cells[i], widths[i])
-			rendered := cell
 			if isHeader {
-				rendered = s.dim(cell)
+				cell = s.dim(cell)
 			}
-			right := i < len(t.rightAlign) && t.rightAlign[i]
-			if i < lastNonEmpty {
-				if right {
-					b.WriteString(padLeft(rendered, widths[i]))
-				} else {
-					b.WriteString(padRight(rendered, widths[i]))
-				}
-			} else if right {
-				b.WriteString(padLeft(rendered, widths[i]))
-			} else {
-				b.WriteString(rendered)
+			switch {
+			case i < len(t.rightAlign) && t.rightAlign[i]:
+				cell = padLeft(cell, widths[i])
+			case i < lastNonEmpty:
+				cell = padRight(cell, widths[i])
 			}
+			b.WriteString(cell)
 		}
 		fmt.Fprintln(w, b.String())
 	}
@@ -450,9 +414,7 @@ func (s cliStyle) joinFit(parts []string, sep string, indent int) string {
 func writeKeyValues(w io.Writer, s cliStyle, indent string, pairs [][2]string) {
 	maxKey := 0
 	for _, p := range pairs {
-		if vw := visibleWidth(p[0]); vw > maxKey {
-			maxKey = vw
-		}
+		maxKey = max(maxKey, visibleWidth(p[0]))
 	}
 	for _, p := range pairs {
 		label := padRight(s.dim(p[0]), maxKey)
