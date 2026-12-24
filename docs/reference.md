@@ -1526,7 +1526,9 @@ and an old process can then remove the WAL file of the new hub.
 3. Make sure that no process opens the hub: `fuser ~/.ohya/hub.db*` prints
    nothing.
 4. Run `ohya store rebuild --out ~/.ohya/hub-packed.db`. It needs free
-   space for the size of the hub on the destination disk.
+   space for the size of the hub on the destination disk. A hub that is
+   already packed needs about two times its size, because the copy is in
+   the write-ahead log and in the main file at the same time.
 5. Make sure that `hub.db-wal` and `hub.db-shm` do not exist. Then run
    `mv ~/.ohya/hub.db ~/.ohya/hub-plain.db` and
    `mv ~/.ohya/hub-packed.db ~/.ohya/hub.db`.

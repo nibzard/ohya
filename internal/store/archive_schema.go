@@ -150,18 +150,10 @@ func convertToArchiveSchemaTx(ctx context.Context, tx *sql.Tx, copyRows bool) er
 			return fmt.Errorf("store: finish archive schema: %w", err)
 		}
 	}
-	rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
-	if err != nil {
-		return fmt.Errorf("store: check foreign keys after archive schema conversion: %w", err)
+	if err := checkForeignKeys(ctx, tx); err != nil {
+		return fmt.Errorf("store: convert to the archive schema: %w", err)
 	}
-	defer rows.Close()
-	if rows.Next() {
-		var tbl, parent string
-		var rowid, fkid any
-		_ = rows.Scan(&tbl, &rowid, &parent, &fkid)
-		return fmt.Errorf("store: archive schema foreign_key_check failed on table %s row %v -> %s", tbl, rowid, parent)
-	}
-	return rows.Err()
+	return nil
 }
 
 func convertEmptyDBToArchiveSchema(ctx context.Context, tx *sql.Tx) error {

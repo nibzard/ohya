@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 
 	"github.com/nibzard/ohya/internal/durablefile"
@@ -20,6 +21,8 @@ import (
 var ErrArchiveSpace = errors.New("store: insufficient free space for archive rebuild")
 
 const archiveSpaceMarginBytes uint64 = 64 << 20
+
+const unpackedRecordSlackBytes = 2 << 10
 
 type ArchiveRebuildOptions struct {
 	TargetBlockBytes   int
@@ -71,15 +74,40 @@ func (o ArchiveRebuildOptions) packOptions() ArchivePackOptions {
 	}.withDefaults()
 }
 
-var archiveSupportTables = []string{
-	"sessions",
-	"sources",
-	"workspaces",
-	"purged_sources",
-	"local_ingest_devices",
-	"session_token_usage",
-	"event_ids",
-	"event_annotations",
+type copiedTable struct {
+	name    string
+	columns string
+	order   string
+}
+
+var copiedSupportTables = []copiedTable{
+	{"sessions", `id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt,
+	  started_at_ms, last_event_at_ms, event_count, metadata`, "id"},
+	{"sources", "id, device_id, agent, path, cursor_bytes, updated_at_ms, first_native_id, workspace_path", "id"},
+	{"workspaces", "device_id, path, repo, observed_at_ms", "device_id, path"},
+	{"purged_sources", `source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id,
+	  scope, purged_at_ms, workspace_path`, "source_id"},
+	{"local_ingest_devices", "device_id", "device_id"},
+	{"session_token_usage", `session_id, message_id, input_tokens, cache_creation_input_tokens,
+	  cache_read_input_tokens, output_tokens`, "session_id, message_id"},
+}
+
+var copiedEvents = copiedTable{"events", `id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
+	  text, raw_json, metadata, ordinal, duplicate_of, parser_version`, "id"}
+
+var copiedAnnotations = copiedTable{"event_annotations",
+	"event_id, namespace, key, value, writer_id, created_at_ms, updated_at_ms", "event_id, namespace, key, writer_id"}
+
+func (t copiedTable) columnCount() int {
+	return strings.Count(t.columns, ",") + 1
+}
+
+func (t copiedTable) selectSQL() string {
+	return "SELECT " + t.columns + " FROM " + t.name + " ORDER BY " + t.order
+}
+
+func (t copiedTable) insertSQL() string {
+	return "INSERT INTO " + t.name + " (" + t.columns + ") VALUES (" + placeholders(t.columnCount()) + ")"
 }
 
 func verifyKnownUserTables(ctx context.Context, q queryRunner) error {
@@ -102,7 +130,9 @@ func verifyKnownUserTables(ctx context.Context, q queryRunner) error {
 		if err := rows.Scan(&name); err != nil {
 			return fmt.Errorf("store: scan user table name: %w", err)
 		}
-		if !slices.Contains(archiveSupportTables, name) {
+		known := name == "event_ids" || name == copiedAnnotations.name ||
+			slices.ContainsFunc(copiedSupportTables, func(t copiedTable) bool { return t.name == name })
+		if !known {
 			return fmt.Errorf("store: unsupported table %q for archive migration", name)
 		}
 	}
@@ -126,6 +156,14 @@ func sourceFileSizes(path string) (mainBytes, walBytes int64, err error) {
 		walBytes += sinfo.Size()
 	}
 	return mainBytes, walBytes, nil
+}
+
+func stagePeakBytes(source, expanded uint64, sourceArchived bool) uint64 {
+	if !sourceArchived {
+		return source
+	}
+	staged := source + expanded
+	return 2 * (staged + staged/16)
 }
 
 func checkDestinationSpace(dstPath string, need uint64, freeFn func(string) (uint64, error)) error {
@@ -171,6 +209,13 @@ func existingParent(p string) string {
 	}
 }
 
+func (t copiedTable) copy(ctx context.Context, srcTx, dstTx *sql.Tx) error {
+	if err := copyQueryRows(ctx, srcTx, dstTx, t.selectSQL(), t.insertSQL(), t.columnCount()); err != nil {
+		return fmt.Errorf("store: copy table %s: %w", t.name, err)
+	}
+	return nil
+}
+
 func copyQueryRows(ctx context.Context, srcTx, dstTx *sql.Tx, selectSQL, insertSQL string, cols int) error {
 	rows, err := srcTx.QueryContext(ctx, selectSQL)
 	if err != nil {
@@ -198,90 +243,18 @@ func copyQueryRows(ctx context.Context, srcTx, dstTx *sql.Tx, selectSQL, insertS
 	return rows.Err()
 }
 
-func copySupportTablesTx(ctx context.Context, srcTx, dstTx *sql.Tx) error {
-	steps := []struct {
-		name      string
-		selectSQL string
-		insertSQL string
-		cols      int
-	}{
-		{
-			name: "sessions",
-			selectSQL: `SELECT id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt,
-			                   started_at_ms, last_event_at_ms, event_count, metadata
-			            FROM sessions ORDER BY id`,
-			insertSQL: `INSERT INTO sessions
-			            (id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt,
-			             started_at_ms, last_event_at_ms, event_count, metadata)
-			            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			cols: 13,
-		},
-		{
-			name: "sources",
-			selectSQL: `SELECT id, device_id, agent, path, cursor_bytes, updated_at_ms, first_native_id, workspace_path
-			            FROM sources ORDER BY id`,
-			insertSQL: `INSERT INTO sources
-			            (id, device_id, agent, path, cursor_bytes, updated_at_ms, first_native_id, workspace_path)
-			            VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			cols: 8,
-		},
-		{
-			name:      "workspaces",
-			selectSQL: `SELECT device_id, path, repo, observed_at_ms FROM workspaces ORDER BY device_id, path`,
-			insertSQL: `INSERT INTO workspaces (device_id, path, repo, observed_at_ms) VALUES (?, ?, ?, ?)`,
-			cols:      4,
-		},
-		{
-			name: "purged_sources",
-			selectSQL: `SELECT source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id,
-			                   scope, purged_at_ms, workspace_path
-			            FROM purged_sources ORDER BY source_id`,
-			insertSQL: `INSERT INTO purged_sources
-			            (source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id,
-			             scope, purged_at_ms, workspace_path)
-			            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			cols: 10,
-		},
-		{
-			name:      "local_ingest_devices",
-			selectSQL: `SELECT device_id FROM local_ingest_devices ORDER BY device_id`,
-			insertSQL: `INSERT INTO local_ingest_devices (device_id) VALUES (?)`,
-			cols:      1,
-		},
-		{
-			name: "session_token_usage",
-			selectSQL: `SELECT session_id, message_id, input_tokens, cache_creation_input_tokens,
-			                   cache_read_input_tokens, output_tokens
-			            FROM session_token_usage ORDER BY session_id, message_id`,
-			insertSQL: `INSERT INTO session_token_usage
-			            (session_id, message_id, input_tokens, cache_creation_input_tokens,
-			             cache_read_input_tokens, output_tokens)
-			            VALUES (?, ?, ?, ?, ?, ?)`,
-			cols: 6,
-		},
+func nextEventID(ctx context.Context, q queryRunner) (int64, error) {
+	var next int64
+	if err := q.QueryRowContext(ctx, `SELECT next_id FROM event_ids`).Scan(&next); err != nil {
+		return 0, fmt.Errorf("store: read event_ids: %w", err)
 	}
-	for _, s := range steps {
-		if err := copyQueryRows(ctx, srcTx, dstTx, s.selectSQL, s.insertSQL, s.cols); err != nil {
-			return fmt.Errorf("store: copy table %s: %w", s.name, err)
-		}
-	}
-	return nil
-}
-
-func copyEventAnnotationsTx(ctx context.Context, srcTx, dstTx *sql.Tx) error {
-	return copyQueryRows(ctx, srcTx, dstTx,
-		`SELECT event_id, namespace, key, value, writer_id, created_at_ms, updated_at_ms
-		 FROM event_annotations ORDER BY event_id, namespace, key, writer_id`,
-		`INSERT INTO event_annotations
-		 (event_id, namespace, key, value, writer_id, created_at_ms, updated_at_ms)
-		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
-		7)
+	return next, nil
 }
 
 func syncEventIDsTx(ctx context.Context, srcTx, dstTx *sql.Tx) error {
-	var nextID int64
-	if err := srcTx.QueryRowContext(ctx, `SELECT next_id FROM event_ids`).Scan(&nextID); err != nil {
-		return fmt.Errorf("store: read source event_ids: %w", err)
+	nextID, err := nextEventID(ctx, srcTx)
+	if err != nil {
+		return err
 	}
 	if _, err := dstTx.ExecContext(ctx, `UPDATE event_ids SET next_id = ?`, nextID); err != nil {
 		return fmt.Errorf("store: update destination event_ids: %w", err)
@@ -289,8 +262,8 @@ func syncEventIDsTx(ctx context.Context, srcTx, dstTx *sql.Tx) error {
 	return nil
 }
 
-func checkForeignKeysTx(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `PRAGMA foreign_key_check`)
+func checkForeignKeys(ctx context.Context, q queryRunner) error {
+	rows, err := q.QueryContext(ctx, `PRAGMA foreign_key_check`)
 	if err != nil {
 		return fmt.Errorf("store: check foreign keys: %w", err)
 	}
@@ -312,29 +285,18 @@ func checkIntegrityAndFK(ctx context.Context, db *sql.DB) error {
 	if integrity != "ok" {
 		return fmt.Errorf("store: integrity_check = %q, want ok", integrity)
 	}
-	rows, err := db.QueryContext(ctx, `PRAGMA foreign_key_check`)
-	if err != nil {
-		return fmt.Errorf("store: foreign_key_check: %w", err)
-	}
-	defer rows.Close()
-	if rows.Next() {
-		var tbl, parent string
-		var rowid, fkid any
-		_ = rows.Scan(&tbl, &rowid, &parent, &fkid)
-		return fmt.Errorf("store: foreign_key_check failed on table %s row %v -> %s", tbl, rowid, parent)
-	}
-	return rows.Err()
+	return checkForeignKeys(ctx, db)
 }
 
-func digestTable(ctx context.Context, q queryRunner, query string, cols int) (int, string, error) {
-	rows, err := q.QueryContext(ctx, query)
+func (t copiedTable) digest(ctx context.Context, q queryRunner) (int, string, error) {
+	rows, err := q.QueryContext(ctx, t.selectSQL())
 	if err != nil {
 		return 0, "", err
 	}
 	defer rows.Close()
 	h := sha256.New()
-	vals := make([]any, cols)
-	ptrs := make([]any, cols)
+	vals := make([]any, t.columnCount())
+	ptrs := make([]any, len(vals))
 	for i := range vals {
 		ptrs[i] = &vals[i]
 	}
@@ -401,107 +363,40 @@ func VerifyArchiveEquivalence(ctx context.Context, a, b *DB) (ArchiveEquivalence
 		return ArchiveEquivalenceReport{}, err
 	}
 
-	var report ArchiveEquivalenceReport
-	tables := []struct {
-		name  string
-		query string
-		cols  int
-		dst   *int
-		dig   *string
-	}{
-		{
-			name: "events",
-			query: `SELECT id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
-			               text, raw_json, metadata, ordinal, duplicate_of, parser_version
-			        FROM events ORDER BY id`,
-			cols: 14,
-			dst:  &report.Events,
-			dig:  &report.EventsDigest,
-		},
-		{
-			name: "sessions",
-			query: `SELECT id, agent, device_id, native_id, repo, cwd, branch, model, first_prompt,
-			               started_at_ms, last_event_at_ms, event_count, metadata
-			        FROM sessions ORDER BY id`,
-			cols: 13,
-			dst:  &report.Sessions,
-		},
-		{
-			name: "sources",
-			query: `SELECT id, device_id, agent, path, cursor_bytes, updated_at_ms, first_native_id, workspace_path
-			        FROM sources ORDER BY id`,
-			cols: 8,
-			dst:  &report.Sources,
-		},
-		{
-			name: "event_annotations",
-			query: `SELECT event_id, namespace, key, value, writer_id, created_at_ms, updated_at_ms
-			        FROM event_annotations ORDER BY event_id, namespace, key, writer_id`,
-			cols: 7,
-			dst:  &report.Annotations,
-		},
-		{
-			name: "purged_sources",
-			query: `SELECT source_id, device_id, agent, path, cursor_bytes, native_id, first_native_id,
-			               scope, purged_at_ms, workspace_path
-			        FROM purged_sources ORDER BY source_id`,
-			cols: 10,
-			dst:  &report.PurgedSources,
-		},
-		{
-			name: "session_token_usage",
-			query: `SELECT session_id, message_id, input_tokens, cache_creation_input_tokens,
-			               cache_read_input_tokens, output_tokens
-			        FROM session_token_usage ORDER BY session_id, message_id`,
-			cols: 6,
-			dst:  &report.TokenUsage,
-		},
-		{
-			name:  "workspaces",
-			query: `SELECT device_id, path, repo, observed_at_ms FROM workspaces ORDER BY device_id, path`,
-			cols:  4,
-			dst:   &report.Workspaces,
-		},
-		{
-			name:  "local_ingest_devices",
-			query: `SELECT device_id FROM local_ingest_devices ORDER BY device_id`,
-			cols:  1,
-			dst:   &report.LocalDevices,
-		},
-	}
-
-	for _, tbl := range tables {
-		cntA, digA, err := digestTable(ctx, aTx, tbl.query, tbl.cols)
+	counts := map[string]int{}
+	var eventsDigest string
+	for _, table := range append([]copiedTable{copiedEvents, copiedAnnotations}, copiedSupportTables...) {
+		cntA, digA, err := table.digest(ctx, aTx)
 		if err != nil {
-			return ArchiveEquivalenceReport{}, fmt.Errorf("store: digest source %s: %w", tbl.name, err)
+			return ArchiveEquivalenceReport{}, fmt.Errorf("store: digest source %s: %w", table.name, err)
 		}
-		cntB, digB, err := digestTable(ctx, bTx, tbl.query, tbl.cols)
+		cntB, digB, err := table.digest(ctx, bTx)
 		if err != nil {
-			return ArchiveEquivalenceReport{}, fmt.Errorf("store: digest target %s: %w", tbl.name, err)
+			return ArchiveEquivalenceReport{}, fmt.Errorf("store: digest target %s: %w", table.name, err)
 		}
 		if cntA != cntB {
-			return ArchiveEquivalenceReport{}, fmt.Errorf("store: equivalence mismatch on %s: count %d vs %d", tbl.name, cntA, cntB)
+			return ArchiveEquivalenceReport{}, fmt.Errorf("store: equivalence mismatch on %s: count %d vs %d", table.name, cntA, cntB)
 		}
 		if digA != digB {
-			return ArchiveEquivalenceReport{}, fmt.Errorf("store: equivalence mismatch on %s: digest %s vs %s", tbl.name, digA, digB)
+			return ArchiveEquivalenceReport{}, fmt.Errorf("store: equivalence mismatch on %s: digest %s vs %s", table.name, digA, digB)
 		}
-		*tbl.dst = cntA
-		if tbl.dig != nil {
-			*tbl.dig = digA
+		counts[table.name] = cntA
+		if table.name == copiedEvents.name {
+			eventsDigest = digA
 		}
 	}
 
-	var nextA, nextB int64
-	if err := aTx.QueryRowContext(ctx, `SELECT next_id FROM event_ids`).Scan(&nextA); err != nil {
-		return ArchiveEquivalenceReport{}, fmt.Errorf("store: read source event_ids: %w", err)
+	nextA, err := nextEventID(ctx, aTx)
+	if err != nil {
+		return ArchiveEquivalenceReport{}, err
 	}
-	if err := bTx.QueryRowContext(ctx, `SELECT next_id FROM event_ids`).Scan(&nextB); err != nil {
-		return ArchiveEquivalenceReport{}, fmt.Errorf("store: read target event_ids: %w", err)
+	nextB, err := nextEventID(ctx, bTx)
+	if err != nil {
+		return ArchiveEquivalenceReport{}, err
 	}
 	if nextA != nextB {
 		return ArchiveEquivalenceReport{}, fmt.Errorf("store: equivalence mismatch on event_ids: %d vs %d", nextA, nextB)
 	}
-	report.NextEventID = nextA
 
 	_ = aTx.Rollback()
 	_ = bTx.Rollback()
@@ -512,7 +407,18 @@ func VerifyArchiveEquivalence(ctx context.Context, a, b *DB) (ArchiveEquivalence
 	if err := b.FTSIndexConsistent(ctx); err != nil {
 		return ArchiveEquivalenceReport{}, err
 	}
-	return report, nil
+	return ArchiveEquivalenceReport{
+		Events:        counts["events"],
+		Sessions:      counts["sessions"],
+		Sources:       counts["sources"],
+		Annotations:   counts["event_annotations"],
+		PurgedSources: counts["purged_sources"],
+		TokenUsage:    counts["session_token_usage"],
+		Workspaces:    counts["workspaces"],
+		LocalDevices:  counts["local_ingest_devices"],
+		NextEventID:   nextA,
+		EventsDigest:  eventsDigest,
+	}, nil
 }
 
 type rebuildEventRow struct {
@@ -606,7 +512,8 @@ func migrateArchive(ctx context.Context, sourcePath, dstPath string, opts Archiv
 	var expandedBytes int64
 	if !pack && src.ArchiveEnabled() {
 		if err := src.readerPool().QueryRowContext(ctx,
-			`SELECT coalesce(sum(uncompressed_bytes), 0) FROM event_blocks`).Scan(&expandedBytes); err != nil {
+			`SELECT coalesce(sum(uncompressed_bytes + record_count * ?), 0) FROM event_blocks`,
+			unpackedRecordSlackBytes).Scan(&expandedBytes); err != nil {
 			return ArchiveSpaceReport{}, fmt.Errorf("store: estimate unpacked size: %w", err)
 		}
 	}
@@ -614,8 +521,8 @@ func migrateArchive(ctx context.Context, sourcePath, dstPath string, opts Archiv
 	if margin == 0 {
 		margin = archiveSpaceMarginBytes
 	}
-	baseNeed := uint64(srcMain+srcWAL) + margin
-	dstNeed := baseNeed + uint64(expandedBytes)
+	sourceBytes := uint64(srcMain + srcWAL)
+	dstNeed := margin + stagePeakBytes(sourceBytes, uint64(expandedBytes), src.ArchiveEnabled())
 	if opts.KeepBackupPath != "" {
 		backupAbs, err := filepath.Abs(opts.KeepBackupPath)
 		if err != nil {
@@ -624,11 +531,11 @@ func migrateArchive(ctx context.Context, sourcePath, dstPath string, opts Archiv
 		if backupAbs == dstAbs {
 			return ArchiveSpaceReport{}, errors.New("store: backup and destination must differ")
 		}
-		if err := checkDestinationSpace(backupAbs, baseNeed, opts.FreeBytesFn); err != nil {
+		if err := checkDestinationSpace(backupAbs, margin+sourceBytes, opts.FreeBytesFn); err != nil {
 			return ArchiveSpaceReport{}, err
 		}
 		if sameDevice(backupAbs, dstAbs) {
-			dstNeed += uint64(srcMain + srcWAL)
+			dstNeed += sourceBytes
 		}
 	}
 	if err := checkDestinationSpace(dstAbs, dstNeed, opts.FreeBytesFn); err != nil {
@@ -729,8 +636,10 @@ func copyMigration(ctx context.Context, src, stageDB *DB, pack bool, opts Archiv
 	} else if _, err := dstTx.ExecContext(ctx, "PRAGMA defer_foreign_keys = ON"); err != nil {
 		return err
 	}
-	if err := copySupportTablesTx(ctx, srcTx, dstTx); err != nil {
-		return err
+	for _, table := range copiedSupportTables {
+		if err := table.copy(ctx, srcTx, dstTx); err != nil {
+			return err
+		}
 	}
 	var total int
 	if err := srcTx.QueryRowContext(ctx, `SELECT count(*) FROM events`).Scan(&total); err != nil {
@@ -751,7 +660,7 @@ func copyMigration(ctx context.Context, src, stageDB *DB, pack bool, opts Archiv
 	} else if err := copyPlainEvents(ctx, srcTx, dstTx, report, tick); err != nil {
 		return err
 	}
-	if err := copyEventAnnotationsTx(ctx, srcTx, dstTx); err != nil {
+	if err := copiedAnnotations.copy(ctx, srcTx, dstTx); err != nil {
 		return err
 	}
 	if pack {
@@ -771,7 +680,7 @@ func copyMigration(ctx context.Context, src, stageDB *DB, pack bool, opts Archiv
 	if err := syncEventIDsTx(ctx, srcTx, dstTx); err != nil {
 		return err
 	}
-	if err := checkForeignKeysTx(ctx, dstTx); err != nil {
+	if err := checkForeignKeys(ctx, dstTx); err != nil {
 		return err
 	}
 	if err := dstTx.Commit(); err != nil {
@@ -853,7 +762,7 @@ func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts Archiv
 
 	var source, session string
 	var tail int
-	err = streamMigrationEvents(ctx, srcTx, "source_id, session_id, id DESC", report, tick, func(r rebuildEventRow) error {
+	err = streamMigrationEvents(ctx, srcTx, copiedTable{copiedEvents.name, copiedEvents.columns, "source_id, session_id, id DESC"}, report, tick, func(r rebuildEventRow) error {
 		if r.sourceID != source || r.sessionID != session {
 			if err := flush(); err != nil {
 				return err
@@ -886,16 +795,13 @@ func copyPackedEvents(ctx context.Context, srcTx, dstTx *sql.Tx, packOpts Archiv
 
 func copyPlainEvents(ctx context.Context, srcTx, dstTx *sql.Tx, report *ArchiveSpaceReport, tick func(int)) error {
 	insStmt, err := dstTx.PrepareContext(ctx,
-		`INSERT INTO events
-		 (id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
-		  text, raw_json, metadata, ordinal, duplicate_of, parser_version)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+		copiedEvents.insertSQL())
 	if err != nil {
 		return fmt.Errorf("store: prepare unpacked event insert: %w", err)
 	}
 	defer insStmt.Close()
 
-	return streamMigrationEvents(ctx, srcTx, "id", report, tick, func(r rebuildEventRow) error {
+	return streamMigrationEvents(ctx, srcTx, copiedEvents, report, tick, func(r rebuildEventRow) error {
 		return r.insertLive(ctx, insStmt)
 	})
 }
@@ -909,11 +815,8 @@ func (r rebuildEventRow) insertLive(ctx context.Context, stmt *sql.Stmt) error {
 	return nil
 }
 
-func streamMigrationEvents(ctx context.Context, srcTx *sql.Tx, order string, report *ArchiveSpaceReport, tick func(int), write func(rebuildEventRow) error) error {
-	rows, err := srcTx.QueryContext(ctx,
-		`SELECT id, session_id, source_id, source_offset, time_ms, kind, role, tool_name,
-                 text, raw_json, metadata, ordinal, duplicate_of, parser_version
-          FROM events ORDER BY `+order)
+func streamMigrationEvents(ctx context.Context, srcTx *sql.Tx, events copiedTable, report *ArchiveSpaceReport, tick func(int), write func(rebuildEventRow) error) error {
+	rows, err := srcTx.QueryContext(ctx, events.selectSQL())
 	if err != nil {
 		return fmt.Errorf("store: stream migration events: %w", err)
 	}
