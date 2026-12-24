@@ -37,31 +37,13 @@ type PathReport struct {
 }
 
 func (d *Device) PathInfo(ctx context.Context, addr string) (PathReport, error) {
-	d.mu.Lock()
-	if d.closed {
-		d.mu.Unlock()
-		return PathReport{}, net.ErrClosed
+	slot, err := d.acquireSlot(addr)
+	if err != nil {
+		return PathReport{}, err
 	}
-	if d.addr != "" && d.addr != tailcat.Addr(addr) {
-		d.mu.Unlock()
-		return PathReport{}, ErrDeviceBound
-	}
-	if _, err := tailcat.ParseAddr(tailcat.Addr(addr)); err != nil {
-		d.mu.Unlock()
-		return PathReport{}, fmt.Errorf("%w: %v", ErrInvalidAddress, err)
-	}
-	if d.addr == "" {
-		d.addr = tailcat.Addr(addr)
-		d.slot.client.Server = d.addr
-	}
-	slot := d.slot
-	slot.dialing++
-	d.mu.Unlock()
-
 	ctx, done := d.operationContext(ctx)
 	defer done()
 	report := PathReport{Path: PathUnknown}
-	var err error
 	for range pathPingAttempts {
 		var res *ipnstate.PingResult
 		res, err = slot.client.DiscoPing(ctx)
@@ -73,23 +55,13 @@ func (d *Device) PathInfo(ctx context.Context, addr string) (PathReport, error) 
 			break
 		}
 	}
-	d.mu.Lock()
-	slot.dialing--
-	if d.closed {
-		toClose := d.releaseSlotLocked(slot)
-		d.mu.Unlock()
-		if toClose != nil {
-			_ = toClose.Close()
+	closed := d.finishDial(slot, func() {
+		if err == nil && d.slot == slot {
+			d.started = true
 		}
+	})
+	if closed {
 		return PathReport{Path: PathUnknown}, net.ErrClosed
-	}
-	if err == nil && d.slot == slot {
-		d.started = true
-	}
-	toClose := d.releaseSlotLocked(slot)
-	d.mu.Unlock()
-	if toClose != nil {
-		_ = toClose.Close()
 	}
 	if err != nil {
 		return PathReport{Path: PathUnknown}, fmt.Errorf("address: measure the path to the hub: %w", err)
@@ -130,9 +102,7 @@ func (h *Hub) PeerPath(remote net.Addr) PathReport {
 	}
 	ip16 := ip.As16()
 	for peerKey, peer := range h.srv.Status().Peer {
-		want := peerTunnelAddr(peerKey)
-		got := ip16
-		if want != got {
+		if peerTunnelAddr(peerKey) != ip16 {
 			continue
 		}
 		if peer.CurAddr != "" {

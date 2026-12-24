@@ -239,28 +239,46 @@ func (d *Device) operationContext(ctx context.Context) (context.Context, func())
 	}
 }
 
-func (d *Device) Dial(ctx context.Context, addr string) (net.Conn, error) {
+func (d *Device) acquireSlot(addr string) (*clientSlot, error) {
 	d.mu.Lock()
+	defer d.mu.Unlock()
 	if d.closed {
-		d.mu.Unlock()
 		return nil, net.ErrClosed
 	}
 	if d.addr != "" && d.addr != tailcat.Addr(addr) {
-		d.mu.Unlock()
 		return nil, ErrDeviceBound
 	}
 	if _, err := tailcat.ParseAddr(tailcat.Addr(addr)); err != nil {
-		d.mu.Unlock()
-		return nil, fmt.Errorf("address: invalid hub address: %w", err)
+		return nil, fmt.Errorf("%w: %v", ErrInvalidAddress, err)
 	}
 	if d.addr == "" {
 		d.addr = tailcat.Addr(addr)
 		d.slot.client.Server = d.addr
 	}
-	slot := d.slot
-	slot.dialing++
-	d.mu.Unlock()
+	d.slot.dialing++
+	return d.slot, nil
+}
 
+func (d *Device) finishDial(slot *clientSlot, settle func()) (closed bool) {
+	d.mu.Lock()
+	slot.dialing--
+	closed = d.closed
+	if !closed {
+		settle()
+	}
+	unused := d.releaseSlotLocked(slot)
+	d.mu.Unlock()
+	if unused != nil {
+		_ = unused.Close()
+	}
+	return closed
+}
+
+func (d *Device) Dial(ctx context.Context, addr string) (net.Conn, error) {
+	slot, err := d.acquireSlot(addr)
+	if err != nil {
+		return nil, err
+	}
 	dialCtx, done := d.operationContext(ctx)
 	defer done()
 	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > dialTimeout {
@@ -269,69 +287,50 @@ func (d *Device) Dial(ctx context.Context, addr string) (net.Conn, error) {
 		defer cancel()
 	}
 	if _, err := slot.client.Ping(dialCtx); err != nil {
-		d.finishDialFailure(slot, ctx.Err() == nil)
+		d.finishFailedDial(slot, ctx.Err() == nil)
 		return nil, fmt.Errorf("address: reach the hub through its relay: %w", err)
 	}
 	conn, err := slot.client.DialTCPPort(dialCtx, HubPort)
 	if err != nil {
-		d.finishDialFailure(slot, ctx.Err() == nil)
+		d.finishFailedDial(slot, ctx.Err() == nil)
 		return nil, fmt.Errorf("address: dial the hub on port %d: %w", HubPort, err)
 	}
-	d.mu.Lock()
-	slot.dialing--
-	if d.closed {
-		toClose := d.releaseSlotLocked(slot)
-		d.mu.Unlock()
-		_ = conn.Close()
-		if toClose != nil {
-			_ = toClose.Close()
+	closed := d.finishDial(slot, func() {
+		slot.open++
+		if d.slot == slot {
+			d.started = true
 		}
+	})
+	if closed {
+		_ = conn.Close()
 		return nil, net.ErrClosed
 	}
-	slot.open++
-	if d.slot == slot {
-		d.started = true
-	}
-	d.mu.Unlock()
 	return &deviceConn{Conn: conn, dev: d, slot: slot}, nil
 }
 
-func (d *Device) finishDialFailure(slot *clientSlot, reset bool) {
-	d.mu.Lock()
-	slot.dialing--
-	if reset && !d.closed && d.slot == slot {
+func (d *Device) finishFailedDial(slot *clientSlot, replace bool) {
+	d.finishDial(slot, func() {
+		if !replace || d.slot != slot {
+			return
+		}
 		slot.retired = true
 		d.retired[slot] = struct{}{}
-		fresh := &tailcat.Client{Key: key.NewNode(), Logf: d.logf}
-		fresh.Server = d.addr
-		d.slot = &clientSlot{client: fresh}
+		d.slot = &clientSlot{client: &tailcat.Client{Key: key.NewNode(), Logf: d.logf, Server: d.addr}}
 		d.started = false
-	}
-	toClose := d.releaseSlotLocked(slot)
-	d.mu.Unlock()
-	if toClose != nil {
-		_ = toClose.Close()
-	}
+	})
 }
 
 func (d *Device) releaseSlotLocked(slot *clientSlot) *tailcat.Client {
 	if slot.closed {
 		return nil
 	}
-	if d.closed {
-		if slot.dialing > 0 {
-			return nil
-		}
-		slot.closed = true
-		delete(d.retired, slot)
-		return slot.client
+	unused := slot.dialing == 0 && (d.closed || slot.retired && slot.open == 0)
+	if !unused {
+		return nil
 	}
-	if slot.retired && slot.open == 0 && slot.dialing == 0 {
-		slot.closed = true
-		delete(d.retired, slot)
-		return slot.client
-	}
-	return nil
+	slot.closed = true
+	delete(d.retired, slot)
+	return slot.client
 }
 
 type deviceConn struct {

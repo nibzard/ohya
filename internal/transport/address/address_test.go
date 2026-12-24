@@ -765,7 +765,7 @@ func TestDeviceDrainIncludesRetiredOpenConnections(t *testing.T) {
 	slot1 := dev.slot
 	slot1.dialing++
 	dev.mu.Unlock()
-	dev.finishDialFailure(slot1, true)
+	dev.finishFailedDial(slot1, true)
 
 	dev.mu.Lock()
 	started := dev.started
