@@ -58,7 +58,7 @@ func (r result) usPerBlock() float64 {
 }
 
 func main() {
-	dbPath := flag.String("db", hubdata.DefaultDB(), "hub database (opened read-only)")
+	dbPath := flag.String("db", hubdata.DefaultDB(os.UserHomeDir()), "hub database (opened read-only)")
 	sessions := flag.Int("sessions", 40, "number of largest sessions to read")
 	maxSession := flag.Int64("max-session-bytes", 64<<20, "skip sessions above this many raw bytes")
 	maxTotal := flag.Int64("max-total-bytes", 128<<20, "read at most this many raw bytes in total")

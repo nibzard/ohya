@@ -65,7 +65,7 @@ func (p ratioPair) ratio() float64 {
 }
 
 func main() {
-	dbPath := flag.String("db", hubdata.DefaultDB(), "hub database (opened read-only)")
+	dbPath := flag.String("db", hubdata.DefaultDB(os.UserHomeDir()), "hub database (opened read-only)")
 	sample := flag.Int("sample", 20, "phase A: take every Nth event id")
 	draws := flag.Int("draws", 60, "phase B: sessions per device, probability proportional to size")
 	maxSession := flag.Int64("max-session-bytes", 256<<20, "phase B: skip sessions estimated above this many bytes")

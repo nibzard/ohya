@@ -27,7 +27,7 @@ type category struct {
 }
 
 func main() {
-	dbPath := flag.String("db", hubdata.DefaultDB(), "hub database (opened read-only)")
+	dbPath := flag.String("db", hubdata.DefaultDB(os.UserHomeDir()), "hub database (opened read-only)")
 	sample := flag.Int("sample", 20, "take every Nth event id")
 	scratch := flag.String("scratch", "", "scratch directory for the measurement database (default: fresh temp dir)")
 	out := flag.String("out", "perf/t102/fts-share.txt", "output file (aggregate numbers only)")

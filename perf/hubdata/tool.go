@@ -9,9 +9,8 @@ import (
 
 const codecModule = "github.com/klauspost/compress"
 
-func DefaultDB() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
+func DefaultDB(home string, homeErr error) string {
+	if homeErr != nil {
 		home = "."
 	}
 	return filepath.Join(home, ".ohya", "hub.db")
