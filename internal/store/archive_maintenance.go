@@ -52,7 +52,7 @@ func (d *DB) maintainArchive(ctx context.Context, report func(int, error), inter
 			return
 		case <-time.After(interval):
 		}
-		if err != nil || !d.PackingEnabled() {
+		if err != nil {
 			continue
 		}
 		total := 0

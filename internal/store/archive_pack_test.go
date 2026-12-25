@@ -257,51 +257,6 @@ func TestPackArchiveDiscardsStaleCandidateOnConcurrentRederive(t *testing.T) {
 	}
 }
 
-func TestPackArchiveDisableAndResumeLeavesBlocksReadable(t *testing.T) {
-	ctx := context.Background()
-	hub := ingestHub(t)
-	d := testArchiveDeriver(claudecode.OutputVersion)
-
-	mustRegister(t, hub, "src-1", "/tmp/toggle.jsonl")
-	e1 := mustDeriveTestEvent(t, d, "src-1", 0, rawUser("first packed phrase"))
-	mustIngest(t, hub, Batch{SourceID: "src-1", Events: []Event{e1}})
-	if err := hub.EnableArchiveStorage(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	res1, err := hub.PackArchive(ctx, ArchivePackOptions{KeepTailEvents: 0})
-	if err != nil || res1.BlocksPublished != 1 {
-		t.Fatalf("initial PackArchive = (%+v, %v)", res1, err)
-	}
-
-	hub.SetPackingEnabled(false)
-	if hub.PackingEnabled() {
-		t.Fatal("PackingEnabled() should be false")
-	}
-
-	e2 := mustDeriveTestEvent(t, d, "src-1", e1.End, rawUser("second live phrase"))
-	mustIngest(t, hub, Batch{SourceID: "src-1", Events: []Event{e2}})
-
-	resDisabled, err := hub.PackArchive(ctx, ArchivePackOptions{KeepTailEvents: 0})
-	if err != nil || resDisabled != (ArchivePackResult{}) {
-		t.Fatalf("disabled PackArchive = (%+v, %v), want zero result", resDisabled, err)
-	}
-
-	got := collectAllPayloads(t, ctx, hub)
-	if len(got) != 2 {
-		t.Fatalf("payload count = %d, want 2", len(got))
-	}
-	if err := hub.FTSIndexConsistent(ctx); err != nil {
-		t.Fatal(err)
-	}
-
-	hub.SetPackingEnabled(true)
-	resResume, err := hub.PackArchive(ctx, ArchivePackOptions{KeepTailEvents: 0})
-	if err != nil || resResume.BlocksPublished != 1 || resResume.EventsPacked != 1 {
-		t.Fatalf("resumed PackArchive = (%+v, %v)", resResume, err)
-	}
-}
-
 func TestArchiveWALSnapshotSurvivesRederiveAndGC(t *testing.T) {
 	ctx := context.Background()
 	hub := ingestHub(t)
@@ -406,67 +361,6 @@ func TestArchiveCorruptBlockFailsClosed(t *testing.T) {
 	}
 	if err := hub.ScanEventPayloads(ctx, func(EventPayload) error { return nil }); err == nil || !strings.Contains(err.Error(), ErrArchiveBlockCorrupt.Error()) {
 		t.Fatalf("ScanEventPayloads corrupt block err = %v, want ErrArchiveBlockCorrupt", err)
-	}
-}
-
-func TestUnpackArchiveToLivePreservesCommitsAndPurges(t *testing.T) {
-	ctx := context.Background()
-	dbPath := filepath.Join(t.TempDir(), "hub.db")
-	hub, err := Open(ctx, dbPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer hub.Close()
-	d := testArchiveDeriver(claudecode.OutputVersion)
-
-	mustRegister(t, hub, "src-1", "/tmp/unpack-1.jsonl")
-	mustRegister(t, hub, "src-purge", "/tmp/unpack-purge.jsonl")
-
-	e1 := mustDeriveTestEvent(t, d, "src-1", 0, rawUser("packed keep one"))
-	mustIngest(t, hub, Batch{SourceID: "src-1", Events: []Event{e1}})
-
-	pRaw := `{"type":"user","sessionId":"sess-purge","message":{"role":"user","content":"purged while packed"}}`
-	mustIngest(t, hub, Batch{
-		SourceID: "src-purge",
-		Events:   []Event{mustDeriveTestEvent(t, d, "src-purge", 0, pRaw)},
-	})
-
-	if err := hub.EnableArchiveStorage(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := hub.PackArchive(ctx, ArchivePackOptions{KeepTailEvents: 0}); err != nil {
-		t.Fatal(err)
-	}
-
-	e2 := mustDeriveTestEvent(t, d, "src-1", e1.End, rawUser("newer live commit"))
-	mustIngest(t, hub, Batch{SourceID: "src-1", Events: []Event{e2}})
-	if _, _, err := hub.ApplyPurge(ctx, PurgeSelector{Session: "sess-purge"}); err != nil {
-		t.Fatal(err)
-	}
-
-	want := collectAllPayloads(t, ctx, hub)
-	unpacked, reclaimed, err := hub.UnpackArchiveToLive(ctx)
-	if err != nil {
-		t.Fatalf("UnpackArchiveToLive: %v", err)
-	}
-	if unpacked != 1 || reclaimed != 1 || hub.PackingEnabled() {
-		t.Fatalf("UnpackArchiveToLive = (%d, %d, enabled=%t), want (1, 1, false)", unpacked, reclaimed, hub.PackingEnabled())
-	}
-	var packedLeft, blkLeft int
-	if err := hub.Writer().QueryRowContext(ctx, `SELECT count(*) FROM event_records WHERE block_id IS NOT NULL`).Scan(&packedLeft); err != nil {
-		t.Fatal(err)
-	}
-	if err := hub.Writer().QueryRowContext(ctx, `SELECT count(*) FROM event_blocks`).Scan(&blkLeft); err != nil {
-		t.Fatal(err)
-	}
-	if packedLeft != 0 || blkLeft != 0 {
-		t.Fatalf("after unpack: packedLeft=%d blkLeft=%d", packedLeft, blkLeft)
-	}
-	if got := collectAllPayloads(t, ctx, hub); !reflect.DeepEqual(got, want) {
-		t.Fatal("payloads changed after UnpackArchiveToLive")
-	}
-	if err := hub.FTSIndexConsistent(ctx); err != nil {
-		t.Fatal(err)
 	}
 }
 

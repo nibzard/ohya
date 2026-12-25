@@ -61,7 +61,7 @@ type packCandidate struct {
 
 func (d *DB) PackArchive(ctx context.Context, opts ArchivePackOptions) (ArchivePackResult, error) {
 	res, err := d.packThrough(ctx, opts, math.MaxInt64)
-	if err == nil && d.ArchiveEnabled() && d.PackingEnabled() {
+	if err == nil && d.ArchiveEnabled() {
 		res.BlocksReclaimed, err = d.GCArchiveBlocks(ctx)
 	}
 	return res, err
@@ -71,7 +71,7 @@ func (d *DB) packThrough(ctx context.Context, opts ArchivePackOptions, through i
 	if d.writer == nil {
 		return ArchivePackResult{}, fmt.Errorf("store: pack archive: database is read-only")
 	}
-	if !d.ArchiveEnabled() || !d.PackingEnabled() {
+	if !d.ArchiveEnabled() {
 		return ArchivePackResult{}, nil
 	}
 	opts = opts.withDefaults()
@@ -81,9 +81,6 @@ func (d *DB) packThrough(ctx context.Context, opts ArchivePackOptions, through i
 	for attempt := 0; attempt < maxAttempts && res.BlocksPublished < opts.MaxBlocks; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return res, err
-		}
-		if !d.PackingEnabled() {
-			break
 		}
 		cand, ok, err := d.selectPackCandidate(ctx, opts, through, afterSource, afterSession, afterID)
 		if err != nil {
@@ -220,9 +217,6 @@ func (d *DB) commitPackCandidate(ctx context.Context, cand packCandidate) (bool,
 	var committed bool
 	err := d.retryWriteLock(ctx, func() error {
 		committed = false
-		if !d.PackingEnabled() {
-			return nil
-		}
 		tx, err := d.writer.BeginTx(ctx, nil)
 		if err != nil {
 			return fmt.Errorf("store: commit archive block: begin: %w", err)
@@ -348,89 +342,4 @@ func (d *DB) GCArchiveBlocks(ctx context.Context) (int, error) {
 		invalidateArchiveCache()
 	}
 	return int(deleted), nil
-}
-
-func (d *DB) UnpackArchiveToLive(ctx context.Context) (unpacked int, blocksReclaimed int, err error) {
-	if d.writer == nil {
-		return 0, 0, fmt.Errorf("store: unpack archive: database is read-only")
-	}
-	d.SetPackingEnabled(false)
-	if !d.ArchiveEnabled() {
-		return 0, 0, nil
-	}
-	type unpackedRow struct {
-		id       int64
-		text     sql.NullString
-		rawJSON  string
-		metadata string
-	}
-	for {
-		batchCount := 0
-		err := d.retryWriteLock(ctx, func() error {
-			batchCount = 0
-			tx, err := d.writer.BeginTx(ctx, nil)
-			if err != nil {
-				return fmt.Errorf("store: unpack archive: begin: %w", err)
-			}
-			defer tx.Rollback()
-
-			rows, err := tx.QueryContext(ctx,
-				`SELECT id, text, raw_json, metadata
-				 FROM events
-				 WHERE id IN (SELECT id FROM event_records WHERE block_id IS NOT NULL ORDER BY id LIMIT ?)
-				 ORDER BY id`,
-				RawEventPageSize)
-			if err != nil {
-				return fmt.Errorf("store: unpack archive: read packed rows: %w", err)
-			}
-			var batch []unpackedRow
-			for rows.Next() {
-				var r unpackedRow
-				if err := rows.Scan(&r.id, &r.text, &r.rawJSON, &r.metadata); err != nil {
-					rows.Close()
-					return fmt.Errorf("store: unpack archive: scan packed row: %w", err)
-				}
-				batch = append(batch, r)
-			}
-			err = rows.Err()
-			rows.Close()
-			if err != nil {
-				return fmt.Errorf("store: unpack archive: read packed rows: %w", err)
-			}
-			if len(batch) == 0 {
-				return nil
-			}
-			stmt, err := tx.PrepareContext(ctx,
-				`UPDATE event_records
-				 SET text = ?, raw_json = ?, metadata = ?, block_id = NULL, block_slot = NULL
-				 WHERE id = ? AND block_id IS NOT NULL`)
-			if err != nil {
-				return fmt.Errorf("store: unpack archive: prepare update: %w", err)
-			}
-			defer stmt.Close()
-			for _, r := range batch {
-				if _, err := stmt.ExecContext(ctx, r.text, r.rawJSON, r.metadata, r.id); err != nil {
-					return fmt.Errorf("store: unpack archive: update event %d: %w", r.id, err)
-				}
-			}
-			if err := tx.Commit(); err != nil {
-				return fmt.Errorf("store: unpack archive: commit: %w", err)
-			}
-			batchCount = len(batch)
-			return nil
-		})
-		if err != nil {
-			return unpacked, 0, err
-		}
-		if batchCount == 0 {
-			break
-		}
-		unpacked += batchCount
-	}
-	reclaimed, err := d.GCArchiveBlocks(ctx)
-	if err != nil {
-		return unpacked, 0, err
-	}
-	invalidateArchiveCache()
-	return unpacked, reclaimed, nil
 }

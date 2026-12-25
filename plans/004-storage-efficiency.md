@@ -198,10 +198,10 @@ D1 decision are prerequisites for rollout.
    counts, SHA-256 digests, Cursors, annotations, purged sources, queries,
    foreign keys, and `FTSIndexConsistent`) and `KeepBackupPath`. Live hub
    cutover stays gated on external D1 completion (T099 and two more hubs).
-7. Disabling packing (`SetPackingEnabled(false)`), live unpack (`UnpackArchiveToLive`),
-   and rollback export (`ExportUnpackedArchive`) leave existing blocks
-   readable, preserve newer acknowledged commits and purges, and export
-   verified plain schema-19 databases back with `VerifyArchiveEquivalence`.
+7. A hub with `--auto-pack=false` keeps its existing blocks readable. The
+   rollback export (`ExportUnpackedArchive`) preserves newer acknowledged
+   commits and purges, and exports verified plain schema-19 databases back
+   with `VerifyArchiveEquivalence`.
 
 ### D3. Optimize from measured workload
 

@@ -56,20 +56,11 @@ type DB struct {
 	lockReport       func(error)
 	chunking         rederiveChunking
 	archive          atomic.Bool
-	packingDisabled  atomic.Bool
 	beforePackCommit func(packCandidate)
 }
 
 func (d *DB) ArchiveEnabled() bool {
 	return d.archive.Load()
-}
-
-func (d *DB) PackingEnabled() bool {
-	return !d.packingDisabled.Load()
-}
-
-func (d *DB) SetPackingEnabled(enabled bool) {
-	d.packingDisabled.Store(!enabled)
 }
 
 func (d *DB) eventTable() string {

@@ -60,7 +60,7 @@ by `internal/memory` and exposed to operators via `ohya store`.
      (`readRederivePage`), full scans (`ScanRawEvents`, `ScanEventPayloads`),
      and point lookups (`ReadEventPayload`) all route through `payloadReader`.
 
-4. **Background packing, atomic boundaries, and live unpack (`internal/store/archive_pack.go`):**
+4. **Background packing and atomic boundaries (`internal/store/archive_pack.go`):**
    - A writable `ohya serve --auto-pack` runs one worker on an archive
      hub. Packing remains opt-in because queries that decode large
      payloads can exceed statement limits. Each pass samples `event_ids.next_id - 1`
@@ -81,10 +81,11 @@ by `internal/memory` and exposed to operators via `ohya store`.
      presence and absence from `purged_sources`, rechecks every member's
      identity, offset, `parser_version`, and payload bytes, and discards stale
      candidates cleanly on concurrent packing, purge, or re-derivation.
-   - `ApplyPurge`, `ReDerive`, `GCArchiveBlocks`, and `UnpackArchiveToLive`
-     preserve atomicity, unpack overwritten rows cleanly, reclaim unreferenced
-     `event_blocks`, and let `SetPackingEnabled(false)` halt packing indefinitely
-     without blocking ingestion or reads.
+   - `ApplyPurge`, `ReDerive`, and `GCArchiveBlocks` preserve atomicity,
+     unpack overwritten rows cleanly, and reclaim unreferenced
+     `event_blocks`. To stop packing, restart `ohya serve` with
+     `--auto-pack=false`. Ingestion and reads continue. To return to the plain
+     layout, use `ohya store export-plain`.
 
    - Reader connections expose a temporary `event_sizes` view. The
      decoder returns byte counts for packed fields. Only the fixed
