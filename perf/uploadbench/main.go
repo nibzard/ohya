@@ -357,6 +357,8 @@ func backlogLines(log string) []string {
 	return out
 }
 
+const takeBytes = 1 << 14
+
 type bucket struct {
 	mu     sync.Mutex
 	cond   *sync.Cond
@@ -368,7 +370,7 @@ type bucket struct {
 }
 
 func newBucket(rate float64) *bucket {
-	b := &bucket{rate: rate, cap: rate * 0.05, stop: make(chan struct{}), done: make(chan struct{})}
+	b := &bucket{rate: rate, cap: max(rate*0.05, takeBytes), stop: make(chan struct{}), done: make(chan struct{})}
 	b.cond = sync.NewCond(&b.mu)
 	go func() {
 		defer close(b.done)
@@ -398,7 +400,7 @@ func (b *bucket) take(n int) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for n > 0 {
-		chunk := min(n, 1<<14)
+		chunk := min(n, takeBytes)
 		for b.tokens < float64(chunk) {
 			b.cond.Wait()
 		}
@@ -691,16 +693,12 @@ func splitFiles(files []dictFile) (train, measure []dictFile) {
 	for _, f := range files {
 		total += int64(len(f.section))
 	}
-	var acc int64
-	for i, f := range files {
-		acc += int64(len(f.section))
-		if acc >= total/2 {
-			rest := make([]dictFile, len(files)-i-1)
-			copy(rest, files[i+1:])
-			return files[: i+1 : i+1], rest
-		}
+	cut, acc := 1, int64(len(files[0].section))
+	for cut < len(files)-1 && acc < total/2 {
+		acc += int64(len(files[cut].section))
+		cut++
 	}
-	return files, nil
+	return files[:cut], files[cut:]
 }
 
 func chunk(data []byte, size int) [][]byte {

@@ -103,3 +103,31 @@ func TestWalkCorpusRequiresFixture(t *testing.T) {
 		t.Fatalf("agent = %q, want claude-code", files[0].agent)
 	}
 }
+
+func TestSplitFilesKeepsAFileToMeasure(t *testing.T) {
+	files := []dictFile{
+		{path: "a", section: make([]byte, 1)},
+		{path: "b", section: make([]byte, 1)},
+		{path: "c", section: make([]byte, 1)},
+		{path: "d", section: make([]byte, 100)},
+	}
+	train, measure := splitFiles(files)
+	if len(train) != 3 || len(measure) != 1 {
+		t.Fatalf("split = %d train, %d measure; want 3 and 1", len(train), len(measure))
+	}
+}
+
+func TestBucketServesASlowLink(t *testing.T) {
+	b := newBucket(100_000)
+	defer b.close()
+	done := make(chan struct{})
+	go func() {
+		b.take(16 << 10)
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a write of 16 KiB at 100 kB/s did not finish")
+	}
+}
