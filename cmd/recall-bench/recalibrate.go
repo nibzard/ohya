@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 )
 
 type hubCounter interface {
@@ -22,15 +21,8 @@ func recalibrate(ctx context.Context, opts benchOptions) error {
 	if err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	if err := opts.useDefaultPaths(); err != nil {
 		return err
-	}
-	if opts.hubDB == "" {
-		opts.hubDB = filepath.Join(home, ".ohya", "hub.db")
-	}
-	if opts.state == "" {
-		opts.state = filepath.Join(opts.out, "resolver-state")
 	}
 	res, err := openResolver(ctx, ohya, opts.hubDB, opts.state)
 	if err != nil {
@@ -80,10 +72,7 @@ func recalibrateWith(ctx context.Context, hub hubCounter, paths, roots []string)
 				fmt.Printf("%-24s negative verified: still zero matches\n", q.Key)
 				continue
 			}
-			wantSettled := q.ExpectedSettled
-			if wantSettled == 0 {
-				wantSettled = q.ExpectedSessions
-			}
+			wantSettled := wantSettledOf(*q)
 			if total != q.ExpectedSessions || settled != wantSettled || files != q.ExpectedFiles {
 				fmt.Printf("%-24s sessions %d -> %d, settled %d -> %d, files %d -> %d\n",
 					q.Key, q.ExpectedSessions, total, wantSettled, settled, q.ExpectedFiles, files)

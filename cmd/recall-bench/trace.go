@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"encoding/json"
 	"os"
-	"sort"
 	"strings"
 )
 
@@ -28,33 +27,23 @@ type traceMetrics struct {
 }
 
 type streamEvent struct {
-	Type    string  `json:"type"`
-	Subtype string  `json:"subtype"`
-	IsError bool    `json:"is_error"`
-	Result  string  `json:"result"`
-	Model   string  `json:"model"`
-	DurMS   int64   `json:"duration_ms"`
-	Turns   int     `json:"num_turns"`
-	CostUSD float64 `json:"total_cost_usd"`
-	Usage   *struct {
-		Input     int64 `json:"input_tokens"`
-		CacheNew  int64 `json:"cache_creation_input_tokens"`
-		CacheRead int64 `json:"cache_read_input_tokens"`
-		Output    int64 `json:"output_tokens"`
-	} `json:"usage"`
+	Type              string                     `json:"type"`
+	Subtype           string                     `json:"subtype"`
+	IsError           bool                       `json:"is_error"`
+	Result            string                     `json:"result"`
+	Model             string                     `json:"model"`
+	DurMS             int64                      `json:"duration_ms"`
+	Turns             int                        `json:"num_turns"`
+	CostUSD           float64                    `json:"total_cost_usd"`
+	Usage             *usageTotals               `json:"usage"`
 	ModelUsage        map[string]json.RawMessage `json:"modelUsage"`
 	PermissionDenials []struct {
 		ToolUseID string `json:"tool_use_id"`
 	} `json:"permission_denials"`
 	Message *struct {
-		ID    string `json:"id"`
-		Model string `json:"model"`
-		Usage *struct {
-			Input     int64 `json:"input_tokens"`
-			CacheNew  int64 `json:"cache_creation_input_tokens"`
-			CacheRead int64 `json:"cache_read_input_tokens"`
-			Output    int64 `json:"output_tokens"`
-		} `json:"usage"`
+		ID      string          `json:"id"`
+		Model   string          `json:"model"`
+		Usage   *usageTotals    `json:"usage"`
 		Content json.RawMessage `json:"content"`
 	} `json:"message"`
 }
@@ -77,10 +66,10 @@ type textBlock struct {
 }
 
 type usageTotals struct {
-	Input     int64
-	Output    int64
-	CacheRead int64
-	CacheNew  int64
+	Input     int64 `json:"input_tokens"`
+	Output    int64 `json:"output_tokens"`
+	CacheRead int64 `json:"cache_read_input_tokens"`
+	CacheNew  int64 `json:"cache_creation_input_tokens"`
 }
 
 func parseClaudeStream(path string) traceMetrics {
@@ -112,18 +101,10 @@ func parseClaudeStream(path string) traceMetrics {
 			}
 			if ev.Message.Usage != nil && ev.Message.ID != "" {
 				u := msgUsage[ev.Message.ID]
-				if ev.Message.Usage.Input > u.Input {
-					u.Input = ev.Message.Usage.Input
-				}
-				if ev.Message.Usage.Output > u.Output {
-					u.Output = ev.Message.Usage.Output
-				}
-				if ev.Message.Usage.CacheRead > u.CacheRead {
-					u.CacheRead = ev.Message.Usage.CacheRead
-				}
-				if ev.Message.Usage.CacheNew > u.CacheNew {
-					u.CacheNew = ev.Message.Usage.CacheNew
-				}
+				u.Input = max(u.Input, ev.Message.Usage.Input)
+				u.Output = max(u.Output, ev.Message.Usage.Output)
+				u.CacheRead = max(u.CacheRead, ev.Message.Usage.CacheRead)
+				u.CacheNew = max(u.CacheNew, ev.Message.Usage.CacheNew)
 				msgUsage[ev.Message.ID] = u
 			}
 			var blocks []assistantBlock
@@ -147,8 +128,7 @@ func parseClaudeStream(path string) traceMetrics {
 			if ev.Model != "" {
 				m.Model = ev.Model
 			}
-			if ev.Usage != nil && (ev.Usage.Input > 0 || ev.Usage.Output > 0 ||
-				ev.Usage.CacheRead > 0 || ev.Usage.CacheNew > 0) {
+			if ev.Usage != nil && *ev.Usage != (usageTotals{}) {
 				resultHasUsage = true
 				m.InputTokens = ev.Usage.Input
 				m.OutputTokens = ev.Usage.Output
@@ -156,12 +136,7 @@ func parseClaudeStream(path string) traceMetrics {
 				m.CacheNewTokens = ev.Usage.CacheNew
 			}
 			if m.Model == "" && len(ev.ModelUsage) > 0 {
-				models := make([]string, 0, len(ev.ModelUsage))
-				for name := range ev.ModelUsage {
-					models = append(models, name)
-				}
-				sort.Strings(models)
-				m.Model = strings.Join(models, ",")
+				m.Model = strings.Join(sortedKeys(ev.ModelUsage), ",")
 			}
 			if len(ev.PermissionDenials) > 0 {
 				denied := map[string]bool{}
@@ -200,15 +175,8 @@ func parseClaudeStream(path string) traceMetrics {
 }
 
 func accumulateToolResult(m *traceMetrics, raw json.RawMessage) {
-	if len(raw) == 0 {
-		return
-	}
 	var blocks []contentBlock
-	if raw[0] == '[' {
-		if err := json.Unmarshal(raw, &blocks); err != nil {
-			return
-		}
-	} else {
+	if err := json.Unmarshal(raw, &blocks); err != nil {
 		return
 	}
 	for _, b := range blocks {

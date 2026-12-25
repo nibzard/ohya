@@ -151,6 +151,38 @@ type runRecord struct {
 	Problems        []string              `json:"problems,omitempty"`
 }
 
+func (o *benchOptions) useDefaultPaths() error {
+	if o.hubDB == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return err
+		}
+		o.hubDB = filepath.Join(home, ".ohya", "hub.db")
+	}
+	if o.state == "" {
+		o.state = filepath.Join(o.out, "resolver-state")
+	}
+	return nil
+}
+
+func (rec *runRecord) applyTrace(m traceMetrics) {
+	if m.Model != "" {
+		rec.Model = m.Model
+	} else if rec.Model == "" {
+		rec.Model = rec.RequestedModel
+	}
+	rec.InputTokens, rec.OutputTokens = m.InputTokens, m.OutputTokens
+	rec.CacheReadTokens, rec.CacheNewTokens = m.CacheReadTokens, m.CacheNewTokens
+	rec.ToolCalls = len(m.ToolCalls)
+	rec.ToolKinds = map[string]int{}
+	for _, c := range m.ToolCalls {
+		rec.ToolKinds[c]++
+	}
+	rec.EmptyResults, rec.ErrorResults = m.EmptyResults, m.ErrorResults
+	rec.ToolResultBytes = m.ToolResultBytes
+	rec.DurationMS, rec.NumTurns, rec.CostUSD = m.DurationMS, m.NumTurns, m.CostUSD
+}
+
 func bench(ctx context.Context, opts benchOptions) error {
 	if opts.out != "" {
 		absOut, err := filepath.Abs(opts.out)
@@ -167,12 +199,8 @@ func bench(ctx context.Context, opts benchOptions) error {
 	if err != nil {
 		return fmt.Errorf("claude client: %w", err)
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	if err := opts.useDefaultPaths(); err != nil {
 		return err
-	}
-	if opts.hubDB == "" {
-		opts.hubDB = filepath.Join(home, ".ohya", "hub.db")
 	}
 	absDB, err := filepath.Abs(opts.hubDB)
 	if err != nil {
@@ -181,9 +209,6 @@ func bench(ctx context.Context, opts benchOptions) error {
 	opts.hubDB = absDB
 	if _, err := os.Stat(opts.hubDB); err != nil {
 		return fmt.Errorf("hub database: %w", err)
-	}
-	if opts.state == "" {
-		opts.state = filepath.Join(opts.out, "resolver-state")
 	}
 	absState, err := filepath.Abs(opts.state)
 	if err != nil {
@@ -261,15 +286,8 @@ func regrade(ctx context.Context, opts benchOptions) error {
 	if err != nil {
 		return err
 	}
-	home, err := os.UserHomeDir()
-	if err != nil {
+	if err := opts.useDefaultPaths(); err != nil {
 		return err
-	}
-	if opts.hubDB == "" {
-		opts.hubDB = filepath.Join(home, ".ohya", "hub.db")
-	}
-	if opts.state == "" {
-		opts.state = filepath.Join(opts.out, "resolver-state")
 	}
 	questions, err := loadQuestionsForRun(opts.out, opts.questions)
 	if err != nil {
@@ -314,21 +332,7 @@ func regrade(ctx context.Context, opts benchOptions) error {
 			return fmt.Errorf("%s: %w", metaPath, err)
 		}
 		m := parseClaudeStream(filepath.Join(dir, "stream.jsonl"))
-		if m.Model != "" {
-			rec.Model = m.Model
-		} else if rec.Model == "" && rec.RequestedModel != "" {
-			rec.Model = rec.RequestedModel
-		}
-		rec.InputTokens, rec.OutputTokens = m.InputTokens, m.OutputTokens
-		rec.CacheReadTokens, rec.CacheNewTokens = m.CacheReadTokens, m.CacheNewTokens
-		rec.ToolCalls = len(m.ToolCalls)
-		rec.ToolKinds = map[string]int{}
-		for _, c := range m.ToolCalls {
-			rec.ToolKinds[c]++
-		}
-		rec.EmptyResults, rec.ErrorResults = m.EmptyResults, m.ErrorResults
-		rec.ToolResultBytes = m.ToolResultBytes
-		rec.DurationMS, rec.NumTurns, rec.CostUSD = m.DurationMS, m.NumTurns, m.CostUSD
+		rec.applyTrace(m)
 		if count, deadlines, err := readUsageFile(filepath.Join(dir, "usage.jsonl")); err == nil && count > 0 {
 			rec.UsageRecords = count
 			rec.DeadlinePhases = deadlines
@@ -663,19 +667,7 @@ func runArm(ctx context.Context, opts benchOptions, claude, ohya, skillPath stri
 
 	m := parseClaudeStream(streamPath)
 	rec.WallSeconds = wall
-	rec.Model = m.Model
-	if rec.Model == "" {
-		rec.Model = opts.model
-	}
-	rec.InputTokens, rec.OutputTokens = m.InputTokens, m.OutputTokens
-	rec.CacheReadTokens, rec.CacheNewTokens = m.CacheReadTokens, m.CacheNewTokens
-	rec.ToolCalls = len(m.ToolCalls)
-	for _, c := range m.ToolCalls {
-		rec.ToolKinds[c]++
-	}
-	rec.EmptyResults, rec.ErrorResults = m.EmptyResults, m.ErrorResults
-	rec.ToolResultBytes = m.ToolResultBytes
-	rec.DurationMS, rec.NumTurns, rec.CostUSD = m.DurationMS, m.NumTurns, m.CostUSD
+	rec.applyTrace(m)
 	rec.Problems = append(rec.Problems, m.Problems...)
 	if runCtx.Err() != nil {
 		rec.Verdict = "timeout"
@@ -688,7 +680,9 @@ func runArm(ctx context.Context, opts benchOptions, claude, ohya, skillPath stri
 	} else {
 		rec.Verdict = gradeRun(context.Background(), res, q, arm, m)
 	}
-	writeJSON(filepath.Join(dir, "meta.json"), rec)
+	if err := writeJSON(filepath.Join(dir, "meta.json"), rec); err != nil {
+		rec.Problems = append(rec.Problems, "write run record: "+err.Error())
+	}
 	return rec
 }
 

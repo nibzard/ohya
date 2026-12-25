@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -72,8 +71,10 @@ func compareRuns(aDir, bDir string, extraQuestions []string) (string, error) {
 			costPerCorrect(selectArm(aRecords, arm)), costPerCorrect(selectArm(bRecords, arm)))
 	}
 
-	onlyA, onlyB := keyDiff(aRecords, bRecords)
-	armsOnlyA, armsOnlyB := armDiff(aRecords, bRecords)
+	aKeys, bKeys := recordKeys(aRecords), recordKeys(bRecords)
+	onlyA, onlyB := missingFrom(bKeys, aKeys), missingFrom(aKeys, bKeys)
+	aArms, bArms := recordArms(aRecords), recordArms(bRecords)
+	armsOnlyA, armsOnlyB := orderedArms(missingFrom(bArms, aArms)), orderedArms(missingFrom(aArms, bArms))
 	if len(onlyA) > 0 || len(onlyB) > 0 || len(armsOnlyA) > 0 || len(armsOnlyB) > 0 {
 		fmt.Fprintf(&b, "\n## Coverage differences\n\n")
 		if len(onlyA) > 0 {
@@ -140,21 +141,14 @@ func compareArms(aRecords, bRecords []runRecord) []string {
 	return arms
 }
 
-func armDiff(aRecords, bRecords []runRecord) (onlyA, onlyB []string) {
-	aArms := recordArms(aRecords)
-	bArms := recordArms(bRecords)
-	var aList, bList []string
-	for arm := range aArms {
-		if !bArms[arm] {
-			aList = append(aList, arm)
+func missingFrom(have, want map[string]bool) []string {
+	var out []string
+	for _, key := range sortedKeys(want) {
+		if !have[key] {
+			out = append(out, key)
 		}
 	}
-	for arm := range bArms {
-		if !aArms[arm] {
-			bList = append(bList, arm)
-		}
-	}
-	return orderedArms(aList), orderedArms(bList)
+	return out
 }
 
 func recordArms(records []runRecord) map[string]bool {
@@ -169,17 +163,12 @@ func recordArms(records []runRecord) map[string]bool {
 
 func tierOrder(questionSets ...[]Question) []string {
 	seen := map[string]bool{}
-	var out []string
 	for _, qs := range questionSets {
 		for _, q := range qs {
-			if !seen[q.Tier] {
-				seen[q.Tier] = true
-				out = append(out, q.Tier)
-			}
+			seen[q.Tier] = true
 		}
 	}
-	sort.Strings(out)
-	return out
+	return sortedKeys(seen)
 }
 
 func selectRecords(records []runRecord, tierOf map[string]string, tier, arm string) []runRecord {
@@ -202,13 +191,17 @@ func selectArm(records []runRecord, arm string) []runRecord {
 	return out
 }
 
+func (rec runRecord) succeeded() bool {
+	return rec.Verdict == "correct" || rec.Verdict == "negative-correct"
+}
+
 func fraction(rs []runRecord) string {
 	if len(rs) == 0 {
 		return "-"
 	}
 	n := 0
 	for _, r := range rs {
-		if r.Verdict == "correct" || r.Verdict == "negative-correct" {
+		if r.succeeded() {
 			n++
 		}
 	}
@@ -224,7 +217,7 @@ func costPerCorrect(rs []runRecord) string {
 		if isUnbilledPartial(r) {
 			unbilled = true
 		}
-		if r.Verdict == "correct" || r.Verdict == "negative-correct" {
+		if r.succeeded() {
 			n++
 		}
 	}
@@ -243,24 +236,6 @@ func deltaPct(a, b float64) string {
 	}
 	pct := (b - a) / a * 100
 	return fmt.Sprintf("%+.0f%%", pct)
-}
-
-func keyDiff(aRecords, bRecords []runRecord) (onlyA, onlyB []string) {
-	aKeys := recordKeys(aRecords)
-	bKeys := recordKeys(bRecords)
-	for k := range aKeys {
-		if !bKeys[k] {
-			onlyA = append(onlyA, k)
-		}
-	}
-	for k := range bKeys {
-		if !aKeys[k] {
-			onlyB = append(onlyB, k)
-		}
-	}
-	sort.Strings(onlyA)
-	sort.Strings(onlyB)
-	return onlyA, onlyB
 }
 
 func recordKeys(records []runRecord) map[string]bool {

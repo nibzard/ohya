@@ -3,6 +3,7 @@ package fixgen
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"os"
 	"path/filepath"
@@ -73,6 +74,13 @@ func (c Corpus) seed() int64 {
 	return c.Seed
 }
 
+func (c Corpus) subagentCount(rng *rand.Rand) int {
+	if c.SubagentsPerSession <= 0 {
+		return 0
+	}
+	return min(4, int(rng.Float64()*2*c.SubagentsPerSession))
+}
+
 type sessionGen struct {
 	idx       int
 	project   string
@@ -95,12 +103,7 @@ func newSession(c Corpus, rng *rand.Rand, idx int) *sessionGen {
 		baseMS: int64(idx) * 86_400_000 / 3,
 	}
 	s.project = encodeCwd(s.cwd)
-	if c.SubagentsPerSession > 0 {
-		s.subagents = int(rng.Float64() * 2 * c.SubagentsPerSession)
-		if s.subagents > 4 {
-			s.subagents = 4
-		}
-	}
+	s.subagents = c.subagentCount(rng)
 	return s
 }
 
@@ -249,13 +252,8 @@ func responseBlock(base rec, msgID string, usage rec, index int, block rec) rec 
 }
 
 func with(base, extra rec) rec {
-	out := rec{}
-	for k, v := range base {
-		out[k] = v
-	}
-	for k, v := range extra {
-		out[k] = v
-	}
+	out := maps.Clone(base)
+	maps.Copy(out, extra)
 	return out
 }
 
