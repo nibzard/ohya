@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func runRemoteMcpWithClosedStdin(t *testing.T, devState string) {
@@ -47,7 +49,7 @@ func TestNeverDialedDeviceExitsCleanly(t *testing.T) {
 	}
 	const wantEvents = 16
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startJoinChild(t, devState, claudeRoot, code)

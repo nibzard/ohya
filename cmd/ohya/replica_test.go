@@ -30,6 +30,7 @@ import (
 	"github.com/nibzard/ohya/internal/observe/observertest"
 	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/store"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 type stubRemoteAnnotator struct {
@@ -574,7 +575,7 @@ func TestMCPReplicaAnnotateWritesADeviceSideUsageRecord(t *testing.T) {
 	}
 	const wantEvents = 16
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	_, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	_, joinLog := startJoinChild(t, devState, claudeRoot, code)

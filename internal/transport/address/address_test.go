@@ -3,14 +3,11 @@ package address
 import (
 	"bufio"
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -18,14 +15,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 	"github.com/tailscale/tailcat"
-	"tailscale.com/derp/derpserver"
 	"tailscale.com/envknob"
 	"tailscale.com/net/netcheck"
 	"tailscale.com/syncs"
 	"tailscale.com/tailcfg"
 	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
 )
 
 func TestMain(m *testing.M) {
@@ -51,40 +47,6 @@ func (l *logSink) all() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return strings.Join(l.lines, "\n")
-}
-
-func startLocalDERP(t *testing.T) *tailcfg.DERPRegion {
-	t.Helper()
-	srv := derpserver.New(key.NewNode(), logger.Discard)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen for the DERP relay: %v", err)
-	}
-	httpsrv := httptest.NewUnstartedServer(derpserver.Handler(srv))
-	httpsrv.Listener.Close()
-	httpsrv.Listener = ln
-	httpsrv.Config.TLSNextProto = make(map[string]func(*http.Server, *tls.Conn, http.Handler))
-	httpsrv.StartTLS()
-	t.Cleanup(func() {
-		httpsrv.CloseClientConnections()
-		httpsrv.Close()
-		srv.Close()
-	})
-	port := httpsrv.Listener.Addr().(*net.TCPAddr).Port
-	return &tailcfg.DERPRegion{
-		RegionID:   1,
-		RegionCode: "ohyatest",
-		RegionName: "ohya local test relay",
-		Nodes: []*tailcfg.DERPNode{{
-			Name:             "ohyatest1",
-			RegionID:         1,
-			HostName:         "127.0.0.1",
-			IPv4:             "127.0.0.1",
-			IPv6:             "none",
-			DERPPort:         port,
-			InsecureForTests: true,
-		}},
-	}
 }
 
 func serveEcho(t *testing.T, ln net.Listener) {
@@ -118,7 +80,7 @@ func exchange(t *testing.T, conn net.Conn, message string) {
 }
 
 func TestHubKeepsAddressAcrossRestart(t *testing.T) {
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	state := t.TempDir()
 
 	hubLog := &logSink{}
@@ -205,7 +167,7 @@ func TestHubKeepsAddressAcrossRestart(t *testing.T) {
 
 func TestHubDeviceExchange(t *testing.T) {
 	t.Parallel()
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	state := t.TempDir()
 
 	hubLog := &logSink{}
@@ -302,7 +264,7 @@ func TestHubDeviceExchange(t *testing.T) {
 }
 
 func TestHubRejectsRegionChangeAfterIdentity(t *testing.T) {
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	state := t.TempDir()
 
 	hub, err := NewHub(HubOptions{StateDir: state, Region: region})
@@ -327,7 +289,7 @@ func TestHubRejectsRegionChangeAfterIdentity(t *testing.T) {
 }
 
 func TestHubCorruptIdentity(t *testing.T) {
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	valid, err := json.Marshal(identity{
 		Version: identityVersion,
 		Node:    key.NewNode(),
@@ -405,7 +367,7 @@ func TestHubRequiresStateDir(t *testing.T) {
 
 func TestDeviceRejectsSecondHub(t *testing.T) {
 	t.Parallel()
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	hub, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
 	if err != nil {
 		t.Fatalf("NewHub: %v", err)
@@ -454,7 +416,7 @@ func TestDeviceRejectsSecondHub(t *testing.T) {
 }
 
 func TestLoadHubAddrMatchesStartedHub(t *testing.T) {
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	state := t.TempDir()
 
 	if _, err := LoadHubAddr(state); err == nil {
@@ -517,7 +479,7 @@ func TestValidateRegion(t *testing.T) {
 
 func TestDeviceFailedDialDoesNotKillSiblingConnection(t *testing.T) {
 	t.Parallel()
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	state := t.TempDir()
 
 	hub, err := NewHub(HubOptions{StateDir: state, Region: region})
@@ -560,7 +522,7 @@ func TestDeviceFailedDialDoesNotKillSiblingConnection(t *testing.T) {
 }
 
 func TestHubAndDeviceLifecycleGuards(t *testing.T) {
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	hub, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
 	if err != nil {
 		t.Fatal(err)
@@ -662,7 +624,7 @@ func TestDeviceReleaseSlotLockedSingleCloseWithInFlightDial(t *testing.T) {
 
 	t.Run("concurrent dial and close", func(t *testing.T) {
 		t.Parallel()
-		region := startLocalDERP(t)
+		region := addresstest.StartDERP(t)
 		hub, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
 		if err != nil {
 			t.Fatalf("NewHub: %v", err)
@@ -738,7 +700,7 @@ func TestDeviceReleaseSlotLockedSingleCloseWithInFlightDial(t *testing.T) {
 
 func TestDeviceDrainIncludesRetiredOpenConnections(t *testing.T) {
 	t.Parallel()
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	hub, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
 	if err != nil {
 		t.Fatalf("NewHub: %v", err)

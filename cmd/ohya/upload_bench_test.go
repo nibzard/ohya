@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/fixgen"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 type uploadBenchSide struct {
@@ -58,7 +59,7 @@ func TestUploadBackfillBench(t *testing.T) {
 	t.Logf("fixture total: events=%d bytes=%.1f MiB scale=%.4f",
 		wantEvents, float64(totalBytes)/(1<<20), scale)
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	sides := []uploadBenchSide{{name: "compressed"}, {name: "plain", compression: "off"}}
 	for i := range sides {
 		sides[i] = runUploadBenchSide(t, &sides[i], dir, i, importRoot, regionFile, wantEvents, totalBytes)

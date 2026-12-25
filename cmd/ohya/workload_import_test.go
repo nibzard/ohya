@@ -14,6 +14,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/nibzard/ohya/internal/fixgen"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func TestWorkloadImport(t *testing.T) {
@@ -50,7 +51,7 @@ func TestWorkloadImport(t *testing.T) {
 	hubDB := filepath.Join(dir, "hub", "hub.db")
 	hubState := filepath.Join(dir, "hub-state")
 	devState := filepath.Join(dir, "dev-state")
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 
 	sampler := startResourceSampler(hubDB, 200*time.Millisecond)
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)

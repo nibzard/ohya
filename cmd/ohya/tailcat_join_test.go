@@ -16,6 +16,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/registry"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 	"github.com/nibzard/ohya/internal/watch"
 )
 
@@ -91,7 +92,7 @@ func TestJoinExpiredInvitationNamesRemedy(t *testing.T) {
 	hubState := filepath.Join(dir, "hub-state")
 	hubDB := filepath.Join(dir, "hub", "hub.db")
 	devState := filepath.Join(dir, "dev-state")
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	defer stopChild(t, serveCmd, serveLog, 30*time.Second)
 
@@ -121,7 +122,7 @@ func TestJoinUsedInvitationNamesRemedy(t *testing.T) {
 	hubDB := filepath.Join(dir, "hub", "hub.db")
 	firstState := filepath.Join(dir, "first-state")
 	secondState := filepath.Join(dir, "second-state")
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	defer stopChild(t, serveCmd, serveLog, 30*time.Second)
 
@@ -161,7 +162,7 @@ func TestJoinRebindKeepsDevice(t *testing.T) {
 	}
 	const wantEvents = 16
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startJoinChild(t, devState, claudeRoot, code)
@@ -254,7 +255,7 @@ func TestJoinRebindRevokedRejected(t *testing.T) {
 	hubState := filepath.Join(dir, "hub-state")
 	hubDB := filepath.Join(dir, "hub", "hub.db")
 	devState := filepath.Join(dir, "dev-state")
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 
@@ -304,7 +305,7 @@ func TestJoinRebindDifferentHubRejected(t *testing.T) {
 	hubADB := filepath.Join(dir, "hub-a", "hub.db")
 	hubBDB := filepath.Join(dir, "hub-b", "hub.db")
 	devState := filepath.Join(dir, "dev-state")
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveA, logA, _ := startServeChild(t, hubADB, hubAState, regionFile)
 	serveB, logB, _ := startServeChild(t, hubBDB, hubBState, regionFile)
 
@@ -364,7 +365,7 @@ func TestTransportReporting(t *testing.T) {
 	}
 	const wantEvents = 16
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startJoinChild(t, devState, claudeRoot, code)

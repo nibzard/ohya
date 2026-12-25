@@ -14,6 +14,7 @@ import (
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/transport/address"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 type pairTestDevice struct{ conn net.Conn }
@@ -126,7 +127,7 @@ func TestPairStopsWhenTheHubStalls(t *testing.T) {
 func TestJoinStopsPairingWhenTheHubStalls(t *testing.T) {
 	skipUnlessTransportE2E(t)
 	t.Parallel()
-	hub, err := address.NewHub(address.HubOptions{StateDir: t.TempDir(), Region: startLocalDERP(t)})
+	hub, err := address.NewHub(address.HubOptions{StateDir: t.TempDir(), Region: addresstest.StartDERP(t)})
 	if err != nil {
 		t.Fatal(err)
 	}

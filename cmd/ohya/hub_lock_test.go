@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nibzard/ohya/internal/store"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 const lockWaitLine = "ohya: hub database is busy, waiting for its write lock"
@@ -224,7 +225,7 @@ func TestHubServicesWaitForALockedHubDatabase(t *testing.T) {
 	}
 
 	release := holdHubDatabase(t, hubDB)
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd := exec.Command(os.Args[0], "child-serve", "--db", hubDB, "--state", hubState)
 	serveCmd.Env = append(os.Environ(), "OHYA_TEST_DERP_REGION_FILE="+regionFile)
 	serve := startHubChild(t, serveCmd)

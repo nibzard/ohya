@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/nibzard/ohya/internal/registry"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 var remotePairingFiles = []string{
@@ -66,7 +67,7 @@ func TestRemoteSetupPairsAndResumes(t *testing.T) {
 	dir := transportTestDir(t)
 	hubState := filepath.Join(dir, "hub-state")
 	hubDB := filepath.Join(dir, "hub.db")
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, _, _ := startServeChild(t, hubDB, hubState, regionFile)
 	defer func() {
 		if serveCmd.ProcessState == nil {

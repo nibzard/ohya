@@ -6,11 +6,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func TestDeviceRedialAfterHubRestart(t *testing.T) {
 	t.Parallel()
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	state := t.TempDir()
 
 	hubLog := &logSink{}

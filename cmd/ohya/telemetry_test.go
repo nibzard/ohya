@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func observeTreeExists(t *testing.T, stateDir string) bool {
@@ -74,7 +75,7 @@ func TestServeObserveOffCreatesNoInstanceDirectory(t *testing.T) {
 	dir := transportTestDir(t)
 	hubState := filepath.Join(dir, "hub-state")
 	hubDB := filepath.Join(dir, "hub", "hub.db")
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile, "--observe", "off")
 	stopChild(t, serveCmd, serveLog, 30*time.Second)

@@ -17,6 +17,7 @@ import (
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/transport/address"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func TestServeContextCancelDuringStartupStopsCleanly(t *testing.T) {
@@ -163,7 +164,7 @@ func TestServeMaxConnsLimitsTheDevicesTheHubServes(t *testing.T) {
 			stdout:   out,
 			observe:  false,
 			maxConns: 1,
-			region:   startLocalDERP(t),
+			region:   addresstest.StartDERP(t),
 		})
 	}()
 	t.Cleanup(func() {

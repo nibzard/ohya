@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func TestRemoteInvitationEndToEnd(t *testing.T) {
@@ -17,7 +19,7 @@ func TestRemoteInvitationEndToEnd(t *testing.T) {
 	hubState := filepath.Join(dir, "hub")
 	macState := filepath.Join(dir, "mac")
 	vmState := filepath.Join(dir, "vm")
-	region := writeDERPRegionFile(t, startLocalDERP(t))
+	region := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serve, log, _ := startServeChild(t, filepath.Join(hubState, "hub.db"), hubState, region)
 	if err := runPairOnly(t, macState, inviteCode(t, hubState)); err != nil {
 		t.Fatal(err)

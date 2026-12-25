@@ -10,6 +10,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/transport/address"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func TestAReadOnlyHubPairsADeviceAndRefusesItsRegistration(t *testing.T) {
@@ -27,7 +28,7 @@ func TestAReadOnlyHubPairsADeviceAndRefusesItsRegistration(t *testing.T) {
 			stdout:   out,
 			observe:  false,
 			readOnly: true,
-			region:   startLocalDERP(t),
+			region:   addresstest.StartDERP(t),
 		})
 	}()
 	t.Cleanup(func() {

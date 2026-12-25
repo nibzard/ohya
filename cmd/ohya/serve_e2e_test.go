@@ -4,16 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
-	"crypto/tls"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
-	"net"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -28,13 +24,11 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"tailscale.com/derp/derpserver"
 	"tailscale.com/tailcfg"
-	"tailscale.com/types/key"
-	"tailscale.com/types/logger"
 
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/store"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func transportTestDir(t *testing.T) string {
@@ -233,40 +227,6 @@ func drainServeOutput(out io.Reader, log *childLog, ready chan<- string) {
 		}
 	}
 	close(ready)
-}
-
-func startLocalDERP(t *testing.T) *tailcfg.DERPRegion {
-	t.Helper()
-	srv := derpserver.New(key.NewNode(), logger.Discard)
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("listen for the DERP relay: %v", err)
-	}
-	httpsrv := httptest.NewUnstartedServer(derpserver.Handler(srv))
-	httpsrv.Listener.Close()
-	httpsrv.Listener = ln
-	httpsrv.Config.TLSNextProto = make(map[string]func(*http.Server, *tls.Conn, http.Handler))
-	httpsrv.StartTLS()
-	t.Cleanup(func() {
-		httpsrv.CloseClientConnections()
-		httpsrv.Close()
-		srv.Close()
-	})
-	port := httpsrv.Listener.Addr().(*net.TCPAddr).Port
-	return &tailcfg.DERPRegion{
-		RegionID:   1,
-		RegionCode: "ohyatest",
-		RegionName: "ohya local test relay",
-		Nodes: []*tailcfg.DERPNode{{
-			Name:             "ohyatest1",
-			RegionID:         1,
-			HostName:         "127.0.0.1",
-			IPv4:             "127.0.0.1",
-			IPv6:             "none",
-			DERPPort:         port,
-			InsecureForTests: true,
-		}},
-	}
 }
 
 func writeDERPRegionFile(t *testing.T, region *tailcfg.DERPRegion) string {
@@ -477,7 +437,7 @@ func TestStartServeChildStopsAHubThatNeverBecomesReady(t *testing.T) {
 	}
 	hub.Close()
 	release := holdHubDatabase(t, hubDB)
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 
 	out := runServeChildHelper(t, hubDB, regionFile, "locked")
 	if !strings.Contains(out, "serve never became ready") {
@@ -494,7 +454,7 @@ func TestStartServeChildStopsAHubThatNeverBecomesReady(t *testing.T) {
 }
 
 func TestWaitServeReadyReportsAServeChildThatExitsAtStart(t *testing.T) {
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 
 	out := runServeChildHelper(t, "", regionFile, "dies")
 	if !strings.Contains(out, "serve exited before it was ready") {
@@ -534,7 +494,7 @@ func TestDrainServeOutputKeepsEveryLineAndEndsAtEOF(t *testing.T) {
 func TestStartServeChildKeepsItsOutputInTheLog(t *testing.T) {
 	skipUnlessTransportE2E(t)
 	hubState := filepath.Join(transportTestDir(t), "hub")
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, ready := startServeChild(t, filepath.Join(hubState, "hub.db"), hubState, regionFile)
 	if !strings.Contains(serveLog.String(), ready) {
 		t.Fatalf("the log of the serve child must hold its ready line %q; log:\n%s", ready, serveLog.String())
@@ -567,7 +527,7 @@ func TestServeJoinEndToEnd(t *testing.T) {
 	}
 	const wantEvents = 16
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startJoinChild(t, devState, claudeRoot, code)
@@ -763,7 +723,7 @@ func TestServeRefusesReservedDeviceIDs(t *testing.T) {
 	}
 	const wantEvents = 16
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	ingest := startHubChild(t, exec.Command(os.Args[0], "child-run", "ingest", "--once", "--allow-empty",
 		"--db", hubDB, "--state", ingestState,

@@ -30,6 +30,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/fixgen"
 	"github.com/nibzard/ohya/internal/observe"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 const freshnessSessionID = "00000000-0000-4000-8000-0000000000a1"
@@ -478,7 +479,7 @@ func startFreshnessStack(t *testing.T, opts freshnessOptions) *freshnessStack {
 	st.sampler = startResourceSampler(st.hubDB, 250*time.Millisecond)
 	t.Cleanup(st.sampler.stopAndWait)
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveArgs := append([]string{"child-serve",
 		"--db", st.hubDB, "--state", st.hubState}, freshnessObserveArgs(opts.observe)...)
 	st.serveCmd = exec.Command(os.Args[0], serveArgs...)

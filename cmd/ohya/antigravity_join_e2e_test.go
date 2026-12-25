@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nibzard/ohya/internal/antigravity"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func startAntigravityJoinChild(t *testing.T, devState, brain, code string) (*exec.Cmd, *childLog) {
@@ -48,7 +49,7 @@ func TestServeJoinCarriesTheSourceWorkspace(t *testing.T) {
 	writeFile(t, transcriptPath(brain, agyConversation), agyFirstRecord+agySecondRecord)
 	writeConversationIndex(t, filepath.Join(dir, "agy", antigravity.ConversationIndexFile), [2]any{agyConversation, `["` + fileURI(app) + `"]`})
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, _ := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	joinCmd, joinLog := startAntigravityJoinChild(t, devState, brain, code)

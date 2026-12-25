@@ -18,6 +18,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/nibzard/ohya/internal/setup"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 type childServiceManager struct {
@@ -218,7 +219,7 @@ func TestHubSetupTwoStepFlow(t *testing.T) {
 	if err := os.MkdirAll(claudeRoot, 0755); err != nil {
 		t.Fatal(err)
 	}
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	wrapper := childRunWrapper(t, dir)
 
 	manager := newChildServiceManager(t, hubDB, hubState, regionFile, claudeRoot)

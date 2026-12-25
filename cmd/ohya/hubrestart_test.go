@@ -11,6 +11,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func TestHubRestartReconnect(t *testing.T) {
@@ -36,7 +37,7 @@ func TestHubRestartReconnect(t *testing.T) {
 	}
 	const wantEvents = 16
 
-	regionFile := writeDERPRegionFile(t, startLocalDERP(t))
+	regionFile := writeDERPRegionFile(t, addresstest.StartDERP(t))
 	serveCmd, serveLog, firstReady := startServeChild(t, hubDB, hubState, regionFile)
 	code := inviteCode(t, hubState)
 	firstNodeKey := readyNodeKey(t, firstReady)

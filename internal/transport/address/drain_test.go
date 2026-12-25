@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 )
 
 func TestDeviceDrainNeverDialed(t *testing.T) {
@@ -18,7 +20,7 @@ func TestDeviceDrainNeverDialed(t *testing.T) {
 
 func TestDeviceDrainAfterFailedDial(t *testing.T) {
 	t.Parallel()
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	hub, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
 	if err != nil {
 		t.Fatalf("NewHub: %v", err)

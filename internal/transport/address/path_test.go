@@ -10,12 +10,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nibzard/ohya/internal/transport/address/addresstest"
 	"tailscale.com/types/key"
 )
 
 func TestPathInfoReportsMeasuredPath(t *testing.T) {
 	t.Parallel()
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	hub, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
 	if err != nil {
 		t.Fatalf("NewHub: %v", err)
@@ -89,7 +90,7 @@ func TestPathInfoRejectsInvalidAddress(t *testing.T) {
 
 func TestPathInfoRejectsSecondHub(t *testing.T) {
 	t.Parallel()
-	region := startLocalDERP(t)
+	region := addresstest.StartDERP(t)
 	hub, err := NewHub(HubOptions{StateDir: t.TempDir(), Region: region})
 	if err != nil {
 		t.Fatalf("NewHub: %v", err)
