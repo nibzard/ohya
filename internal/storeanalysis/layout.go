@@ -304,8 +304,5 @@ func (catalog batchCatalog) insertBatch(ctx context.Context, tx *sql.Tx, l layou
 			return err
 		}
 	}
-	if err = flush(); err != nil {
-		return err
-	}
-	return nil
+	return flush()
 }

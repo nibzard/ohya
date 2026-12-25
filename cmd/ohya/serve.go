@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -107,11 +108,8 @@ func runServeCommand(args []string, stdout, stderr io.Writer) error {
 		return fmt.Errorf("resolve home directory: %w", err)
 	}
 	s := newServeFlagSet(home)
-	if err := s.c.parse(args, stdout); err != nil {
+	if err := s.c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if s.c.fs.NArg() > 0 {
-		return s.c.usageErrorf("unexpected argument %q", s.c.fs.Arg(0))
 	}
 	observeOn, err := parseObserveFlag(*s.observe)
 	if err != nil {
@@ -366,8 +364,8 @@ func (p hubDiagnosticsProvider) RemoteStatus(ctx context.Context) (hubsync.Remot
 		}
 		files := map[string]int64{}
 		for label, value := range snap.Gauges {
-			if after, ok := cutPrefix(label, "sqlite_file_bytes{file="); ok {
-				files[trimSuffix(after, "}")] = int64(value)
+			if after, ok := strings.CutPrefix(label, "sqlite_file_bytes{file="); ok {
+				files[strings.TrimSuffix(after, "}")] = int64(value)
 			}
 		}
 		if len(files) > 0 {
@@ -388,18 +386,4 @@ func (p hubDiagnosticsProvider) RemoteStatus(ctx context.Context) (hubsync.Remot
 		}
 	}
 	return out, nil
-}
-
-func cutPrefix(s, prefix string) (string, bool) {
-	if len(s) >= len(prefix) && s[:len(prefix)] == prefix {
-		return s[len(prefix):], true
-	}
-	return s, false
-}
-
-func trimSuffix(s, suffix string) string {
-	if len(s) >= len(suffix) && s[len(s)-len(suffix):] == suffix {
-		return s[:len(s)-len(suffix)]
-	}
-	return s
 }

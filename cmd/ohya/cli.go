@@ -97,6 +97,16 @@ func (c *commandFlagSet) parse(args []string, stdout io.Writer) error {
 	return nil
 }
 
+func (c *commandFlagSet) parseFlagsOnly(args []string, stdout io.Writer) error {
+	if err := c.parse(args, stdout); err != nil {
+		return err
+	}
+	if c.fs.NArg() > 0 {
+		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	}
+	return nil
+}
+
 func permuteFlags(fs *flag.FlagSet, args []string) (permuted []string, valuelessFlag string) {
 	var flags, positional []string
 	for i := 0; i < len(args); i++ {

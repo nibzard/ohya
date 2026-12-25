@@ -109,7 +109,7 @@ func TestInstallCommandRestoresPreviousExecutableOnFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			oldUnit, err := setup.ServicePlan(runtime.GOOS, home, stateDir, target, []string{"ingest", "--state", stateDir})
+			oldUnit, err := setup.MemoryService.Plan(runtime.GOOS, home, stateDir, target, []string{"ingest", "--state", stateDir})
 			if err != nil {
 				t.Fatal(err)
 			}

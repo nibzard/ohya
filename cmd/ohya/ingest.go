@@ -332,6 +332,16 @@ type passStats struct {
 	stops    []stopReport
 }
 
+func (s *passStats) addStop(o watch.Outcome, mark noProgressMark) {
+	s.stopped++
+	s.stops = append(s.stops, stopReport{
+		SourceID: o.SourceID,
+		Path:     o.Path,
+		Offset:   mark.stopOffset,
+		Remedy:   stopRemedy(mark.recordTooLarge),
+	})
+}
+
 type stopReport struct {
 	SourceID string `json:"source_id"`
 	Path     string `json:"path"`
@@ -407,15 +417,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 		stats.sources++
 		if o.Fresh {
 			if o.ReplacedSourceID != "" {
-				delete(r.noProgress, o.ReplacedSourceID)
-				delete(r.tails, o.ReplacedSourceID)
-				delete(r.sources, o.ReplacedSourceID)
-				delete(r.reported, o.ReplacedSourceID)
-				delete(r.missingReported, o.ReplacedSourceID)
-				delete(r.present, o.ReplacedSourceID)
-				delete(r.workspaceTried, o.ReplacedSourceID)
-				delete(r.workspaceFailed, o.ReplacedSourceID)
-				delete(r.failed, o.ReplacedSourceID)
+				r.forget(o.ReplacedSourceID)
 			}
 			if o.Reason != "new file" {
 				fmt.Fprintf(r.stderr, "ohya: %s: new source %s re-imports from byte zero: %s\n",
@@ -430,8 +432,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 			}
 			if errors.Is(err, store.ErrSourcePurged) {
 				if state.phase != ingestPurged {
-					r.reportSource(o.Path, err)
-					r.markPurged(o.SourceID)
+					r.reportPurged(o, err)
 				}
 				continue
 			}
@@ -447,19 +448,12 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 		if mark, cached := r.noProgress[o.SourceID]; cached && mark.end == o.End && mark.cursor == o.Cursor && mark.modTime.Equal(o.ModTime) {
 			st, err := r.hub.SourceStateForDevice(ctx, o.SourceID, r.deviceID)
 			if errors.Is(err, store.ErrSourcePurged) {
-				r.reportSource(o.Path, err)
-				r.markPurged(o.SourceID)
+				r.reportPurged(o, err)
 				continue
 			}
 			if err == nil && st.Cursor == o.Cursor {
 				if mark.stopped {
-					stats.stopped++
-					stats.stops = append(stats.stops, stopReport{
-						SourceID: o.SourceID,
-						Path:     o.Path,
-						Offset:   mark.stopOffset,
-						Remedy:   stopRemedy(mark.recordTooLarge),
-					})
+					stats.addStop(o, mark)
 				}
 				continue
 			}
@@ -470,8 +464,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 				break
 			}
 			if errors.Is(err, store.ErrSourcePurged) {
-				r.reportSource(o.Path, err)
-				r.markPurged(o.SourceID)
+				r.reportPurged(o, err)
 				continue
 			}
 			r.reportFailure(o, err)
@@ -485,16 +478,10 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 		delete(r.failed, o.SourceID)
 		mark := noProgressMark{end: o.End, cursor: committed, modTime: o.ModTime}
 		if stop != nil {
-			stats.stopped++
-			stats.stops = append(stats.stops, stopReport{
-				SourceID: o.SourceID,
-				Path:     o.Path,
-				Offset:   stop.Offset,
-				Remedy:   stopRemedy(stop.RecordTooLarge),
-			})
 			mark.stopped = true
 			mark.stopOffset = stop.Offset
 			mark.recordTooLarge = stop.RecordTooLarge
+			stats.addStop(o, mark)
 		}
 		stats.inserted += inserted
 		if inserted > 0 {
@@ -532,13 +519,13 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 	r.observer.Set("watch_pending_complete_bytes", float64(pendingComplete))
 	r.observer.Set("watch_sources", float64(stopped), "stopped")
 	checkpointStart := time.Now()
-	if err := r.watcher.FlushDue(); err != nil {
-		r.observer.Observe("ingest_checkpoint_duration", time.Since(checkpointStart))
+	err = r.watcher.FlushDue()
+	r.observer.Observe("ingest_checkpoint_duration", time.Since(checkpointStart))
+	if err != nil {
 		r.observer.Add("ingest_failures", 1, "checkpoint")
 		r.event(observe.LevelWarn, observe.EventCheckpointFailed, "flush", nil)
 		return stats, err
 	}
-	r.observer.Observe("ingest_checkpoint_duration", time.Since(checkpointStart))
 	if r.sourceWorkspace != nil && ctx.Err() == nil && r.fillSourceWorkspaces(ctx, grew) {
 		r.workspacesDue = true
 	}
@@ -639,12 +626,26 @@ func (r *ingestor) prepareSource(ctx context.Context, o watch.Outcome, state ing
 	return st.Cursor, nil
 }
 
-func (r *ingestor) markPurged(id string) {
-	r.sources[id] = ingestSourceState{phase: ingestPurged}
+func (r *ingestor) reportPurged(o watch.Outcome, err error) {
+	r.reportSource(o.Path, err)
+	r.sources[o.SourceID] = ingestSourceState{phase: ingestPurged}
+	r.forgetProgress(o.SourceID)
+}
+
+func (r *ingestor) forgetProgress(id string) {
 	delete(r.tails, id)
 	delete(r.noProgress, id)
 	delete(r.reported, id)
 	delete(r.failed, id)
+}
+
+func (r *ingestor) forget(id string) {
+	r.forgetProgress(id)
+	delete(r.sources, id)
+	delete(r.missingReported, id)
+	delete(r.present, id)
+	delete(r.workspaceTried, id)
+	delete(r.workspaceFailed, id)
 }
 
 func (r *ingestor) reconcileCursor(path, id string, checkpoint, hub int64) error {
@@ -714,11 +715,9 @@ func (r *ingestor) ingestSource(ctx context.Context, o watch.Outcome) (int, int6
 			r.observer.Add("parse_records", 1, "stopped")
 			stopCode := "invalid"
 			if stop.RecordTooLarge {
-				r.observer.Add("parse_stops", 1, "oversize")
 				stopCode = "oversize"
-			} else {
-				r.observer.Add("parse_stops", 1, "invalid")
 			}
+			r.observer.Add("parse_stops", 1, stopCode)
 			r.event(observe.LevelWarn, observe.EventSourceStopped, stopCode, nil)
 		}
 		if len(res.Events) > 0 {

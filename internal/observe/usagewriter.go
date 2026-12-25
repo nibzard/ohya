@@ -58,7 +58,7 @@ func NewUsageWriter(cfg UsageWriterConfig) (*UsageWriter, error) {
 	if cfg.QueueDepth <= 0 {
 		cfg.QueueDepth = UsageQueueDepth
 	}
-	if err := usageDir(cfg.Dir, cfg.Instance.InstanceID); err != nil {
+	if _, err := EnsureInstanceDir(cfg.Dir, cfg.Instance.InstanceID); err != nil {
 		return nil, err
 	}
 	w := &UsageWriter{
@@ -68,11 +68,6 @@ func NewUsageWriter(cfg UsageWriterConfig) (*UsageWriter, error) {
 	}
 	go w.run()
 	return w, nil
-}
-
-func usageDir(dir, instanceID string) error {
-	_, err := EnsureInstanceDir(dir, instanceID)
-	return err
 }
 
 func (w *UsageWriter) Record(r UsageRecord) bool {
@@ -181,22 +176,7 @@ func (w *UsageWriter) rotate(file *os.File) error {
 	if err := file.Close(); err != nil {
 		return fmt.Errorf("observe: close usage file for rotation: %w", err)
 	}
-	dir := filepath.Join(w.cfg.Dir, w.cfg.Instance.InstanceID)
-	oldest := filepath.Join(dir, usageFileName+"."+fmt.Sprint(w.cfg.RotatedFiles))
-	if err := os.Remove(oldest); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("observe: drop oldest usage file: %w", err)
-	}
-	for i := w.cfg.RotatedFiles; i > 1; i-- {
-		from := filepath.Join(dir, fmt.Sprintf("%s.%d", usageFileName, i-1))
-		to := filepath.Join(dir, fmt.Sprintf("%s.%d", usageFileName, i))
-		if err := os.Rename(from, to); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("observe: rotate usage files: %w", err)
-		}
-	}
-	if err := os.Rename(filepath.Join(dir, usageFileName), filepath.Join(dir, usageFileName+".1")); err != nil {
-		return fmt.Errorf("observe: rotate usage file: %w", err)
-	}
-	return nil
+	return rotateFiles(filepath.Join(w.cfg.Dir, w.cfg.Instance.InstanceID, usageFileName), w.cfg.RotatedFiles)
 }
 
 func (w *UsageWriter) fail(err error) {

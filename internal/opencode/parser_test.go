@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+
+	"github.com/nibzard/ohya/internal/record"
 )
 
 func exportedMirror(t *testing.T) []byte {
@@ -138,7 +140,7 @@ func TestParseKeepsUnknownTypesAndStopsOnOversizedRecords(t *testing.T) {
 		t.Fatalf("unknown type = %+v, %v", res, err)
 	}
 	_, err = Parse([]byte(`{"type":"user","sessionID":"s"}`+"\n"), 0, Options{MaxRecordBytes: 5})
-	perr, ok := err.(*ParseError)
+	perr, ok := err.(*record.ParseError)
 	if !ok || !perr.RecordTooLarge {
 		t.Fatalf("oversized record error = %v, want RecordTooLarge", err)
 	}

@@ -111,6 +111,10 @@ by `internal/memory` and exposed to operators via `ohya store`.
      into a fresh staged SQLite database, rebuilds and optimizes FTS5/CJK indexes,
      records peak WAL/file sizes (`ArchiveSpaceReport`), and verifies full
      equivalence before publication.
+   - The copy runs in one transaction, so the write-ahead log and the main
+     file each hold it at the peak. The space check asks for two times the
+     estimated copy when the source is already packed. A plain source asks
+     for its own size, because the packed copy is less than half of it.
    - Rebuild reads each Source and Session in descending Event ID order.
      It writes the newest live Events immediately, then buffers one block
      at a time. A single Event can exceed the target block size. SQLite

@@ -258,7 +258,7 @@ func TestHubSetupTwoStepFlow(t *testing.T) {
 			t.Fatalf("%s = %+v; full report %+v", component, r, first.Data.Results)
 		}
 	}
-	hubPlan, err := setup.HubServicePlan(runtime.GOOS, home, hubState, wrapper, nil)
+	hubPlan, err := setup.HubService.Plan(runtime.GOOS, home, hubState, wrapper, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

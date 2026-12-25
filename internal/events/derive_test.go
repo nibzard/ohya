@@ -105,19 +105,19 @@ func parseFixtureFile(agent, path, scope string) (parsedFile, error) {
 		if err != nil {
 			return parsedFile{}, err
 		}
-		return parsedFile{events: FromClaudeCodeRecords(res.Records), version: claudecode.OutputVersion}, nil
+		return parsedFile{events: eventsFrom(res.Records, FromClaudeCode), version: claudecode.OutputVersion}, nil
 	case "codex":
 		res, err := codex.Parse(data, 0, codex.Options{SourceScope: scope})
 		if err != nil {
 			return parsedFile{}, err
 		}
-		return parsedFile{events: FromCodexRecords(res.Records), version: codex.OutputVersion}, nil
+		return parsedFile{events: eventsFrom(res.Records, FromCodex), version: codex.OutputVersion}, nil
 	case "pi":
 		res, err := pi.Parse(data, 0, pi.Options{SourceScope: scope})
 		if err != nil {
 			return parsedFile{}, err
 		}
-		return parsedFile{events: FromPiRecords(res.Records), version: pi.OutputVersion}, nil
+		return parsedFile{events: eventsFrom(res.Records, FromPi), version: pi.OutputVersion}, nil
 	}
 	return parsedFile{}, fmt.Errorf("no parser for %q", agent)
 }

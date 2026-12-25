@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"syscall"
 
 	"github.com/nibzard/ohya/internal/migrate"
@@ -22,7 +21,7 @@ var cloudMigrateSpec = commandSpec{
 }
 
 func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
 		return err
 	}
@@ -31,7 +30,7 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 	c := newCommandFlags(cloudMigrateSpec)
 	endpoint := c.fs.String("endpoint", "", cloudEndpointUsage)
 	hubID := c.fs.String("hub", "", "target managed hub `id`")
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "local hub database `path`")
+	db := c.fs.String("db", defaultDB, "local hub database `path`")
 	state := c.fs.String("state", "", "local hub state `directory` (defaults to database directory)")
 	tokenEnv := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment `variable` holding the bearer token")
 	chunkBytes := c.fs.Int("chunk-bytes", migrate.DefaultChunkBytes, fmt.Sprintf("seed chunk size in `bytes` (1 to %d)", int64(migrate.MaxChunkBytes)))
@@ -39,11 +38,8 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 	resume := c.fs.Bool("resume", false, "resume the interrupted migration of this hub")
 	abortFlag := c.fs.Bool("abort", false, "abort an in-progress migration before cutover")
 	asJSON := c.fs.Bool("json", false, "print one JSON object")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *hubID == "" {
 		return c.usageErrorf("--hub is required")
@@ -51,9 +47,9 @@ func runCloudMigrate(args []string, stdout, stderr io.Writer) error {
 	if *chunkBytes <= 0 || *chunkBytes > migrate.MaxChunkBytes {
 		return c.usageErrorf("--chunk-bytes must be between 1 and %d", int64(migrate.MaxChunkBytes))
 	}
-	tok := strings.TrimSpace(os.Getenv(*tokenEnv))
-	if tok == "" {
-		return c.usageErrorf("token env var %s is empty", *tokenEnv)
+	tok, err := cloudTokenFlag(c, *tokenEnv)
+	if err != nil {
+		return err
 	}
 	ep, err := cloudEndpointFlag(c, *endpoint)
 	if err != nil {

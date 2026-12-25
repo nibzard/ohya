@@ -56,7 +56,7 @@ func plistStrings(t *testing.T, content []byte) map[string][]string {
 func TestDarwinServicePlanOwnsStderrStartupFileWithoutStdoutFile(t *testing.T) {
 	home := "/home/a b"
 	state := "/home/a b/.ohya"
-	s, err := ServicePlan("darwin", home, state, "/home/a b/ohya", []string{"ingest", "--state", state})
+	s, err := MemoryService.Plan("darwin", home, state, "/home/a b/ohya", []string{"ingest", "--state", state})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,14 +77,14 @@ func TestDarwinServicePlanOwnsStderrStartupFileWithoutStdoutFile(t *testing.T) {
 	if throttle, ok := values["ThrottleInterval"]; !ok || len(throttle) != 1 || throttle[0] != "5" {
 		t.Fatalf("ThrottleInterval = %v; the restart policy must stay unchanged", throttle)
 	}
-	hub, err := HubServicePlan("darwin", home, state, "/home/a b/ohya", []string{"serve", "--state", state})
+	hub, err := HubService.Plan("darwin", home, state, "/home/a b/ohya", []string{"serve", "--state", state})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := plistStrings(t, hub.Content)["StandardErrorPath"]; len(got) != 1 || got[0] != filepath.Join(state, "logs", "com.nibzard.ohya.serve.stderr.log") {
 		t.Fatalf("hub StandardErrorPath = %v", got)
 	}
-	linux, err := ServicePlan("linux", home, state, "/home/a b/ohya", nil)
+	linux, err := MemoryService.Plan("linux", home, state, "/home/a b/ohya", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,11 +147,11 @@ func TestPrepareStderrLogCreatesPrivateDirAndRotatesOversizeFiles(t *testing.T) 
 
 func TestDarwinServicePlanPassesTheStderrLogToTheService(t *testing.T) {
 	home, state := "/Users/dev", "/Users/dev/.ohya"
-	memory, err := ServicePlan("darwin", home, state, "/Users/dev/bin/ohya", []string{"ingest", "--state", state})
+	memory, err := MemoryService.Plan("darwin", home, state, "/Users/dev/bin/ohya", []string{"ingest", "--state", state})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hub, err := HubServicePlan("darwin", home, state, "/Users/dev/bin/ohya", []string{"serve", "--state", state})
+	hub, err := HubService.Plan("darwin", home, state, "/Users/dev/bin/ohya", []string{"serve", "--state", state})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +160,7 @@ func TestDarwinServicePlanPassesTheStderrLogToTheService(t *testing.T) {
 			t.Fatalf("%s = %v; want the path that StandardErrorPath names", StderrLogEnv, got)
 		}
 	}
-	linux, err := ServicePlan("linux", home, state, "/Users/dev/bin/ohya", []string{"ingest", "--state", state})
+	linux, err := MemoryService.Plan("linux", home, state, "/Users/dev/bin/ohya", []string{"ingest", "--state", state})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestConfigureServicePreparesStderrLogAndPrunesStaleTelemetry(t *testing.T) 
 	o.NoService = false
 	o.NoAgents = true
 	o.Platform = "darwin"
-	service, err := ServicePlan("darwin", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
+	service, err := MemoryService.Plan("darwin", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +279,7 @@ func TestConfigureServicePreparesStderrLogAndPrunesStaleTelemetry(t *testing.T) 
 	}
 	o.LoadedService = func(context.Context, []string) error { return errors.New("not loaded") }
 	o.RunService = func(context.Context, []string) error { return nil }
-	results := configureService(context.Background(), o, service)
+	results := configureService(context.Background(), o, MemoryService, service)
 	if len(results) == 0 || results[len(results)-1].Status != "running" {
 		t.Fatalf("configure results = %+v", results)
 	}
@@ -296,7 +296,7 @@ func TestConfigureServicePreparesStderrLogAndPrunesStaleTelemetry(t *testing.T) 
 
 func TestUninstallPreservesDiagnosticFiles(t *testing.T) {
 	o := engineOptions(t)
-	service, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
+	service, err := MemoryService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
 	if err != nil {
 		t.Fatal(err)
 	}

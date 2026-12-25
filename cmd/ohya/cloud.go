@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -71,6 +70,26 @@ func cloudEndpointFlag(c *commandFlagSet, endpoint string) (string, error) {
 	return endpoint, nil
 }
 
+func cloudTokenFlag(c *commandFlagSet, tokenEnv string) (string, error) {
+	token := strings.TrimSpace(os.Getenv(tokenEnv))
+	if token == "" {
+		return "", c.usageErrorf("token env var %s is empty", tokenEnv)
+	}
+	return token, nil
+}
+
+func openCloudClient(c *commandFlagSet, endpoint string, asJSON bool, stdout io.Writer) (*cloudclient.Client, error) {
+	ep, err := cloudEndpointFlag(c, endpoint)
+	if err != nil {
+		return nil, err
+	}
+	cl, err := cloudclient.New(ep)
+	if err != nil {
+		return nil, jsonFailurePrint(asJSON, stdout, c.spec.name, err)
+	}
+	return cl, nil
+}
+
 var cloudEstimateSpec = commandSpec{
 	name:        "ohya cloud estimate",
 	synopsis:    "estimate cloud quota fit and migration size",
@@ -80,28 +99,21 @@ var cloudEstimateSpec = commandSpec{
 }
 
 func runCloudEstimate(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
 		return err
 	}
 	c := newCommandFlags(cloudEstimateSpec)
 	endpoint := c.fs.String("endpoint", "", cloudEndpointUsage)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "local hub database `path`")
+	db := c.fs.String("db", defaultDB, "local hub database `path`")
 	plan := c.fs.String("plan", "standard_monthly", "plan `id`")
 	asJSON := c.fs.Bool("json", false, "print one JSON object")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
 	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
-	}
-	ep, err := cloudEndpointFlag(c, *endpoint)
+	cl, err := openCloudClient(c, *endpoint, *asJSON, stdout)
 	if err != nil {
 		return err
-	}
-	cl, err := cloudclient.New(ep)
-	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, cloudEstimateSpec.name, err)
 	}
 	est, err := cl.Estimate(context.Background(), *db, *plan)
 	if err != nil {
@@ -128,7 +140,7 @@ var cloudEnrollSpec = commandSpec{
 }
 
 func runCloudEnroll(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
 		return err
 	}
@@ -138,25 +150,18 @@ func runCloudEnroll(args []string, stdout, stderr io.Writer) error {
 	email := c.fs.String("email", "", "billing `email`")
 	plan := c.fs.String("plan", "standard_monthly", "plan `id`")
 	region := c.fs.String("region", "", "region `id`")
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "local hub database `path`")
+	db := c.fs.String("db", defaultDB, "local hub database `path`")
 	tokenEnv := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment `variable` holding the owner token of the hub of the account, if it has one")
 	asJSON := c.fs.Bool("json", false, "print one JSON object")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *account == "" {
 		return c.usageErrorf("--account is required")
 	}
-	ep, err := cloudEndpointFlag(c, *endpoint)
+	cl, err := openCloudClient(c, *endpoint, *asJSON, stdout)
 	if err != nil {
 		return err
-	}
-	cl, err := cloudclient.New(ep)
-	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, cloudEnrollSpec.name, err)
 	}
 	est, err := cl.Estimate(context.Background(), *db, *plan)
 	if err != nil {
@@ -193,26 +198,19 @@ func runCloudPoll(args []string, stdout, stderr io.Writer) error {
 	id := c.fs.String("id", "", "enrollment `id`")
 	tokenEnv := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment `variable` holding the poll token")
 	asJSON := c.fs.Bool("json", false, "print one JSON object")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *id == "" {
 		return c.usageErrorf("--id is required")
 	}
-	tok := strings.TrimSpace(os.Getenv(*tokenEnv))
-	if tok == "" {
-		return c.usageErrorf("token env var %s is empty", *tokenEnv)
-	}
-	ep, err := cloudEndpointFlag(c, *endpoint)
+	tok, err := cloudTokenFlag(c, *tokenEnv)
 	if err != nil {
 		return err
 	}
-	cl, err := cloudclient.New(ep)
+	cl, err := openCloudClient(c, *endpoint, *asJSON, stdout)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, cloudPollSpec.name, err)
+		return err
 	}
 	st, err := cl.PollEnrollment(context.Background(), *id, tok)
 	if err != nil {
@@ -239,26 +237,19 @@ func runCloudStatus(args []string, stdout, stderr io.Writer) error {
 	hubID := c.fs.String("hub", "", "managed hub `id`")
 	tokenEnv := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment `variable` holding the bearer token")
 	asJSON := c.fs.Bool("json", false, "print one JSON object")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *hubID == "" {
 		return c.usageErrorf("--hub is required")
 	}
-	tok := strings.TrimSpace(os.Getenv(*tokenEnv))
-	if tok == "" {
-		return c.usageErrorf("token env var %s is empty", *tokenEnv)
-	}
-	ep, err := cloudEndpointFlag(c, *endpoint)
+	tok, err := cloudTokenFlag(c, *tokenEnv)
 	if err != nil {
 		return err
 	}
-	cl, err := cloudclient.New(ep)
+	cl, err := openCloudClient(c, *endpoint, *asJSON, stdout)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, cloudStatusSpec.name, err)
+		return err
 	}
 	st, err := cl.HubStatus(context.Background(), *hubID, tok)
 	if err != nil {
@@ -287,26 +278,19 @@ func runCloudExport(args []string, stdout, stderr io.Writer) error {
 	outDir := c.fs.String("out", "", "destination `directory`")
 	tokenEnv := c.fs.String("token-env", "OHYA_CLOUD_TOKEN", "environment `variable` holding the bearer token")
 	asJSON := c.fs.Bool("json", false, "print one JSON object")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *hubID == "" || *outDir == "" {
 		return c.usageErrorf("--hub and --out are required")
 	}
-	tok := strings.TrimSpace(os.Getenv(*tokenEnv))
-	if tok == "" {
-		return c.usageErrorf("token env var %s is empty", *tokenEnv)
-	}
-	ep, err := cloudEndpointFlag(c, *endpoint)
+	tok, err := cloudTokenFlag(c, *tokenEnv)
 	if err != nil {
 		return err
 	}
-	cl, err := cloudclient.New(ep)
+	cl, err := openCloudClient(c, *endpoint, *asJSON, stdout)
 	if err != nil {
-		return jsonFailurePrint(*asJSON, stdout, cloudExportSpec.name, err)
+		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -336,13 +320,9 @@ func runCloudReplica(args []string, stdout, stderr io.Writer) error {
 	if c.fs.NArg() != 0 || *hub == "" {
 		return c.usageErrorf("specify --hub and no positional arguments")
 	}
-	ep, err := cloudEndpointFlag(c, *endpoint)
+	client, err := openCloudClient(c, *endpoint, *asJSON, stdout)
 	if err != nil {
 		return err
-	}
-	client, err := cloudclient.New(ep)
-	if err != nil {
-		return c.usageErrorf("invalid cloud endpoint")
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {

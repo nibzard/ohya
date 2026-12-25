@@ -16,6 +16,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/nibzard/ohya/internal/fixgen"
+	"github.com/nibzard/ohya/perf/hubdata"
 )
 
 const (
@@ -88,7 +89,7 @@ func runPaired(opts options) (string, error) {
 	if _, err := os.Stat(bin); err != nil {
 		return "", fmt.Errorf("binary %s: %w", bin, err)
 	}
-	root, err := workRoot()
+	root, err := hubdata.TempDir("observeoverhead")
 	if err != nil {
 		return "", err
 	}
@@ -187,7 +188,6 @@ func runOnce(opts options, bin, root string, rep int, side, corpusDir string, ex
 	if err != nil {
 		return res, err
 	}
-	writesAtStart := idleStart.writeBytes
 	deadline := time.Now().Add(opts.idle)
 	var steady int64
 	for time.Now().Before(deadline) {
@@ -196,9 +196,7 @@ func runOnce(opts options, bin, root string, rep int, side, corpusDir string, ex
 		if err != nil {
 			return res, err
 		}
-		if rss > steady {
-			steady = rss
-		}
+		steady = max(steady, rss)
 	}
 	idleEnd, err := procSnapshot(cmd.Process.Pid)
 	if err != nil {
@@ -206,9 +204,7 @@ func runOnce(opts options, bin, root string, rep int, side, corpusDir string, ex
 	}
 	res.steadyKiB = steady
 	res.idleCPU = idleEnd.cpuSec - idleStart.cpuSec
-	if delta := idleEnd.writeBytes - writesAtStart; delta >= 0 {
-		res.idleWrKiB = int64(delta) / 1024
-	}
+	res.idleWrKiB = (idleEnd.writeBytes - idleStart.writeBytes) / 1024
 
 	if side == "on" {
 		home := filepath.Join(dir, "home")
@@ -425,14 +421,13 @@ func renderReport(opts options, bin string, expected int, results []runResult) (
 	medianWall, medianRSS := percentile(float64s(wallDeltas), 50), percentile(float64s(rssDeltas), 50)
 
 	var statusP95 []float64
-	maxTelemetry := int64(0)
+	var maxTelemetry, maxFiles int64
 	for _, r := range results {
 		if r.side == "on" && r.statusP95 > 0 {
 			statusP95 = append(statusP95, r.statusP95)
 		}
-		if r.obsBytes > maxTelemetry {
-			maxTelemetry = r.obsBytes
-		}
+		maxTelemetry = max(maxTelemetry, r.obsBytes)
+		maxFiles = max(maxFiles, r.obsFiles)
 	}
 	sort.Float64s(statusP95)
 	p95Status := percentile(statusP95, 95)
@@ -445,7 +440,7 @@ func renderReport(opts options, bin string, expected int, results []runResult) (
 	fmt.Fprintf(&b, "- `status --json` CLI end-to-end p95 across on-runs: %.1f ms; budget <= %.0f ms (cached read, process startup excluded): %s (the CLI figure includes startup; subtract the `ohya version` baseline in the samples table for the read itself)\n",
 		p95Status, statusBudgetMS, verdict(p95Status <= statusBudgetMS))
 	fmt.Fprintf(&b, "- retained telemetry per instance after a run: at most %d KiB across %d files; ceiling 24 MiB logs + 16 MiB history + 256 KiB snapshot: %s\n",
-		maxTelemetry>>10, countMaxFiles(results), verdict(maxTelemetry <= telemetryCeilBytes))
+		maxTelemetry>>10, maxFiles, verdict(maxTelemetry <= telemetryCeilBytes))
 	wallOK := medianWall <= wallOverheadBudget
 	rssOK := medianRSS <= float64(rssBudgetBytes>>20)
 	statusOK := p95Status <= statusBudgetMS
@@ -453,16 +448,6 @@ func renderReport(opts options, bin string, expected int, results []runResult) (
 		fmt.Fprintf(&b, "\nA budget was exceeded: treat it as an investigation trigger, not a silently raised target (plans/001).\n")
 	}
 	return b.String(), nil
-}
-
-func countMaxFiles(results []runResult) int64 {
-	var max int64
-	for _, r := range results {
-		if r.obsFiles > max {
-			max = r.obsFiles
-		}
-	}
-	return max
 }
 
 func float64s(in []float64) []float64 {
@@ -592,14 +577,6 @@ func countStopEvents(observeDir string) int {
 		return nil
 	})
 	return total
-}
-
-func workRoot() (string, error) {
-	prefix := os.Getenv("LOOPER_RESOURCE_PREFIX")
-	if prefix == "" {
-		prefix = "ohya"
-	}
-	return os.MkdirTemp("", prefix+"-observeoverhead-")
 }
 
 func registerCleanup(root string) {

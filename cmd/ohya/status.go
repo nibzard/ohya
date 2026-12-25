@@ -26,6 +26,7 @@ import (
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
+	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
@@ -179,11 +180,45 @@ type statusData struct {
 	Topology        statusTopology     `json:"topology"`
 	Storage         statusStorage      `json:"storage"`
 	RemoteHub       *statusRemoteHub   `json:"remote_hub,omitempty"`
+	Replica         *statusReplica     `json:"replica,omitempty"`
 	Instances       []statusInstance   `json:"instances"`
 	Retained        *statusRetained    `json:"retained,omitempty"`
 	OtherStates     []statusOtherState `json:"other_states,omitempty"`
 	Findings        []statusFinding    `json:"findings"`
 	Coverage        statusCoverage     `json:"coverage"`
+}
+
+type statusReplica struct {
+	Dir         string           `json:"dir"`
+	HubID       string           `json:"hub_id"`
+	AgeSeconds  int64            `json:"age_seconds"`
+	LastAttempt *replica.Attempt `json:"last_attempt,omitempty"`
+}
+
+func replicaStatus(setupState string, now time.Time) *statusReplica {
+	dir := filepath.Join(setupState, "replica")
+	st, err := replica.LoadState(dir)
+	if err != nil {
+		return nil
+	}
+	out := &statusReplica{Dir: dir, HubID: st.HubID, AgeSeconds: replica.AgeSeconds(st, now)}
+	if a, err := replica.LoadAttempt(dir); err == nil {
+		out.LastAttempt = &a
+	}
+	return out
+}
+
+func formatReplicaRow(s cliStyle, r statusReplica) [2]string {
+	text := fmt.Sprintf("hub=%s age=%s", r.HubID, ageText(r.AgeSeconds*1000))
+	if a := r.LastAttempt; a != nil {
+		ago := ageText(max(int64(0), time.Now().UnixMilli()-a.AtMS))
+		if a.OK {
+			text += " " + s.dim("(last sync ok "+ago+" ago)")
+		} else {
+			text += " " + s.yellow("last sync failed "+ago+" ago: "+a.Code)
+		}
+	}
+	return [2]string{"Replica", text}
 }
 
 type remoteStatusFetchResult struct {
@@ -227,19 +262,11 @@ func runStatusCommand(args []string, stdout, stderr io.Writer) error {
 	all := c.fs.Bool("all", false,
 		"include retained terminated instances in the report")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text report (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
 	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
-	}
-	if *role != "" {
-		if _, ok := observe.ParseRole(*role); !ok {
-			return c.usageErrorf("--role must be one of serve, join, ingest, mcp")
-		}
-	}
-	if *instance != "" && !observe.ValidInstanceID(*instance) {
-		return c.usageErrorf("--instance must be the id of one instance: 32 lowercase hex characters")
+	if err := checkInstanceFilter(c, *role, *instance); err != nil {
+		return err
 	}
 	if *state != "" && !dbFlagExplicit(c) {
 		*db = filepath.Join(*state, "hub.db")
@@ -336,32 +363,12 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 	data.Topology.Services = statusServices(ctx, o)
 	joined := mode == "remote"
 
-	var views []observe.InstanceView
-	if o.instanceID != "" {
-		view, err := observe.LoadInstanceView(filepath.Join(o.stateDir, "observe"), o.instanceID)
-		switch {
-		case errors.Is(err, observe.ErrInstanceNotFound):
-			data.Findings = append(data.Findings, instanceNotFoundFinding(o.stateDir, o.instanceID))
-		case err != nil:
-			return statusData{}, err
-		default:
-			views = []observe.InstanceView{view}
-		}
-	} else {
-		var truncated bool
-		views, truncated, err = observe.DiscoverInstances(filepath.Join(o.stateDir, "observe"))
-		if err != nil {
-			return statusData{}, err
-		}
-		if truncated {
-			data.Coverage.TruncatedDiscovery = true
-			data.Findings = append(data.Findings, statusFinding{
-				Code: "discovery_truncated", Severity: sevWarn,
-				Evidence: fmt.Sprintf("more than %d live instances publish under %s", observe.MaxLiveInstances, o.stateDir),
-				Hint:     "pass --instance or --role to select one instance explicitly",
-			})
-		}
+	views, truncated, viewFindings, err := loadInstanceViews(o.stateDir, o.instanceID)
+	if err != nil {
+		return statusData{}, err
 	}
+	data.Coverage.TruncatedDiscovery = truncated
+	data.Findings = append(data.Findings, viewFindings...)
 	nowMS := o.nowMS()
 	data.GeneratedWallMS = nowMS
 	data.GeneratedUTC = time.UnixMilli(nowMS).UTC().Format(time.RFC3339)
@@ -405,9 +412,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 		data.Instances = append(data.Instances, inst)
 		primaryCount++
 	}
-	if o.all && len(retainedInstances) > 0 {
-		data.Instances = append(data.Instances, retainedInstances...)
-	}
+	data.Instances = append(data.Instances, retainedInstances...)
 	if retained.Total > 0 {
 		data.Retained = retained
 	}
@@ -435,7 +440,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 			data.Topology.Ambiguity = append(data.Topology.Ambiguity,
 				fmt.Sprintf("a local database exists at %s while %s; the hub owns the live data and this file is not it", o.dbPath, reason))
 		}
-	} else if setup.HasServiceReceipt(o.setupState, true) {
+	} else if setup.HubService.HasReceipt(o.setupState) {
 		if _, err := os.Stat(filepath.Join(o.setupState, "join", "observe")); err == nil {
 			data.Topology.Ambiguity = append(data.Topology.Ambiguity,
 				"this state directory also holds a hub service receipt; the hub's devices publish under its own join state directories")
@@ -495,6 +500,7 @@ func buildStatus(ctx context.Context, o statusOptions) (statusData, error) {
 			slices.Sort(data.Coverage.Present)
 		}
 	}
+	data.Replica = replicaStatus(o.setupState, time.UnixMilli(o.nowMS()))
 	switch {
 	case len(views) > 0 && len(allInstances) == 0:
 		data.Coverage.Missing = append(data.Coverage.Missing, "instances")
@@ -527,39 +533,11 @@ func isTerminatedStatus(inst statusInstance) bool {
 }
 
 func isEphemeralRoles(roles []string) bool {
-	if len(roles) == 0 {
-		return false
-	}
-	for _, r := range roles {
-		if r != string(observe.RoleMCP) {
-			return false
-		}
-	}
-	return true
+	return everyRole(roles, func(role string) bool { return role == string(observe.RoleMCP) })
 }
 
-func allRolesCovered(roles []string, liveByRole map[string][]string) bool {
-	if len(roles) == 0 {
-		return false
-	}
-	for _, r := range roles {
-		if len(liveByRole[r]) == 0 {
-			return false
-		}
-	}
-	return true
-}
-
-func allRolesMarked(roles []string, seen map[string]bool) bool {
-	if len(roles) == 0 {
-		return false
-	}
-	for _, r := range roles {
-		if !seen[r] {
-			return false
-		}
-	}
-	return true
+func everyRole(roles []string, holds func(string) bool) bool {
+	return len(roles) > 0 && !slices.ContainsFunc(roles, func(role string) bool { return !holds(role) })
 }
 
 func hasLiveDaemon(liveByRole map[string][]string) bool {
@@ -584,16 +562,13 @@ func hasConfiguredServiceForRoles(roles []string, services []statusService) bool
 }
 
 func isRetainedStatusInstance(inst statusInstance, liveByRole map[string][]string, services []statusService, unreplacedDeadSeen map[string]bool) bool {
-	if isEphemeralRoles(inst.Roles) {
-		return true
-	}
-	if allRolesCovered(inst.Roles, liveByRole) {
+	if isEphemeralRoles(inst.Roles) || everyRole(inst.Roles, func(role string) bool { return len(liveByRole[role]) > 0 }) {
 		return true
 	}
 	if inst.Stopped && hasLiveDaemon(liveByRole) && !hasConfiguredServiceForRoles(inst.Roles, services) {
 		return true
 	}
-	return allRolesMarked(inst.Roles, unreplacedDeadSeen)
+	return everyRole(inst.Roles, func(role string) bool { return unreplacedDeadSeen[role] })
 }
 
 func firstRoleName(roles []string) string {
@@ -650,17 +625,14 @@ func statusServices(ctx context.Context, o statusOptions) []statusService {
 		state = o.setupState
 	}
 	var out []statusService
-	for _, hub := range []bool{false, true} {
-		if !setup.HasServiceReceipt(state, hub) {
+	for _, kind := range []setup.ServiceKind{setup.MemoryService, setup.HubService} {
+		if !kind.HasReceipt(state) {
 			continue
 		}
-		entry := statusService{Name: "service"}
-		if hub {
-			entry.Name = "hub-service"
-		}
+		entry := statusService{Name: kind.Component}
 		service, err := setup.ControlService(ctx, setup.ServiceActionStatus, setup.ServiceControlOptions{
 			State:         state,
-			Hub:           hub,
+			Kind:          kind,
 			LoadedService: o.loadedRun,
 			RunService:    o.checkRun,
 		})
@@ -820,14 +792,7 @@ func statusBacklogFromGauges(gauges map[string]float64) *statusBacklog {
 	if hasTail {
 		backlog.PartialTailBytes = &tail
 	}
-	for key, value := range gauges {
-		if after, ok := strings.CutPrefix(key, "upload_backlog_bytes{agent="); ok {
-			if backlog.UploadBytes == nil {
-				backlog.UploadBytes = map[string]float64{}
-			}
-			backlog.UploadBytes[strings.TrimSuffix(after, "}")] = value
-		}
-	}
+	backlog.UploadBytes = statusAgentGauge(gauges, "upload_backlog_bytes")
 	return backlog
 }
 
@@ -1029,6 +994,9 @@ func writeStatusText(w io.Writer, data statusData) {
 	meta = append(meta, [2]string{"Storage", formatStatusStorage(s, data)})
 	if data.RemoteHub != nil {
 		meta = append(meta, formatRemoteHubRows(s, *data.RemoteHub)...)
+	}
+	if data.Replica != nil {
+		meta = append(meta, formatReplicaRow(s, *data.Replica))
 	}
 	if len(data.Topology.Services) > 0 {
 		parts := make([]string, 0, len(data.Topology.Services))
@@ -1360,17 +1328,7 @@ func resolveRemoteStatusJoinState(o statusOptions) string {
 }
 
 func fetchRemoteHubStatus(ctx context.Context, joinState string) (remoteStatusFetchResult, error) {
-	cred, err := device.LoadCredential(joinState)
-	if errors.Is(err, fs.ErrNotExist) {
-		return remoteStatusFetchResult{}, fmt.Errorf("this state directory holds no pairing credential; run ohya join first")
-	}
-	if err != nil {
-		return remoteStatusFetchResult{}, err
-	}
-	hubAddr, err := device.LoadHubAddress(joinState)
-	if errors.Is(err, fs.ErrNotExist) {
-		return remoteStatusFetchResult{}, fmt.Errorf("this state directory holds no hub address; run ohya join with an ohya1 code once to save it")
-	}
+	cred, hubAddr, err := loadJoinedHub(joinState)
 	if err != nil {
 		return remoteStatusFetchResult{}, err
 	}
@@ -1378,9 +1336,7 @@ func fetchRemoteHubStatus(ctx context.Context, joinState string) (remoteStatusFe
 	defer cancel()
 	node := address.NewDevice(address.DeviceOptions{})
 	defer func() {
-		drainCtx, drainCancel := context.WithTimeout(context.Background(), time.Second)
-		_ = node.Drain(drainCtx)
-		drainCancel()
+		drainDevice(node)
 		_ = node.Close()
 	}()
 	dial := func(ctx context.Context) (net.Conn, error) {
@@ -1402,8 +1358,5 @@ func fetchRemoteHubStatus(ctx context.Context, joinState string) (remoteStatusFe
 		}
 		res.RelayRegion = report.RegionCode
 	}
-	if err != nil {
-		return res, err
-	}
-	return res, nil
+	return res, err
 }

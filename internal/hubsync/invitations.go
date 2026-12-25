@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"time"
 )
@@ -44,11 +43,7 @@ func (r InvitationRequest) valid() bool {
 }
 
 func readInvitationPayload(fr *frameReader, limit int, dst any) error {
-	n, err := fr.u32()
-	if err != nil {
-		return err
-	}
-	raw, err := fr.bytes(n, limit, "invitation payload")
+	raw, err := fr.bytes32(limit, "invitation payload")
 	if err != nil {
 		return err
 	}
@@ -66,35 +61,21 @@ func writeInvitationPayload(w io.Writer, marker byte, limit int, value any) erro
 	if len(raw) > limit {
 		return ErrTooLarge
 	}
-	return writePayload(w, marker, raw)
+	return writePayload(w, marker, "invitation payload", raw)
 }
 
-func readInvitationRequest(fr *frameReader) (InvitationRequest, error) {
+func readInvitationRequest(fr *frameReader) (*InvitationRequest, error) {
 	var req InvitationRequest
 	err := readInvitationPayload(fr, maxInvitationRequest, &req)
-	return req, err
+	return &req, err
 }
 
-func readInvitationReply(r io.Reader) (InvitationReply, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
-	if err != nil {
-		return InvitationReply{}, err
-	}
-	switch marker {
-	case markerInvitationReply:
+func readInvitationReply(r io.Reader) (InvitationReply, *Error, error) {
+	return readReply(r, markerInvitationReply, "invitation reply", func(fr *frameReader) (InvitationReply, error) {
 		var reply InvitationReply
 		err := readInvitationPayload(fr, maxInvitationReply, &reply)
 		return reply, err
-	case markerError:
-		refusal, err := readErrorFrame(fr)
-		if err != nil {
-			return InvitationReply{}, err
-		}
-		return InvitationReply{}, refusal
-	default:
-		return InvitationReply{}, fmt.Errorf("hubsync: bad invitation reply marker %q", marker)
-	}
+	})
 }
 
 func (e *Endpoint) handleInvitation(ctx context.Context, w io.Writer, deviceID string, req InvitationRequest) bool {
@@ -120,36 +101,14 @@ func (e *Endpoint) handleInvitation(ctx context.Context, w io.Writer, deviceID s
 func (c *RemoteClient) invitation(ctx context.Context, req InvitationRequest) (InvitationReply, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-
-	var caps Capabilities
-	var refusal *Error
-	err := c.roundTrip(ctx,
-		func(w io.Writer) error { return WriteCapabilities(w, CapRemoteInvites) },
-		func(r io.Reader) error {
-			var err error
-			caps, refusal, err = ReadWelcome(r)
-			return err
-		})
-	if err != nil {
+	if err := c.require(ctx, CapRemoteInvites, ErrRemoteInviteUnsupported); err != nil {
 		return InvitationReply{}, err
 	}
-	if refusal != nil {
-		if refusal.Code == CodeMalformed {
-			return InvitationReply{}, ErrRemoteInviteUnsupported
-		}
-		return InvitationReply{}, refusal
+	reply, refusal, err := exchange(ctx, c,
+		func(w io.Writer) error { return writeInvitationPayload(w, markerInvitation, maxInvitationRequest, req) }, readInvitationReply)
+	if err == nil && refusal != nil {
+		err = refusal
 	}
-	if caps&CapRemoteInvites == 0 {
-		return InvitationReply{}, ErrRemoteInviteUnsupported
-	}
-	var reply InvitationReply
-	err = c.roundTrip(ctx,
-		func(w io.Writer) error { return writeInvitationPayload(w, markerInvitation, maxInvitationRequest, req) },
-		func(r io.Reader) error {
-			var err error
-			reply, err = readInvitationReply(r)
-			return err
-		})
 	return reply, err
 }
 

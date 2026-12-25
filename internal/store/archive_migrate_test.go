@@ -183,6 +183,58 @@ func TestCompactRebuildRefusesInsufficientSpace(t *testing.T) {
 	}
 }
 
+func TestArchiveCopyRefusesLessSpaceThanItsPeak(t *testing.T) {
+	ctx := context.Background()
+	tmp := t.TempDir()
+	plainPath := filepath.Join(tmp, "hub.db")
+	archivePath := filepath.Join(tmp, "archive.db")
+	const deviceID = "0123456789abcdef0123456789abc005"
+	hub, err := Open(ctx, plainPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := hub.RegisterSource(ctx, "src-space", deviceID, "claude-code", "/space.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	offset := int64(0)
+	for batch := range 20 {
+		var events []Event
+		for record := range 50 {
+			e := mkEvent(offset, rawUser(strings.Repeat(fmt.Sprintf("word%d of%d ", batch*record, record), 200)))
+			offset += int64(len(e.RawJSON)) + 1
+			events = append(events, e)
+		}
+		mustIngestAs(t, hub, deviceID, Batch{SourceID: "src-space", Events: events})
+	}
+	if err := hub.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CompactRebuildArchive(ctx, plainPath, archivePath, ArchiveRebuildOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name string
+		copy func(context.Context, string, string, ArchiveRebuildOptions) (ArchiveSpaceReport, error)
+	}{
+		{"rebuild", CompactRebuildArchive},
+		{"export", ExportUnpackedArchive},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, err := tc.copy(ctx, archivePath, filepath.Join(tmp, tc.name+".db"), ArchiveRebuildOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = tc.copy(ctx, archivePath, filepath.Join(tmp, tc.name+"-low.db"), ArchiveRebuildOptions{
+				SpaceMarginBytes: 1,
+				FreeBytesFn:      func(string) (uint64, error) { return uint64(report.PeakDestinationBytes) - 1, nil },
+			})
+			if !errors.Is(err, ErrArchiveSpace) {
+				t.Fatalf("a disk one byte below the peak of %d bytes gave %v, want ErrArchiveSpace", report.PeakDestinationBytes, err)
+			}
+		})
+	}
+}
+
 func TestCompactRebuildAndRollbackExportAfterNewCommits(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()

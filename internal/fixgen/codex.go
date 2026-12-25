@@ -44,12 +44,7 @@ func newCodexThread(c Corpus, rng *rand.Rand, idx int) *codexGen {
 		seed:   c.seed(),
 		baseMS: int64(idx) * 86_400_000 / 3,
 	}
-	if c.SubagentsPerSession > 0 {
-		g.subagents = int(rng.Float64() * 2 * c.SubagentsPerSession)
-		if g.subagents > 4 {
-			g.subagents = 4
-		}
-	}
+	g.subagents = c.subagentCount(rng)
 	return g
 }
 

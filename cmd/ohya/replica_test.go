@@ -276,8 +276,11 @@ func TestReplicaCLIWorkflowRecallAndMCPBackend(t *testing.T) {
 	}
 
 	var fbErr bytes.Buffer
+	fallbackJoin := t.TempDir()
+	bindJoinState(t, fallbackJoin, "hub-cli-1")
 	res, err := recallQueryWithFallback(context.Background(), failingTransportBackend{}, recallTarget{
 		remote:     true,
+		stateDir:   fallbackJoin,
 		replicaDir: repDir,
 	}, "SELECT count(*) FROM sessions")
 	if err != nil || res.RowCount != 1 {

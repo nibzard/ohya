@@ -1509,6 +1509,16 @@ func seedReplicaState(t *testing.T, repDir string, age time.Duration) {
 	}
 }
 
+func bindJoinState(t *testing.T, joinDir, hubID string) {
+	t.Helper()
+	if err := os.MkdirAll(joinDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := device.SaveHubID(joinDir, hubID); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func seedUnopenableReplica(t *testing.T, repDir string) {
 	t.Helper()
 	if err := os.MkdirAll(repDir, 0o700); err != nil {
@@ -1567,8 +1577,9 @@ func TestRemoteFallbackNamesTheReplica(t *testing.T) {
 			home := t.TempDir()
 			t.Setenv("HOME", home)
 			db := seedRecallDatabase(t)
-			seedFallbackReplica(t, db, filepath.Join(home, ".ohya", "replica"), 72*time.Hour)
 			state := pairedState(t, "0123456789abcdef0123456789abcdef", "device-secret", "hub.example:443")
+			seedFallbackReplica(t, db, replicaDirOfJoinState(state), 72*time.Hour)
+			bindJoinState(t, state, "hub_test")
 			common := []string{"--remote", "--state", state}
 			if asJSON {
 				common = append(common, "--json")
@@ -1668,8 +1679,10 @@ func TestRecallCommandsNameAReplicaThatCannotBeOpened(t *testing.T) {
 	t.Run("the fallback of --remote", func(t *testing.T) {
 		home := t.TempDir()
 		t.Setenv("HOME", home)
-		repDir := filepath.Join(home, ".ohya", "replica")
-		target := recallTarget{remote: true, replicaDir: repDir}
+		joinDir := filepath.Join(home, ".ohya", "join")
+		repDir := replicaDirOfJoinState(joinDir)
+		bindJoinState(t, joinDir, "hub_test")
+		target := recallTarget{remote: true, stateDir: joinDir, replicaDir: repDir}
 		const query = "SELECT count(*) AS n FROM sessions"
 		seedFallbackReplica(t, seedRecallDatabase(t), repDir, 72*time.Hour)
 		res, err := recallQueryWithFallback(t.Context(), failingTransportBackend{}, target, query)

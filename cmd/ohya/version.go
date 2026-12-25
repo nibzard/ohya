@@ -33,11 +33,8 @@ func isVersionArg(arg string) bool {
 func runVersionCommand(args []string, stdout, stderr io.Writer) error {
 	c := newCommandFlags(versionSpec)
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text line (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *asJSON {
 		return versionJSON(stdout)

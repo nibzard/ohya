@@ -2,8 +2,9 @@ package mcpserver
 
 import (
 	"fmt"
-	"github.com/nibzard/ohya/internal/memory"
 	"strings"
+
+	"github.com/nibzard/ohya/internal/memory"
 )
 
 const GuideRecipesURI = "ohya://guides/recipes"

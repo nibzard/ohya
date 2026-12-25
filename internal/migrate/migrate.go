@@ -81,19 +81,18 @@ func stagedNamePatterns() []string {
 }
 
 type Options struct {
-	Endpoint       string
-	HubID          string
-	Token          string
-	DBPath         string
-	StateDir       string
-	StagingDir     string
-	ChunkBytes     int
-	MaxBytesPerSec int64
-	PauseWriters   func(ctx context.Context) error
-	ResumeWriters  func(ctx context.Context) error
-	OnLiveWrite    func(ctx context.Context) error
-	HTTP           *http.Client
-	Resume         bool
+	Endpoint      string
+	HubID         string
+	Token         string
+	DBPath        string
+	StateDir      string
+	StagingDir    string
+	ChunkBytes    int
+	PauseWriters  func(ctx context.Context) error
+	ResumeWriters func(ctx context.Context) error
+	OnLiveWrite   func(ctx context.Context) error
+	HTTP          *http.Client
+	Resume        bool
 }
 
 type PreflightReport struct {
@@ -222,6 +221,9 @@ func Abort(ctx context.Context, opts Options) error {
 	if err := json.Unmarshal(raw, &st); err != nil {
 		return err
 	}
+	if st.HubID != opts.HubID {
+		return fmt.Errorf("migrate: %s records a migration of hub %s, not of hub %s", stateFile, st.HubID, opts.HubID)
+	}
 	httpClient := opts.HTTP
 	if httpClient == nil {
 		httpClient = newHTTPClient()
@@ -261,7 +263,7 @@ func (s *session) start(ctx context.Context, pre PreflightReport) error {
 		return err
 	}
 	snap := filepath.Join(s.opts.StagingDir, seedSnapName)
-	if err := store.BackupWithOptions(ctx, s.opts.DBPath, snap, store.BackupOptions{MaxBytesPerSec: s.opts.MaxBytesPerSec}); err != nil {
+	if err := store.Backup(ctx, s.opts.DBPath, snap, nil); err != nil {
 		return fmt.Errorf("migrate: seed snapshot: %w", err)
 	}
 	seed, err := writeSeedFiles(ctx, snap, filepath.Join(s.opts.StagingDir, seedCompName), filepath.Join(s.opts.StagingDir, seedIndexName))
@@ -437,7 +439,7 @@ func (s *session) snapshotDelta(ctx context.Context, snapName string) (stagedDel
 	}
 	snap := filepath.Join(s.opts.StagingDir, snapName)
 	os.Remove(snap)
-	if err := store.BackupWithOptions(ctx, s.opts.DBPath, snap, store.BackupOptions{MaxBytesPerSec: s.opts.MaxBytesPerSec}); err != nil {
+	if err := store.Backup(ctx, s.opts.DBPath, snap, nil); err != nil {
 		return stagedDelta{}, fmt.Errorf("migrate: %s snapshot: %w", snapName, err)
 	}
 	d, err := writeDelta(ctx, s.opts.StagingDir, snap, indexPath(s.opts.StagingDir, s.st.DeltaSeq), s.st.DeltaSeq+1)

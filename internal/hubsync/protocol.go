@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/workspace"
 )
 
@@ -21,7 +21,7 @@ const (
 	maxMessageLen  = 1024
 	maxSecretLen   = 128
 
-	MaxRecordBytes = claudecode.DefaultMaxRecordBytes
+	MaxRecordBytes = record.DefaultMaxBytes
 
 	MaxBatchBytes = 64 << 20
 
@@ -211,18 +211,42 @@ func (fr *frameReader) i64() (int64, error) {
 }
 
 func (fr *frameReader) str16(max int, what string) (string, error) {
-	n, err := fr.u16()
+	s, err := fr.bytes16(max, what)
 	if err != nil {
 		return "", err
 	}
-	s, err := fr.bytes(uint32(n), max, what)
+	return nonEmpty(s, what)
+}
+
+func (fr *frameReader) str32(max int, what string) (string, error) {
+	s, err := fr.bytes32(max, what)
 	if err != nil {
 		return "", err
 	}
+	return nonEmpty(s, what)
+}
+
+func nonEmpty(s []byte, what string) (string, error) {
 	if len(s) == 0 {
 		return "", fmt.Errorf("hubsync: frame has an empty %s", what)
 	}
 	return string(s), nil
+}
+
+func (fr *frameReader) bytes16(max int, what string) ([]byte, error) {
+	n, err := fr.u16()
+	if err != nil {
+		return nil, err
+	}
+	return fr.bytes(uint32(n), max, what)
+}
+
+func (fr *frameReader) bytes32(max int, what string) ([]byte, error) {
+	n, err := fr.u32()
+	if err != nil {
+		return nil, err
+	}
+	return fr.bytes(n, max, what)
 }
 
 const chunkedPayloadBytes = 64 << 10
@@ -251,97 +275,7 @@ func (fr *frameReader) bytes(n uint32, max int, what string) ([]byte, error) {
 	return buf, nil
 }
 
-func ReadFrame(r io.Reader) (Frame, error) {
-	fr := &frameReader{r: r}
-	marker, err := fr.u8()
-	if err != nil {
-		return Frame{}, err
-	}
-	version, err := fr.u8()
-	if err != nil {
-		return Frame{}, err
-	}
-	if version != ProtocolVersion {
-		return Frame{}, fmt.Errorf("%w: frame carries version %d, want %d",
-			ErrVersion, version, ProtocolVersion)
-	}
-	switch marker {
-	case markerRegistration:
-		reg, err := readRegistration(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Registration: reg}, nil
-	case markerSourceWorkspace:
-		sw, err := readSourceWorkspace(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{SourceWorkspace: sw}, nil
-	case markerBatch:
-		b, err := readBatch(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Batch: b}, nil
-	case markerZBatch:
-		b, err := readZBatch(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Batch: b}, nil
-	case markerCaps:
-		caps, err := fr.u16()
-		if err != nil {
-			return Frame{}, err
-		}
-		if caps == 0 {
-			return Frame{}, fmt.Errorf("hubsync: capability frame offers no capabilities")
-		}
-		c := Capabilities(caps)
-		return Frame{Capabilities: &c}, nil
-	case markerQuery:
-		q, err := readQuery(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Query: q}, nil
-	case markerAnnotate:
-		a, err := readAnnotate(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Annotate: a}, nil
-	case markerWorkspaces:
-		w, err := readWorkspaces(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Workspaces: w}, nil
-	case markerDiagnostics:
-		d, err := readDiagnosticsRequest(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Diagnostics: d}, nil
-	case markerProbes:
-		p, err := readProbes(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Probes: p}, nil
-	case markerInvitation:
-		req, err := readInvitationRequest(fr)
-		if err != nil {
-			return Frame{}, err
-		}
-		return Frame{Invitation: &req}, nil
-	default:
-		return Frame{}, fmt.Errorf("hubsync: bad frame marker %q", marker)
-	}
-}
-
-func replyHead(fr *frameReader) (byte, error) {
+func (fr *frameReader) head(what string) (byte, error) {
 	marker, err := fr.u8()
 	if err != nil {
 		return 0, err
@@ -351,10 +285,70 @@ func replyHead(fr *frameReader) (byte, error) {
 		return 0, err
 	}
 	if version != ProtocolVersion {
-		return 0, fmt.Errorf("%w: reply carries version %d, want %d",
-			ErrVersion, version, ProtocolVersion)
+		return 0, fmt.Errorf("%w: %s carries version %d, want %d", ErrVersion, what, version, ProtocolVersion)
 	}
 	return marker, nil
+}
+
+func ReadFrame(r io.Reader) (Frame, error) {
+	fr := &frameReader{r: r}
+	marker, err := fr.head("frame")
+	if err != nil {
+		return Frame{}, err
+	}
+	var f Frame
+	switch marker {
+	case markerRegistration:
+		f.Registration, err = readRegistration(fr)
+	case markerSourceWorkspace:
+		f.SourceWorkspace, err = readSourceWorkspace(fr)
+	case markerBatch:
+		f.Batch, err = readBatch(fr)
+	case markerZBatch:
+		f.Batch, err = readZBatch(fr)
+	case markerCaps:
+		f.Capabilities, err = readCapabilities(fr)
+	case markerQuery:
+		f.Query, err = readQuery(fr)
+	case markerAnnotate:
+		f.Annotate, err = readAnnotate(fr)
+	case markerWorkspaces:
+		f.Workspaces, err = readWorkspaces(fr)
+	case markerDiagnostics:
+		f.Diagnostics, err = readDiagnosticsRequest(fr)
+	case markerProbes:
+		f.Probes, err = readProbes(fr)
+	case markerInvitation:
+		f.Invitation, err = readInvitationRequest(fr)
+	default:
+		err = fmt.Errorf("hubsync: bad frame marker %q", marker)
+	}
+	if err != nil {
+		return Frame{}, err
+	}
+	return f, nil
+}
+
+func readReply[T any](r io.Reader, want byte, name string, read func(*frameReader) (T, error)) (T, *Error, error) {
+	var none T
+	fr := &frameReader{r: r}
+	marker, err := fr.head("reply")
+	if err != nil {
+		return none, nil, err
+	}
+	switch marker {
+	case want:
+		reply, err := read(fr)
+		if err != nil {
+			return none, nil, err
+		}
+		return reply, nil, nil
+	case markerError:
+		refusal, err := readErrorFrame(fr)
+		return none, refusal, err
+	default:
+		return none, nil, fmt.Errorf("hubsync: bad %s marker %q", name, marker)
+	}
 }
 
 func readErrorFrame(fr *frameReader) (*Error, error) {
@@ -362,11 +356,7 @@ func readErrorFrame(fr *frameReader) (*Error, error) {
 	if err != nil {
 		return nil, err
 	}
-	msgLen, err := fr.u16()
-	if err != nil {
-		return nil, err
-	}
-	msg, err := fr.bytes(uint32(msgLen), maxMessageLen, "error message")
+	msg, err := fr.bytes16(maxMessageLen, "error message")
 	if err != nil {
 		return nil, err
 	}
@@ -394,76 +384,67 @@ func checkFields(frame string, fields []boundedField) error {
 	return nil
 }
 
+var errNoCapabilities = errors.New("hubsync: capability frame offers no capabilities")
+
 func WriteCapabilities(w io.Writer, caps Capabilities) error {
 	if caps == 0 {
-		return fmt.Errorf("hubsync: capability frame offers no capabilities")
+		return errNoCapabilities
 	}
 	head := []byte{markerCaps, ProtocolVersion}
 	head = binary.BigEndian.AppendUint16(head, uint16(caps))
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write capabilities: %w", err)
-	}
-	return nil
+	return writeFrame(w, "capabilities", head)
 }
 
 func WriteWelcome(w io.Writer, caps Capabilities) error {
 	head := []byte{markerWelcome, ProtocolVersion}
 	head = binary.BigEndian.AppendUint16(head, uint16(caps))
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write welcome: %w", err)
-	}
-	return nil
+	return writeFrame(w, "welcome", head)
 }
 
 func ReadWelcome(r io.Reader) (Capabilities, *Error, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
-	if err != nil {
-		return 0, nil, err
-	}
-	switch marker {
-	case markerWelcome:
+	return readReply(r, markerWelcome, "welcome", func(fr *frameReader) (Capabilities, error) {
 		caps, err := fr.u16()
-		if err != nil {
-			return 0, nil, err
-		}
-		return Capabilities(caps), nil, nil
-	case markerError:
-		perr, err := readErrorFrame(fr)
-		if err != nil {
-			return 0, nil, err
-		}
-		return 0, perr, nil
-	default:
-		return 0, nil, fmt.Errorf("hubsync: bad welcome marker %q", marker)
+		return Capabilities(caps), err
+	})
+}
+
+func readCapabilities(fr *frameReader) (*Capabilities, error) {
+	n, err := fr.u16()
+	if err != nil {
+		return nil, err
 	}
+	if n == 0 {
+		return nil, errNoCapabilities
+	}
+	caps := Capabilities(n)
+	return &caps, nil
 }
 
 func WriteError(w io.Writer, code ErrorCode, msg string) error {
 	head := []byte{markerError, ProtocolVersion, byte(code)}
-	msg = truncate(msg, maxMessageLen)
-	head = appendLen16(head, msg)
-	head = append(head, msg...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write error frame: %w", err)
+	head = appendStr16(head, truncate(msg, maxMessageLen))
+	return writeFrame(w, "error frame", head)
+}
+
+func writeFrame(w io.Writer, what string, frame []byte) error {
+	if _, err := w.Write(frame); err != nil {
+		return fmt.Errorf("hubsync: write %s: %w", what, err)
 	}
 	return nil
 }
 
-func writePayload(w io.Writer, marker byte, payload []byte) error {
-	head := []byte{marker, ProtocolVersion}
-	var length [4]byte
-	binary.BigEndian.PutUint32(length[:], uint32(len(payload)))
-	head = append(head, length[:]...)
-	head = append(head, payload...)
-	_, err := w.Write(head)
-	return err
+func writePayload(w io.Writer, marker byte, what string, payload []byte) error {
+	return writeFrame(w, what, appendStr32([]byte{marker, ProtocolVersion}, payload))
 }
 
-func appendLen16(buf []byte, s string) []byte {
-	var l [2]byte
-	binary.BigEndian.PutUint16(l[:], uint16(len(s)))
-	return append(buf, l[:]...)
+func appendStr16(buf []byte, s string) []byte {
+	buf = binary.BigEndian.AppendUint16(buf, uint16(len(s)))
+	return append(buf, s...)
+}
+
+func appendStr32[S string | []byte](buf []byte, s S) []byte {
+	buf = binary.BigEndian.AppendUint32(buf, uint32(len(s)))
+	return append(buf, s...)
 }
 
 func truncate(s string, max int) string {

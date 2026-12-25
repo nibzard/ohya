@@ -637,25 +637,8 @@ func planFlowSources(flow *patternFlow, at int) []int {
 }
 
 func TestPlanSmallParts(t *testing.T) {
-	keywords := map[string]string{
-		"SELECT 1":                         "SELECT",
-		"  select 1":                       "SELECT",
-		"\n\tPRAGMA table_info(events)":    "PRAGMA",
-		"-- comment\nSELECT 1":             "SELECT",
-		"/* block */ SELECT 1":             "SELECT",
-		"/* a */ /* b */ EXPLAIN SELECT 1": "EXPLAIN",
-		"/* unterminated":                  "",
-		"-- only a comment":                "",
-		"":                                 "",
-		"   ":                              "",
-		"EXPLAINED SELECT 1":               "EXPLAINED",
-	}
-	for query, want := range keywords {
-		if got := firstKeyword(query); got != want {
-			t.Errorf("first keyword of %q = %q, want %q", query, got, want)
-		}
-	}
 	planned := map[string]bool{
+		"": true, "/* unterminated": true, "EXPLAINED SELECT 1": true, "/* a */ /* b */ EXPLAIN SELECT 1": false,
 		"SELECT 1": true, "explain select 1": false, "PRAGMA table_info(events)": false,
 		" /* x */ pragma table_xinfo(events)": false, "-- note\nSELECT 1": true, "WITH t AS (SELECT 1) SELECT * FROM t": true,
 	}

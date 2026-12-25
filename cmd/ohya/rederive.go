@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -33,19 +32,16 @@ func runRederiveCommand(args []string, stdout, stderr io.Writer) error {
 }
 
 func runRederive(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
-	}
-	c := newCommandFlags(rederiveSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path` to re-derive; the command never creates it")
-	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	c := newCommandFlags(rederiveSpec)
+	db := c.fs.String("db", defaultDB,
+		"hub database `path` to re-derive; the command never creates it")
+	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
+		return err
 	}
 	if err := requireHubDatabase(*db); err != nil {
 		return jsonFailurePrint(*asJSON, stdout, rederiveSpec.name, err)

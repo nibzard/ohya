@@ -205,7 +205,7 @@ func setupServiceHarness(t *testing.T) (run func(extra ...string) string, state 
 	}
 	t.Cleanup(func() { serviceRunnersHook = previous })
 	binary := childRunWrapper(t, t.TempDir())
-	service, err := setup.ServicePlan(runtime.GOOS, home, state, binary, nil)
+	service, err := setup.MemoryService.Plan(runtime.GOOS, home, state, binary, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

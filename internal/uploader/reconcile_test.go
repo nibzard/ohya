@@ -230,11 +230,17 @@ func TestReconcileBlocksAFileThatNoLongerHoldsTheAcknowledgedBytes(t *testing.T)
 }
 
 type badCursorHub struct {
+	probeOnly   atomic.Value
 	t           *testing.T
 	ln          net.Listener
 	caps        hubsync.Capabilities
 	ackCursor   atomic.Int64
 	probeCursor atomic.Int64
+}
+
+func (h *badCursorHub) overrides(sourceID string) bool {
+	only, ok := h.probeOnly.Load().(string)
+	return !ok || only == sourceID
 }
 
 func serveBadCursorHub(t *testing.T, caps hubsync.Capabilities) *badCursorHub {
@@ -280,8 +286,8 @@ func (h *badCursorHub) serve(c net.Conn) {
 		case frame.Probes != nil:
 			entries := make([]store.SourceProbe, len(frame.Probes.SourceIDs))
 			cur := h.probeCursor.Load()
-			for i := range entries {
-				if cur >= 0 {
+			for i, id := range frame.Probes.SourceIDs {
+				if cur >= 0 && h.overrides(id) {
 					entries[i] = store.SourceProbe{Status: hubsync.ProbeKnown, Cursor: cur}
 				} else {
 					entries[i] = store.SourceProbe{Status: hubsync.ProbeKnown}
@@ -292,7 +298,7 @@ func (h *badCursorHub) serve(c net.Conn) {
 			b := frame.Batch
 			if len(b.Records) == 0 {
 				cur := b.Start
-				if override := h.probeCursor.Load(); override >= 0 {
+				if override := h.probeCursor.Load(); override >= 0 && h.overrides(b.SourceID) {
 					cur = override
 				}
 				_ = hubsync.WriteAck(c, hubsync.Ack{Cursor: cur})
@@ -355,7 +361,7 @@ func TestSyncSourceRejectsAckBeyondBatchEnd(t *testing.T) {
 	}
 }
 
-func TestReconcileRejectsProbeCursorBeyondPolledEnd(t *testing.T) {
+func TestProbeCursorBeyondPolledEndHoldsOnlyItsSource(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		caps hubsync.Capabilities
@@ -369,7 +375,6 @@ func TestReconcileRejectsProbeCursorBeyondPolledEnd(t *testing.T) {
 			f.dialer.point(h.ln.Addr().String())
 			a := filepath.Join(f.dir, "a.jsonl")
 			one := line(sessA, "one")
-			two := line(sessA, "two")
 			writeFile(t, a, one)
 			f.mustSync()
 			if err := f.up.Close(); err != nil {
@@ -377,25 +382,33 @@ func TestReconcileRejectsProbeCursorBeyondPolledEnd(t *testing.T) {
 			}
 
 			f.up = f.newUploader(Options{})
-			appendFile(t, a, two)
+			appendFile(t, a, line(sessA, "two"))
 			polledEnd := size(t, a)
 			h.probeCursor.Store(polledEnd + 1)
+			held, err := f.up.watcher.Poll([]string{a})
+			if err != nil || len(held) != 1 {
+				t.Fatalf("Poll = %+v, %v; want one outcome", held, err)
+			}
+			h.probeOnly.Store(held[0].SourceID)
+			b := filepath.Join(f.dir, "b.jsonl")
+			writeFile(t, b, line(sessB, "other source"))
 
-			_, err := f.sync()
-			if !errors.Is(err, ErrDisconnected) || !strings.Contains(err.Error(), "outside [0,") {
-				t.Fatalf("Sync error = %v; want ErrDisconnected reporting out-of-range probe cursor", err)
+			for pass := range 2 {
+				if _, err := f.sync(); err != nil {
+					t.Fatalf("pass %d: Sync error = %v; a source that the hub holds past the file end must not stop the other sources", pass, err)
+				}
 			}
 			if got, want := f.checkpoint(a), int64(len(one)); got != want {
 				t.Fatalf("checkpoint = %d; want %d without advancing past polled end", got, want)
 			}
-			if f.up.conn != nil {
-				t.Fatal("connection remained open after out-of-range probe cursor")
+			if got, want := f.checkpoint(b), size(t, b); got != want {
+				t.Fatalf("checkpoint of the other source = %d; want %d", got, want)
 			}
-			if got := f.obs.Counter("upload_failures", "read"); got != 1 {
-				t.Fatalf("read failures = %d; want 1", got)
+			if got := f.obs.Counter("upload_failures", "checkpoint"); got < 2 {
+				t.Fatalf("checkpoint failures = %d; want at least one for each pass", got)
 			}
-			if len(f.up.ready) != 0 {
-				t.Fatalf("ready map = %+v; want empty after rejected probe cursor", f.up.ready)
+			if n := strings.Count(f.log.String(), "past the end"); n != 1 {
+				t.Fatalf("the log reports the held source %d times, want once:\n%s", n, f.log.String())
 			}
 
 			h.probeCursor.Store(int64(len(one)))
@@ -407,25 +420,24 @@ func TestReconcileRejectsProbeCursorBeyondPolledEnd(t *testing.T) {
 			}
 		})
 	}
+}
 
-	t.Run("direct reconcile bounds", func(t *testing.T) {
-		f := newFixture(t, Options{})
-		a := filepath.Join(f.dir, "a.jsonl")
-		one := line(sessA, "one")
-		writeFile(t, a, one)
-		outcomes, err := f.up.watcher.Poll([]string{a})
-		if err != nil || len(outcomes) != 1 {
-			t.Fatalf("Poll = %+v, %v; want one outcome", outcomes, err)
-		}
-		o := outcomes[0]
-		for _, bad := range []int64{-1, o.End + 1} {
-			cursor, ok, err := f.up.reconcile(context.Background(), o, bad)
-			if ok || cursor != 0 || !errors.Is(err, ErrDisconnected) {
-				t.Fatalf("reconcile(%d) = %d, %v, %v; want 0, false, ErrDisconnected", bad, cursor, ok, err)
-			}
-		}
-		if got := f.checkpoint(a); got != 0 {
-			t.Fatalf("checkpoint = %d; want 0", got)
-		}
-	})
+func TestReconcileNeverMovesTheCheckpointOutOfTheFile(t *testing.T) {
+	f := newFixture(t, Options{})
+	a := filepath.Join(f.dir, "a.jsonl")
+	writeFile(t, a, line(sessA, "one"))
+	outcomes, err := f.up.watcher.Poll([]string{a})
+	if err != nil || len(outcomes) != 1 {
+		t.Fatalf("Poll = %+v, %v; want one outcome", outcomes, err)
+	}
+	o := outcomes[0]
+	if cursor, ok, err := f.up.reconcile(context.Background(), o, -1); ok || cursor != 0 || !errors.Is(err, ErrDisconnected) {
+		t.Fatalf("reconcile(-1) = %d, %v, %v; want 0, false, ErrDisconnected", cursor, ok, err)
+	}
+	if cursor, ok, err := f.up.reconcile(context.Background(), o, o.End+1); ok || cursor != 0 || err != nil {
+		t.Fatalf("reconcile(%d) = %d, %v, %v; want 0, false, nil", o.End+1, cursor, ok, err)
+	}
+	if got := f.checkpoint(a); got != 0 {
+		t.Fatalf("checkpoint = %d; want 0", got)
+	}
 }

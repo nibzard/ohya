@@ -14,6 +14,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/observe/observertest"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/watch"
 )
@@ -39,7 +40,7 @@ func TestRunIngestObserverMeasuresPassesAndIdleIO(t *testing.T) {
 			roots:          []agentRoot{{agent: claudecode.AgentName, flag: "claude-root", dirs: []agentDir{{dir: root}}}},
 			interval:       time.Second,
 			once:           true,
-			maxRecordBytes: claudecode.DefaultMaxRecordBytes,
+			maxRecordBytes: record.DefaultMaxBytes,
 			stdout:         io.Discard,
 			stderr:         io.Discard,
 			observer:       obs,
@@ -219,7 +220,7 @@ func TestMultiAgentIngestSumsWatchGaugesAcrossAgents(t *testing.T) {
 			{agent: antigravity.AgentName, flag: "antigravity-root", dirs: []agentDir{{dir: agyRoot}}},
 		},
 		once:           true,
-		maxRecordBytes: claudecode.DefaultMaxRecordBytes,
+		maxRecordBytes: record.DefaultMaxBytes,
 		stdout:         io.Discard,
 		stderr:         io.Discard,
 		observer:       obs,
@@ -270,7 +271,7 @@ func TestIngestPublishesCompletedIdlePass(t *testing.T) {
 	if err := runIngest(t.Context(), ingestOptions{
 		dbPath: filepath.Join(dir, "hub.db"), stateDir: dir,
 		roots:      []agentRoot{{agent: claudecode.AgentName, dirs: []agentDir{{dir: dir}}}},
-		allowEmpty: true, once: true, maxRecordBytes: claudecode.DefaultMaxRecordBytes,
+		allowEmpty: true, once: true, maxRecordBytes: record.DefaultMaxBytes,
 		stdout: io.Discard, stderr: io.Discard, observer: recorder,
 	}); err != nil {
 		t.Fatal(err)

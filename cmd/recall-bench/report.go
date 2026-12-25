@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -87,17 +89,20 @@ func buildReport(records []runRecord, questions []Question, opts benchOptions) s
 	}
 
 	fmt.Fprintf(&b, "\n## Tier summary (success fraction over all repeats)\n\n")
-	tiers := uniqueTiers(questions)
+	tierOf := map[string]string{}
+	for _, q := range questions {
+		tierOf[q.Key] = q.Tier
+	}
 	fmt.Fprintf(&b, "| tier | %s |\n", strings.Join(arms, " | "))
 	seps := make([]string, len(arms)+1)
 	for i := range seps {
 		seps[i] = "---"
 	}
 	fmt.Fprintf(&b, "|%s|\n", strings.Join(seps, "|"))
-	for _, tier := range tiers {
+	for _, tier := range tierOrder(questions) {
 		cells := make([]string, 0, len(arms))
 		for _, arm := range arms {
-			cells = append(cells, tierFractions(records, questions, tier, arm))
+			cells = append(cells, fraction(selectRecords(records, tierOf, tier, arm)))
 		}
 		fmt.Fprintf(&b, "| %s | %s |\n", tier, strings.Join(cells, " | "))
 	}
@@ -185,85 +190,24 @@ func verdictSummary(rs []runRecord) string {
 	for _, r := range rs {
 		counts[r.Verdict]++
 	}
-	if len(counts) == 1 {
-		for v, n := range counts {
-			return fmt.Sprintf("%d %s", n, v)
-		}
-	}
 	var parts []string
-	for _, v := range sortedVerdicts(counts) {
+	for _, v := range sortedKeys(counts) {
 		parts = append(parts, fmt.Sprintf("%d %s", counts[v], v))
 	}
 	return strings.Join(parts, ", ")
 }
 
-func sortedVerdicts(counts map[string]int) []string {
-	out := make([]string, 0, len(counts))
-	for v := range counts {
-		out = append(out, v)
-	}
-	sort.Strings(out)
-	return out
-}
-
-func tierFractions(records []runRecord, questions []Question, tier, arm string) string {
-	var rs []runRecord
-	for _, r := range records {
-		if r.Arm != arm {
-			continue
-		}
-		if q, ok := questionByKey(questions, r.Question); ok && q.Tier == tier {
-			rs = append(rs, r)
-		}
-	}
-	if len(rs) == 0 {
-		return "-"
-	}
-	success := 0
-	for _, r := range rs {
-		if r.Verdict == "correct" || r.Verdict == "negative-correct" {
-			success++
-		}
-	}
-	return fmt.Sprintf("%d/%d", success, len(rs))
-}
-
-func questionByKey(questions []Question, key string) (Question, bool) {
-	for _, q := range questions {
-		if q.Key == key {
-			return q, true
-		}
-	}
-	return Question{}, false
-}
-
-func uniqueTiers(questions []Question) []string {
-	seen := map[string]bool{}
-	var out []string
-	for _, q := range questions {
-		if !seen[q.Tier] {
-			seen[q.Tier] = true
-			out = append(out, q.Tier)
-		}
-	}
-	sort.Strings(out)
-	return out
-}
-
 func uniqueModels(records []runRecord) []string {
 	seen := map[string]bool{}
-	var out []string
 	for _, r := range records {
-		if r.Model != "" && !seen[r.Model] {
+		if r.Model != "" {
 			seen[r.Model] = true
-			out = append(out, r.Model)
 		}
 	}
-	sort.Strings(out)
-	if len(out) == 0 {
+	if len(seen) == 0 {
 		return []string{"(none recorded)"}
 	}
-	return out
+	return sortedKeys(seen)
 }
 
 func mapTo[T any](rs []runRecord, f func(runRecord) T) []T {
@@ -291,10 +235,5 @@ func medianInt(xs []int64) string {
 }
 
 func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
+	return slices.Sorted(maps.Keys(m))
 }

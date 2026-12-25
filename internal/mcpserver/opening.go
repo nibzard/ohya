@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/nibzard/ohya/internal/memory"
 	"sync"
 	"time"
 
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -81,8 +81,6 @@ func (o *Opening) state() (Backend, bool, error) {
 		return o.backend, true, nil
 	case openingFailed:
 		return nil, true, o.err
-	case openingClosed:
-		return nil, true, ErrClosed
 	default:
 		return nil, true, ErrClosed
 	}

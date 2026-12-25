@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 
 	"github.com/nibzard/ohya/internal/store"
@@ -53,12 +52,12 @@ var sourcesReallowSpec = commandSpec{
 }
 
 func runSourcesReallow(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(sourcesReallowSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+	db := c.fs.String("db", defaultDB,
 		"hub database `path`")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
 	if err := c.parse(args, stdout); err != nil {
@@ -113,12 +112,12 @@ var sourcesReconcilePurgeSpec = commandSpec{
 }
 
 func runSourcesReconcilePurge(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(sourcesReconcilePurgeSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"), "hub database `path`")
+	db := c.fs.String("db", defaultDB, "hub database `path`")
 	deviceID := c.fs.String("device-id", "", "owning device `id`")
 	agent := c.fs.String("agent", "", "agent `name`")
 	path := c.fs.String("path", "", "source file `path`")

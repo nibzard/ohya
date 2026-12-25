@@ -3,18 +3,8 @@ package store
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 )
-
-type EventPayload struct {
-	ID           int64
-	SessionID    string
-	SourceID     string
-	SourceOffset int64
-	Text         sql.NullString
-	RawJSON      string
-}
 
 type queryRunner interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
@@ -34,9 +24,7 @@ const (
  ORDER BY id`
 	rederivePageQuery = `SELECT id, source_offset, session_id, text, duplicate_of, parser_version, raw_json FROM events
  WHERE source_id = ? AND source_offset > ? ORDER BY source_offset LIMIT ?`
-	eventPayloadByIDQuery  = `SELECT id, session_id, source_id, source_offset, text, raw_json FROM events WHERE id = ?`
-	rawEventsPageQuery     = `SELECT id, session_id, raw_json FROM events WHERE id > ? AND id <= ? ORDER BY id LIMIT ?`
-	eventPayloadsPageQuery = `SELECT id, session_id, source_id, source_offset, text, raw_json FROM events WHERE id > ? AND id <= ? ORDER BY id LIMIT ?`
+	rawEventsPageQuery = `SELECT id, session_id, raw_json FROM events WHERE id > ? AND id <= ? ORDER BY id LIMIT ?`
 )
 
 type payloadReader struct {
@@ -108,42 +96,30 @@ func (r *payloadReader) scanSourceRawRange(ctx context.Context, sourceID string,
 	return nil
 }
 
-func (r *payloadReader) findOriginal(ctx context.Context, sessionID string, ordinal int64, rawJSON string) (sql.NullInt64, error) {
-	var rows *sql.Rows
-	var err error
-	if r.findOriginalStmt != nil {
-		rows, err = r.findOriginalStmt.QueryContext(ctx, sessionID, ordinal)
-	} else {
-		rows, err = r.q.QueryContext(ctx, arrivalOriginalCandidatesQuery, sessionID, ordinal)
+func (r *payloadReader) query(ctx context.Context, stmt *sql.Stmt, query string, args ...any) (*sql.Rows, error) {
+	if stmt != nil {
+		return stmt.QueryContext(ctx, args...)
 	}
+	return r.q.QueryContext(ctx, query, args...)
+}
+
+func (r *payloadReader) findOriginal(ctx context.Context, sessionID string, ordinal int64, rawJSON string) (sql.NullInt64, error) {
+	rows, err := r.query(ctx, r.findOriginalStmt, arrivalOriginalCandidatesQuery, sessionID, ordinal)
 	if err != nil {
 		return sql.NullInt64{}, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var candidateID int64
-		var candidateRaw string
-		if err := rows.Scan(&candidateID, &candidateRaw); err != nil {
-			return sql.NullInt64{}, err
-		}
-		if candidateRaw == rawJSON {
-			return sql.NullInt64{Int64: candidateID, Valid: true}, nil
-		}
-	}
-	return sql.NullInt64{}, rows.Err()
+	return firstWithRaw(rows, rawJSON)
 }
 
 func (r *payloadReader) findOriginalBefore(ctx context.Context, sessionID string, ordinal int64, rawJSON, sourceID string, offset, eventID int64) (sql.NullInt64, error) {
-	var rows *sql.Rows
-	var err error
-	if r.findOriginalBeforeStmt != nil {
-		rows, err = r.findOriginalBeforeStmt.QueryContext(ctx, sessionID, ordinal, sourceID, offset, eventID)
-	} else {
-		rows, err = r.q.QueryContext(ctx, rederiveOriginalCandidatesQuery, sessionID, ordinal, sourceID, offset, eventID)
-	}
+	rows, err := r.query(ctx, r.findOriginalBeforeStmt, rederiveOriginalCandidatesQuery, sessionID, ordinal, sourceID, offset, eventID)
 	if err != nil {
 		return sql.NullInt64{}, err
 	}
+	return firstWithRaw(rows, rawJSON)
+}
+
+func firstWithRaw(rows *sql.Rows, rawJSON string) (sql.NullInt64, error) {
 	defer rows.Close()
 	for rows.Next() {
 		var candidateID int64
@@ -159,13 +135,7 @@ func (r *payloadReader) findOriginalBefore(ctx context.Context, sessionID string
 }
 
 func (r *payloadReader) readRederivePage(ctx context.Context, sourceID string, after int64, maxRows, maxBytes int) ([]storedEvent, bool, error) {
-	var rows *sql.Rows
-	var err error
-	if r.rederivePageStmt != nil {
-		rows, err = r.rederivePageStmt.QueryContext(ctx, sourceID, after, maxRows)
-	} else {
-		rows, err = r.q.QueryContext(ctx, rederivePageQuery, sourceID, after, maxRows)
-	}
+	rows, err := r.query(ctx, r.rederivePageStmt, rederivePageQuery, sourceID, after, maxRows)
 	if err != nil {
 		return nil, false, err
 	}
@@ -187,19 +157,6 @@ func (r *payloadReader) readRederivePage(ctx context.Context, sourceID string, a
 	}
 	exhausted := complete && len(page) < maxRows
 	return page, exhausted, rows.Err()
-}
-
-func (r *payloadReader) readEventPayload(ctx context.Context, id int64) (EventPayload, bool, error) {
-	var p EventPayload
-	err := r.q.QueryRowContext(ctx, eventPayloadByIDQuery, id).
-		Scan(&p.ID, &p.SessionID, &p.SourceID, &p.SourceOffset, &p.Text, &p.RawJSON)
-	if errors.Is(err, sql.ErrNoRows) {
-		return EventPayload{}, false, nil
-	}
-	if err != nil {
-		return EventPayload{}, false, fmt.Errorf("store: read event payload %d: %w", id, err)
-	}
-	return p, true, nil
 }
 
 func (r *payloadReader) scanRawEvents(ctx context.Context, pageSize int, visit func(RawEvent), progress func(lastID, maxID int64)) error {
@@ -239,51 +196,4 @@ func (r *payloadReader) scanRawEvents(ctx context.Context, pageSize int, visit f
 			progress(lastID, maxID)
 		}
 	}
-}
-
-func (r *payloadReader) scanEventPayloads(ctx context.Context, pageSize int, visit func(EventPayload) error) error {
-	if pageSize <= 0 {
-		pageSize = RawEventPageSize
-	}
-	var maxID int64
-	if err := r.q.QueryRowContext(ctx, `SELECT coalesce(max(id), 0) FROM events`).Scan(&maxID); err != nil {
-		return fmt.Errorf("store: scan event payloads: %w", err)
-	}
-	lastID := int64(0)
-	for {
-		rows, err := r.q.QueryContext(ctx, eventPayloadsPageQuery, lastID, maxID, pageSize)
-		if err != nil {
-			return fmt.Errorf("store: scan event payloads: %w", err)
-		}
-		read := 0
-		for rows.Next() {
-			var p EventPayload
-			if err := rows.Scan(&p.ID, &p.SessionID, &p.SourceID, &p.SourceOffset, &p.Text, &p.RawJSON); err != nil {
-				rows.Close()
-				return fmt.Errorf("store: read event payload row: %w", err)
-			}
-			read++
-			lastID = p.ID
-			if err := visit(p); err != nil {
-				rows.Close()
-				return err
-			}
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return fmt.Errorf("store: scan event payloads: %w", err)
-		}
-		rows.Close()
-		if read < pageSize {
-			return nil
-		}
-	}
-}
-
-func (d *DB) ReadEventPayload(ctx context.Context, id int64) (EventPayload, bool, error) {
-	return newPayloadReader(d.readerPool()).readEventPayload(ctx, id)
-}
-
-func (d *DB) ScanEventPayloads(ctx context.Context, visit func(EventPayload) error) error {
-	return newPayloadReader(d.readerPool()).scanEventPayloads(ctx, RawEventPageSize, visit)
 }

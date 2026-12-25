@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -15,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/events"
 	"github.com/nibzard/ohya/internal/hubsync"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
@@ -89,15 +88,12 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 		"hub database `path`")
 	state := c.fs.String("state", "",
 		"state `directory` to inspect: device identity, pairing credential, source checkpoints; defaults to the database directory")
-	maxRecordBytes := c.fs.Int64("max-record-bytes", claudecode.DefaultMaxRecordBytes,
+	maxRecordBytes := c.fs.Int64("max-record-bytes", record.DefaultMaxBytes,
 		fmt.Sprintf("record size `bound` the stop check parses with, at most %d; pass the bound ingestion last ran with (docs/adr/0004)", int64(doctorMaxRecordBytes)))
 	deep := c.fs.Bool("deep", false, "also verify events_fts against the events table; copies the database to a temporary file under TMPDIR")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text findings (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *maxRecordBytes <= 0 {
 		return c.usageErrorf("--max-record-bytes must be positive")
@@ -105,12 +101,6 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 	if *maxRecordBytes > doctorMaxRecordBytes {
 		return c.usageErrorf("--max-record-bytes must be at most %d", int64(doctorMaxRecordBytes))
 	}
-	explicitDB := false
-	c.fs.Visit(func(f *flag.Flag) {
-		if f.Name == "db" {
-			explicitDB = true
-		}
-	})
 	stateDir, setupState, err := resolveObserveStateDir(*state, *db)
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, doctorSpec.name, err)
@@ -119,7 +109,7 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 	if err != nil {
 		return jsonFailurePrint(*asJSON, stdout, doctorSpec.name, err)
 	}
-	remote := mode == "remote" && !explicitDB
+	remote := mode == "remote" && !dbFlagExplicit(c)
 	findings, transport, err := runDoctor(context.Background(), doctorOptions{
 		remote:         remote,
 		dbPath:         *db,
@@ -137,7 +127,7 @@ func runDoctorCommandWith(args []string, stdout, stderr io.Writer, rt doctorRunt
 	}
 	inspectRun := rt.inspectRun
 	if inspectRun == nil {
-		inspectRun = func(ctx context.Context, args []string) error { return setup.RunServiceCommand(ctx, args) }
+		inspectRun = setup.RunServiceCommand
 		if run, _ := serviceRunners(); run != nil {
 			inspectRun = run
 		}
@@ -593,10 +583,8 @@ func serveArgsProblem(args []string) error {
 	if s.c.fs.NArg() > 0 {
 		return fmt.Errorf("unexpected argument %q", s.c.fs.Arg(0))
 	}
-	if _, err := parseObserveFlag(*s.observe); err != nil {
-		return err
-	}
-	return nil
+	_, err := parseObserveFlag(*s.observe)
+	return err
 }
 
 func checkHubUnits(ctx context.Context, home string) []finding {
@@ -620,7 +608,7 @@ func checkHubUnit(ctx context.Context, u setup.UnitExecStart) []finding {
 	if problem := serveArgsProblem(u.Args[1:]); problem != nil {
 		remedy := fmt.Sprintf("rerun ohya setup --hub to rewrite %s with this build's serve flags and restart the service", u.Unit)
 		ownedUnit := "ohya-serve.service"
-		if plan, err := setup.HubServicePlan("linux", "/", "/", "/ohya", nil); err == nil {
+		if plan, err := setup.HubService.Plan("linux", "/", "/", "/ohya", nil); err == nil {
 			ownedUnit = filepath.Base(plan.Path)
 		}
 		if u.Unit != ownedUnit {
@@ -668,22 +656,12 @@ func writeFindings(w io.Writer, findings []finding) {
 	}
 	findings = collapseSetupOK(findings)
 	maxCheck := 0
-	okCount, warnCount, errCount, unknownCount := 0, 0, 0, 0
+	bySeverity := map[string]int{}
 	for _, f := range findings {
-		if vw := visibleWidth(f.Check); vw > maxCheck {
-			maxCheck = vw
-		}
-		switch f.Severity {
-		case sevOK:
-			okCount++
-		case sevWarn:
-			warnCount++
-		case sevError:
-			errCount++
-		case sevUnknown:
-			unknownCount++
-		}
+		maxCheck = max(maxCheck, visibleWidth(f.Check))
+		bySeverity[f.Severity]++
 	}
+	okCount, warnCount, errCount, unknownCount := bySeverity[sevOK], bySeverity[sevWarn], bySeverity[sevError], bySeverity[sevUnknown]
 	fmt.Fprintf(w, "%s\n\n", s.bold("ohya doctor"))
 	detailIndent := 2 + 1 + 2 + maxCheck + 2
 	if s.width > 0 && s.width-detailIndent < minBesideWidth {
@@ -748,18 +726,13 @@ func collapseSetupOK(findings []finding) []finding {
 
 func plural(n int, one, many string) string {
 	if n == 1 {
-		return fmt.Sprintf("%d %s", n, one)
+		many = one
 	}
 	return fmt.Sprintf("%d %s", n, many)
 }
 
 func hasError(findings []finding) bool {
-	for _, f := range findings {
-		if f.Severity == sevError {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(findings, func(f finding) bool { return f.Severity == sevError })
 }
 
 func checkUploadCheckpoints(state string) []finding {

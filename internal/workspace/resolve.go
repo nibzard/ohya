@@ -126,10 +126,7 @@ func inspect(path string) (Observation, error) {
 	case err != nil:
 		return none, fmt.Errorf("workspace: %s: read git config: %w", path, err)
 	}
-	if repo := repoFromRemote(remoteURL(parseRemotes(string(config)))); len(repo) <= MaxRepoBytes {
-		none.Repo = repo
-	}
-	return none, nil
+	return Observation{Path: path, Repo: NormalizeRemote(remoteURL(parseRemotes(string(config))))}, nil
 }
 
 func findGitDir(start string) (*repository, error) {
@@ -247,14 +244,6 @@ func remoteURL(remotes []remote) string {
 		return remotes[0].url
 	}
 	return ""
-}
-
-func repoFromRemote(url string) string {
-	if strings.HasPrefix(url, "/") || strings.HasPrefix(url, ".") ||
-		strings.HasPrefix(url, "~") || strings.HasPrefix(strings.ToLower(url), "file:") {
-		return ""
-	}
-	return NormalizeRemote(url)
 }
 
 var errTooLarge = errors.New("workspace: file exceeds its size bound")

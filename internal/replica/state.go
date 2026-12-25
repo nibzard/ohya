@@ -80,10 +80,7 @@ func writePendingState(dir string, st State, id DBFileID) error {
 }
 
 func commitPendingState(dir string) error {
-	if err := os.Rename(nextStatePath(dir), StatePath(dir)); err != nil {
-		return err
-	}
-	return syncDir(dir)
+	return durablefile.Replace(nextStatePath(dir), StatePath(dir))
 }
 
 func recoverPendingState(dir string) error {
@@ -114,15 +111,7 @@ func pendingDescribes(dir string, p pendingState) bool {
 var ErrSyncInProgress = errors.New("replica: another sync of this replica is in progress")
 
 func lockSync(dir string) (func(), error) {
-	f, err := os.OpenFile(filepath.Join(dir, "replica.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return nil, err
-	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		_ = f.Close()
-		return nil, ErrSyncInProgress
-	}
-	return func() { _ = syscall.Flock(int(f.Fd()), syscall.LOCK_UN); _ = f.Close() }, nil
+	return durablefile.Lock(filepath.Join(dir, "replica.lock"), ErrSyncInProgress)
 }
 
 func LoadConfig(dir string) (Config, error) {

@@ -21,20 +21,13 @@ func (d *DB) SetSourceWorkspace(ctx context.Context, deviceID, sourceID, path st
 	if problem := deviceIDProblem(deviceID); problem != nil {
 		return fmt.Errorf("store: set source workspace: %v: %w", problem, ErrSourceWorkspaceRejected)
 	}
-	switch {
-	case sourceID == "":
+	if sourceID == "" {
 		return fmt.Errorf("store: set source workspace: empty source ID: %w", ErrSourceWorkspaceRejected)
 	}
 	if err := workspace.PathProblem(path); err != nil {
 		return fmt.Errorf("store: set source workspace %s: %v: %w", sourceID, err, ErrSourceWorkspaceRejected)
 	}
-	txStart := time.Now()
-	defer func() {
-		d.observer.Observe("sqlite_transaction_duration", time.Since(txStart))
-		if outcome, count := sqliteOutcome(err); count {
-			d.observer.Add("sqlite_outcomes", 1, outcome)
-		}
-	}()
+	defer d.observeTransaction(time.Now(), &err)
 	tx, err := d.writer.BeginTx(ctx, nil)
 	if err != nil {
 		return fmt.Errorf("store: set source workspace %s: %w", sourceID, err)
@@ -47,25 +40,13 @@ func (d *DB) SetSourceWorkspace(ctx context.Context, deviceID, sourceID, path st
 		`SELECT device_id, workspace_path FROM sources WHERE id = ?`, sourceID).
 		Scan(&storedDevice, &stored)
 	if errors.Is(err, sql.ErrNoRows) {
-		purged, perr := readPurged(ctx, tx, sourceID)
-		if perr != nil {
-			return fmt.Errorf("store: set source workspace %s: %w", sourceID, perr)
-		}
-		if purged.SourceID != "" {
-			if purged.DeviceID != deviceID {
-				return fmt.Errorf("store: source %s belongs to device %s, but device %s names it: %w",
-					sourceID, purged.DeviceID, deviceID, ErrSourceOwnership)
-			}
-			return purged.refusal()
-		}
-		return fmt.Errorf("store: source %s is not registered: %w", sourceID, ErrSourceNotRegistered)
+		return absentSourceError(ctx, tx, sourceID, deviceID)
 	}
 	if err != nil {
 		return fmt.Errorf("store: read source %s: %w", sourceID, err)
 	}
 	if storedDevice != deviceID {
-		return fmt.Errorf("store: source %s belongs to device %s, but device %s names it: %w",
-			sourceID, storedDevice, deviceID, ErrSourceOwnership)
+		return foreignSourceError(sourceID, storedDevice, deviceID)
 	}
 	if stored.Valid {
 		return nil

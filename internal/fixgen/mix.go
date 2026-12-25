@@ -47,13 +47,6 @@ func QueryMix(seed int64) Mix {
 	return Mix{Seed: seed, Scale: QueryScale, Compact: true}
 }
 
-func (m Mix) seed() int64 {
-	if m.Seed == 0 {
-		return 1
-	}
-	return m.Seed
-}
-
 type mixSpec struct {
 	agent    string
 	sessions int
@@ -61,11 +54,7 @@ type mixSpec struct {
 }
 
 func scaleSessions(scale float64, observed int) int {
-	n := int(math.Round(scale * float64(observed)))
-	if n < 1 {
-		n = 1
-	}
-	return n
+	return max(1, int(math.Round(scale*float64(observed))))
 }
 
 func (m Mix) specs() []mixSpec {
@@ -77,20 +66,20 @@ func (m Mix) specs() []mixSpec {
 		Sessions:            scaleSessions(m.Scale, ObservedClaudeSessions),
 		MainMeanBytes:       ObservedClaudeMainBytes / div,
 		SubagentsPerSession: ObservedClaudeSubagents,
-		Seed:                m.seed(),
+		Seed:                m.Seed,
 		Compact:             m.Compact,
 	}
 	rollouts := Corpus{
 		Sessions:            scaleSessions(m.Scale, ObservedCodexSessions),
 		MainMeanBytes:       ObservedCodexMainBytes / div,
 		SubagentsPerSession: ObservedCodexSubagents,
-		Seed:                m.seed(),
+		Seed:                m.Seed,
 		Compact:             m.Compact,
 	}
 	sessions := Corpus{
 		Sessions:      scaleSessions(m.Scale, ObservedPiSessions),
 		MainMeanBytes: ObservedPiMainBytes / div,
-		Seed:          m.seed(),
+		Seed:          m.Seed,
 		Compact:       m.Compact,
 	}
 	return []mixSpec{
@@ -116,10 +105,6 @@ func GenerateMix(m Mix) []AgentFiles {
 		out[i] = AgentFiles{Agent: s.agent, Files: files}
 	}
 	return out
-}
-
-func WriteMix(root string, m Mix) (int64, error) {
-	return WriteAgentFiles(root, GenerateMix(m))
 }
 
 func WriteAgentFiles(root string, corpora []AgentFiles) (int64, error) {

@@ -3,7 +3,6 @@ package main
 import (
 	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -88,13 +87,13 @@ type metricsOptions struct {
 }
 
 func runMetricsCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(metricsSpec)
 	window := c.fs.String("window", "5m", "measurement `window`: 1m, 5m, 1h, or 24h")
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+	db := c.fs.String("db", defaultDB,
 		"hub database `path` used to resolve the default state directory")
 	state := c.fs.String("state", "",
 		"state `directory` whose observe/ tree holds history samples; defaults to the database directory")
@@ -105,23 +104,15 @@ func runMetricsCommand(args []string, stdout, stderr io.Writer) error {
 	all := c.fs.Bool("all", false,
 		"include retained terminated instances with no samples in the window")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of the text report (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	requestedMS, ok := parseMetricsWindow(*window)
 	if !ok {
 		return c.usageErrorf("--window must be one of 1m, 5m, 1h, 24h")
 	}
-	if *role != "" {
-		if _, ok := observe.ParseRole(*role); !ok {
-			return c.usageErrorf("--role must be one of serve, join, ingest, mcp")
-		}
-	}
-	if *instance != "" && !observe.ValidInstanceID(*instance) {
-		return c.usageErrorf("--instance must be the id of one instance: 32 lowercase hex characters")
+	if err := checkInstanceFilter(c, *role, *instance); err != nil {
+		return err
 	}
 	stateDir, _, err := resolveObserveStateDir(*state, *db)
 	if err != nil {
@@ -167,6 +158,10 @@ func parseMetricsWindow(window string) (int64, bool) {
 }
 
 func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
+	views, truncated, viewFindings, err := loadInstanceViews(o.stateDir, o.instanceID)
+	if err != nil {
+		return metricsData{}, err
+	}
 	nowMS := o.nowMS()
 	data := metricsData{
 		FormatVersion:   metricsFormatVersion,
@@ -175,33 +170,8 @@ func buildMetrics(o metricsOptions, requestedMS int64) (metricsData, error) {
 		GeneratedWallMS: nowMS,
 		GeneratedUTC:    time.UnixMilli(nowMS).UTC().Format(time.RFC3339),
 		Instances:       []instanceMetrics{},
-		Findings:        []statusFinding{},
-	}
-	var views []observe.InstanceView
-	if o.instanceID != "" {
-		view, err := observe.LoadInstanceView(filepath.Join(o.stateDir, "observe"), o.instanceID)
-		switch {
-		case errors.Is(err, observe.ErrInstanceNotFound):
-			data.Findings = append(data.Findings, instanceNotFoundFinding(o.stateDir, o.instanceID))
-		case err != nil:
-			return metricsData{}, err
-		default:
-			views = []observe.InstanceView{view}
-		}
-	} else {
-		discovered, truncated, err := observe.DiscoverInstances(filepath.Join(o.stateDir, "observe"))
-		if err != nil {
-			return metricsData{}, err
-		}
-		views = discovered
-		if truncated {
-			data.Coverage.TruncatedDiscovery = true
-			data.Findings = append(data.Findings, statusFinding{
-				Code: "discovery_truncated", Severity: sevWarn,
-				Evidence: fmt.Sprintf("more than %d live instances publish under %s", observe.MaxLiveInstances, o.stateDir),
-				Hint:     "pass --instance or --role to select one instance explicitly",
-			})
-		}
+		Findings:        append([]statusFinding{}, viewFindings...),
+		Coverage:        statusCoverage{TruncatedDiscovery: truncated},
 	}
 	sinceMS := nowMS - requestedMS
 	liveRoles := map[string]bool{}
@@ -311,7 +281,7 @@ func isOmittedMetricsInstance(view observe.InstanceView, m instanceMetrics, live
 	if m.SampleCount == 0 || isEphemeralRoles(view.Snapshot.Instance.Roles) {
 		return true
 	}
-	return allRolesMarked(view.Snapshot.Instance.Roles, liveRoles)
+	return everyRole(view.Snapshot.Instance.Roles, func(role string) bool { return liveRoles[role] })
 }
 
 func buildInstanceMetrics(view observe.InstanceView, sinceMS, nowMS, requestedMS int64) instanceMetrics {
@@ -329,12 +299,10 @@ func buildInstanceMetrics(view observe.InstanceView, sinceMS, nowMS, requestedMS
 	anchorFloorMS := sinceMS - metricsHistoryCadenceMS - observe.SnapshotInterval.Milliseconds()
 	var preWindow *observe.Snapshot
 	var inWindow []observe.Snapshot
-	for i := range samples {
-		sample := samples[i]
+	for _, sample := range samples {
 		if sample.SampledWallMS < sinceMS {
 			if sample.SampledWallMS >= anchorFloorMS {
-				s := sample
-				preWindow = &s
+				preWindow = &sample
 			}
 			continue
 		}
@@ -458,15 +426,12 @@ func durationDeltas(before, after observe.Snapshot) (map[string]metricsHistogram
 			continue
 		}
 		delta.SumMS = later.SumMS - earlier.SumMS
-		if delta.Count >= observe.MinQuantileSamples {
-			p50, ok := observe.HistogramData{BoundsMS: delta.BoundsMS, Buckets: delta.Buckets, Count: delta.Count, SumMS: delta.SumMS}.Quantile(0.5)
-			if ok {
-				delta.P50 = &p50
-			}
-			p95, ok := observe.HistogramData{BoundsMS: delta.BoundsMS, Buckets: delta.Buckets, Count: delta.Count, SumMS: delta.SumMS}.Quantile(0.95)
-			if ok {
-				delta.P95 = &p95
-			}
+		data := observe.HistogramData{BoundsMS: delta.BoundsMS, Buckets: delta.Buckets, Count: delta.Count, SumMS: delta.SumMS}
+		if p50, ok := data.Quantile(0.5); ok {
+			delta.P50 = &p50
+		}
+		if p95, ok := data.Quantile(0.95); ok {
+			delta.P95 = &p95
 		}
 		out[key] = delta
 	}

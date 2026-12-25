@@ -10,33 +10,27 @@ import (
 	"testing"
 )
 
-func seedOwnedServiceFixture(t *testing.T, platform string, hub bool) (home, state, unitPath string) {
+func seedOwnedServiceFixture(t *testing.T, platform string, kind ServiceKind) (state, unitPath string) {
 	t.Helper()
 	root := t.TempDir()
-	home = filepath.Join(root, "home")
+	home := filepath.Join(root, "home")
 	state = filepath.Join(root, "state")
-	planFn := ServicePlan
-	receiptName := "service.json"
-	if hub {
-		planFn = HubServicePlan
-		receiptName = "hub-service.json"
-	}
-	service, err := planFn(platform, home, state, "/usr/local/bin/ohya", []string{"ingest"})
+	service, err := kind.Plan(platform, home, state, "/usr/local/bin/ohya", []string{"ingest"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	receiptPath := filepath.Join(state, "setup", receiptName)
+	receiptPath := kind.receiptPath(state)
 	if _, err := ApplyFile(service.Path, receiptPath, service.Content); err != nil {
 		t.Fatal(err)
 	}
-	return home, state, service.Path
+	return state, service.Path
 }
 
 func TestControlServiceStatusWhenNotConfigured(t *testing.T) {
 	state := t.TempDir()
 	got, err := ControlService(context.Background(), ServiceActionStatus, ServiceControlOptions{
 		State: state,
-		Home:  t.TempDir(),
+		Kind:  MemoryService,
 	})
 	if err != nil {
 		t.Fatalf("status error: %v", err)
@@ -49,21 +43,21 @@ func TestControlServiceStatusWhenNotConfigured(t *testing.T) {
 	}
 	if _, err := ControlService(context.Background(), ServiceActionStart, ServiceControlOptions{
 		State: state,
-		Home:  t.TempDir(),
+		Kind:  MemoryService,
 	}); !errors.Is(err, ErrServiceNotConfigured) {
 		t.Fatalf("start err = %v; want ErrServiceNotConfigured", err)
 	}
 }
 
 func TestControlServiceDarwinLifecycleAndEditedPreservation(t *testing.T) {
-	home, state, unitPath := seedOwnedServiceFixture(t, "darwin", false)
+	state, unitPath := seedOwnedServiceFixture(t, "darwin", MemoryService)
 	loaded := false
 	running := false
 	var ran []string
 
 	opts := ServiceControlOptions{
 		State: state,
-		Home:  home,
+		Kind:  MemoryService,
 		LoadedService: func(_ context.Context, _ []string) error {
 			if loaded {
 				return nil
@@ -214,9 +208,9 @@ func systemctlCommands(t *testing.T, dir string) []string {
 func TestControlServiceStopOfAStoppedSystemdUnitIsNoOp(t *testing.T) {
 	for _, activeState := range []string{"inactive", "failed"} {
 		t.Run(activeState, func(t *testing.T) {
-			home, state, _ := seedOwnedServiceFixture(t, "linux", false)
+			state, _ := seedOwnedServiceFixture(t, "linux", MemoryService)
 			dir := fakeSystemctl(t, activeState)
-			got, err := ControlService(context.Background(), ServiceActionStop, ServiceControlOptions{State: state, Home: home})
+			got, err := ControlService(context.Background(), ServiceActionStop, ServiceControlOptions{State: state, Kind: MemoryService})
 			if err != nil {
 				t.Fatalf("stop error: %v", err)
 			}
@@ -233,9 +227,9 @@ func TestControlServiceStopOfAStoppedSystemdUnitIsNoOp(t *testing.T) {
 func TestControlServiceStopStopsAUnitTheManagerHolds(t *testing.T) {
 	for _, activeState := range []string{"active", "activating"} {
 		t.Run(activeState, func(t *testing.T) {
-			home, state, _ := seedOwnedServiceFixture(t, "linux", false)
+			state, _ := seedOwnedServiceFixture(t, "linux", MemoryService)
 			dir := fakeSystemctl(t, activeState)
-			got, err := ControlService(context.Background(), ServiceActionStop, ServiceControlOptions{State: state, Home: home})
+			got, err := ControlService(context.Background(), ServiceActionStop, ServiceControlOptions{State: state, Kind: MemoryService})
 			if err != nil {
 				t.Fatalf("stop error: %v", err)
 			}
@@ -263,9 +257,9 @@ func TestControlServiceStatusReportsLoadedOnlyForAHeldUnit(t *testing.T) {
 		{activeState: "active", loaded: true, running: true},
 	} {
 		t.Run(tc.activeState, func(t *testing.T) {
-			home, state, unitPath := seedOwnedServiceFixture(t, "linux", false)
+			state, unitPath := seedOwnedServiceFixture(t, "linux", MemoryService)
 			fakeSystemctl(t, tc.activeState)
-			got, err := ControlService(context.Background(), ServiceActionStatus, ServiceControlOptions{State: state, Home: home})
+			got, err := ControlService(context.Background(), ServiceActionStatus, ServiceControlOptions{State: state, Kind: MemoryService})
 			if err != nil {
 				t.Fatalf("status error: %v", err)
 			}
@@ -280,15 +274,14 @@ func TestControlServiceStatusReportsLoadedOnlyForAHeldUnit(t *testing.T) {
 }
 
 func TestControlServiceHubMissingUnitRefusesStartAllowsStop(t *testing.T) {
-	home, state, unitPath := seedOwnedServiceFixture(t, "linux", true)
+	state, unitPath := seedOwnedServiceFixture(t, "linux", HubService)
 	if err := os.Remove(unitPath); err != nil {
 		t.Fatal(err)
 	}
 	loaded := true
 	opts := ServiceControlOptions{
 		State: state,
-		Home:  home,
-		Hub:   true,
+		Kind:  HubService,
 		LoadedService: func(_ context.Context, _ []string) error {
 			if loaded {
 				return nil

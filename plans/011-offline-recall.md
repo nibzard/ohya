@@ -2,7 +2,7 @@
 
 Written 2026-12-20 against `main` `2dc49b5` (v0.11.0+, schema 19).
 
-Status: proposed.
+Status: G1 and G2 done (2026-12-24). G3 and G4 are open.
 
 ## Case
 
@@ -61,6 +61,13 @@ Tests:
 Docs: `docs/reference.md` "Remote recall", and the MCP tool text where
 it names the source of a result.
 
+Result: the join state and the replica shared no hub identity. A device
+with a replica now asks the hub for its ID once, after the first
+successful remote query, and saves it as `hub-id.json` in the join state.
+The fallback serves only a replica with the same hub ID. The replica is
+the `replica` directory next to the join state. A device that has never
+reached its hub since this change gets no fallback.
+
 ### G2 — Background replica sync (P1)
 
 A device with a replica keeps it fresh without a manual command.
@@ -82,6 +89,13 @@ A device with a replica keeps it fresh without a manual command.
 Tests: setup owns, edits, and removes the unit like `ohya.service`. A
 failed sync keeps the published `replica.db`. The status shows the last
 error.
+
+Result: `ohya-replica.service` runs `ohya replica sync --every 5m0s`.
+The choice is a long-running loop, not a systemd timer, because
+`internal/setup` already owns long-running units on systemd and launchd
+with one template. Each sync writes `last_attempt.json`, which
+`ohya status` reads. Setup installs the unit only when the replica is
+enrolled, so enroll first and then run `ohya setup` again.
 
 ### G3 — Local overlay of unacknowledged sessions (P2, needs ADR)
 

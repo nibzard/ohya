@@ -4,8 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 )
@@ -129,54 +127,19 @@ func TestPayloadReaderParityWithDirectSQL(t *testing.T) {
 	}
 
 	var direct []EventPayload
-	drows, err := hub.readerPool().QueryContext(ctx,
-		`SELECT id, session_id, source_id, source_offset, text, raw_json FROM events ORDER BY id`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for drows.Next() {
-		var p EventPayload
-		if err := drows.Scan(&p.ID, &p.SessionID, &p.SourceID, &p.SourceOffset, &p.Text, &p.RawJSON); err != nil {
-			drows.Close()
-			t.Fatal(err)
-		}
+	if err := hub.ScanEventPayloads(ctx, func(p EventPayload) error {
 		direct = append(direct, p)
-	}
-	drows.Close()
-	if err := drows.Err(); err != nil {
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if len(direct) != 6 {
 		t.Fatalf("direct row count = %d, want 6", len(direct))
 	}
 
-	var scannedPayloads []EventPayload
-	if err := hub.ScanEventPayloads(ctx, func(p EventPayload) error {
-		scannedPayloads = append(scannedPayloads, p)
-		return nil
-	}); err != nil {
-		t.Fatalf("ScanEventPayloads: %v", err)
-	}
-	if !reflect.DeepEqual(scannedPayloads, direct) {
-		t.Fatalf("ScanEventPayloads mismatch:\n got %+v\nwant %+v", scannedPayloads, direct)
-	}
-
-	for _, want := range direct {
-		got, found, err := hub.ReadEventPayload(ctx, want.ID)
-		if err != nil {
-			t.Fatalf("ReadEventPayload(%d): %v", want.ID, err)
-		}
-		if !found || !reflect.DeepEqual(got, want) {
-			t.Fatalf("ReadEventPayload(%d) = (%+v, %t), want (%+v, true)", want.ID, got, found, want)
-		}
-	}
 	if direct[1].Text.Valid {
 		t.Fatalf("expected NULL text on empty-text row, got %+v", direct[1].Text)
 	}
-	if got, found, err := hub.ReadEventPayload(ctx, 999999); err != nil || found || got != (EventPayload{}) {
-		t.Fatalf("missing ReadEventPayload = (%+v, %t, %v), want zero, false, nil", got, found, err)
-	}
-
 	var scannedRaw []RawEvent
 	if err := hub.ScanRawEvents(ctx, func(e RawEvent) {
 		scannedRaw = append(scannedRaw, e)
@@ -190,19 +153,6 @@ func TestPayloadReaderParityWithDirectSQL(t *testing.T) {
 		if scannedRaw[i].ID != direct[i].ID || scannedRaw[i].SessionID != direct[i].SessionID || scannedRaw[i].RawJSON != direct[i].RawJSON {
 			t.Fatalf("ScanRawEvents[%d] = %+v, want %+v", i, scannedRaw[i], direct[i])
 		}
-	}
-
-	stopErr := errors.New("stop scan")
-	earlyCount := 0
-	err = hub.ScanEventPayloads(ctx, func(EventPayload) error {
-		earlyCount++
-		if earlyCount == 2 {
-			return stopErr
-		}
-		return nil
-	})
-	if !errors.Is(err, stopErr) || earlyCount != 2 {
-		t.Fatalf("early stop = (%d, %v), want (2, stop scan)", earlyCount, err)
 	}
 
 	pr := newPayloadReader(hub.readerPool())
@@ -266,19 +216,6 @@ func TestPayloadReaderParityWithDirectSQL(t *testing.T) {
 	if err != nil || !exhausted || len(page2) != 1 || page2[0].raw != eWideRaw {
 		t.Fatalf("readRederivePage tail = (len=%d, exhausted=%t, err=%v)", len(page2), exhausted, err)
 	}
-
-	emptyHub, err := Open(ctx, filepath.Join(t.TempDir(), "empty.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer emptyHub.Close()
-	emptyCount := 0
-	if err := emptyHub.ScanEventPayloads(ctx, func(EventPayload) error {
-		emptyCount++
-		return nil
-	}); err != nil || emptyCount != 0 {
-		t.Fatalf("empty ScanEventPayloads = (%d, %v), want (0, nil)", emptyCount, err)
-	}
 }
 
 func TestPayloadReaderContextCanceled(t *testing.T) {
@@ -286,12 +223,6 @@ func TestPayloadReaderContextCanceled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	if _, _, err := hub.ReadEventPayload(ctx, 1); !errors.Is(err, context.Canceled) {
-		t.Fatalf("ReadEventPayload canceled err = %v, want context.Canceled", err)
-	}
-	if err := hub.ScanEventPayloads(ctx, func(EventPayload) error { return nil }); !errors.Is(err, context.Canceled) {
-		t.Fatalf("ScanEventPayloads canceled err = %v, want context.Canceled", err)
-	}
 	if err := hub.ScanRawEvents(ctx, func(RawEvent) {}, nil); !errors.Is(err, context.Canceled) {
 		t.Fatalf("ScanRawEvents canceled err = %v, want context.Canceled", err)
 	}

@@ -78,10 +78,8 @@ func TestWorkspacesFrameBounds(t *testing.T) {
 	}
 
 	head := []byte{markerWorkspaces, ProtocolVersion}
-	head = appendLen16(head, testDevice)
-	head = append(head, testDevice...)
-	head = appendLen16(head, "claude-code")
-	head = append(head, "claude-code"...)
+	head = appendStr16(head, testDevice)
+	head = appendStr16(head, "claude-code")
 	head = binary.BigEndian.AppendUint16(head, MaxWorkspaces+1)
 	if _, err := ReadFrame(bytes.NewReader(head)); !errors.Is(err, ErrTooLarge) {
 		t.Fatalf("oversized count: err = %v, want ErrTooLarge", err)

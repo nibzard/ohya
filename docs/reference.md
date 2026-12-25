@@ -492,6 +492,13 @@ the device identity, pairing credential, and the saved hub address. The hub
 derives the annotation writer from the authenticated device, so a caller
 cannot choose it.
 
+When the hub is unreachable, `ohya mcp --remote` answers `sql` from the
+local replica, with the same rule as the recall commands below. The result
+holds `source: "replica"`, `replica_age_seconds`, and a `hint` that says the
+primary hub is unreachable and the rows can be old. The next call tries the
+hub again. `annotate` always goes to the hub and fails when the hub is
+unreachable. Nothing writes to the replica.
+
 `ohya mcp --replica` serves read-only `sql` queries against the local
 `~/.ohya/replica/replica.db` while routing `annotate` writes to the joined
 primary hub (failing explicitly when offline or unpaired), and annotates query
@@ -613,7 +620,8 @@ only the replica credential and its ID with the hub and endpoint in
 directory. Each directory belongs to one hub and endpoint.
 
 After enrollment, unset `OHYA_CLOUD_TOKEN`. Use `ohya replica sync` for
-subsequent updates. If the first download fails, retry the same command.
+subsequent updates, or run `ohya setup` again to keep the replica fresh
+in the background (see "Replica sync service" below). If the first download fails, retry the same command.
 A saved configuration takes precedence over requesting a new token.
 A failure before the token response arrives can leave a token on the
 server without a corresponding file on the device.
@@ -643,7 +651,13 @@ decoder. Older clients can sync a packed database but fail to query
 `ohya sql`, `ohya search`, `ohya show`, and `ohya sessions` accept `--replica`
 to query `replica.db` directly; `--remote` with `--replica` is a usage error
 (exit 2), as in `ohya mcp`. With `--remote`, a command falls back to the
-local read-only replica when the primary is unreachable. It exits 0, prints
+local read-only replica when the primary is unreachable. The replica is the
+`replica` directory next to the join state directory, for example
+`~/.ohya/replica` for `~/.ohya/join`. The fallback serves only a replica of
+the joined hub: after the first successful remote query, a device with a
+replica asks the hub for its ID once and saves it as `hub-id.json` in the
+join state directory. A replica of another hub, or a device without a saved
+hub ID, gets `hub_unreachable` with a hint about the binding. A fallback exits 0, prints
 one warning line on stderr in the text mode and in the JSON mode, and its
 JSON data holds `source: "replica"` and `replica_age_seconds`. A result from
 a replica holds no `ingest` field: the state of the ingest on the hub is not
@@ -1512,7 +1526,9 @@ and an old process can then remove the WAL file of the new hub.
 3. Make sure that no process opens the hub: `fuser ~/.ohya/hub.db*` prints
    nothing.
 4. Run `ohya store rebuild --out ~/.ohya/hub-packed.db`. It needs free
-   space for the size of the hub on the destination disk.
+   space for the size of the hub on the destination disk. A hub that is
+   already packed needs about two times its size, because the copy is in
+   the write-ahead log and in the main file at the same time.
 5. Make sure that `hub.db-wal` and `hub.db-shm` do not exist. Then run
    `mv ~/.ohya/hub.db ~/.ohya/hub-plain.db` and
    `mv ~/.ohya/hub-packed.db ~/.ohya/hub.db`.
@@ -1717,9 +1733,9 @@ that names no instance directory gives the finding
 `instance_not_found`: exit 3 for a finite report, exit 1 with
 `--follow`, because there is nothing to stream. `--follow` requires
 exactly one selected instance (`--instance` or `--role` disambiguates),
-replays the lookback window once, then streams new entries, follows
-rotation without re-emitting the rotated file, and exits 0 when
-cancelled. The stream continues at the end of what the replay read, so
+replays the lookback window once from the rotated files and the current
+file, then streams new entries, follows rotation without re-emitting
+the rotated file, and exits 0 when cancelled. The stream continues at the end of what the replay read, so
 an entry written while the replay runs is not lost; a line that is
 still being written is held until it is complete. With `--follow
 --json` each entry is one independently versioned envelope per line.
@@ -1822,6 +1838,29 @@ as unsupported until verified. Remote
 setup accepts `--join-code-env` and saves the hub connection for reruns. The download bootstrap exists
 as `install.sh`, but no release assets are published yet. Existing agent sessions need a reload or a new session after
 registration. Native service verification remains a release gate.
+
+### Replica sync service
+
+When `STATE/replica/replica_config.json` exists (`~/.ohya/replica` by
+default), `ohya setup` installs one more owned user service:
+`ohya-replica.service` on systemd, `com.nibzard.ohya.replica.plist` on
+launchd. It runs `ohya replica sync --every 5m0s`, so the replica is at
+most about 5 minutes older than the hub when the network goes away.
+Enroll the replica first, then run `ohya setup` again.
+
+`ohya replica sync --every DURATION` repeats the sync until it is stopped.
+After a failure it doubles the wait, up to 1 hour, and a success returns
+to the interval. A device without a network is a normal state: the loop
+prints one line when the result changes, not one line for each attempt.
+The sync lock keeps a manual `ohya replica sync` and the service apart. A
+failed attempt keeps the published `replica.db`.
+
+Each sync, also a manual one, writes `last_attempt.json` in the replica
+directory: the time, the result, the error code and hint, and the time of
+the first attempt with the same result. `ohya status` shows a **Replica**
+row with the hub, the age of the replica, and the last attempt. The JSON
+data holds `replica`. `ohya uninstall` stops and removes the service and
+keeps `replica.db`.
 
 ### Hub setup
 

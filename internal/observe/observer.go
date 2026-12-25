@@ -86,6 +86,7 @@ func (s *slotObserver) Set(name string, value float64, labelValues ...string) {
 	}
 	key := SeriesKey(name, labelValues...)
 	s.group.mu.Lock()
+	defer s.group.mu.Unlock()
 	perSlot := s.group.slots[key]
 	if perSlot == nil {
 		perSlot = make(map[string]float64)
@@ -96,7 +97,6 @@ func (s *slotObserver) Set(name string, value float64, labelValues ...string) {
 	for _, v := range perSlot {
 		sum += v
 	}
-	s.group.mu.Unlock()
 	s.group.base.Set(name, sum, labelValues...)
 }
 

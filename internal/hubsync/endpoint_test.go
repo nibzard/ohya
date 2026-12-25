@@ -393,23 +393,23 @@ func TestEndpointCommitsFixtureLikeLocalIngestion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	parsed, perr := claudecode.Parse(data, 0, claudecode.Options{SourceScope: "src-1"})
+	parsed, perr := events.Parse(claudecode.AgentName, data, 0, events.Options{SourceScope: "src-1"})
 	if perr != nil {
 		t.Fatal(perr)
 	}
 	if _, err := local.Ingest(context.Background(), store.Batch{
 		SourceID: "src-1", DeviceID: deviceA,
-		Events: events.FromClaudeCodeRecords(parsed.Records)}); err != nil {
+		Events: parsed.Events}); err != nil {
 		t.Fatal(err)
 	}
 	tail := append(append([]byte{}, next...), '\n')
-	parsedTail, perr := claudecode.Parse(tail, 6528, claudecode.Options{SourceScope: "src-1"})
+	parsedTail, perr := events.Parse(claudecode.AgentName, tail, 6528, events.Options{SourceScope: "src-1"})
 	if perr != nil {
 		t.Fatal(perr)
 	}
 	if _, err := local.Ingest(context.Background(), store.Batch{
 		SourceID: "src-1", DeviceID: deviceA,
-		Events: events.FromClaudeCodeRecords(parsedTail.Records)}); err != nil {
+		Events: parsedTail.Events}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -952,10 +952,8 @@ func TestBrokenFramesCloseConnection(t *testing.T) {
 	d.expectClosed()
 
 	head := []byte{'B', ProtocolVersion}
-	head = appendLen16(head, deviceA)
-	head = append(head, deviceA...)
-	head = appendLen16(head, "src-1")
-	head = append(head, "src-1"...)
+	head = appendStr16(head, deviceA)
+	head = appendStr16(head, "src-1")
 	head = append(head, 0, 0, 0, 0, 0, 0, 0, 0)
 	head = append(head, 0, 0, 0, 0, 0, 0, 0, 16)
 	head = append(head, 0, 0, 0, 1)

@@ -5,10 +5,9 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
-func TestBackupWithOptionsAndReconcilePurgedSource(t *testing.T) {
+func TestBackupAndReconcilePurgedSource(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()
 	db, source := createBackupSource(t, dir, "hub.db", true)
@@ -35,18 +34,12 @@ func TestBackupWithOptionsAndReconcilePurgedSource(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	dest := filepath.Join(dir, "paced.db")
+	dest := filepath.Join(dir, "backup.db")
 	var lastDone, lastTotal int64
-	if err := BackupWithOptions(ctx, source, dest, BackupOptions{
-		StepPages:      64,
-		Yield:          time.Millisecond,
-		MaxBytesPerSec: 64 << 20,
-		Progress: func(done, total int64) {
-			lastDone = done
-			lastTotal = total
-		},
+	if err := Backup(ctx, source, dest, func(done, total int64) {
+		lastDone, lastTotal = done, total
 	}); err != nil {
-		t.Fatalf("BackupWithOptions: %v", err)
+		t.Fatalf("Backup: %v", err)
 	}
 	if lastDone == 0 || lastDone != lastTotal {
 		t.Fatalf("unexpected progress: done=%d total=%d", lastDone, lastTotal)
@@ -180,6 +173,30 @@ func TestReconcilePurgedSourceRefusesToLoseAnUnselectedSession(t *testing.T) {
 	}
 	if n := hubCount(t, hub, `SELECT count(*) FROM purged_sources`); n != 0 {
 		t.Fatalf("the refused reconcile wrote %d tombstones", n)
+	}
+}
+
+func TestReconcilePurgedSourceRemovesEverySessionOfTheSource(t *testing.T) {
+	ctx := context.Background()
+	hub := ingestHub(t)
+	mustRegisterAs(t, hub, "src-two", deviceHex, "claude-code", "/c/two.jsonl")
+	first := mkEvent(0, rawUser("first session"))
+	first.NativeID = "real-1"
+	second := mkEvent(first.End, rawUser("second session"))
+	second.NativeID = "real-2"
+	mustIngest(t, hub, Batch{SourceID: "src-two", DeviceID: deviceHex, Events: []Event{first, second}})
+
+	if err := hub.ReconcilePurgedSource(ctx, PurgedSourceInfo{SourceID: "src-two", DeviceID: deviceHex,
+		Agent: "claude-code", Path: "/c/two.jsonl", Cursor: second.End, PurgedAtMS: 2000}); err != nil {
+		t.Fatalf("reconcile the purge of a source that holds two sessions: %v", err)
+	}
+	for _, table := range []string{"events", "sessions", "sources"} {
+		if n := hubCount(t, hub, `SELECT count(*) FROM `+table); n != 0 {
+			t.Fatalf("%s keeps %d rows after the reconcile, want none", table, n)
+		}
+	}
+	if n := hubCount(t, hub, `SELECT count(*) FROM purged_sources WHERE source_id = 'src-two'`); n != 1 {
+		t.Fatalf("src-two has %d tombstones, want one", n)
 	}
 }
 

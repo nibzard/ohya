@@ -76,6 +76,20 @@ func TestDeviceIDKnownFindsEachIdentityStore(t *testing.T) {
 	}
 }
 
+func TestDeviceIDKnownFindsADeviceWithOnlyATombstone(t *testing.T) {
+	hub := ingestHub(t)
+	ctx := context.Background()
+	purged := "0123456789abcdef0123456789abc006"
+	if err := hub.RegisterSource(ctx, "src-purged", purged, "claude-code", "/purged.jsonl"); err != nil {
+		t.Fatal(err)
+	}
+	mustIngestAs(t, hub, purged, Batch{SourceID: "src-purged", Events: []Event{mkEvent(0, rawUser("purged later"))}})
+	if _, _, err := hub.ApplyPurge(ctx, PurgeSelector{Agent: "claude-code"}); err != nil {
+		t.Fatal(err)
+	}
+	wantKnown(t, hub, purged, true)
+}
+
 func TestDeviceIDKnownReportsAFailedLookup(t *testing.T) {
 	hub := ingestHub(t)
 	ctx, cancel := context.WithCancel(context.Background())

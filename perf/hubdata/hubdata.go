@@ -47,13 +47,8 @@ type Session struct {
 	EventCount int64
 }
 
-func LargestSessions(db *sql.DB, limit int) ([]Session, error) {
-	rows, err := db.Query(`
-		SELECT id, device_id, event_count
-		FROM sessions
-		WHERE event_count > 0
-		ORDER BY event_count DESC, id
-		LIMIT ?`, limit)
+func readSessions(db *sql.DB, clause string, args ...any) ([]Session, error) {
+	rows, err := db.Query(`SELECT id, device_id, event_count FROM sessions `+clause, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -69,24 +64,12 @@ func LargestSessions(db *sql.DB, limit int) ([]Session, error) {
 	return out, rows.Err()
 }
 
+func LargestSessions(db *sql.DB, limit int) ([]Session, error) {
+	return readSessions(db, `WHERE event_count > 0 ORDER BY event_count DESC, id LIMIT ?`, limit)
+}
+
 func AllSessions(db *sql.DB) ([]Session, error) {
-	rows, err := db.Query(`
-		SELECT id, device_id, event_count
-		FROM sessions
-		ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Session
-	for rows.Next() {
-		var s Session
-		if err := rows.Scan(&s.ID, &s.DeviceID, &s.EventCount); err != nil {
-			return nil, err
-		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
+	return readSessions(db, `ORDER BY id`)
 }
 
 func CountAgentSessions(db *sql.DB, agent string) (int, error) {
@@ -98,31 +81,15 @@ func CountAgentSessions(db *sql.DB, agent string) (int, error) {
 }
 
 func SampleAgentSessions(db *sql.DB, agent string, stride int) ([]Session, error) {
-	if stride < 1 {
-		stride = 1
-	}
-	rows, err := db.Query(`
-		SELECT id, device_id, event_count
-		FROM sessions
-		WHERE agent = ? AND event_count > 0
-		ORDER BY id`, agent)
+	sessions, err := readSessions(db, `WHERE agent = ? AND event_count > 0 ORDER BY id`, agent)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
 	var out []Session
-	i := 0
-	for rows.Next() {
-		var s Session
-		if err := rows.Scan(&s.ID, &s.DeviceID, &s.EventCount); err != nil {
-			return nil, err
-		}
-		if i%stride == 0 {
-			out = append(out, s)
-		}
-		i++
+	for i := 0; i < len(sessions); i += max(1, stride) {
+		out = append(out, sessions[i])
 	}
-	return out, rows.Err()
+	return out, nil
 }
 
 func ReadSessionRaw(db *sql.DB, sessionID string, maxBytes int64) ([][]byte, int64, error) {

@@ -54,21 +54,19 @@ func summarize(name string, samples []sample) string {
 	timeouts := 0
 	rows := int64(0)
 	bytes := int64(0)
-	max := 0.0
+	slowest := 0.0
 	for _, s := range samples {
 		totals = append(totals, s.totalMS)
 		if s.outcome == observe.UsageOutcomeTimeout {
 			timeouts++
 		}
-		if s.totalMS > max {
-			max = s.totalMS
-		}
+		slowest = max(slowest, s.totalMS)
 		rows = s.rows
 		bytes = s.bytes
 	}
 	return fmt.Sprintf("%-26s n=%3d cold=%8.1fms p50=%8.1fms p95=%8.1fms max=%8.1fms timeouts=%d rows=%d result=%dB",
 		name, len(samples), samples[0].totalMS, quantile(totals, 0.5), quantile(totals, 0.95),
-		max, timeouts, rows, bytes)
+		slowest, timeouts, rows, bytes)
 }
 
 func main() {
@@ -162,11 +160,7 @@ func measure(ctx context.Context, dbPath string, runs int) {
 		dbPath, total.events, total.sessions, total.sources)
 
 	groups := readGroups(ctx, readers)
-	biggest := groups[0]
-	var median cwdGroup
-	if len(groups) > 0 {
-		median = groups[len(groups)/2]
-	}
+	biggest, median := groups[0], groups[len(groups)/2]
 	fmt.Printf("recallduration: cwd groups: %d; largest %s (%d sessions, %d events), median %s (%d events)\n",
 		len(groups), biggest.cwd, biggest.sess, biggest.events, median.cwd, median.events)
 
@@ -198,15 +192,19 @@ func measure(ctx context.Context, dbPath string, runs int) {
 	}
 	fmt.Println("recallduration: plans")
 	for _, shape := range shapes {
-		res, err := engine.Query(ctx, "EXPLAIN QUERY PLAN "+shape.sql(biggest.cwd))
-		if err != nil {
-			fmt.Printf("%s: plan error: %v\n", shape.name, err)
-			continue
-		}
-		fmt.Printf("%s:\n", shape.name)
-		for _, row := range res.Rows {
-			fmt.Printf("   %v\n", row)
-		}
+		printPlan(ctx, engine, shape.name, shape.sql(biggest.cwd))
+	}
+}
+
+func printPlan(ctx context.Context, engine *memory.Engine, name, query string) {
+	res, err := engine.Query(ctx, "EXPLAIN QUERY PLAN "+query)
+	if err != nil {
+		fmt.Printf("%s: plan error: %v\n", name, err)
+		return
+	}
+	fmt.Printf("%s:\n", name)
+	for _, row := range res.Rows {
+		fmt.Printf("   %v\n", row)
 	}
 }
 
@@ -228,6 +226,9 @@ func readGroups(ctx context.Context, readers *sql.DB) []cwdGroup {
 	if err := rows.Err(); err != nil {
 		panic(err)
 	}
+	if len(out) == 0 {
+		panic("the database holds no session with a working directory")
+	}
 	return out
 }
 
@@ -235,7 +236,7 @@ func runShape(ctx context.Context, engine *memory.Engine, s *sink, query string,
 	var out []sample
 	for i := 0; i < runs; i++ {
 		s.records = s.records[:0]
-		result, err := engine.Query(ctx, query)
+		_, err := engine.Query(ctx, query)
 		if err != nil && i == 0 {
 			fmt.Printf("   first run error: %v\n", err)
 		}
@@ -247,7 +248,6 @@ func runShape(ctx context.Context, engine *memory.Engine, s *sink, query string,
 				bytes:   r.ResultBytes,
 			})
 		}
-		_ = result
 	}
 	return out
 }
@@ -322,13 +322,7 @@ func indexExperiment(ctx context.Context, dbPath string, runs int) {
 		s.records = s.records[:0]
 		samples := runShape(ctx, engine, s, s0Join("events")(probe.cwd), runs)
 		fmt.Printf("%-8s %s\n", probe.label, summarize("s0-join-with-index", samples))
-		res, err := engine.Query(ctx, "EXPLAIN QUERY PLAN "+s0Join("events")(probe.cwd))
-		if err == nil {
-			fmt.Printf("%s plan:\n", probe.label)
-			for _, row := range res.Rows {
-				fmt.Printf("   %v\n", row)
-			}
-		}
+		printPlan(ctx, engine, probe.label+" plan", s0Join("events")(probe.cwd))
 	}
 
 	if _, err := hub.Writer().ExecContext(ctx, "DROP INDEX events_time_id"); err != nil {
@@ -407,15 +401,7 @@ ORDER BY events_fts.rank LIMIT 40`, term),
 	}
 	fmt.Println("recallduration: fts plans")
 	for _, shape := range shapes {
-		res, err := engine.Query(ctx, "EXPLAIN QUERY PLAN "+shape.query)
-		if err != nil {
-			fmt.Printf("%s: plan error: %v\n", shape.name, err)
-			continue
-		}
-		fmt.Printf("%s:\n", shape.name)
-		for _, row := range res.Rows {
-			fmt.Printf("   %v\n", row)
-		}
+		printPlan(ctx, engine, shape.name, shape.query)
 	}
 }
 

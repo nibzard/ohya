@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"net"
-	"time"
 
 	"github.com/nibzard/ohya/internal/device"
 )
@@ -26,17 +25,9 @@ type CredentialReply struct {
 
 func ReadAuthFrame(r io.Reader) (*Hello, *PairRequest, error) {
 	fr := &frameReader{r: r}
-	marker, err := fr.u8()
+	marker, err := fr.head("auth frame")
 	if err != nil {
-		return nil, nil, fmt.Errorf("hubsync: read auth frame: %w", err)
-	}
-	version, err := fr.u8()
-	if err != nil {
-		return nil, nil, fmt.Errorf("hubsync: read auth frame: %w", err)
-	}
-	if version != ProtocolVersion {
-		return nil, nil, fmt.Errorf("%w: auth frame carries version %d, want %d",
-			ErrVersion, version, ProtocolVersion)
+		return nil, nil, err
 	}
 	switch marker {
 	case markerHello:
@@ -64,122 +55,61 @@ func ReadAuthFrame(r io.Reader) (*Hello, *PairRequest, error) {
 }
 
 func WriteHello(w io.Writer, credential string) error {
-	if credential == "" {
-		return fmt.Errorf("hubsync: hello has an empty credential")
-	}
-	if len(credential) > maxSecretLen {
-		return fmt.Errorf("%w: credential length %d exceeds %d", ErrTooLarge, len(credential), maxSecretLen)
+	if err := checkFields("hello", []boundedField{{credential, maxSecretLen, "credential"}}); err != nil {
+		return err
 	}
 	head := []byte{markerHello, ProtocolVersion}
-	head = appendLen16(head, credential)
-	head = append(head, credential...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("%w: hubsync: write hello: %w", ErrTransport, err)
-	}
-	return nil
+	head = appendStr16(head, credential)
+	return transportError(writeFrame(w, "hello", head))
 }
 
 func WritePairRequest(w io.Writer, invitation, deviceID string) error {
-	for _, f := range []struct {
-		value string
-		max   int
-		what  string
-	}{
+	if err := checkFields("pairing request", []boundedField{
 		{invitation, maxSecretLen, "invitation"},
 		{deviceID, maxDeviceIDLen, "device ID"},
-	} {
-		if f.value == "" {
-			return fmt.Errorf("hubsync: pairing request has an empty %s", f.what)
-		}
-		if len(f.value) > f.max {
-			return fmt.Errorf("%w: %s length %d exceeds %d", ErrTooLarge, f.what, len(f.value), f.max)
-		}
+	}); err != nil {
+		return err
 	}
 	head := []byte{markerPair, ProtocolVersion}
-	head = appendLen16(head, invitation)
-	head = append(head, invitation...)
-	head = appendLen16(head, deviceID)
-	head = append(head, deviceID...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write pairing request: %w", err)
-	}
-	return nil
+	head = appendStr16(head, invitation)
+	head = appendStr16(head, deviceID)
+	return writeFrame(w, "pairing request", head)
 }
 
 func WriteCredentialReply(w io.Writer, r CredentialReply) error {
-	for _, f := range []struct {
-		value string
-		max   int
-		what  string
-	}{
+	if err := checkFields("credential reply", []boundedField{
 		{r.DeviceID, maxDeviceIDLen, "device ID"},
 		{r.Credential, maxSecretLen, "credential"},
-	} {
-		if f.value == "" {
-			return fmt.Errorf("hubsync: credential reply has an empty %s", f.what)
-		}
-		if len(f.value) > f.max {
-			return fmt.Errorf("%w: %s length %d exceeds %d", ErrTooLarge, f.what, len(f.value), f.max)
-		}
+	}); err != nil {
+		return err
 	}
 	head := []byte{markerCredential, ProtocolVersion}
-	head = appendLen16(head, r.DeviceID)
-	head = append(head, r.DeviceID...)
-	head = appendLen16(head, r.Credential)
-	head = append(head, r.Credential...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write credential reply: %w", err)
-	}
-	return nil
+	head = appendStr16(head, r.DeviceID)
+	head = appendStr16(head, r.Credential)
+	return writeFrame(w, "credential reply", head)
 }
 
 func ReadCredentialReply(r io.Reader) (CredentialReply, *Error, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
-	if err != nil {
-		return CredentialReply{}, nil, err
+	return readReply(r, markerCredential, "pairing reply", readCredential)
+}
+
+func readCredential(fr *frameReader) (CredentialReply, error) {
+	var reply CredentialReply
+	var err error
+	if reply.DeviceID, err = fr.str16(maxDeviceIDLen, "device ID"); err != nil {
+		return CredentialReply{}, err
 	}
-	switch marker {
-	case markerCredential:
-		var reply CredentialReply
-		if reply.DeviceID, err = fr.str16(maxDeviceIDLen, "device ID"); err != nil {
-			return CredentialReply{}, nil, err
-		}
-		if reply.Credential, err = fr.str16(maxSecretLen, "credential"); err != nil {
-			return CredentialReply{}, nil, err
-		}
-		return reply, nil, nil
-	case markerError:
-		perr, err := readErrorFrame(fr)
-		if err != nil {
-			return CredentialReply{}, nil, err
-		}
-		return CredentialReply{}, perr, nil
-	default:
-		return CredentialReply{}, nil, fmt.Errorf("hubsync: bad pairing reply marker %q", marker)
+	if reply.Credential, err = fr.str16(maxSecretLen, "credential"); err != nil {
+		return CredentialReply{}, err
 	}
+	return reply, nil
 }
 
 func Pair(ctx context.Context, conn net.Conn, invitation, deviceID string) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	deadline := time.Now().Add(DefaultRemoteTimeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(deadline) {
-		deadline = d
-	}
-	_ = conn.SetDeadline(deadline)
-	canceled := make(chan struct{})
-	stop := context.AfterFunc(ctx, func() {
-		_ = conn.SetDeadline(time.Unix(1, 0))
-		close(canceled)
-	})
-	defer func() {
-		if !stop() {
-			<-canceled
-		}
-		_ = conn.SetDeadline(time.Time{})
-	}()
+	defer boundExchange(ctx, conn, DefaultRemoteTimeout)()
 
 	if err := WritePairRequest(conn, invitation, deviceID); err != nil {
 		if ctx.Err() != nil {

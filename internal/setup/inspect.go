@@ -21,15 +21,11 @@ func inspected(component string, err error, ready bool) Result {
 	return result
 }
 
-func inspectServiceReceipt(ctx context.Context, r fileReceipt, run func(context.Context, []string) error, component string, plan func(string, string, string, string, []string) (Service, error)) Result {
+func inspectService(ctx context.Context, kind ServiceKind, r fileReceipt, run func(context.Context, []string) error) Result {
 	raw, readErr := readRegular(r.Path)
-	result := inspected(component, readErr, bytes.Equal(raw, r.Content))
+	result := inspected(kind.Component, readErr, bytes.Equal(raw, r.Content))
 	if result.Status == "ready" {
-		platform := "linux"
-		if filepath.Ext(r.Path) == ".plist" {
-			platform = "darwin"
-		}
-		s, err := plan(platform, "/", "/", "/ohya", nil)
+		s, err := kind.installed("/", r)
 		if err == nil {
 			err = run(ctx, s.Check)
 		}
@@ -41,20 +37,29 @@ func inspectServiceReceipt(ctx context.Context, r fileReceipt, run func(context.
 	return result
 }
 
+func inspectFile(component, receiptPath string) (Result, bool) {
+	r, err := loadFileReceipt(receiptPath)
+	if os.IsNotExist(err) {
+		return Result{}, false
+	}
+	var current []byte
+	if err == nil {
+		current, err = readRegular(r.Path)
+	}
+	return inspected(component, err, bytes.Equal(current, r.Content)), true
+}
+
 func Inspect(ctx context.Context, state string, run func(context.Context, []string) error) ([]Result, error) {
 	if run == nil {
 		run = RunServiceCommand
 	}
 	var results []Result
-	if r, err := loadFileReceipt(serviceReceiptPath(state, false)); err == nil {
-		results = append(results, inspectServiceReceipt(ctx, r, run, "service", ServicePlan))
-	} else if !os.IsNotExist(err) {
-		results = append(results, inspected("service", err, false))
-	}
-	if r, err := loadFileReceipt(serviceReceiptPath(state, true)); err == nil {
-		results = append(results, inspectServiceReceipt(ctx, r, run, "hub-service", HubServicePlan))
-	} else if !os.IsNotExist(err) {
-		results = append(results, inspected("hub-service", err, false))
+	for _, kind := range serviceKinds {
+		if r, err := loadFileReceipt(kind.receiptPath(state)); err == nil {
+			results = append(results, inspectService(ctx, kind, r, run))
+		} else if !os.IsNotExist(err) {
+			results = append(results, inspected(kind.Component, err, false))
+		}
 	}
 	for _, name := range []string{"claude", "codex", "pi", "agy"} {
 		path := filepath.Join(state, "setup", "clients", name+".json")
@@ -86,28 +91,14 @@ func Inspect(ctx context.Context, state string, run func(context.Context, []stri
 		results = append(results, inspected(name, err, ready))
 	}
 	for _, name := range []string{"claude", "codex", "pi", "agy"} {
-		path := filepath.Join(state, "setup", "skills", name+".json")
-		r, err := loadFileReceipt(path)
-		if os.IsNotExist(err) {
-			continue
+		if result, ok := inspectFile("skill:"+name, filepath.Join(state, "setup", "skills", name+".json")); ok {
+			results = append(results, result)
 		}
-		var current []byte
-		if err == nil {
-			current, err = readRegular(r.Path)
-		}
-		results = append(results, inspected("skill:"+name, err, bytes.Equal(current, r.Content)))
 	}
 	for _, name := range []string{"pi-extension.json", "pi-bridge-receipt.json"} {
-		path := filepath.Join(state, "setup", name)
-		r, err := loadFileReceipt(path)
-		if os.IsNotExist(err) {
-			continue
+		if result, ok := inspectFile(name, filepath.Join(state, "setup", name)); ok {
+			results = append(results, result)
 		}
-		var current []byte
-		if err == nil {
-			current, err = readRegular(r.Path)
-		}
-		results = append(results, inspected(name, err, bytes.Equal(current, r.Content)))
 	}
 	profiles, err := filepath.Glob(filepath.Join(state, "setup", "profiles", "*.json"))
 	if err != nil {

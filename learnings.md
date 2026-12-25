@@ -419,7 +419,7 @@ and keep the caller's limit in place for field results.
   a read never sees that the client went away, and the test hangs.
   [Test](internal/migrate/migrate_test.go)
 - The backup interface of SQLite needs a source in the write-ahead log
-  mode. A test that copies a hub with `store.BackupWithOptions` must set
+  mode. A test that copies a hub with `store.Backup` must set
   `PRAGMA journal_mode = WAL` on its fixture. The installed database of
   the cloud is in the delete mode until the hub process opens it.
 - The total of the allocations is not the memory that a process holds.
@@ -871,3 +871,34 @@ layout. Include page waste and indexes in the comparison.
 The [first-principles report](notes/first-principles.md) proposes comparing
 the same task with documentation, Ohya, and directly supplied evidence.
 This separates the value of history from the cost of finding it.
+
+## 2026-12-24 · Offline recall through MCP
+
+The join state of a device holds the hub address and the credential. The
+replica holds the hub ID of the control plane. Nothing tied the two, so a
+device with a replica of another hub could answer from the wrong hub
+offline. The hub reports its ID in its diagnostics. The device asks once,
+while the hub is reachable, and saves `hub-id.json`. The fallback of
+`ohya mcp --remote` and of the recall commands uses one rule in
+`cmd/ohya/fallback.go`. See [plan 011](plans/011-offline-recall.md).
+
+## 2026-12-24 · Background replica sync
+
+`ohya-replica.service` is a long-running `ohya replica sync --every 5m0s`.
+A systemd timer has no launchd twin in the setup template, so a loop
+keeps one unit shape for both platforms. A device without a network fails
+each attempt. The loop prints only a change of the result, and the
+back-off grows to 1 hour, so an offline laptop writes few log lines.
+
+## 2026-12-25 · Review of the whole code base
+
+- Publish a value while you hold the lock that computed it. A gauge group
+  published its sum after the unlock, so an older sum could be last.
+- Return an error for the one source that has a problem, and let the other
+  sources continue. One shortened file stopped every upload of a device.
+- When you share code between parsers, scanners, or wire decoders, compare
+  the old and the new code on random input before you delete the old code.
+  The comparison found a changed decode order that no test covered.
+- A token bucket must hold the largest single request. `uploadbench`
+  blocked forever at a low rate, because its bucket was smaller than one
+  chunk.

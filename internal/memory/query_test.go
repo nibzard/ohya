@@ -5,11 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nibzard/ohya/internal/memory/memorytest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/memory/memorytest"
 )
 
 func newTestEngine(t *testing.T, o Options) *Engine {

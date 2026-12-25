@@ -249,8 +249,10 @@ the diagnostic states its remedy ([ADR 0004](docs/adr/0004-stopped-source-recove
 size stop clears on the next pass from the checkpointed offset, and every other
 stop needs the source file repaired at that offset; automatic skipping is rejected.
 
-Every agent parser (`internal/claudecode`, `internal/codex`, `internal/pi`)
-has the same contract:
+Every agent parser (`internal/claudecode`, `internal/codex`, `internal/pi`,
+`internal/antigravity`, `internal/opencode`) has the same contract.
+`internal/record` holds the shared part: the line scan, the size limit, the
+JSON object check, and `ParseError`. A parser holds only the rules of its agent:
 
 - `Parse(data, base, Options)` reads bytes that start at absolute file offset
   `base`. It returns every complete `\n`-terminated record in order. A
@@ -258,7 +260,7 @@ has the same contract:
   the `End` of the last accepted record, and Parse never consumes the bytes
   after it.
 - On a stop, Parse returns the records before the bad line together with a
-  `*ParseError`. The caller commits those records, advances the cursor, and
+  `*record.ParseError`. The caller commits those records, advances the cursor, and
   shows the diagnostic. The reason is a fixed text and never quotes input,
   because JSON decoder errors can contain transcript characters.
 - `RecordTooLarge` marks a stop that the size limit caused. The limit
@@ -447,7 +449,8 @@ a checkpoint is registered first. A hub cursor ahead of the
 checkpoint is a lost acknowledgment and is persisted without resending; one
 behind it is a cursor regression, answered by `watch.Rewind` and a replay of
 the retained file, or reported as an unrecoverable gap when the file is gone
-or changed. Each pass first checks, without blocking, that an idle
+or changed. A hub cursor past the end of the file holds only that source
+until a later pass. Each pass first checks, without blocking, that an idle
 connection is still open, so a hub restart is noticed even when nothing is
 pending, and a connection that is idle for 3 minutes gets one keepalive
 frame before the pass. The uploader's checkpoint state must be dedicated to

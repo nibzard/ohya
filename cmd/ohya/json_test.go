@@ -20,6 +20,7 @@ import (
 	"github.com/nibzard/ohya/internal/events"
 	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/registry"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -394,7 +395,7 @@ func TestIngestOnceJSONGolden(t *testing.T) {
 	t.Run("degraded pass reports through data and exits 3", func(t *testing.T) {
 		e := newSliceEnv(t)
 		before := jsonFixtureLine("before")
-		oversized := jsonFixtureLine(strings.Repeat("x", claudecode.DefaultMaxRecordBytes+512))
+		oversized := jsonFixtureLine(strings.Repeat("x", record.DefaultMaxBytes+512))
 		writeFile(t, e.session("oversized.jsonl"), before+oversized+jsonFixtureLine("after"))
 		code, out, stderr := run(t, e.root)
 		if code != 3 {

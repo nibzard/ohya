@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/nibzard/ohya/internal/record"
 )
 
 const testConversationID = "11111111-2222-4333-8444-555555555555"
@@ -113,7 +115,7 @@ func TestParseSyntheticFallbackAndIncompleteTail(t *testing.T) {
 	if len(res.Records) != 1 || res.Cursor != int64(len(line)) {
 		t.Fatalf("got %d records, cursor %d", len(res.Records), res.Cursor)
 	}
-	if res.Records[0].Native != SyntheticNativeIDPrefix+"src-9" {
+	if res.Records[0].Native != record.SyntheticNativeIDPrefix+"src-9" {
 		t.Fatalf("synthetic native = %+v", res.Records[0])
 	}
 	if _, err := Parse([]byte(line), 0, Options{}); !errors.Is(err, ErrNoNative) {
@@ -125,7 +127,7 @@ func TestParseStopsOnMalformedOrOversize(t *testing.T) {
 	good := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-11-22T20:00:00Z","content":"hi"}` + "\n"
 	bad := "not json\n"
 	res, err := Parse([]byte(good+bad), 0, Options{SourceScope: "s"})
-	var perr *ParseError
+	var perr *record.ParseError
 	if !errors.As(err, &perr) || perr.Offset != int64(len(good)) || perr.RecordTooLarge {
 		t.Fatalf("err = %v, want ParseError at %d", err, len(good))
 	}
@@ -150,13 +152,13 @@ func TestParseUsesNativeOnlyPastOffsetZero(t *testing.T) {
 	}{
 		{
 			"offset 0 takes the conversation ID of the path over a stale native ID", 0,
-			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: SyntheticNativeIDPrefix + "src-9"},
+			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: record.SyntheticNativeIDPrefix + "src-9"},
 			testConversationID,
 		},
 		{
 			"offset 0 falls back to the source scope over a stale native ID", 0,
 			Options{SourceScope: "src-9", Native: testConversationID},
-			SyntheticNativeIDPrefix + "src-9",
+			record.SyntheticNativeIDPrefix + "src-9",
 		},
 		{
 			"past offset 0 keeps the native ID of the first record", 48,
@@ -170,8 +172,8 @@ func TestParseUsesNativeOnlyPastOffsetZero(t *testing.T) {
 		},
 		{
 			"past offset 0 keeps a synthetic native ID of the first record", 48,
-			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: SyntheticNativeIDPrefix + "src-9"},
-			SyntheticNativeIDPrefix + "src-9",
+			Options{SourceScope: "src-9", SourcePath: testSourcePath(), Native: record.SyntheticNativeIDPrefix + "src-9"},
+			record.SyntheticNativeIDPrefix + "src-9",
 		},
 	}
 	for _, tc := range cases {

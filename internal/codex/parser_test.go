@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nibzard/ohya/internal/record"
 )
 
 const (
@@ -407,7 +409,7 @@ func TestParseIncompleteTail(t *testing.T) {
 func TestParseMalformedLineStopsSource(t *testing.T) {
 	data := fixture(t, "malformed-line.jsonl")
 	res, err := Parse(data, 0, Options{SourceScope: "src-bad"})
-	var perr *ParseError
+	var perr *record.ParseError
 	if !errors.As(err, &perr) {
 		t.Fatalf("error = %v, want a ParseError", err)
 	}
@@ -437,10 +439,10 @@ func TestParseNativeIdentity(t *testing.T) {
 		{"meta names the thread", meta + msg, 0, Options{SourceScope: "s"}, "thread-1", nil},
 		{"base 0 ignores a passed native", meta + msg, 0, Options{SourceScope: "s", Native: "other"}, "thread-1", nil},
 		{"later bytes use the passed native", msg, 500, Options{SourceScope: "s", Native: "thread-1"}, "thread-1", nil},
-		{"first record without meta is synthetic", msg + meta, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
-		{"meta with empty id is synthetic", `{"type":"session_meta","payload":{"id":""}}` + "\n" + msg, 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
-		{"meta with numeric id is synthetic", `{"type":"session_meta","payload":{"id":7}}` + "\n", 0, Options{SourceScope: "s"}, SyntheticNativeIDPrefix + "s", nil},
-		{"passed synthetic native stays synthetic", msg, 500, Options{SourceScope: "s", Native: SyntheticNativeIDPrefix + "s"}, SyntheticNativeIDPrefix + "s", nil},
+		{"first record without meta is synthetic", msg + meta, 0, Options{SourceScope: "s"}, record.SyntheticNativeIDPrefix + "s", nil},
+		{"meta with empty id is synthetic", `{"type":"session_meta","payload":{"id":""}}` + "\n" + msg, 0, Options{SourceScope: "s"}, record.SyntheticNativeIDPrefix + "s", nil},
+		{"meta with numeric id is synthetic", `{"type":"session_meta","payload":{"id":7}}` + "\n", 0, Options{SourceScope: "s"}, record.SyntheticNativeIDPrefix + "s", nil},
+		{"passed synthetic native stays synthetic", msg, 500, Options{SourceScope: "s", Native: record.SyntheticNativeIDPrefix + "s"}, record.SyntheticNativeIDPrefix + "s", nil},
 		{"later bytes without native fail", msg, 500, Options{SourceScope: "s"}, "", ErrNoNative},
 	}
 	for _, tc := range tests {
@@ -462,7 +464,7 @@ func TestParseNativeIdentity(t *testing.T) {
 	}
 
 	_, err := Parse([]byte(msg), 0, Options{})
-	var perr *ParseError
+	var perr *record.ParseError
 	if !errors.As(err, &perr) || perr.Offset != 0 {
 		t.Fatalf("error = %v, want a stop at 0", err)
 	}
@@ -586,7 +588,7 @@ func TestParseMalformedRecords(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			res, err := Parse([]byte(tc.data), 40, Options{Native: "thread-1"})
-			var perr *ParseError
+			var perr *record.ParseError
 			if !errors.As(err, &perr) || perr.Offset != 40 || res.Cursor != 40 {
 				t.Fatalf("error = %v, cursor %d; want a stop at 40", err, res.Cursor)
 			}
@@ -603,7 +605,7 @@ func TestParseRecordSizeLimit(t *testing.T) {
 	if _, err := Parse([]byte(rec+"\n"), 7, Options{Native: "t", MaxRecordBytes: limit}); err != nil {
 		t.Fatalf("record at the limit: %v", err)
 	}
-	var perr *ParseError
+	var perr *record.ParseError
 	_, err := Parse([]byte(rec+"\n"), 7, Options{Native: "t", MaxRecordBytes: limit - 1})
 	if !errors.As(err, &perr) || perr.Offset != 7 || !perr.RecordTooLarge {
 		t.Fatalf("oversized record error = %v", err)

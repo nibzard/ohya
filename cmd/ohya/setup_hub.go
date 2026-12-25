@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/nibzard/ohya/internal/hubsync"
+	"github.com/nibzard/ohya/internal/replica"
 	"github.com/nibzard/ohya/internal/setup"
 	"github.com/nibzard/ohya/internal/transport/address"
 )
@@ -124,6 +126,16 @@ func isVersionMismatch(err error) bool {
 func versionMismatchFailure(err error) error {
 	return fmt.Errorf("the hub and this device speak different sync protocol versions: this build speaks %d (%v); upgrade ohya on the older machine with: %s; then rerun the join",
 		hubsync.ProtocolVersion, err, upgradeCommand)
+}
+
+const replicaSyncInterval = 5 * time.Minute
+
+func replicaServiceArgs(state string) ([]string, bool) {
+	dir := filepath.Join(state, "replica")
+	if _, err := os.Stat(replica.ConfigPath(dir)); err != nil {
+		return nil, false
+	}
+	return []string{"replica", "sync", "--state", dir, "--every", replicaSyncInterval.String()}, true
 }
 
 func hubServiceArgs(state, db string) []string {

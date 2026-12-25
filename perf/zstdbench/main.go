@@ -2,12 +2,13 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
+	"slices"
 	"strings"
 	"time"
 
@@ -57,7 +58,7 @@ func (r result) usPerBlock() float64 {
 }
 
 func main() {
-	dbPath := flag.String("db", filepath.Join(homeDir(), ".ohya", "hub.db"), "hub database (opened read-only)")
+	dbPath := flag.String("db", hubdata.DefaultDB(os.UserHomeDir()), "hub database (opened read-only)")
 	sessions := flag.Int("sessions", 40, "number of largest sessions to read")
 	maxSession := flag.Int64("max-session-bytes", 64<<20, "skip sessions above this many raw bytes")
 	maxTotal := flag.Int64("max-total-bytes", 128<<20, "read at most this many raw bytes in total")
@@ -74,14 +75,6 @@ func main() {
 	}
 }
 
-func homeDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	return home
-}
-
 func run(dbPath string, sessionCount int, maxSession, maxTotal int64, dictSize int, seconds float64, scratch, out string, started time.Time) error {
 	hub, err := hubdata.OpenReadOnly(dbPath)
 	if err != nil {
@@ -89,20 +82,11 @@ func run(dbPath string, sessionCount int, maxSession, maxTotal int64, dictSize i
 	}
 	defer hub.Close()
 
-	if scratch == "" {
-		prefix := os.Getenv("LOOPER_RESOURCE_PREFIX")
-		if prefix == "" {
-			prefix = "ohya"
-		}
-		scratch, err = os.MkdirTemp("", prefix+"-zstdbench-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(scratch)
-	}
-	if err := os.MkdirAll(scratch, 0o700); err != nil {
+	scratch, cleanup, err := hubdata.ScratchDir(scratch, "zstdbench")
+	if err != nil {
 		return err
 	}
+	defer cleanup()
 
 	big, err := hubdata.LargestSessions(hub, sessionCount*4)
 	if err != nil {
@@ -159,8 +143,7 @@ func run(dbPath string, sessionCount int, maxSession, maxTotal int64, dictSize i
 		results = append(results, r)
 		fmt.Fprintf(os.Stderr, "%s: %.0f MB/s, %.1f us/block\n", cfg.name, r.decMBs(), r.usPerBlock())
 	}
-	report(out, results, used, len(dict), seconds, started)
-	return nil
+	return report(out, results, used, len(dict), seconds, started)
 }
 
 func sumLen(records [][]byte) int64 {
@@ -252,14 +235,14 @@ func benchConfig(cfg config, dict []byte, records [][]byte, seconds float64) (re
 	return r, nil
 }
 
-func report(out string, results []result, sessions, dictBytes int, seconds float64, started time.Time) {
+func report(out string, results []result, sessions, dictBytes int, seconds float64, started time.Time) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "klauspost/compress zstd decode cost per block\n")
 	fmt.Fprintf(&b, "blocks: consecutive raw_json records of the %d largest hub sessions, split at record boundaries\n", sessions)
 	fmt.Fprintf(&b, "encode: SpeedDefault (level 3); dictionary trained with zstd --train on the other half of the data\n")
 	fmt.Fprintf(&b, "decode: DecodeAll, single goroutine, warmed, %.0f s window, %d+ passes\n\n", seconds, minPassesOf(results))
 	fmt.Fprintf(&b, "%s\n", platformLine())
-	fmt.Fprintf(&b, "%s\n\n", depLine())
+	fmt.Fprintf(&b, "dependency: %s\n\n", hubdata.CodecVersion())
 
 	fmt.Fprintf(&b, "%-28s %7s %9s %9s %8s %9s %11s %9s\n",
 		"configuration", "blocks", "mean B", "raw MB", "ratio", "MB/s", "us/block", "ms/MB")
@@ -270,13 +253,7 @@ func report(out string, results []result, sessions, dictBytes int, seconds float
 	}
 	fmt.Fprintf(&b, "elapsed: %s\n", time.Since(started).Round(time.Second))
 
-	text := b.String()
-	fmt.Print(text)
-	if out != "" {
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err == nil {
-			_ = os.WriteFile(out, []byte(text), 0o644)
-		}
-	}
+	return hubdata.PublishReport(out, b.String())
 }
 
 func msPerMB(r result) float64 {
@@ -287,13 +264,10 @@ func msPerMB(r result) float64 {
 }
 
 func minPassesOf(results []result) int {
-	min := 0
-	for i, r := range results {
-		if i == 0 || r.passes < min {
-			min = r.passes
-		}
+	if len(results) == 0 {
+		return 0
 	}
-	return min
+	return slices.MinFunc(results, func(a, b result) int { return cmp.Compare(a.passes, b.passes) }).passes
 }
 
 func platformLine() string {
@@ -314,18 +288,4 @@ func cpuModel() string {
 		}
 	}
 	return ""
-}
-
-func depLine() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "dependency: klauspost/compress (version unknown)"
-	}
-	goVer := info.GoVersion
-	for _, dep := range info.Deps {
-		if dep.Path == "github.com/klauspost/compress" {
-			return fmt.Sprintf("dependency: github.com/klauspost/compress %s, %s", dep.Version, goVer)
-		}
-	}
-	return fmt.Sprintf("dependency: klauspost/compress (not in build info), %s", goVer)
 }

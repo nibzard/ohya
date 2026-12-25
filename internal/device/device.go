@@ -45,14 +45,14 @@ func LoadOrCreate(dir string) (string, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("device: read %s: %w", path, err)
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return "", fmt.Errorf("device: create state directory %s: %w", dir, err)
+	if err := makeStateDir(dir); err != nil {
+		return "", err
 	}
 	id, err := newID()
 	if err != nil {
 		return "", err
 	}
-	data, err := marshal(id)
+	data, err := encode(identityFile{Version: stateVersion, DeviceID: id})
 	if err != nil {
 		return "", err
 	}
@@ -77,12 +77,30 @@ func newID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-func marshal(id string) ([]byte, error) {
-	data, err := json.MarshalIndent(identityFile{Version: stateVersion, DeviceID: id}, "", "  ")
+func makeStateDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("device: create state directory %s: %w", dir, err)
+	}
+	return nil
+}
+
+func encode(state any) ([]byte, error) {
+	data, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("device: encode identity: %w", err)
+		return nil, fmt.Errorf("device: encode state: %w", err)
 	}
 	return append(data, '\n'), nil
+}
+
+func save(dir, name string, state any) error {
+	if err := makeStateDir(dir); err != nil {
+		return err
+	}
+	data, err := encode(state)
+	if err != nil {
+		return err
+	}
+	return durablefile.Write(filepath.Join(dir, name), data)
 }
 
 func parse(path string, data []byte) (string, error) {

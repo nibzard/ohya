@@ -69,11 +69,8 @@ func runReplicaEnroll(args []string, stdout io.Writer) error {
 	hubID := c.fs.String("hub-id", "", "target `hub-id`")
 	token := c.fs.String("token", "", "scoped read-only replica `token`")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *endpoint == "" || *hubID == "" || *token == "" {
 		return c.usageErrorf("--endpoint, --hub-id, and --token are required")
@@ -108,29 +105,99 @@ func runReplicaSync(args []string, stdout, stderr io.Writer) error {
 	c := newCommandFlags(spec)
 	state := c.fs.String("state", "", "replica state `directory` (defaults to ~/.ohya/replica)")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
-	if err := c.parse(args, stdout); err != nil {
+	every := c.fs.Duration("every", 0, "repeat the sync after this `interval` until stopped; a failure doubles the wait up to 1h, and only a change of the result prints a line")
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
 	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	if *every < 0 {
+		return c.usageErrorf("--every must not be negative")
+	}
+	if *every > 0 && *asJSON {
+		return c.usageErrorf("--every and --json cannot be combined")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	dir := defaultReplicaDir(home, *state)
+	if *every > 0 {
+		repeatReplicaSync(ctx, dir, *every, stderr)
+		return nil
+	}
 	return syncReplica(ctx, dir, spec.name, *asJSON, stdout, stderr)
 }
 
-func syncReplica(ctx context.Context, dir, name string, asJSON bool, stdout, stderr io.Writer) error {
+const maxReplicaSyncBackoff = time.Hour
+
+func repeatReplicaSync(ctx context.Context, dir string, every time.Duration, stderr io.Writer) {
+	wait := every
+	for {
+		res, err := recordedReplicaSync(ctx, dir, stderr)
+		if ctx.Err() != nil {
+			return
+		}
+		if err == nil {
+			wait = every
+		} else {
+			wait = min(wait*2, max(every, maxReplicaSyncBackoff))
+		}
+		if res.changed {
+			printReplicaSyncChange(stderr, res, err)
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+type recordedSync struct {
+	result  replica.SyncResult
+	changed bool
+}
+
+func recordedReplicaSync(ctx context.Context, dir string, stderr io.Writer) (recordedSync, error) {
 	res, err := replica.Sync(ctx, replica.SyncOptions{
 		Dir: dir,
 		OnSeedWait: func(wait time.Duration) {
 			fmt.Fprintf(stderr, "the server prepares the seed; the next request is in %s\n", wait.Round(time.Second))
 		},
 	})
+	if err != nil && errors.Is(err, fs.ErrNotExist) {
+		err = classify(err, "replica_not_ready", "run ohya replica enroll, then run ohya replica sync")
+	}
+	if ctx.Err() != nil {
+		return recordedSync{result: res}, err
+	}
+	now := time.Now().UnixMilli()
+	attempt := replica.Attempt{AtMS: now, OK: err == nil, Since: now}
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			err = classify(err, "replica_not_ready", "run ohya replica enroll, then run ohya replica sync")
-		}
+		attempt.Code, attempt.Hint = jsonClassOf(err)
+	}
+	prev, prevErr := replica.LoadAttempt(dir)
+	changed := prevErr != nil || prev.OK != attempt.OK || prev.Code != attempt.Code
+	if !changed && prev.Since > 0 {
+		attempt.Since = prev.Since
+	}
+	_ = replica.SaveAttempt(dir, attempt)
+	return recordedSync{result: res, changed: changed}, err
+}
+
+func printReplicaSyncChange(w io.Writer, res recordedSync, err error) {
+	if err != nil {
+		code, hint := jsonClassOf(err)
+		fmt.Fprintf(w, "replica sync failed: %s; %s; the next attempts print nothing until the result changes\n", code, hint)
+		return
+	}
+	fmt.Fprintf(w, "replica sync ok: hub=%s position=%d age=%ds\n",
+		res.result.State.HubID, res.result.State.AppliedPosition, replica.AgeSeconds(res.result.State, time.Now()))
+}
+
+func syncReplica(ctx context.Context, dir, name string, asJSON bool, stdout, stderr io.Writer) error {
+	rec, err := recordedReplicaSync(ctx, dir, stderr)
+	res := rec.result
+	if err != nil {
 		err = interruptFailure(err, stderr, "run the sync again; it continues from the last published state")
 		return jsonFailurePrint(asJSON, stdout, name, err)
 	}
@@ -161,11 +228,8 @@ func runReplicaStatus(args []string, stdout io.Writer) error {
 	c := newCommandFlags(spec)
 	state := c.fs.String("state", "", "replica state `directory` (defaults to ~/.ohya/replica)")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() != 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	dir := defaultReplicaDir(home, *state)
 	st, err := replica.LoadState(dir)

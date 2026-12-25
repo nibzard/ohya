@@ -44,7 +44,7 @@ func parseRemotes(config string) []remote {
 func configValue(config, section, key string) string {
 	var found string
 	eachSetting(config, func(s, subsection, k, value string) {
-		if found == "" && s == section && subsection == "" && k == key {
+		if s == section && subsection == "" && k == key {
 			found = value
 		}
 	})
@@ -144,9 +144,10 @@ func parseValue(raw string) string {
 		c := raw[i]
 		switch {
 		case c == '"':
+			flushPending(&b, raw, &pending, i)
 			quoted = !quoted
 		case !quoted && (c == '#' || c == ';'):
-			return strings.TrimSpace(b.String())
+			return b.String()
 		case c == '\\' && i+1 < len(raw):
 			flushPending(&b, raw, &pending, i)
 			i++

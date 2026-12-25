@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/nibzard/ohya/internal/record"
 )
 
 func FuzzParse(f *testing.F) {
@@ -29,7 +31,7 @@ func FuzzParse(f *testing.F) {
 	f.Add(bytes.Repeat([]byte("a"), 300))
 
 	f.Fuzz(func(t *testing.T, data []byte) {
-		for _, limit := range []int64{16, 64, DefaultMaxRecordBytes} {
+		for _, limit := range []int64{16, 64, record.DefaultMaxBytes} {
 			o := Options{SourceScope: "fuzz-scope", MaxRecordBytes: limit}
 			res, err := Parse(data, 0, o)
 			checkInvariants(t, data, 0, res)
@@ -46,7 +48,7 @@ func FuzzParse(f *testing.F) {
 				continue
 			}
 
-			var perr *ParseError
+			var perr *record.ParseError
 			if !errors.As(err, &perr) {
 				t.Fatalf("error is not a ParseError: %v", err)
 			}

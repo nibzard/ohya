@@ -168,10 +168,10 @@ This audit describes the code at `c5ae9c1`. The findings and line numbers refer 
 - **Invariants & risks:** Early `ObserveWorkspaces` inserting `repo = NULL` permanently locks out later repo resolution (`PendingWorkspaces` skips existing rows, matching `Auth.tla` `ObservationWriteOnce`). `SetSourceWorkspace` running before an event with `e.Cwd` locks `sessions.cwd` onto `sourceWorkspace`. `firstPromptRef` orders across sources by `SourceID` string rather than timestamp.
 
 #### B6. Header-first native-ID establishment & embedded-meta detection (`medium`)
-- **Location:** [`internal/codex/parser.go`](../internal/codex/parser.go#L80-L263), [`internal/pi/parser.go`](../internal/pi/parser.go#L75-L214), [`internal/antigravity/parser.go`](../internal/antigravity/parser.go#L99-L262), [`internal/claudecode/parser.go`](../internal/claudecode/parser.go#L88-L161), [`internal/events/events.go`](../internal/events/events.go#L42-L83).
+- **Location:** [`internal/codex/parser.go`](../internal/codex/parser.go#L60-L165), [`internal/pi/parser.go`](../internal/pi/parser.go#L57-L125), [`internal/antigravity/parser.go`](../internal/antigravity/parser.go#L63-L110), [`internal/claudecode/parser.go`](../internal/claudecode/parser.go#L71-L100), [`internal/events/events.go`](../internal/events/events.go#L67-L107).
 - **How state is implicitly encoded:** `(base, o.Native, res.Native, o.SourceScope)`, the `ohya-synthetic:` prefix of `res.Native` as the only marker of a synthetic record (the parsers set no flag), and `id != rec.Native` → `md["embedded"] = true` in `codex.normalizeSessionMeta`.
 - **States & transitions:** At `base == 0`, line 0 locks `res.Native` to `RealNativeLocked` or `SyntheticLocked` (`ohya-synthetic:<scope>`); `base > 0 && o.Native == ""` returns `ErrNoNative`.
-- **Invariants & risks:** In `codex`/`pi`, a non-header line 0 irrevocably locks the source to `ohya-synthetic:...` and misclassifies real `session_meta` on line 1+ as `embedded=true` (dropping `cwd`/`gitBranch`/`repo`). `codex`/`pi` fail with `ErrNoNative` when `base > 0 && o.Native == "" && len(data) == 0`, unlike `antigravity.Parse` (`L119`).
+- **Invariants & risks:** In `codex`/`pi`, a non-header line 0 irrevocably locks the source to `ohya-synthetic:...` and misclassifies real `session_meta` on line 1+ as `embedded=true` (dropping `cwd`/`gitBranch`/`repo`). `codex`/`pi` fail with `ErrNoNative` when `base > 0 && o.Native == "" && len(data) == 0`, unlike `antigravity.Parse`.
 
 #### B7. Sequential pattern-mutation pipeline in `secrets.apply` (`medium`)
 - **Location:** [`internal/secrets/secrets.go`](../internal/secrets/secrets.go#L14-L105).
@@ -180,8 +180,8 @@ This audit describes the code at `c5ae9c1`. The findings and line numbers refer 
 - **Invariants & risks:** Quoted env assignments containing a known key (e.g., `OPENAI_API_KEY="sk-..."`) match `openai-api-key` first → `OPENAI_API_KEY="[redacted:openai-api-key]"`, then match Pass 7's `"[^"\n]{8,}"` branch — overwriting the specific marker with `[redacted:env-assignment]` and double-counting `onMatch`.
 
 #### B8. JSONL framing, incomplete-tail & halted-source (`StopError`) protocol (`low`)
-- **Location:** [`internal/claudecode/parser.go`](../internal/claudecode/parser.go#L78-L126), [`codex/parser.go`](../internal/codex/parser.go#L70-L125), [`pi/parser.go`](../internal/pi/parser.go#L65-L120), [`antigravity/parser.go`](../internal/antigravity/parser.go#L69-L155), [`internal/events/events.go`](../internal/events/events.go#L33-L83).
-- **How state is implicitly encoded:** `rel` + `bytes.IndexByte('\n')` + `limit` + `ParseError{Offset, RecordTooLarge}`.
+- **Location:** [`internal/record/record.go`](../internal/record/record.go#L36-L85), [`internal/events/events.go`](../internal/events/events.go#L67-L78).
+- **How state is implicitly encoded:** `cursor` + `bytes.Cut('\n')` + `limit` + `ParseError{Offset, RecordTooLarge}`.
 - **States & transitions:** `StreamingCompleteLines` → `IncompleteTailPaused` / `StoppedOversized` / `StoppedMalformed`.
 - **Invariants & risks:** Well-contained partial-result contract; relies on callers honoring `Cursor` without skipping the stopped offset.
 

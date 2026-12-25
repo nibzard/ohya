@@ -147,7 +147,16 @@ func loadAllAgentFixtureSources(t *testing.T, workDir string) []fixtureSourceSpe
 	return out
 }
 
-func directEventPayloads(t *testing.T, ctx context.Context, db *sql.DB) []store.EventPayload {
+type eventPayload struct {
+	ID           int64
+	SessionID    string
+	SourceID     string
+	SourceOffset int64
+	Text         sql.NullString
+	RawJSON      string
+}
+
+func directEventPayloads(t *testing.T, ctx context.Context, db *sql.DB) []eventPayload {
 	t.Helper()
 	rows, err := db.QueryContext(ctx,
 		`SELECT id, session_id, source_id, source_offset, text, raw_json FROM events ORDER BY id`)
@@ -155,9 +164,9 @@ func directEventPayloads(t *testing.T, ctx context.Context, db *sql.DB) []store.
 		t.Fatal(err)
 	}
 	defer rows.Close()
-	var out []store.EventPayload
+	var out []eventPayload
 	for rows.Next() {
-		var p store.EventPayload
+		var p eventPayload
 		if err := rows.Scan(&p.ID, &p.SessionID, &p.SourceID, &p.SourceOffset, &p.Text, &p.RawJSON); err != nil {
 			t.Fatal(err)
 		}
@@ -176,18 +185,6 @@ func collectRawEvents(t *testing.T, ctx context.Context, hub *store.DB) []store.
 		out = append(out, e)
 	}, nil); err != nil {
 		t.Fatalf("ScanRawEvents: %v", err)
-	}
-	return out
-}
-
-func collectPayloads(t *testing.T, ctx context.Context, hub *store.DB) []store.EventPayload {
-	t.Helper()
-	var out []store.EventPayload
-	if err := hub.ScanEventPayloads(ctx, func(p store.EventPayload) error {
-		out = append(out, p)
-		return nil
-	}); err != nil {
-		t.Fatalf("ScanEventPayloads: %v", err)
 	}
 	return out
 }
@@ -314,20 +311,6 @@ func TestPayloadReadersAllAgentFixtures(t *testing.T) {
 		}
 	}
 
-	payloads := collectPayloads(t, ctx, hub)
-	if !reflect.DeepEqual(payloads, direct) {
-		t.Fatalf("ScanEventPayloads differs from direct SQL")
-	}
-	for _, want := range direct {
-		got, found, err := hub.ReadEventPayload(ctx, want.ID)
-		if err != nil || !found || !reflect.DeepEqual(got, want) {
-			t.Fatalf("ReadEventPayload(%d) = (%+v, %t, %v), want %+v", want.ID, got, found, err, want)
-		}
-	}
-	if _, found, err := hub.ReadEventPayload(ctx, -1); err != nil || found {
-		t.Fatalf("ReadEventPayload(-1) = (%t, %v), want (false, nil)", found, err)
-	}
-
 	preDups := map[int64]sql.NullInt64{}
 	drows, err := hub.Writer().QueryContext(ctx, `SELECT id, duplicate_of FROM events ORDER BY id`)
 	if err != nil {
@@ -367,7 +350,7 @@ func TestPayloadReadersAllAgentFixtures(t *testing.T) {
 	if reRes.Events != len(direct) {
 		t.Fatalf("ReDerive events = %d, want %d", reRes.Events, len(direct))
 	}
-	afterRederive := collectPayloads(t, ctx, hub)
+	afterRederive := directEventPayloads(t, ctx, hub.Writer())
 	if !reflect.DeepEqual(afterRederive, direct) {
 		t.Fatalf("payloads changed after ReDerive")
 	}
@@ -425,7 +408,7 @@ func TestPayloadReadersAllAgentFixtures(t *testing.T) {
 		t.Fatalf("store.Open(restored): %v", err)
 	}
 	defer restored.Close()
-	if got := collectPayloads(t, ctx, restored); !reflect.DeepEqual(got, direct) {
+	if got := directEventPayloads(t, ctx, restored.Writer()); !reflect.DeepEqual(got, direct) {
 		t.Fatalf("restored payloads mismatch")
 	}
 	if got := collectRawEvents(t, ctx, restored); !reflect.DeepEqual(got, raws) {
@@ -439,7 +422,12 @@ func TestPayloadReadersAllAgentFixtures(t *testing.T) {
 		t.Fatalf("OpenReadOnly(restored): %v", err)
 	}
 	defer restoredRO.Close()
-	if got := collectPayloads(t, ctx, restoredRO); !reflect.DeepEqual(got, direct) {
+	roReaders, err := restoredRO.Reader()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer roReaders.Close()
+	if got := directEventPayloads(t, ctx, roReaders); !reflect.DeepEqual(got, direct) {
 		t.Fatalf("restoredRO payloads mismatch")
 	}
 	if got := collectRawEvents(t, ctx, restoredRO); !reflect.DeepEqual(got, raws) {

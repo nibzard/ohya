@@ -3,8 +3,8 @@ package observe
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 )
@@ -122,9 +122,7 @@ func (r *Recorder) Observe(name string, d time.Duration, labelValues ...string) 
 		return
 	}
 	if d < 0 {
-		r.mu.Lock()
-		r.dropped++
-		r.mu.Unlock()
+		r.drop()
 		return
 	}
 	r.mu.Lock()
@@ -158,24 +156,13 @@ func (r *Recorder) CompleteIngestPass(failed, stopped int) {
 func (r *Recorder) Snapshot() Snapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	counters := make(map[string]uint64, len(r.counters)+1)
-	for key, value := range r.counters {
-		counters[key] = value
-	}
+	counters := maps.Clone(r.counters)
 	if r.dropped > 0 {
 		counters[metricsDroppedCounter] += r.dropped
-	}
-	gauges := make(map[string]float64, len(r.gauges))
-	for key, value := range r.gauges {
-		gauges[key] = value
 	}
 	durations := make(map[string]HistogramData, len(r.durations))
 	for key, h := range r.durations {
 		durations[key] = h.data()
-	}
-	resources := make(map[string]Reading, len(r.resources))
-	for name, reading := range r.resources {
-		resources[name] = reading
 	}
 	var ingestProgress *IngestProgress
 	if r.ingestProgress != nil {
@@ -188,9 +175,9 @@ func (r *Recorder) Snapshot() Snapshot {
 		UptimeMS:       r.clock.Monotonic().Milliseconds(),
 		SampledWallMS:  r.clock.WallMS(),
 		Counters:       counters,
-		Gauges:         gauges,
+		Gauges:         maps.Clone(r.gauges),
 		Durations:      durations,
-		Resources:      resources,
+		Resources:      maps.Clone(r.resources),
 		IngestProgress: ingestProgress,
 	}
 }
@@ -198,39 +185,30 @@ func (r *Recorder) Snapshot() Snapshot {
 func (r *Recorder) resolve(name string, kind MetricKind, labelValues []string) (string, bool) {
 	metric, ok := catalogIndex[name]
 	if !ok || metric.Kind != kind || len(labelValues) != len(metric.Labels) {
-		r.mu.Lock()
-		r.dropped++
-		r.mu.Unlock()
+		r.drop()
 		return "", false
 	}
 	if len(metric.Labels) == 0 {
 		return name, true
 	}
-	rendered := make([]string, len(metric.Labels))
+	values := slices.Clone(labelValues)
 	for i, labelName := range metric.Labels {
 		set, declared := labelSets[labelName]
 		if !declared {
-			r.mu.Lock()
-			r.dropped++
-			r.mu.Unlock()
+			r.drop()
 			return "", false
 		}
-		value := labelValues[i]
-		if !labelContains(set.Values, value) {
-			value = set.Fallback
+		if !slices.Contains(set.Values, values[i]) {
+			values[i] = set.Fallback
 		}
-		rendered[i] = labelName + "=" + value
 	}
-	return name + "{" + strings.Join(rendered, ",") + "}", true
+	return SeriesKey(name, values...), true
 }
 
-func labelContains(values []string, value string) bool {
-	for _, v := range values {
-		if v == value {
-			return true
-		}
-	}
-	return false
+func (r *Recorder) drop() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.dropped++
 }
 
 func (s Snapshot) Validate() error {

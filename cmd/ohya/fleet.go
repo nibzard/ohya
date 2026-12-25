@@ -1,15 +1,15 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -94,12 +94,12 @@ type fleetTask struct {
 }
 
 func runFleetCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(fleetSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+	db := c.fs.String("db", defaultDB,
 		"hub database `path`")
 	since := c.fs.String("since", fleetDefaultSince,
 		"window `length` before --until, as a Go duration or Nd for days")
@@ -111,11 +111,8 @@ func runFleetCommand(args []string, stdout, stderr io.Writer) error {
 		"bound the whole report")
 	asJSON := c.fs.Bool("json", false,
 		"print one JSON object instead of the text report (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	if *deadline <= 0 {
 		return c.usageErrorf("--deadline must be positive")
@@ -286,21 +283,9 @@ func collectFleetReport(ctx context.Context, dbPath string, window usageWindow, 
 	for _, entry := range tasks {
 		report.Tasks = append(report.Tasks, *entry)
 	}
-	sort.Slice(report.Tasks, func(i, j int) bool {
-		a, b := report.Tasks[i], report.Tasks[j]
-		if ra, rb := fleetStateRank(a.State), fleetStateRank(b.State); ra != rb {
-			return ra < rb
-		}
-		if a.lastMS != b.lastMS {
-			return a.lastMS > b.lastMS
-		}
-		if a.Task != b.Task {
-			return a.Task < b.Task
-		}
-		if a.Title != b.Title {
-			return a.Title < b.Title
-		}
-		return a.LastRunSession < b.LastRunSession
+	slices.SortFunc(report.Tasks, func(a, b fleetTask) int {
+		return cmp.Or(cmp.Compare(fleetStateRank(a.State), fleetStateRank(b.State)), cmp.Compare(b.lastMS, a.lastMS),
+			cmp.Compare(a.Task, b.Task), cmp.Compare(a.Title, b.Title), cmp.Compare(a.LastRunSession, b.LastRunSession))
 	})
 	return report, nil
 }

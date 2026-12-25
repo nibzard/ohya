@@ -101,7 +101,7 @@ func remoteInvitation(flags *registryFlags, id string) (hubsync.InvitationReply,
 	if !explicitState {
 		state = filepath.Join(state, "join")
 	}
-	session, closeSession, err := openJoinedSession(state, nil)
+	session, closeSession, err := openJoinedSession(state, nil, hubsync.RemoteSessionOptions{})
 	if err != nil {
 		return hubsync.InvitationReply{}, err
 	}

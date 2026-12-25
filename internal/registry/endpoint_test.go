@@ -20,6 +20,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/hubsync"
 	"github.com/nibzard/ohya/internal/memory"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -395,7 +396,7 @@ func TestPairingCannotClaimAnotherDevicesSession(t *testing.T) {
 	v.mustAck(hubsync.Ack{Cursor: int64(len(note)) + 1, Inserted: 1})
 
 	hijacker := victim + ":ohya-synthetic"
-	synthetic := store.SessionID(victim, claudecode.AgentName, claudecode.SyntheticNativeIDPrefix+"src-v")
+	synthetic := store.SessionID(victim, claudecode.AgentName, record.SyntheticNativeIDPrefix+"src-v")
 	if forged := store.SessionID(hijacker, claudecode.AgentName, "src-v"); forged != synthetic {
 		t.Fatalf("session %q of the forged identity does not collide with the victim's %q", forged, synthetic)
 	}

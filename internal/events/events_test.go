@@ -7,12 +7,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nibzard/ohya/internal/codex"
 	"github.com/nibzard/ohya/internal/opencode"
 	"github.com/nibzard/ohya/internal/pi"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/store"
 )
 
@@ -69,7 +71,7 @@ func TestParseDispatch(t *testing.T) {
 	if !errors.As(err, &stop) || stop.Offset != 502 || res.Cursor != 502 || len(res.Events) != 2 {
 		t.Fatalf("codex stop = %v, cursor %d, %d events", err, res.Cursor, len(res.Events))
 	}
-	var perr *codex.ParseError
+	var perr *record.ParseError
 	if !errors.As(err, &perr) {
 		t.Fatal("StopError hides the parser's error")
 	}
@@ -89,7 +91,7 @@ func TestParseDispatch(t *testing.T) {
 	if !errors.As(err, &stop) || stop.Offset != 283 || res.Cursor != 283 || len(res.Events) != 2 {
 		t.Fatalf("pi stop = %v, cursor %d, %d events", err, res.Cursor, len(res.Events))
 	}
-	var piErr *pi.ParseError
+	var piErr *record.ParseError
 	if !errors.As(err, &piErr) {
 		t.Fatal("StopError hides the pi parser's error")
 	}
@@ -745,7 +747,7 @@ func TestAntigravityParseIngestAndRederive(t *testing.T) {
 		Agent:         "antigravity",
 		OutputVersion: 2,
 		Derive: func(in store.DeriveInput) (store.Event, error) {
-			ev, err := deriveAntigravity(in)
+			ev, err := parsers[slices.Index(Agents, "antigravity")].derive(in)
 			ev.ParserVersion = 2
 			return ev, err
 		},

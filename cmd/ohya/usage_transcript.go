@@ -1,12 +1,13 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -20,15 +21,8 @@ func collectTranscriptCalls(ctx context.Context, reader *sql.DB, window usageWin
 		return nil, false, codexErr
 	}
 	calls := append(claudeCalls, codexCalls...)
-	sort.Slice(calls, func(i, j int) bool {
-		a, b := calls[i], calls[j]
-		if a.TimeMS != b.TimeMS {
-			return a.TimeMS < b.TimeMS
-		}
-		if a.Agent != b.Agent {
-			return a.Agent < b.Agent
-		}
-		return a.SessionID < b.SessionID
+	slices.SortFunc(calls, func(a, b usageCall) int {
+		return cmp.Or(cmp.Compare(a.TimeMS, b.TimeMS), cmp.Compare(a.Agent, b.Agent), cmp.Compare(a.SessionID, b.SessionID))
 	})
 	return calls, claudeTruncated || codexTruncated, errors.Join(err, codexErr)
 }
@@ -56,7 +50,7 @@ func collectClaudeCodeCalls(ctx context.Context, reader *sql.DB, window usageWin
 		LIMIT ?`,
 		usageFTSMatch, usageClaudeAgent, window.SinceMS, window.UntilMS, limits.MaxCalls+1)
 	if err != nil {
-		return nil, false, fmt.Errorf("claude-code candidate query: %w", err)
+		return nil, false, fmt.Errorf("claude-code candidate query: %w", ctxErr(ctx, err))
 	}
 	defer rows.Close()
 	type candidate struct {
@@ -69,15 +63,12 @@ func collectClaudeCodeCalls(ctx context.Context, reader *sql.DB, window usageWin
 	for rows.Next() {
 		var c candidate
 		if err := rows.Scan(&c.sessionID, &c.deviceID, &c.timeMS, &c.metadata); err != nil {
-			return nil, false, fmt.Errorf("claude-code candidate scan: %w", err)
+			return nil, false, fmt.Errorf("claude-code candidate scan: %w", ctxErr(ctx, err))
 		}
 		candidates = append(candidates, c)
 	}
 	if err := rows.Err(); err != nil {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-		return nil, false, fmt.Errorf("claude-code candidate rows: %w", err)
+		return nil, false, fmt.Errorf("claude-code candidate rows: %w", ctxErr(ctx, err))
 	}
 	truncated := len(candidates) > limits.MaxCalls
 	if truncated {
@@ -149,11 +140,7 @@ func pairClaudeResult(ctx context.Context, reader *sql.DB, call *usageCall, call
 			if !ok {
 				continue
 			}
-			latency := float64(timeMS - call.TimeMS)
-			if latency < 0 {
-				latency = 0
-			}
-			call.LatencyMS = latency
+			call.LatencyMS = float64(max(0, timeMS-call.TimeMS))
 			call.HasLatency = true
 			call.ResultBytes = int64(len(result))
 			call.HasResult = true
@@ -211,41 +198,46 @@ func claudeResultText(raw, callID string) (string, bool) {
 	return "", false
 }
 
+type codexDuration struct {
+	Secs  int64 `json:"secs"`
+	Nanos int64 `json:"nanos"`
+}
+
+type codexToolResult struct {
+	Content []struct {
+		Text string `json:"text"`
+	} `json:"content"`
+}
+
+func (r codexToolResult) bytes() int64 {
+	var total int64
+	for _, content := range r.Content {
+		total += int64(len(content.Text))
+	}
+	return total
+}
+
 type codexMcpRecord struct {
 	Payload struct {
 		StartedAtMS   int64 `json:"started_at_ms"`
 		CompletedAtMS int64 `json:"completed_at_ms"`
 		Item          *struct {
-			Server    string         `json:"server"`
-			Tool      string         `json:"tool"`
-			Status    string         `json:"status"`
-			Arguments map[string]any `json:"arguments"`
-			Result    *struct {
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"result"`
-			Duration *struct {
-				Secs  int64 `json:"secs"`
-				Nanos int64 `json:"nanos"`
-			} `json:"duration"`
+			Server    string           `json:"server"`
+			Tool      string           `json:"tool"`
+			Status    string           `json:"status"`
+			Arguments map[string]any   `json:"arguments"`
+			Result    *codexToolResult `json:"result"`
+			Duration  *codexDuration   `json:"duration"`
 		} `json:"item"`
 		Invocation *struct {
 			Server    string         `json:"server"`
 			Tool      string         `json:"tool"`
 			Arguments map[string]any `json:"arguments"`
 		} `json:"invocation"`
-		Duration *struct {
-			Secs  int64 `json:"secs"`
-			Nanos int64 `json:"nanos"`
-		} `json:"duration"`
-		Result *struct {
-			Ok *struct {
-				Content []struct {
-					Text string `json:"text"`
-				} `json:"content"`
-			} `json:"Ok"`
-			Err json.RawMessage `json:"Err"`
+		Duration *codexDuration `json:"duration"`
+		Result   *struct {
+			Ok  *codexToolResult `json:"Ok"`
+			Err json.RawMessage  `json:"Err"`
 		} `json:"result"`
 	} `json:"payload"`
 }
@@ -321,71 +313,58 @@ func codexCallFromRecord(raw, sessionID, deviceID string, timeMS int64) (usageCa
 		Outcome:   "ok",
 	}
 	p := record.Payload
+	var arguments map[string]any
+	var result *codexToolResult
+	var duration *codexDuration
+	failure := ""
 	switch {
 	case p.Item != nil && p.Item.Server == usageOhyaserver:
-		call.Tool = p.Item.Tool
-		if query, ok := p.Item.Arguments["query"].(string); ok {
-			call.QueryText = query
-		}
-		if p.Item.Result != nil {
-			call.HasResult = true
-			for _, content := range p.Item.Result.Content {
-				call.ResultBytes += int64(len(content.Text))
-			}
-		}
+		call.Tool, arguments, result, duration = p.Item.Tool, p.Item.Arguments, p.Item.Result, p.Item.Duration
 		if p.Item.Status == "failed" {
 			call.Outcome = "error"
-			if p.Item.Result != nil {
-				for _, content := range p.Item.Result.Content {
-					if strings.Contains(content.Text, usageTimeoutMarker) {
-						call.Outcome = "timeout"
-					}
+			if result != nil {
+				for _, content := range result.Content {
+					failure += content.Text + "\n"
 				}
 			}
 		}
-		switch {
-		case p.CompletedAtMS > 0 && p.StartedAtMS > 0:
-			call.LatencyMS = float64(p.CompletedAtMS - p.StartedAtMS)
-			call.HasLatency = true
-		case p.Item.Duration != nil:
-			call.LatencyMS = durationMS(p.Item.Duration.Secs, p.Item.Duration.Nanos)
-			call.HasLatency = true
-		}
 	case p.Invocation != nil && p.Invocation.Server == usageOhyaserver:
-		call.Tool = p.Invocation.Tool
-		if query, ok := p.Invocation.Arguments["query"].(string); ok {
-			call.QueryText = query
-		}
-		if p.Result != nil && p.Result.Err != nil && string(p.Result.Err) != "null" {
-			call.Outcome = "error"
-			if strings.Contains(string(p.Result.Err), usageTimeoutMarker) {
-				call.Outcome = "timeout"
+		call.Tool, arguments, duration = p.Invocation.Tool, p.Invocation.Arguments, p.Duration
+		if p.Result != nil {
+			result = p.Result.Ok
+			if p.Result.Err != nil && string(p.Result.Err) != "null" {
+				call.Outcome = "error"
+				failure = string(p.Result.Err)
 			}
 		}
-		if p.Result != nil && p.Result.Ok != nil {
-			call.HasResult = true
-			for _, content := range p.Result.Ok.Content {
-				call.ResultBytes += int64(len(content.Text))
-			}
-		}
-		if p.Duration != nil {
-			call.LatencyMS = durationMS(p.Duration.Secs, p.Duration.Nanos)
-			call.HasLatency = true
-		}
-	default:
-		return usageCall{}, false
 	}
 	if call.Tool == "" {
 		return usageCall{}, false
 	}
+	if strings.Contains(failure, usageTimeoutMarker) {
+		call.Outcome = "timeout"
+	}
+	call.QueryText, _ = arguments["query"].(string)
+	if result != nil {
+		call.HasResult = true
+		call.ResultBytes = result.bytes()
+	}
+	switch {
+	case p.Item != nil && p.CompletedAtMS > 0 && p.StartedAtMS > 0:
+		call.HasLatency = true
+		call.LatencyMS = float64(p.CompletedAtMS - p.StartedAtMS)
+	case duration != nil:
+		call.HasLatency = true
+		call.LatencyMS = durationMS(*duration)
+	}
 	return call, true
 }
 
-func durationMS(secs, nanos int64) float64 {
-	if secs < 0 || nanos < 0 {
+func durationMS(d codexDuration) float64 {
+	if d.Secs < 0 || d.Nanos < 0 {
 		return 0
 	}
-	return float64(secs)*1000 + float64(nanos)/1e6
+	return float64(d.Secs)*1000 + float64(d.Nanos)/1e6
 }
 
 func windowSessions(ctx context.Context, reader *sql.DB, agent string, window usageWindow, limits usageLimits) ([]string, bool, error) {
@@ -397,22 +376,19 @@ func windowSessions(ctx context.Context, reader *sql.DB, agent string, window us
 		LIMIT ?`,
 		agent, window.SinceMS, window.UntilMS, limits.MaxSessions+1)
 	if err != nil {
-		return nil, false, fmt.Errorf("%s session query: %w", agent, err)
+		return nil, false, fmt.Errorf("%s session query: %w", agent, ctxErr(ctx, err))
 	}
 	defer rows.Close()
 	var sessions []string
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
-			return nil, false, fmt.Errorf("%s session scan: %w", agent, err)
+			return nil, false, fmt.Errorf("%s session scan: %w", agent, ctxErr(ctx, err))
 		}
 		sessions = append(sessions, id)
 	}
 	if err := rows.Err(); err != nil {
-		if ctx.Err() != nil {
-			return nil, false, ctx.Err()
-		}
-		return nil, false, fmt.Errorf("%s session rows: %w", agent, err)
+		return nil, false, fmt.Errorf("%s session rows: %w", agent, ctxErr(ctx, err))
 	}
 	truncated := len(sessions) > limits.MaxSessions
 	if truncated {

@@ -189,17 +189,33 @@ func unpackArchivePlain(plain []byte) ([]ArchiveSlot, error) {
 	return slots, nil
 }
 
-func DecodeArchiveBlock(formatVersion int, payload, checksum []byte, dec *zstd.Decoder) ([]ArchiveSlot, error) {
-	if formatVersion != ArchiveBlockFormatVersion || len(checksum) != sha256.Size || len(payload) == 0 {
-		return nil, ErrArchiveBlockCorrupt
+func newArchiveDecoder() (*zstd.Decoder, error) {
+	dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(archiveDecoderMaxMemory))
+	if err != nil {
+		return nil, fmt.Errorf("store: create archive decoder: %w", err)
 	}
+	return dec, nil
+}
+
+func DecodeArchiveBlock(formatVersion int, payload, checksum []byte, dec *zstd.Decoder) ([]ArchiveSlot, error) {
 	if dec == nil {
 		var err error
-		dec, err = zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(archiveDecoderMaxMemory))
+		dec, err = newArchiveDecoder()
 		if err != nil {
-			return nil, fmt.Errorf("store: create archive decoder: %w", err)
+			return nil, err
 		}
 		defer dec.Close()
+	}
+	plain, err := decodeArchivePlain(int64(formatVersion), payload, checksum, dec)
+	if err != nil {
+		return nil, err
+	}
+	return unpackArchivePlain(plain)
+}
+
+func decodeArchivePlain(formatVersion int64, payload, checksum []byte, dec *zstd.Decoder) ([]byte, error) {
+	if formatVersion != ArchiveBlockFormatVersion || len(checksum) != sha256.Size || len(payload) == 0 {
+		return nil, ErrArchiveBlockCorrupt
 	}
 	plain, err := dec.DecodeAll(payload, nil)
 	if err != nil {
@@ -209,7 +225,7 @@ func DecodeArchiveBlock(formatVersion int, payload, checksum []byte, dec *zstd.D
 	if !bytes.Equal(sum[:], checksum) {
 		return nil, ErrArchiveBlockCorrupt
 	}
-	return unpackArchivePlain(plain)
+	return plain, nil
 }
 
 type archiveConnDecoder struct {
@@ -322,7 +338,14 @@ func (d *archiveConnDecoder) field(conn *sqlite3.SQLiteConn, blockID, slot, col 
 	}
 }
 
-func readArchiveBlock(conn *sqlite3.SQLiteConn, blockID, remaining int64) ([]driver.Value, error) {
+type storedArchiveBlock struct {
+	formatVersion     int64
+	payload           []byte
+	checksum          []byte
+	uncompressedBytes int64
+}
+
+func readArchiveBlock(conn *sqlite3.SQLiteConn, blockID, remaining int64) (storedArchiveBlock, error) {
 	const maxEncoded = ArchiveMaxBlockBytes + 1<<20
 	if limit := conn.GetLimit(sqlite3.SQLITE_LIMIT_LENGTH); limit < maxEncoded {
 		conn.SetLimit(sqlite3.SQLITE_LIMIT_LENGTH, maxEncoded)
@@ -332,21 +355,25 @@ func readArchiveBlock(conn *sqlite3.SQLiteConn, blockID, remaining int64) ([]dri
 		CASE WHEN uncompressed_bytes <= ? THEN payload END, sha256, uncompressed_bytes
 		FROM main.event_blocks WHERE id = ?`, []driver.Value{remaining, blockID})
 	if err != nil {
-		return nil, err
+		return storedArchiveBlock{}, err
 	}
 	defer rows.Close()
 	vals := make([]driver.Value, 4)
 	if err := rows.Next(vals); err != nil {
-		return nil, ErrArchiveBlockCorrupt
+		return storedArchiveBlock{}, ErrArchiveBlockCorrupt
 	}
-	n, ok := vals[3].(int64)
-	if !ok || n <= 0 || n > ArchiveMaxBlockBytes {
-		return nil, ErrArchiveBlockCorrupt
+	var block storedArchiveBlock
+	block.formatVersion, _ = vals[0].(int64)
+	block.payload, _ = vals[1].([]byte)
+	block.checksum, _ = vals[2].([]byte)
+	block.uncompressedBytes, _ = vals[3].(int64)
+	if block.uncompressedBytes <= 0 || block.uncompressedBytes > ArchiveMaxBlockBytes {
+		return storedArchiveBlock{}, ErrArchiveBlockCorrupt
 	}
-	if n > remaining {
-		return nil, ErrArchiveDecodeBudget
+	if block.uncompressedBytes > remaining {
+		return storedArchiveBlock{}, ErrArchiveDecodeBudget
 	}
-	return vals, nil
+	return block, nil
 }
 
 func (d *archiveConnDecoder) load(conn *sqlite3.SQLiteConn, blockID int64, gen uint64) error {
@@ -354,41 +381,20 @@ func (d *archiveConnDecoder) load(conn *sqlite3.SQLiteConn, blockID int64, gen u
 	if d.decodeBudget > 0 {
 		remaining = min(remaining, d.decodeBudget-d.decodedBytes)
 	}
-	vals, err := readArchiveBlock(conn, blockID, remaining)
+	block, err := readArchiveBlock(conn, blockID, remaining)
 	if err != nil {
 		return err
 	}
-	formatVer, ok := vals[0].(int64)
-	if !ok || formatVer != ArchiveBlockFormatVersion {
-		return ErrArchiveBlockCorrupt
-	}
-	payload, ok := vals[1].([]byte)
-	if !ok || len(payload) == 0 {
-		return ErrArchiveBlockCorrupt
-	}
-	checksum, ok := vals[2].([]byte)
-	if !ok || len(checksum) != sha256.Size {
-		return ErrArchiveBlockCorrupt
-	}
 	if d.decoder == nil {
-		dec, err := zstd.NewReader(nil, zstd.WithDecoderConcurrency(1), zstd.WithDecoderMaxMemory(archiveDecoderMaxMemory))
-		if err != nil {
-			return fmt.Errorf("store: create archive decoder: %w", err)
+		if d.decoder, err = newArchiveDecoder(); err != nil {
+			return err
 		}
-		d.decoder = dec
 	}
-	plain, err := d.decoder.DecodeAll(payload, nil)
+	plain, err := decodeArchivePlain(block.formatVersion, block.payload, block.checksum, d.decoder)
 	if err != nil {
-		return ErrArchiveBlockCorrupt
+		return err
 	}
-	if int64(len(plain)) != vals[3].(int64) {
-		return ErrArchiveBlockCorrupt
-	}
-	if d.decodeBudget > 0 && d.decodedBytes+int64(len(plain)) > d.decodeBudget {
-		return ErrArchiveDecodeBudget
-	}
-	sum := sha256.Sum256(plain)
-	if !bytes.Equal(sum[:], checksum) {
+	if int64(len(plain)) != block.uncompressedBytes {
 		return ErrArchiveBlockCorrupt
 	}
 	slots, err := unpackArchivePlain(plain)

@@ -19,6 +19,7 @@ import (
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/observe/observertest"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/watch"
 )
@@ -312,7 +313,7 @@ func TestIngestMainAndSubagentFilesShareOneSession(t *testing.T) {
 	}
 	if n := countRows(t, hub.Writer(),
 		`SELECT event_count FROM sessions WHERE native_id LIKE ?`,
-		claudecode.SyntheticNativeIDPrefix+"%"); n != 2 {
+		record.SyntheticNativeIDPrefix+"%"); n != 2 {
 		t.Fatalf("synthetic event_count = %d, want 2", n)
 	}
 }
@@ -453,7 +454,7 @@ func TestIngestOversizedRecordStopRecoversWithLargerLimit(t *testing.T) {
 			fixtureNativeID, content)
 	}
 	before := line("before")
-	oversized := line(strings.Repeat("x", claudecode.DefaultMaxRecordBytes+512))
+	oversized := line(strings.Repeat("x", record.DefaultMaxBytes+512))
 	after := line("after")
 	writeFile(t, session, before+oversized+after)
 
@@ -470,7 +471,7 @@ func TestIngestOversizedRecordStopRecoversWithLargerLimit(t *testing.T) {
 		t.Fatalf("checkpoint cursor = %d, want the stop offset %d", cursor, len(before))
 	}
 
-	e.maxRecordBytes = claudecode.DefaultMaxRecordBytes + 4096
+	e.maxRecordBytes = record.DefaultMaxBytes + 4096
 	stats, stderr = e.runPass(t)
 	if stats.inserted != 2 || stats.stopped != 0 || stats.failed != 0 {
 		t.Fatalf("recovery pass = %+v, want 2 events past the stop, nothing degraded", stats)
@@ -697,7 +698,7 @@ func TestIngestOnceExitCodes(t *testing.T) {
 	t.Run("stopped source", func(t *testing.T) {
 		e := newSliceEnv(t)
 		session := e.session("oversized.jsonl")
-		oversized := line(strings.Repeat("x", claudecode.DefaultMaxRecordBytes+512))
+		oversized := line(strings.Repeat("x", record.DefaultMaxBytes+512))
 		writeFile(t, session, line("before")+oversized+line("after"))
 		code, stdout, stderr := run(t, e.root)
 		if code != 3 {

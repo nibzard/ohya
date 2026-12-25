@@ -1,8 +1,6 @@
 package hubsync
 
 import (
-	"encoding/binary"
-	"fmt"
 	"io"
 )
 
@@ -31,7 +29,7 @@ func readRegistration(fr *frameReader) (*Registration, error) {
 	if reg.Agent, err = fr.str16(maxAgentLen, "agent name"); err != nil {
 		return nil, err
 	}
-	if reg.Path, err = readPath(fr); err != nil {
+	if reg.Path, err = fr.str32(maxPathLen, "path"); err != nil {
 		return nil, err
 	}
 	return &reg, nil
@@ -46,25 +44,10 @@ func readSourceWorkspace(fr *frameReader) (*SourceWorkspace, error) {
 	if sw.SourceID, err = fr.str16(maxSourceIDLen, "source ID"); err != nil {
 		return nil, err
 	}
-	if sw.Path, err = readPath(fr); err != nil {
+	if sw.Path, err = fr.str32(maxPathLen, "path"); err != nil {
 		return nil, err
 	}
 	return &sw, nil
-}
-
-func readPath(fr *frameReader) (string, error) {
-	pathLen, err := fr.u32()
-	if err != nil {
-		return "", err
-	}
-	path, err := fr.bytes(pathLen, maxPathLen, "path")
-	if err != nil {
-		return "", err
-	}
-	if len(path) == 0 {
-		return "", fmt.Errorf("hubsync: frame has an empty path")
-	}
-	return string(path), nil
 }
 
 func WriteRegistration(w io.Writer, r Registration) error {
@@ -77,18 +60,11 @@ func WriteRegistration(w io.Writer, r Registration) error {
 		return err
 	}
 	head := []byte{markerRegistration, ProtocolVersion}
-	head = appendLen16(head, r.DeviceID)
-	head = append(head, r.DeviceID...)
-	head = appendLen16(head, r.SourceID)
-	head = append(head, r.SourceID...)
-	head = appendLen16(head, r.Agent)
-	head = append(head, r.Agent...)
-	head = binary.BigEndian.AppendUint32(head, uint32(len(r.Path)))
-	head = append(head, r.Path...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write registration: %w", err)
-	}
-	return nil
+	head = appendStr16(head, r.DeviceID)
+	head = appendStr16(head, r.SourceID)
+	head = appendStr16(head, r.Agent)
+	head = appendStr32(head, r.Path)
+	return writeFrame(w, "registration", head)
 }
 
 func WriteSourceWorkspace(w io.Writer, sw SourceWorkspace) error {
@@ -100,14 +76,8 @@ func WriteSourceWorkspace(w io.Writer, sw SourceWorkspace) error {
 		return err
 	}
 	head := []byte{markerSourceWorkspace, ProtocolVersion}
-	head = appendLen16(head, sw.DeviceID)
-	head = append(head, sw.DeviceID...)
-	head = appendLen16(head, sw.SourceID)
-	head = append(head, sw.SourceID...)
-	head = binary.BigEndian.AppendUint32(head, uint32(len(sw.Path)))
-	head = append(head, sw.Path...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write source workspace: %w", err)
-	}
-	return nil
+	head = appendStr16(head, sw.DeviceID)
+	head = appendStr16(head, sw.SourceID)
+	head = appendStr32(head, sw.Path)
+	return writeFrame(w, "source workspace", head)
 }

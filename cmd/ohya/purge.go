@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"syscall"
 	"time"
 
@@ -36,12 +35,12 @@ var purgeSpec = commandSpec{
 }
 
 func runPurgeCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
+		return err
 	}
 	c := newCommandFlags(purgeSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
+	db := c.fs.String("db", defaultDB,
 		"hub database `path` of the sessions to purge; the command never creates it")
 	session := c.fs.String("session", "",
 		"purge sessions with this `native-id`")
@@ -56,11 +55,8 @@ func runPurgeCommand(args []string, stdout, stderr io.Writer) error {
 	apply := c.fs.Bool("apply", false,
 		"delete the planned rows; without it the command only prints the plan")
 	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
 	}
 	var beforeMS int64
 	if *before != "" {

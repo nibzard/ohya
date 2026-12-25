@@ -42,11 +42,7 @@ func readWorkspaces(fr *frameReader) (*Workspaces, error) {
 		if o.Path, err = fr.str16(maxPathLen, "workspace path"); err != nil {
 			return nil, err
 		}
-		n, err := fr.u16()
-		if err != nil {
-			return nil, err
-		}
-		repo, err := fr.bytes(uint32(n), maxRepoLen, "repository")
+		repo, err := fr.bytes16(maxRepoLen, "repository")
 		if err != nil {
 			return nil, err
 		}
@@ -57,84 +53,66 @@ func readWorkspaces(fr *frameReader) (*Workspaces, error) {
 }
 
 func ReadWorkspacesReply(r io.Reader) (WorkspacesReply, *Error, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
+	return readReply(r, markerPending, "workspaces reply", readPendingWorkspaces)
+}
+
+func readPendingWorkspaces(fr *frameReader) (WorkspacesReply, error) {
+	var reply WorkspacesReply
+	var counts [3]int
+	for i := range counts {
+		n, err := fr.i64()
+		if err != nil {
+			return WorkspacesReply{}, err
+		}
+		if n < 0 || n > MaxWorkspaces {
+			return WorkspacesReply{}, fmt.Errorf("hubsync: workspace result count %d is out of range", n)
+		}
+		counts[i] = int(n)
+	}
+	reply.Result = store.ObserveResult{Applied: counts[0], Unchanged: counts[1], Ignored: counts[2]}
+	count, err := fr.u16()
 	if err != nil {
-		return WorkspacesReply{}, nil, err
+		return WorkspacesReply{}, err
 	}
-	switch marker {
-	case markerPending:
-		var reply WorkspacesReply
-		var counts [3]int64
-		for i := range counts {
-			if counts[i], err = fr.i64(); err != nil {
-				return WorkspacesReply{}, nil, err
-			}
-			if counts[i] < 0 || counts[i] > MaxWorkspaces {
-				return WorkspacesReply{}, nil, fmt.Errorf("hubsync: workspace result count %d is out of range", counts[i])
-			}
-		}
-		reply.Result = store.ObserveResult{Applied: int(counts[0]), Unchanged: int(counts[1]), Ignored: int(counts[2])}
-		count, err := fr.u16()
-		if err != nil {
-			return WorkspacesReply{}, nil, err
-		}
-		if count > MaxWorkspaces {
-			return WorkspacesReply{}, nil, fmt.Errorf("%w: reply carries %d pending workspaces, want at most %d",
-				ErrTooLarge, count, MaxWorkspaces)
-		}
-		for range count {
-			path, err := fr.str16(maxPathLen, "workspace path")
-			if err != nil {
-				return WorkspacesReply{}, nil, err
-			}
-			reply.Pending = append(reply.Pending, path)
-		}
-		return reply, nil, nil
-	case markerError:
-		perr, err := readErrorFrame(fr)
-		if err != nil {
-			return WorkspacesReply{}, nil, err
-		}
-		return WorkspacesReply{}, perr, nil
-	default:
-		return WorkspacesReply{}, nil, fmt.Errorf("hubsync: bad workspaces reply marker %q", marker)
+	if count > MaxWorkspaces {
+		return WorkspacesReply{}, fmt.Errorf("%w: reply carries %d pending workspaces, want at most %d",
+			ErrTooLarge, count, MaxWorkspaces)
 	}
+	for range count {
+		path, err := fr.str16(maxPathLen, "workspace path")
+		if err != nil {
+			return WorkspacesReply{}, err
+		}
+		reply.Pending = append(reply.Pending, path)
+	}
+	return reply, nil
 }
 
 func WriteWorkspaces(w io.Writer, ws Workspaces) error {
-	switch {
-	case ws.DeviceID == "" || ws.Agent == "":
-		return fmt.Errorf("hubsync: workspaces frame has an empty device ID or agent name")
-	case len(ws.DeviceID) > maxDeviceIDLen || len(ws.Agent) > maxAgentLen:
-		return fmt.Errorf("%w: workspaces frame identity exceeds its bound", ErrTooLarge)
-	case len(ws.Observations) > MaxWorkspaces:
+	if err := checkFields("workspaces frame", []boundedField{
+		{ws.DeviceID, maxDeviceIDLen, "device ID"},
+		{ws.Agent, maxAgentLen, "agent name"},
+	}); err != nil {
+		return err
+	}
+	if len(ws.Observations) > MaxWorkspaces {
 		return fmt.Errorf("%w: %d workspaces, want at most %d", ErrTooLarge, len(ws.Observations), MaxWorkspaces)
 	}
 	head := []byte{markerWorkspaces, ProtocolVersion}
-	head = appendLen16(head, ws.DeviceID)
-	head = append(head, ws.DeviceID...)
-	head = appendLen16(head, ws.Agent)
-	head = append(head, ws.Agent...)
+	head = appendStr16(head, ws.DeviceID)
+	head = appendStr16(head, ws.Agent)
 	head = binary.BigEndian.AppendUint16(head, uint16(len(ws.Observations)))
 	for _, o := range ws.Observations {
-		switch {
-		case o.Path == "":
-			return fmt.Errorf("hubsync: workspace observation has an empty path")
-		case len(o.Path) > maxPathLen:
-			return fmt.Errorf("%w: workspace path length %d exceeds %d", ErrTooLarge, len(o.Path), maxPathLen)
-		case len(o.Repo) > maxRepoLen:
+		if err := checkFields("workspace observation", []boundedField{{o.Path, maxPathLen, "path"}}); err != nil {
+			return err
+		}
+		if len(o.Repo) > maxRepoLen {
 			return fmt.Errorf("%w: repository length %d exceeds %d", ErrTooLarge, len(o.Repo), maxRepoLen)
 		}
-		head = appendLen16(head, o.Path)
-		head = append(head, o.Path...)
-		head = appendLen16(head, o.Repo)
-		head = append(head, o.Repo...)
+		head = appendStr16(head, o.Path)
+		head = appendStr16(head, o.Repo)
 	}
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write workspaces: %w", err)
-	}
-	return nil
+	return writeFrame(w, "workspaces", head)
 }
 
 func WriteWorkspacesReply(w io.Writer, r WorkspacesReply) error {
@@ -150,11 +128,7 @@ func WriteWorkspacesReply(w io.Writer, r WorkspacesReply) error {
 		if p == "" || len(p) > maxPathLen {
 			return fmt.Errorf("%w: pending workspace path length %d is outside 1-%d", ErrTooLarge, len(p), maxPathLen)
 		}
-		head = appendLen16(head, p)
-		head = append(head, p...)
+		head = appendStr16(head, p)
 	}
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write workspaces reply: %w", err)
-	}
-	return nil
+	return writeFrame(w, "workspaces reply", head)
 }

@@ -651,7 +651,7 @@ func TestSetupStopsBeforeTheServiceWhenTheMigrationFails(t *testing.T) {
 	if err := blocker.Close(); err != nil {
 		t.Fatal(err)
 	}
-	service, err := ServicePlan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
+	service, err := MemoryService.Plan("linux", o.Clients.Home, o.Clients.State, o.Clients.Binary, o.ServiceArgs)
 	if err != nil {
 		t.Fatal(err)
 	}

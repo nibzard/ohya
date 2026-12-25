@@ -4,11 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/nibzard/ohya/internal/memory"
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/nibzard/ohya/internal/buildinfo"
+	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/store"
 )
@@ -59,7 +59,7 @@ func New(backend Backend, o memory.Options, slimSchema bool) *mcp.Server {
 		Annotations: &mcp.ToolAnnotations{
 			ReadOnlyHint:   false,
 			IdempotentHint: true,
-			OpenWorldHint:  boolPtr(false),
+			OpenWorldHint:  new(false),
 		},
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ annotateArgs) (*mcp.CallToolResult, store.AnnotateResult, error) {
 		result, err := backend.AnnotateAs(memory.WithOrigin(ctx, requestOrigin(req)), o.WriterID, req.Params.Arguments)

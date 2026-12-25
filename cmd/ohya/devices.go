@@ -120,11 +120,8 @@ func runDevicesInvite(args []string, stdout, stderr io.Writer) error {
 	remote := flags.c.fs.Bool("remote", false, "issue the invitation on the joined hub")
 	ttl := flags.c.fs.Duration("ttl", registry.DefaultInvitationTTL,
 		"how long the invitation stays consumable (remote invitations use 15m)")
-	if err := flags.c.parse(args, stdout); err != nil {
+	if err := flags.c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if flags.c.fs.NArg() > 0 {
-		return flags.c.usageErrorf("unexpected argument %q", flags.c.fs.Arg(0))
 	}
 	if *ttl < time.Millisecond {
 		return flags.c.usageErrorf("--ttl must be at least 1ms")
@@ -199,11 +196,8 @@ func runDevicesList(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := flags.c.parse(args, stdout); err != nil {
+	if err := flags.c.parseFlagsOnly(args, stdout); err != nil {
 		return err
-	}
-	if flags.c.fs.NArg() > 0 {
-		return flags.c.usageErrorf("unexpected argument %q", flags.c.fs.Arg(0))
 	}
 	devices, invitations, err := flags.listRegistry()
 	if err != nil {

@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/nibzard/ohya/internal/secrets"
@@ -59,19 +59,16 @@ func missingSecretsDatabase(path string) error {
 }
 
 func runSecretsScanCommand(args []string, stdout, stderr io.Writer) error {
-	home, err := os.UserHomeDir()
+	defaultDB, err := defaultHubDBPath()
 	if err != nil {
-		return fmt.Errorf("resolve home directory: %w", err)
-	}
-	c := newCommandFlags(secretsScanSpec)
-	db := c.fs.String("db", filepath.Join(home, ".ohya", "hub.db"),
-		"hub database `path`; run the scan on the hub that holds the records")
-	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
-	if err := c.parse(args, stdout); err != nil {
 		return err
 	}
-	if c.fs.NArg() > 0 {
-		return c.usageErrorf("unexpected argument %q", c.fs.Arg(0))
+	c := newCommandFlags(secretsScanSpec)
+	db := c.fs.String("db", defaultDB,
+		"hub database `path`; run the scan on the hub that holds the records")
+	asJSON := c.fs.Bool("json", false, "print one JSON object instead of text (docs/adr/0005)")
+	if err := c.parseFlagsOnly(args, stdout); err != nil {
+		return err
 	}
 	hub, reader, err := openReadOnlyHub(*db, missingSecretsDatabase)
 	if err != nil {
@@ -213,24 +210,13 @@ func printSecretsScan(w io.Writer, report *secretsReport) {
 		fmt.Fprintf(w, "%s %s  %s\n",
 			s.dim("session"), s.bold(neutralizeControl(session.id)),
 			s.dim(fmt.Sprintf("matches=%d  events=%d  patterns=%s",
-				sessionMatches(session), len(session.events), joinIDs(sessionIDs(session)))))
+				sessionMatches(session), len(session.events), strings.Join(sessionIDs(session), ","))))
 		for _, event := range session.events {
 			fmt.Fprintf(w, "  event %d  matches=%d  patterns=%s\n",
-				event.id, event.matches, s.yellow(joinIDs(event.ids)))
+				event.id, event.matches, s.yellow(strings.Join(event.ids, ",")))
 		}
 	}
 	fmt.Fprintf(w, "\n%s\n", s.dim("best effort: a fixed pattern table, no classifier; matched text is never printed; removing stored secrets is a separate owner action"))
-}
-
-func joinIDs(ids []string) string {
-	out := ""
-	for i, id := range ids {
-		if i > 0 {
-			out += ","
-		}
-		out += id
-	}
-	return out
 }
 
 type secretsScanJSONPattern struct {

@@ -2,7 +2,6 @@ package hubsync
 
 import (
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,10 +76,7 @@ func WriteDiagnosticsRequest(w io.Writer, formatVersion uint8) error {
 	if formatVersion == 0 {
 		formatVersion = DiagnosticsFormatVersion
 	}
-	if _, err := w.Write([]byte{markerDiagnostics, ProtocolVersion, formatVersion}); err != nil {
-		return fmt.Errorf("hubsync: write diagnostics request: %w", err)
-	}
-	return nil
+	return writeFrame(w, "diagnostics request", []byte{markerDiagnostics, ProtocolVersion, formatVersion})
 }
 
 func WriteDiagnosticsReply(w io.Writer, status RemoteStatus) error {
@@ -92,45 +88,23 @@ func WriteDiagnosticsReply(w io.Writer, status RemoteStatus) error {
 		return fmt.Errorf("%w: diagnostics reply is %d bytes, want at most %d",
 			ErrTooLarge, len(payload), MaxDiagnosticsResultBytes)
 	}
-	head := []byte{markerDiagnosticsRes, ProtocolVersion}
-	head = binary.BigEndian.AppendUint32(head, uint32(len(payload)))
-	head = append(head, payload...)
-	if _, err := w.Write(head); err != nil {
-		return fmt.Errorf("hubsync: write diagnostics reply: %w", err)
-	}
-	return nil
+	return writePayload(w, markerDiagnosticsRes, "diagnostics reply", payload)
 }
 
 func ReadDiagnosticsReply(r io.Reader) (RemoteStatus, *Error, error) {
-	fr := &frameReader{r: r}
-	marker, err := replyHead(fr)
+	return readReply(r, markerDiagnosticsRes, "diagnostics reply", readRemoteStatus)
+}
+
+func readRemoteStatus(fr *frameReader) (RemoteStatus, error) {
+	payload, err := fr.bytes32(MaxDiagnosticsResultBytes, "diagnostics result")
 	if err != nil {
-		return RemoteStatus{}, nil, err
+		return RemoteStatus{}, err
 	}
-	switch marker {
-	case markerDiagnosticsRes:
-		n, err := fr.u32()
-		if err != nil {
-			return RemoteStatus{}, nil, err
-		}
-		payload, err := fr.bytes(n, MaxDiagnosticsResultBytes, "diagnostics result")
-		if err != nil {
-			return RemoteStatus{}, nil, err
-		}
-		var status RemoteStatus
-		if err := json.Unmarshal(payload, &status); err != nil {
-			return RemoteStatus{}, nil, fmt.Errorf("hubsync: decode diagnostics result: %w", err)
-		}
-		return status, nil, nil
-	case markerError:
-		perr, err := readErrorFrame(fr)
-		if err != nil {
-			return RemoteStatus{}, nil, err
-		}
-		return RemoteStatus{}, perr, nil
-	default:
-		return RemoteStatus{}, nil, fmt.Errorf("hubsync: bad diagnostics reply marker %q", marker)
+	var status RemoteStatus
+	if err := json.Unmarshal(payload, &status); err != nil {
+		return RemoteStatus{}, fmt.Errorf("hubsync: decode diagnostics result: %w", err)
 	}
+	return status, nil
 }
 
 func readDiagnosticsRequest(fr *frameReader) (*DiagnosticsRequest, error) {

@@ -9,8 +9,6 @@ import (
 
 const AnnotateToolName = "annotate"
 
-func boolPtr(b bool) *bool { return &b }
-
 type annotateArgs struct {
 	Operations []annotateArgsOperation `json:"operations" jsonschema:"1 to 100 annotation operations, applied atomically"`
 }

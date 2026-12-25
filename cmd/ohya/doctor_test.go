@@ -19,6 +19,7 @@ import (
 
 	"github.com/nibzard/ohya/internal/claudecode"
 	"github.com/nibzard/ohya/internal/device"
+	"github.com/nibzard/ohya/internal/record"
 	"github.com/nibzard/ohya/internal/store"
 	"github.com/nibzard/ohya/internal/transport/address"
 
@@ -250,7 +251,7 @@ func TestDoctorStoppedSourceCarriesADR0004Remedy(t *testing.T) {
 	}
 
 	t.Run("size stop names --max-record-bytes", func(t *testing.T) {
-		oversized := line(strings.Repeat("x", claudecode.DefaultMaxRecordBytes+512))
+		oversized := line(strings.Repeat("x", record.DefaultMaxBytes+512))
 		e, checkpoint := stopFixture(t, "oversized.jsonl", oversized)
 		beforeBytes, err := os.ReadFile(checkpoint)
 		if err != nil {

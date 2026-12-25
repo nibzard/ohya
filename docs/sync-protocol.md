@@ -398,7 +398,10 @@ The uploader (`internal/uploader`) implements the `SendBatch`,
   unrecoverable gap when the file is gone. A rewind over a file that no
   longer holds the acknowledged bytes blocks the source with that gap. When
   the watcher cannot read the file at that moment, for example for a
-  permission error, the source skips the pass: the failure counts in
+  permission error, the source skips the pass. A hub cursor past the end of
+  the file also skips the pass, for example after a power loss cut the end of
+  a file that the hub stores: the checkpoint never moves past the file, and
+  the other sources continue. For a skipped source, the failure counts in
   `upload_failures{failure_kind="checkpoint"}`, the log reports it once per
   source and cause, and the next pass tries again. A `CodeRejected` gap
   during a pass triggers a new probe before the uploader declares a conflict.

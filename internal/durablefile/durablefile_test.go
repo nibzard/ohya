@@ -1,7 +1,9 @@
 package durablefile
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -138,4 +140,59 @@ func TestWriteModeSetsThePermissionBits(t *testing.T) {
 	if len(entries) != 1 || entries[0].Name() != "config.json" {
 		t.Fatalf("directory holds %v, want only config.json", entries)
 	}
+}
+
+func TestReplaceMovesTheFileOverTheTarget(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "state.next"), filepath.Join(dir, "state")
+	for path, content := range map[string]string{from: "next", to: "previous"} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Replace(from, to); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(to); err != nil || string(got) != "next" {
+		t.Fatalf("the target holds %q, %v; want the moved content", got, err)
+	}
+	assertOnlyFile(t, dir, "state")
+	if err := Replace(from, to); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("Replace of an absent file = %v; want fs.ErrNotExist", err)
+	}
+}
+
+func TestCopyExclusiveKeepsTheFileThatExists(t *testing.T) {
+	dir := t.TempDir()
+	source, target := filepath.Join(dir, "source"), filepath.Join(dir, "target")
+	if err := os.WriteFile(source, []byte("binary"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := CopyExclusive(source, target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(target); err != nil || string(got) != "binary" {
+		t.Fatalf("the copy holds %q, %v; want the source content", got, err)
+	}
+	if err := CopyExclusive(source, target, 0o700); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("a copy over an existing file = %v; want fs.ErrExist", err)
+	}
+}
+
+func TestLockIsExclusiveUntilItsRelease(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.lock")
+	busy := errors.New("busy")
+	unlock, err := Lock(path, busy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Lock(path, busy); !errors.Is(err, busy) {
+		t.Fatalf("a second lock = %v; want the busy error", err)
+	}
+	unlock()
+	unlock, err = Lock(path, busy)
+	if err != nil {
+		t.Fatalf("a lock after the release = %v", err)
+	}
+	unlock()
 }

@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -400,14 +401,15 @@ func trackedDurationsOf(s observe.Snapshot) map[string]observe.HistogramData {
 	return out
 }
 
+func hasAnyPrefix(key string, prefixes []string) bool {
+	return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(key, prefix) })
+}
+
 func trackedGaugesOf(s observe.Snapshot) map[string]float64 {
 	out := map[string]float64{}
 	for key, value := range s.Gauges {
-		for _, prefix := range trackedGaugePrefixes {
-			if strings.HasPrefix(key, prefix) {
-				out[key] = value
-				break
-			}
+		if hasAnyPrefix(key, trackedGaugePrefixes) {
+			out[key] = value
 		}
 	}
 	return out
@@ -426,11 +428,8 @@ func trackedResourcesOf(s observe.Snapshot) map[string]observe.Reading {
 func trackedCountersOf(s observe.Snapshot) map[string]uint64 {
 	out := map[string]uint64{}
 	for key, value := range s.Counters {
-		for _, prefix := range trackedCounterPrefixes {
-			if strings.HasPrefix(key, prefix) {
-				out[key] = value
-				break
-			}
+		if hasAnyPrefix(key, trackedCounterPrefixes) {
+			out[key] = value
 		}
 	}
 	return out
@@ -683,10 +682,8 @@ func aggregateDays(samples []sampleRecord, usage []usageRecord, cutoffMS int64) 
 }
 
 func instanceCounted(d *dayReport, s sampleRecord) bool {
-	for i := range d.instanceIDs {
-		if d.instanceIDs[i] == s.InstanceID {
-			return true
-		}
+	if slices.Contains(d.instanceIDs, s.InstanceID) {
+		return true
 	}
 	d.instanceIDs = append(d.instanceIDs, s.InstanceID)
 	return false
@@ -751,12 +748,10 @@ func finalizeDay(d *dayReport) {
 	for name, h := range d.histographs {
 		stat := d.Metrics[name]
 		if p50, ok := h.Quantile(0.5); ok {
-			p50v := p50
-			stat.P50MS = &p50v
+			stat.P50MS = &p50
 		}
 		if p95, ok := h.Quantile(0.95); ok {
-			p95v := p95
-			stat.P95MS = &p95v
+			stat.P95MS = &p95
 		}
 		d.Metrics[name] = stat
 	}
@@ -789,13 +784,7 @@ func percentile(sorted []float64, fraction float64) float64 {
 		return 0
 	}
 	rank := int(math.Ceil(fraction * float64(len(sorted))))
-	if rank < 1 {
-		rank = 1
-	}
-	if rank > len(sorted) {
-		rank = len(sorted)
-	}
-	return sorted[rank-1]
+	return sorted[min(max(rank, 1), len(sorted))-1]
 }
 
 func applyBudgets(days []dayReport) {
@@ -815,7 +804,8 @@ func applyBudgets(days []dayReport) {
 				d.finding(fmt.Sprintf("note: peak WAL %.1f MiB over the 64 MiB ceiling but inside the 50%% allowed variation (T070/T074 spread 27-65 MiB)", d.WALMaxBytes/(1<<20)))
 			}
 		}
-		for role, rss := range d.RSSMaxByRole {
+		for _, role := range sortedKeysOf(d.RSSMaxByRole) {
+			rss := d.RSSMaxByRole[role]
 			if ceiling, ok := rssCeilingsByRole[role]; ok && rss > ceiling {
 				d.finding(fmt.Sprintf("regression: %s max RSS %.1f MiB over the %.0f MiB round-8 ceiling", role, rss/(1<<20), ceiling/(1<<20)))
 			}
@@ -826,14 +816,9 @@ func applyBudgets(days []dayReport) {
 				continue
 			}
 			if mins := prior[name]; len(mins) > 0 {
-				min := mins[0]
-				for _, v := range mins {
-					if v < min {
-						min = v
-					}
-				}
-				if *stat.P95MS > bandFactor*min {
-					d.finding(fmt.Sprintf("regression: %s p95 %.1f ms exceeds twice the deployment's recorded daily minimum (%.1f ms)", name, *stat.P95MS, min))
+				lowest := slices.Min(mins)
+				if *stat.P95MS > bandFactor*lowest {
+					d.finding(fmt.Sprintf("regression: %s p95 %.1f ms exceeds twice the deployment's recorded daily minimum (%.1f ms)", name, *stat.P95MS, lowest))
 				}
 			}
 			prior[name] = append(prior[name], *stat.P95MS)
@@ -864,7 +849,7 @@ func writeReportFiles(outDir string, data reportData) error {
 	}
 	var md strings.Builder
 	md.WriteString("# ohya live-hub performance trend\n\n")
-	md.WriteString(fmt.Sprintf("Generated %s from %s. Duration percentiles are histogram bucket estimates; sql percentiles are exact per-call values from usage records.\n\n", data.GeneratedUTC, filepath.Join(data.StateDir, "perf", capturesFileName)))
+	md.WriteString(fmt.Sprintf("Generated %s from %s. Duration percentiles are histogram bucket estimates; sql percentiles are exact per-call values from usage records.\n\n", data.GeneratedUTC, filepath.Join(outDir, capturesFileName)))
 	md.WriteString(renderDocsBlock(data))
 	return writeFileAtomic(filepath.Join(outDir, reportMDName), []byte(md.String()))
 }
