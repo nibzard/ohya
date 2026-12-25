@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -127,13 +126,11 @@ func runRelay(root string, mbits, rttMS float64, stateDir, out string, started t
 	fmt.Fprintf(os.Stderr, "corpus: %d files, %.1f MiB across %d agents (rate %.1f Mbit/s, rtt %.0f ms)\n",
 		len(files), float64(total)/(1<<20), len(byAgent), mbits, rttMS)
 
-	scratch, err := scratchDir(stateDir, "relay")
+	scratch, cleanup, err := hubdata.ScratchDir(stateDir, "uploadbench-relay")
 	if err != nil {
 		return err
 	}
-	if stateDir == "" {
-		defer os.RemoveAll(scratch)
-	}
+	defer cleanup()
 
 	sides := []string{"compressed", "plain"}
 	runs := make([]relayRun, len(sides))
@@ -149,7 +146,7 @@ func runRelay(root string, mbits, rttMS float64, stateDir, out string, started t
 	fmt.Fprintf(&b, "corpus: %s, %d files, %.1f MiB; uplink %.1f Mbit/s shared by %d agent connections, %.0f ms rtt\n",
 		root, len(files), float64(total)/(1<<20), mbits, len(byAgent), rttMS)
 	fmt.Fprintf(&b, "platform: %s/%s, %d CPUs\n", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
-	fmt.Fprintf(&b, "dependency: %s\n\n", depLine())
+	fmt.Fprintf(&b, "dependency: %s\n\n", hubdata.CodecVersion())
 	fmt.Fprintf(&b, "%-11s %10s %9s %12s %12s %8s %9s\n",
 		"side", "wall", "MiB/s", "payload", "wire", "ratio", "cpu s")
 	for _, r := range runs {
@@ -175,9 +172,7 @@ func runRelay(root string, mbits, rttMS float64, stateDir, out string, started t
 		comp.wall.Hours()*4.46/bts, float64(comp.payload)/float64(comp.wire))
 	fmt.Fprintf(&b, "elapsed: %s\n", time.Since(started).Round(time.Second))
 
-	text := b.String()
-	fmt.Print(text)
-	return writeFile(out, text)
+	return hubdata.PublishReport(out, b.String())
 }
 
 func relayDrain(side, dir string, byAgent map[string][]corpusFile, total int64, mbits, rttMS float64) (relayRun, error) {
@@ -457,11 +452,11 @@ type dictFile struct {
 }
 
 func runDict(root, dbPath string, dictKB int, maxTotal int64, out string, started time.Time) error {
-	scratch, err := scratchDir("", "dict")
+	scratch, cleanup, err := hubdata.ScratchDir("", "uploadbench-dict")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(scratch)
+	defer cleanup()
 
 	var perAgent map[string][]dictFile
 	switch {
@@ -488,7 +483,6 @@ func runDict(root, dbPath string, dictKB int, maxTotal int64, out string, starte
 		plain    int64
 		withDict int64
 		smallN   int
-		smallRaw int64
 		smallP   int64
 		smallD   int64
 	}
@@ -509,20 +503,6 @@ func runDict(root, dbPath string, dictKB int, maxTotal int64, out string, starte
 		for _, f := range files {
 			res.raw += int64(len(f.section))
 		}
-		plainEnc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.EncoderLevelFromZstd(3)), zstd.WithEncoderCRC(true))
-		if err != nil {
-			return err
-		}
-		var plainBytes int64
-		for _, f := range measureFiles {
-			plainBytes += int64(len(plainEnc.EncodeAll(f.section, nil)))
-		}
-		plainEnc.Close()
-		res.plain = plainBytes
-		for _, f := range measureFiles {
-			res.measure += int64(len(f.section))
-		}
-
 		for _, lv := range levels {
 			st, err := measureLevel(lv.name, lv.level, measureFiles)
 			if err != nil {
@@ -547,36 +527,25 @@ func runDict(root, dbPath string, dictKB int, maxTotal int64, out string, starte
 		if err != nil {
 			return err
 		}
-		var dictBytes int64
-		for _, f := range measureFiles {
-			dictBytes += int64(len(dictEnc.EncodeAll(f.section, nil)))
-		}
-		dictEnc.Close()
-		res.withDict = dictBytes
-
-		var smallEnc, smallDict *zstd.Encoder
-		smallEnc, err = zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.EncoderLevelFromZstd(3)), zstd.WithEncoderCRC(true))
+		defer dictEnc.Close()
+		plainEnc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.EncoderLevelFromZstd(3)), zstd.WithEncoderCRC(true))
 		if err != nil {
 			return err
 		}
-		smallDict, err = zstd.NewWriter(nil,
-			zstd.WithEncoderLevel(zstd.EncoderLevelFromZstd(3)),
-			zstd.WithEncoderCRC(true),
-			zstd.WithEncoderDict(dict))
-		if err != nil {
-			return err
-		}
+		defer plainEnc.Close()
 		for _, f := range measureFiles {
-			if len(f.section) >= 128<<10 {
-				continue
+			raw := int64(len(f.section))
+			plain := int64(len(plainEnc.EncodeAll(f.section, nil)))
+			withDict := int64(len(dictEnc.EncodeAll(f.section, nil)))
+			res.measure += raw
+			res.plain += plain
+			res.withDict += withDict
+			if raw < 128<<10 {
+				res.smallN++
+				res.smallP += plain
+				res.smallD += withDict
 			}
-			res.smallN++
-			res.smallRaw += int64(len(f.section))
-			res.smallP += int64(len(smallEnc.EncodeAll(f.section, nil)))
-			res.smallD += int64(len(smallDict.EncodeAll(f.section, nil)))
 		}
-		smallEnc.Close()
-		smallDict.Close()
 
 		dec, err := zstd.NewReader(nil, zstd.WithDecoderDicts(dict))
 		if err != nil {
@@ -599,7 +568,7 @@ func runDict(root, dbPath string, dictKB int, maxTotal int64, out string, starte
 	fmt.Fprintf(&b, "zstd level and dictionary evaluation on upload record sections\n")
 	fmt.Fprintf(&b, "source: %s; dictionary %d KiB trained on the disjoint half of the files, zstd --train CLI\n", source, dictKB)
 	fmt.Fprintf(&b, "platform: %s/%s, %d CPUs\n", runtime.GOOS, runtime.GOARCH, runtime.NumCPU())
-	fmt.Fprintf(&b, "dependency: %s\n\n", depLine())
+	fmt.Fprintf(&b, "dependency: %s\n\n", hubdata.CodecVersion())
 	fmt.Fprintf(&b, "%-11s %6s %10s %10s %10s %10s %10s %10s\n",
 		"agent", "files", "raw B", "fastest", "default", "better", "best", "+dict(def)")
 	for _, res := range results {
@@ -630,9 +599,7 @@ func runDict(root, dbPath string, dictKB int, maxTotal int64, out string, starte
 	}
 	fmt.Fprintf(&b, "elapsed: %s\n", time.Since(started).Round(time.Second))
 
-	text := b.String()
-	fmt.Print(text)
-	return writeFile(out, text)
+	return hubdata.PublishReport(out, b.String())
 }
 
 type levelStat struct {
@@ -794,41 +761,4 @@ func fileSection(data []byte) []byte {
 		off += idx + 1
 	}
 	return sectionFromRecords(records)
-}
-
-func scratchDir(state, name string) (string, error) {
-	if state != "" {
-		if err := os.MkdirAll(state, 0o700); err != nil {
-			return "", err
-		}
-		return state, nil
-	}
-	prefix := os.Getenv("LOOPER_RESOURCE_PREFIX")
-	if prefix == "" {
-		prefix = "ohya"
-	}
-	return os.MkdirTemp("", prefix+"-uploadbench-"+name+"-")
-}
-
-func writeFile(out, text string) error {
-	if out == "" {
-		return nil
-	}
-	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
-		return err
-	}
-	return os.WriteFile(out, []byte(text), 0o644)
-}
-
-func depLine() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "klauspost/compress (version unknown)"
-	}
-	for _, dep := range info.Deps {
-		if dep.Path == "github.com/klauspost/compress" {
-			return fmt.Sprintf("github.com/klauspost/compress %s, %s", dep.Version, info.GoVersion)
-		}
-	}
-	return fmt.Sprintf("klauspost/compress (not in build info), %s", info.GoVersion)
 }

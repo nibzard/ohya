@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -26,7 +27,7 @@ type category struct {
 }
 
 func main() {
-	dbPath := flag.String("db", filepath.Join(homeDir(), ".ohya", "hub.db"), "hub database (opened read-only)")
+	dbPath := flag.String("db", hubdata.DefaultDB(), "hub database (opened read-only)")
 	sample := flag.Int("sample", 20, "take every Nth event id")
 	scratch := flag.String("scratch", "", "scratch directory for the measurement database (default: fresh temp dir)")
 	out := flag.String("out", "perf/t102/fts-share.txt", "output file (aggregate numbers only)")
@@ -39,14 +40,6 @@ func main() {
 	}
 }
 
-func homeDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	return home
-}
-
 func run(dbPath string, sample int, scratch, out string, started time.Time) error {
 	if sample < 1 {
 		return fmt.Errorf("-sample must be >= 1")
@@ -57,20 +50,11 @@ func run(dbPath string, sample int, scratch, out string, started time.Time) erro
 	}
 	defer hub.Close()
 
-	if scratch == "" {
-		prefix := os.Getenv("LOOPER_RESOURCE_PREFIX")
-		if prefix == "" {
-			prefix = "ohya"
-		}
-		scratch, err = os.MkdirTemp("", prefix+"-ftsshare-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(scratch)
-	}
-	if err := os.MkdirAll(scratch, 0o700); err != nil {
+	scratch, cleanup, err := hubdata.ScratchDir(scratch, "ftsshare")
+	if err != nil {
 		return err
 	}
+	defer cleanup()
 	measure, err := sql.Open("sqlite3", filepath.Join(scratch, "measure.db"))
 	if err != nil {
 		return err
@@ -81,9 +65,18 @@ func run(dbPath string, sample int, scratch, out string, started time.Time) erro
 	}
 
 	tables := newTableSet(measure)
-	toolOut := tables.mustGet("tool outputs", "toolout")
-	toolRest := tables.mustGet("everything else", "toolrest")
-	all := tables.mustGet("all docs", "alldocs")
+	toolOut, err := tables.add("tool outputs", "toolout")
+	if err != nil {
+		return err
+	}
+	toolRest, err := tables.add("everything else", "toolrest")
+	if err != nil {
+		return err
+	}
+	all, err := tables.add("all docs", "alldocs")
+	if err != nil {
+		return err
+	}
 
 	if err := scanEvents(hub, tables, sample, toolOut, toolRest, all); err != nil {
 		return err
@@ -92,9 +85,8 @@ func run(dbPath string, sample int, scratch, out string, started time.Time) erro
 		return err
 	}
 
-	list := tables.sorted()
-	report(out, sample, list, toolOut, toolRest, all, started)
-	return nil
+	list := tables.sortedWithout(toolOut, toolRest, all)
+	return report(out, sample, list, toolOut, toolRest, all, started)
 }
 
 type tableSet struct {
@@ -107,21 +99,15 @@ func newTableSet(db *sql.DB) *tableSet {
 	return &tableSet{db: db, byName: map[string]*category{}}
 }
 
-func (t *tableSet) mustGet(name, table string) *category {
-	c := &category{name: name, table: table}
-	if err := t.create(c); err != nil {
-		panic(err)
-	}
-	t.cats = append(t.cats, c)
-	t.byName[name] = c
-	return c
-}
-
 func (t *tableSet) get(name string) (*category, error) {
 	if c, ok := t.byName[name]; ok {
 		return c, nil
 	}
-	c := &category{name: name, table: "c" + strconv.Itoa(len(t.cats))}
+	return t.add(name, "c"+strconv.Itoa(len(t.cats)))
+}
+
+func (t *tableSet) add(name, table string) (*category, error) {
+	c := &category{name: name, table: table}
 	if err := t.create(c); err != nil {
 		return nil, err
 	}
@@ -142,14 +128,8 @@ func (t *tableSet) insert(c *category, id int64, text string) error {
 	return err
 }
 
-func (t *tableSet) sorted() []*category {
-	out := make([]*category, 0, len(t.cats))
-	for _, c := range t.cats {
-		if _, ok := map[string]bool{"tool outputs": true, "everything else": true, "all docs": true}[c.name]; ok {
-			continue
-		}
-		out = append(out, c)
-	}
+func (t *tableSet) sortedWithout(totals ...*category) []*category {
+	out := slices.DeleteFunc(slices.Clone(t.cats), func(c *category) bool { return slices.Contains(totals, c) })
 	sort.Slice(out, func(i, j int) bool { return out[i].indexByte > out[j].indexByte })
 	return out
 }
@@ -249,7 +229,7 @@ func scanEvents(hub *sql.DB, tables *tableSet, sample int, toolOut, toolRest, al
 	return nil
 }
 
-func report(out string, sample int, list []*category, toolOut, toolRest, all *category, started time.Time) {
+func report(out string, sample int, list []*category, toolOut, toolRest, all *category, started time.Time) error {
 	var sumCats int64
 	for _, c := range list {
 		sumCats += c.indexByte
@@ -291,13 +271,7 @@ func report(out string, sample int, list []*category, toolOut, toolRest, all *ca
 		indexPerText(all))
 	fmt.Fprintf(&b, "elapsed: %s\n", time.Since(started).Round(time.Second))
 
-	text := b.String()
-	fmt.Print(text)
-	if out != "" {
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err == nil {
-			_ = os.WriteFile(out, []byte(text), 0o644)
-		}
-	}
+	return hubdata.PublishReport(out, b.String())
 }
 
 func shareOf(part, total int64) float64 {

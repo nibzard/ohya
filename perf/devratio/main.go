@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -64,7 +65,7 @@ func (p ratioPair) ratio() float64 {
 }
 
 func main() {
-	dbPath := flag.String("db", filepath.Join(homeDir(), ".ohya", "hub.db"), "hub database (opened read-only)")
+	dbPath := flag.String("db", hubdata.DefaultDB(), "hub database (opened read-only)")
 	sample := flag.Int("sample", 20, "phase A: take every Nth event id")
 	draws := flag.Int("draws", 60, "phase B: sessions per device, probability proportional to size")
 	maxSession := flag.Int64("max-session-bytes", 256<<20, "phase B: skip sessions estimated above this many bytes")
@@ -81,40 +82,26 @@ func main() {
 	}
 }
 
-func homeDir() string {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return "."
-	}
-	return home
-}
-
 type sessionSample struct {
 	count int64
 	bytes int64
 }
 
 func run(dbPath string, sample, draws int, maxSession, maxTotal, dictSize int64, scratch, out string, started time.Time) error {
+	if sample < 1 {
+		return fmt.Errorf("-sample must be >= 1")
+	}
 	hub, err := hubdata.OpenReadOnly(dbPath)
 	if err != nil {
 		return err
 	}
 	defer hub.Close()
 
-	if scratch == "" {
-		prefix := os.Getenv("LOOPER_RESOURCE_PREFIX")
-		if prefix == "" {
-			prefix = "ohya"
-		}
-		scratch, err = os.MkdirTemp("", prefix+"-devratio-")
-		if err != nil {
-			return err
-		}
-		defer os.RemoveAll(scratch)
-	}
-	if err := os.MkdirAll(scratch, 0o700); err != nil {
+	scratch, cleanup, err := hubdata.ScratchDir(scratch, "devratio")
+	if err != nil {
 		return err
 	}
+	defer cleanup()
 
 	enc, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedDefault))
 	if err != nil {
@@ -168,8 +155,7 @@ func run(dbPath string, sample, draws int, maxSession, maxTotal, dictSize int64,
 			shortID(deviceID), res.label, res.sess.sessions, float64(res.sess.bytesRead)/1e6)
 	}
 
-	report(out, sample, draws, order, results, started)
-	return nil
+	return report(out, sample, draws, order, results, started)
 }
 
 func phaseA(hub *sql.DB, enc *zstd.Encoder, sample int, perDevice map[string]*rowStats,
@@ -318,14 +304,7 @@ func phaseB(hub *sql.DB, scratch, deviceID string, res *deviceResult, sessIndex 
 		if pickedBytes+pick.size > maxTotal {
 			break
 		}
-		already := false
-		for _, p := range picked {
-			if p.id == pick.id {
-				already = true
-				break
-			}
-		}
-		if already {
+		if slices.Contains(picked, pick) {
 			continue
 		}
 		picked = append(picked, pick)
@@ -360,8 +339,8 @@ func phaseB(hub *sql.DB, scratch, deviceID string, res *deviceResult, sessIndex 
 
 	blocks64 := hubdata.BuildBlocks(records, 64<<10)
 	blocks1M := hubdata.BuildBlocks(records, 1<<20)
-	res.sess.block64 = blockRatio(encPlain, blocks64)
-	res.sess.block1M = blockRatio(encPlain, blocks1M)
+	res.sess.block64 = compressEach(encPlain, blocks64)
+	res.sess.block1M = compressEach(encPlain, blocks1M)
 
 	train, measure := hubdata.SplitHalves(records)
 	samples := hubdata.DictSamples(train, 4096, 64<<10)
@@ -377,10 +356,10 @@ func phaseB(hub *sql.DB, scratch, deviceID string, res *deviceResult, sessIndex 
 	}
 	defer encDict.Close()
 
-	res.sess.rowDictSelf = rowRatio(encDict, train)
-	res.sess.rowDictOther = rowRatio(encDict, measure)
-	res.sess.block64Dict = blockRatio(encDict, hubdata.BuildBlocks(measure, 64<<10))
-	res.sess.block1MDict = blockRatio(encDict, hubdata.BuildBlocks(measure, 1<<20))
+	res.sess.rowDictSelf = compressEach(encDict, train)
+	res.sess.rowDictOther = compressEach(encDict, measure)
+	res.sess.block64Dict = compressEach(encDict, hubdata.BuildBlocks(measure, 64<<10))
+	res.sess.block1MDict = compressEach(encDict, hubdata.BuildBlocks(measure, 1<<20))
 	for _, r := range train {
 		res.sess.dictTrain += int64(len(r))
 	}
@@ -390,18 +369,9 @@ func phaseB(hub *sql.DB, scratch, deviceID string, res *deviceResult, sessIndex 
 	return nil
 }
 
-func rowRatio(enc *zstd.Encoder, records [][]byte) ratioPair {
+func compressEach(enc *zstd.Encoder, parts [][]byte) ratioPair {
 	var p ratioPair
-	for _, r := range records {
-		p.raw += int64(len(r))
-		p.comp += int64(len(enc.EncodeAll(r, nil)))
-	}
-	return p
-}
-
-func blockRatio(enc *zstd.Encoder, blocks [][]byte) ratioPair {
-	var p ratioPair
-	for _, b := range blocks {
+	for _, b := range parts {
 		p.raw += int64(len(b))
 		p.comp += int64(len(enc.EncodeAll(b, nil)))
 	}
@@ -415,7 +385,7 @@ func shortID(id string) string {
 	return id
 }
 
-func report(out string, sample, draws int, order []string, results map[string]*deviceResult, started time.Time) {
+func report(out string, sample, draws int, order []string, results map[string]*deviceResult, started time.Time) error {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Duplication and compression ratios per device\n")
 	fmt.Fprintf(&b, "phase A: every %dth event id, per-row zstd SpeedDefault (level 3), strings >= 256 bytes\n", sample)
@@ -448,11 +418,5 @@ func report(out string, sample, draws int, order []string, results map[string]*d
 	}
 	fmt.Fprintf(&b, "elapsed: %s\n", time.Since(started).Round(time.Second))
 
-	text := b.String()
-	fmt.Print(text)
-	if out != "" {
-		if err := os.MkdirAll(filepath.Dir(out), 0o755); err == nil {
-			_ = os.WriteFile(out, []byte(text), 0o644)
-		}
-	}
+	return hubdata.PublishReport(out, b.String())
 }

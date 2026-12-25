@@ -5,6 +5,7 @@ database with `mode=ro` and never write to it. Each program writes its
 results to `perf/t102/` (gitignored, aggregate numbers only) and to
 stdout. Scratch databases, sample files, and trained dictionaries stay
 in a temporary directory that the program removes at exit.
+A result file that cannot be written stops the program with an error.
 
 Never commit an output file, a dictionary, or a sample file. A trained
 dictionary contains fragments of transcript content, so it must not
