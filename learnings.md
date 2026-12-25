@@ -889,3 +889,16 @@ A systemd timer has no launchd twin in the setup template, so a loop
 keeps one unit shape for both platforms. A device without a network fails
 each attempt. The loop prints only a change of the result, and the
 back-off grows to 1 hour, so an offline laptop writes few log lines.
+
+## 2026-12-25 · Review of the whole code base
+
+- Publish a value while you hold the lock that computed it. A gauge group
+  published its sum after the unlock, so an older sum could be last.
+- Return an error for the one source that has a problem, and let the other
+  sources continue. One shortened file stopped every upload of a device.
+- When you share code between parsers, scanners, or wire decoders, compare
+  the old and the new code on random input before you delete the old code.
+  The comparison found a changed decode order that no test covered.
+- A token bucket must hold the largest single request. `uploadbench`
+  blocked forever at a low rate, because its bucket was smaller than one
+  chunk.

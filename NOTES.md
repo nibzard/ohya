@@ -80,6 +80,9 @@ Each bullet below cites its source line there.
   2026-12-19). The fix was not observed with real data. Open: XFS, btrfs
   and network file systems were not examined. A file system that reports a
   later birth time for a live file would make the watcher replace a source.
+- 2026-12-25. Usage records count an OpenCode MCP client as `other`
+  (`observe.MapClient`). An `opencode` value needs a new client constant,
+  and an older reader refuses a record with a value that it does not know.
 - A hub host that dies without FIN or RST is noticed only at the next
   exchange or by TCP keepalive. Unverified for the in-process netstack
   (archive L1409).
