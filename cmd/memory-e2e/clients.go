@@ -8,10 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nibzard/ohya/internal/agenteval"
 )
 
 type runResult struct {
@@ -332,20 +332,6 @@ func benignCodexErrorItem(message string) bool {
 	return strings.HasPrefix(message, webSocketFallbackItem)
 }
 
-var evidenceRe = regexp.MustCompile(`(?i)evidence"?:?\s*#?\s*(\d+)`)
-
-func citedEventID(answer string) (int64, bool) {
-	matches := evidenceRe.FindAllStringSubmatch(answer, -1)
-	if len(matches) == 0 {
-		return 0, false
-	}
-	id, err := strconv.ParseInt(matches[len(matches)-1][1], 10, 64)
-	if err != nil {
-		return 0, false
-	}
-	return id, true
-}
-
 func checkCase(c caseDef, r *runResult, resolve resolveFunc) (problems []string) {
 	problems = append(problems, r.problems...)
 	for _, want := range c.answerContains {
@@ -374,7 +360,7 @@ func checkCase(c caseDef, r *runResult, resolve resolveFunc) (problems []string)
 		problems = append(problems, fmt.Sprintf("the client queried memory despite the no-query instruction (tool calls: %s)", strings.Join(ohya, ", ")))
 	}
 	if c.evidenceMarker != "" {
-		id, ok := citedEventID(r.answer)
+		id, ok := agenteval.CitedEventID(r.answer)
 		if !ok {
 			problems = append(problems, "answer cites no event id (expected 'evidence: <event-id>')")
 		} else {

@@ -85,7 +85,7 @@ func writeManifestFor(ctx context.Context, opts benchOptions, ohya string, res *
 	}
 	m.HarnessCommit, m.HarnessDirty = harnessIdentity()
 	m.OhyaVersion = commandOutput(ohya, "version")
-	if rows, err := res.query(ctx, "SELECT count(*), coalesce(sum(event_count), 0) FROM sessions"); err == nil && len(rows) == 1 && len(rows[0]) >= 2 {
+	if rows, err := res.Query(ctx, "SELECT count(*), coalesce(sum(event_count), 0) FROM sessions"); err == nil && len(rows) == 1 && len(rows[0]) >= 2 {
 		if n, ok := rows[0][0].(float64); ok {
 			m.HubSessions = int(n)
 		}

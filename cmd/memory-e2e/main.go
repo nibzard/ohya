@@ -13,6 +13,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/nibzard/ohya/internal/agenteval"
 )
 
 func main() {
@@ -41,15 +43,15 @@ func run(args []string) error {
 	if err := checkCredentials(); err != nil {
 		return err
 	}
-	ohya, err := resolveExecutable(*ohyaFlag)
+	ohya, err := agenteval.ResolveExecutable(*ohyaFlag)
 	if err != nil {
 		return err
 	}
-	claude, err := resolveExecutable(*claudeFlag)
+	claude, err := agenteval.ResolveExecutable(*claudeFlag)
 	if err != nil {
 		return fmt.Errorf("claude client: %w", err)
 	}
-	codex, err := resolveExecutable(*codexFlag)
+	codex, err := agenteval.ResolveExecutable(*codexFlag)
 	if err != nil {
 		return fmt.Errorf("codex client: %w", err)
 	}
@@ -73,7 +75,7 @@ func run(args []string) error {
 	if err := g.seedAndVerify(ctx); err != nil {
 		return err
 	}
-	defer g.resolver.close()
+	defer g.resolver.Close()
 	if err := g.prepare(ctx); err != nil {
 		return err
 	}
@@ -319,7 +321,7 @@ func (g *gate) seedAndVerify(ctx context.Context) error {
 		return err
 	}
 	if err := verifySeed(ctx, res, fixtures, g.log, ingestLog); err != nil {
-		res.close()
+		res.Close()
 		return err
 	}
 	g.resolver = res
@@ -342,20 +344,6 @@ func verifySeed(ctx context.Context, res *resolver, fixtures []seedFixture, log 
 		log.line("seeded: %q -> exactly one event", marker)
 	}
 	return nil
-}
-
-func resolveExecutable(name string) (string, error) {
-	if strings.ContainsRune(name, filepath.Separator) {
-		abs, err := filepath.Abs(name)
-		if err != nil {
-			return "", err
-		}
-		if _, err := exec.LookPath(abs); err != nil {
-			return "", err
-		}
-		return abs, nil
-	}
-	return exec.LookPath(name)
 }
 
 func checkCredentials() error {

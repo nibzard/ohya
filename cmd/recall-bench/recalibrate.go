@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+
+	"github.com/nibzard/ohya/internal/agenteval"
 )
 
 type hubCounter interface {
@@ -17,7 +19,7 @@ func recalibrate(ctx context.Context, opts benchOptions) error {
 	if len(opts.questions) == 0 {
 		return fmt.Errorf("recalibrate needs -questions files to update")
 	}
-	ohya, err := resolveExecutable(opts.ohya)
+	ohya, err := agenteval.ResolveExecutable(opts.ohya)
 	if err != nil {
 		return err
 	}
@@ -28,7 +30,7 @@ func recalibrate(ctx context.Context, opts benchOptions) error {
 	if err != nil {
 		return err
 	}
-	defer res.close()
+	defer res.Close()
 	return recalibrateWith(ctx, res, opts.questions, opts.roots)
 }
 

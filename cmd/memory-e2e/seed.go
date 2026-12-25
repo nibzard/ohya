@@ -5,11 +5,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/nibzard/ohya/internal/agenteval"
 )
 
 const (
@@ -141,63 +140,25 @@ func writeJSON(path string, v any) error {
 }
 
 type resolver struct {
-	session *mcp.ClientSession
+	agenteval.Hub
+}
+
+func openResolver(ctx context.Context, ohya, dbPath, stateDir string) (*resolver, error) {
+	hub, err := agenteval.OpenHub(ctx, "memory-e2e-gate", ohya, dbPath, stateDir)
+	if err != nil {
+		return nil, err
+	}
+	return &resolver{Hub: hub}, nil
 }
 
 type resolveFunc func(ctx context.Context, id int64) (text string, found bool, err error)
-
-func openResolver(ctx context.Context, ohya, dbPath, stateDir string) (*resolver, error) {
-	cmd := exec.CommandContext(ctx, ohya, "mcp", "--db", dbPath, "--state", stateDir)
-	client := mcp.NewClient(&mcp.Implementation{Name: "memory-e2e-gate", Version: "0"}, nil)
-	session, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)
-	if err != nil {
-		return nil, fmt.Errorf("connect the gate's ohya mcp session: %w", err)
-	}
-	return &resolver{session: session}, nil
-}
-
-func (r *resolver) close() error { return r.session.Close() }
-
-func (r *resolver) query(ctx context.Context, query string) ([][]any, error) {
-	result, err := r.session.CallTool(ctx, &mcp.CallToolParams{
-		Name:      "sql",
-		Arguments: map[string]any{"query": query},
-	})
-	if err != nil {
-		return nil, err
-	}
-	if result.IsError {
-		return nil, fmt.Errorf("sql tool error: %s", textOf(result))
-	}
-	raw, err := json.Marshal(result.StructuredContent)
-	if err != nil {
-		return nil, err
-	}
-	var payload struct {
-		Rows [][]any `json:"rows"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, err
-	}
-	return payload.Rows, nil
-}
-
-func textOf(result *mcp.CallToolResult) string {
-	var b strings.Builder
-	for _, c := range result.Content {
-		if text, ok := c.(*mcp.TextContent); ok && text.Text != "" {
-			b.WriteString(text.Text)
-		}
-	}
-	return b.String()
-}
 
 func (r *resolver) verifySeedInventory(ctx context.Context, fixtures []seedFixture) error {
 	eventCount := 0
 	for _, fixture := range fixtures {
 		eventCount += strings.Count(fixture.content, "\n")
 	}
-	rows, err := r.query(ctx, `SELECT (SELECT count(*) FROM sources),
+	rows, err := r.Query(ctx, `SELECT (SELECT count(*) FROM sources),
 		(SELECT count(*) FROM sessions), (SELECT count(*) FROM events)`)
 	if err != nil {
 		return fmt.Errorf("count seeded sources, sessions, and events: %w", err)
@@ -224,7 +185,7 @@ func (r *resolver) verifySeedInventory(ctx context.Context, fixtures []seedFixtu
 			WHERE src.path = %s AND src.agent = %s AND s.agent = src.agent AND s.native_id = %s
 			AND e.raw_json IN (%s)`, sqlString(path), sqlString(fixture.agent),
 			sqlString(fixture.nativeID), strings.Join(records, ", "))
-		rows, err := r.query(ctx, query)
+		rows, err := r.Query(ctx, query)
 		if err != nil {
 			return fmt.Errorf("verify %s fixture records: %w", fixture.agent, err)
 		}
@@ -240,7 +201,7 @@ func sqlString(value string) string {
 }
 
 func (r *resolver) countEventsWithText(ctx context.Context, marker string) (int, error) {
-	rows, err := r.query(ctx, fmt.Sprintf(
+	rows, err := r.Query(ctx, fmt.Sprintf(
 		"SELECT count(*) FROM events WHERE text LIKE '%%%s%%'", marker))
 	if err != nil {
 		return 0, err
@@ -256,7 +217,7 @@ func (r *resolver) countEventsWithText(ctx context.Context, marker string) (int,
 }
 
 func (r *resolver) eventText(ctx context.Context, id int64) (string, bool, error) {
-	rows, err := r.query(ctx, fmt.Sprintf(
+	rows, err := r.Query(ctx, fmt.Sprintf(
 		"SELECT id, text FROM events WHERE id = %d", id))
 	if err != nil {
 		return "", false, err

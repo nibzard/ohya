@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/nibzard/ohya/internal/agenteval"
 	"github.com/nibzard/ohya/internal/mcpserver"
 	"github.com/nibzard/ohya/internal/memory"
 	"github.com/nibzard/ohya/internal/memory/memorytest"
@@ -479,7 +480,7 @@ func inProcessResolver(t *testing.T) (*store.DB, *resolver) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { session.Close() })
-	return hub, &resolver{session: session}
+	return hub, &resolver{Hub: agenteval.Hub{Session: session}}
 }
 
 func TestGradeRunGradesALongEventThroughTheMCPTool(t *testing.T) {

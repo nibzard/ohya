@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nibzard/ohya/internal/agenteval"
 	"github.com/nibzard/ohya/internal/device"
 	"github.com/nibzard/ohya/internal/observe"
 	"github.com/nibzard/ohya/internal/setup"
@@ -191,11 +192,11 @@ func bench(ctx context.Context, opts benchOptions) error {
 		}
 		opts.out = absOut
 	}
-	ohya, err := resolveExecutable(opts.ohya)
+	ohya, err := agenteval.ResolveExecutable(opts.ohya)
 	if err != nil {
 		return err
 	}
-	claude, err := resolveExecutable(opts.claude)
+	claude, err := agenteval.ResolveExecutable(opts.claude)
 	if err != nil {
 		return fmt.Errorf("claude client: %w", err)
 	}
@@ -236,7 +237,7 @@ func bench(ctx context.Context, opts benchOptions) error {
 	if err != nil {
 		return err
 	}
-	defer resolver.close()
+	defer resolver.Close()
 	opts.localDevice = resolveLocalDeviceID(opts.localDevice, opts.out, opts.hubDB)
 	resolver.localDeviceID = opts.localDevice
 
@@ -282,7 +283,7 @@ func bench(ctx context.Context, opts benchOptions) error {
 }
 
 func regrade(ctx context.Context, opts benchOptions) error {
-	ohya, err := resolveExecutable(opts.ohya)
+	ohya, err := agenteval.ResolveExecutable(opts.ohya)
 	if err != nil {
 		return err
 	}
@@ -301,7 +302,7 @@ func regrade(ctx context.Context, opts benchOptions) error {
 	if err != nil {
 		return err
 	}
-	defer res.close()
+	defer res.Close()
 	opts.localDevice = resolveLocalDeviceID(opts.localDevice, opts.out, opts.hubDB)
 	res.localDeviceID = opts.localDevice
 	if m, ok := readManifest(opts.out); ok {
@@ -822,20 +823,6 @@ func countFilesWithText(marker string, roots []string) (int, error) {
 		return 0, err
 	}
 	return len(strings.Split(strings.TrimSpace(string(out)), "\n")), nil
-}
-
-func resolveExecutable(name string) (string, error) {
-	if strings.ContainsRune(name, filepath.Separator) {
-		abs, err := filepath.Abs(name)
-		if err != nil {
-			return "", err
-		}
-		if _, err := exec.LookPath(abs); err != nil {
-			return "", err
-		}
-		return abs, nil
-	}
-	return exec.LookPath(name)
 }
 
 func resolveLocalDeviceID(explicit, outDir, hubDB string) string {

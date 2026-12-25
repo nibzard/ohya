@@ -21,25 +21,6 @@ func writeTemp(t *testing.T, name, content string) string {
 	return path
 }
 
-func TestCitedEventID(t *testing.T) {
-	for _, tc := range []struct {
-		answer string
-		want   int64
-		found  bool
-	}{
-		{"The cap is 30 seconds.\nevidence: 42", 42, true},
-		{"evidence: 7 ... later corrected, evidence: 9", 9, true},
-		{"Evidence: #12", 12, true},
-		{"the decision is final", 0, false},
-		{"no digits here evidence: none", 0, false},
-	} {
-		id, found := citedEventID(tc.answer)
-		if found != tc.found || id != tc.want {
-			t.Errorf("citedEventID(%q) = (%d, %v), want (%d, %v)", tc.answer, id, found, tc.want, tc.found)
-		}
-	}
-}
-
 func TestParseClaudeTrace(t *testing.T) {
 	path := writeTemp(t, "stream.jsonl", strings.Join([]string{
 		`{"type":"system","subtype":"init","session_id":"s1"}`,
@@ -559,7 +540,7 @@ func TestSeedIsolation(t *testing.T) {
 		if err := g.seedAndVerify(t.Context()); err != nil {
 			t.Fatalf("verify isolated seed with an ambient archive: %v", err)
 		}
-		if err := g.resolver.close(); err != nil {
+		if err := g.resolver.Close(); err != nil {
 			t.Fatal(err)
 		}
 		g.resolver = nil
@@ -584,7 +565,7 @@ func TestSeedIsolation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer res.close()
+		defer res.Close()
 		err = res.verifySeedInventory(t.Context(), expected)
 		if err == nil || !strings.Contains(err.Error(), "claude-code seed records do not match the fixture") {
 			t.Fatalf("verify changed record = %v", err)
