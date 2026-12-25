@@ -146,7 +146,7 @@ func runIngest(ctx context.Context, o ingestOptions) (err error) {
 			}
 			if ferr := r.watcher.Flush(); ferr != nil {
 				r.observer.Add("ingest_failures", 1, "checkpoint")
-				r.event(observe.LevelWarn, observe.EventCheckpointFailed, "flush", nil)
+				r.event(observe.LevelWarn, observe.EventCheckpointFailed, "flush")
 				err = errors.Join(err, ferr)
 			}
 		}
@@ -316,11 +316,11 @@ func newIngestor(hub *store.DB, w *watch.Watcher, agent, deviceID string, maxRec
 	}
 }
 
-func (r *ingestor) event(level observe.Level, code observe.EventCode, outcome string, counts map[string]int64) {
+func (r *ingestor) event(level observe.Level, code observe.EventCode, outcome string) {
 	if r.events == nil {
 		return
 	}
-	r.events.Event("ingest", level, code, outcome, counts)
+	r.events.Event("ingest", level, code, outcome, nil)
 }
 
 type passStats struct {
@@ -410,7 +410,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 		}
 		if r.missingReported[o.SourceID] {
 			r.observer.Add("watch_source_events", 1, "returned")
-			r.event(observe.LevelInfo, observe.EventSourceReturned, "", nil)
+			r.event(observe.LevelInfo, observe.EventSourceReturned, "")
 		}
 		delete(r.missingReported, o.SourceID)
 		r.present[o.SourceID] = true
@@ -490,7 +490,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 		if err := r.watcher.Acknowledge(o.Path, o.SourceID, committed); err != nil {
 			r.reportFailure(o, err)
 			r.observer.Add("ingest_failures", 1, "checkpoint")
-			r.event(observe.LevelWarn, observe.EventCheckpointFailed, "acknowledge", nil)
+			r.event(observe.LevelWarn, observe.EventCheckpointFailed, "acknowledge")
 			stats.failed++
 			continue
 		}
@@ -523,7 +523,7 @@ func (r *ingestor) poll(ctx context.Context, dirs []agentDir, allowEmpty bool) (
 	r.observer.Observe("ingest_checkpoint_duration", time.Since(checkpointStart))
 	if err != nil {
 		r.observer.Add("ingest_failures", 1, "checkpoint")
-		r.event(observe.LevelWarn, observe.EventCheckpointFailed, "flush", nil)
+		r.event(observe.LevelWarn, observe.EventCheckpointFailed, "flush")
 		return stats, err
 	}
 	if r.sourceWorkspace != nil && ctx.Err() == nil && r.fillSourceWorkspaces(ctx, grew) {
@@ -608,7 +608,7 @@ func (r *ingestor) prepareSource(ctx context.Context, o watch.Outcome, state ing
 	if err := r.hub.RegisterSource(ctx, o.SourceID, r.deviceID, r.agent, o.Path); err != nil {
 		if ctx.Err() == nil && !errors.Is(err, store.ErrSourcePurged) {
 			r.observer.Add("ingest_failures", 1, "commit")
-			r.event(observe.LevelWarn, observe.EventCommitFailed, "register", nil)
+			r.event(observe.LevelWarn, observe.EventCommitFailed, "register")
 		}
 		return o.Cursor, err
 	}
@@ -660,7 +660,7 @@ func (r *ingestor) reconcileCursor(path, id string, checkpoint, hub int64) error
 	}
 	if err != nil {
 		r.observer.Add("ingest_failures", 1, "checkpoint")
-		r.event(observe.LevelWarn, observe.EventCheckpointFailed, "reconcile", nil)
+		r.event(observe.LevelWarn, observe.EventCheckpointFailed, "reconcile")
 		return err
 	}
 	delete(r.noProgress, id)
@@ -718,7 +718,7 @@ func (r *ingestor) ingestSource(ctx context.Context, o watch.Outcome) (int, int6
 				stopCode = "oversize"
 			}
 			r.observer.Add("parse_stops", 1, stopCode)
-			r.event(observe.LevelWarn, observe.EventSourceStopped, stopCode, nil)
+			r.event(observe.LevelWarn, observe.EventSourceStopped, stopCode)
 		}
 		if len(res.Events) > 0 {
 			r.observer.Add("ingest_batches", 1, "attempted")
@@ -734,7 +734,7 @@ func (r *ingestor) ingestSource(ctx context.Context, o watch.Outcome) (int, int6
 					r.observer.Add("ingest_batches", 1, "rejected")
 				default:
 					r.observer.Add("ingest_batches", 1, "rolled_back")
-					r.event(observe.LevelWarn, observe.EventCommitFailed, "ingest", nil)
+					r.event(observe.LevelWarn, observe.EventCommitFailed, "ingest")
 				}
 				return inserted, o.Cursor, nil, err
 			}
@@ -786,7 +786,7 @@ func (r *ingestor) reportMissing(o watch.Outcome) (missingAtStartup bool) {
 			o.Path, o.SourceID)
 		return false
 	}
-	r.event(observe.LevelWarn, observe.EventSourceMissing, "", nil)
+	r.event(observe.LevelWarn, observe.EventSourceMissing, "")
 	if !r.present[o.SourceID] {
 		return true
 	}

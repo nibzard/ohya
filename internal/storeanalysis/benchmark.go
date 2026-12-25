@@ -303,10 +303,6 @@ func runLayout(ctx context.Context, l layout, records []sampleEvent, expected ma
 	return result, nil
 }
 
-func Benchmark(ctx context.Context, hub *sql.DB, ranges int) (BenchmarkReport, error) {
-	return RunBenchmark(ctx, hub, BenchmarkOptions{Ranges: ranges, Rounds: 1})
-}
-
 const trials = 20
 
 type BenchmarkOptions struct {

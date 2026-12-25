@@ -58,7 +58,7 @@ func benchmarkHub(t *testing.T) *sql.DB {
 
 func TestBenchmarkReaders(t *testing.T) {
 	db := benchmarkHub(t)
-	report, err := Benchmark(t.Context(), db, 1)
+	report, err := RunBenchmark(t.Context(), db, BenchmarkOptions{Ranges: 1, Rounds: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ func TestBenchmarkReaders(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := Benchmark(ctx, db, 1); !errors.Is(err, context.Canceled) {
+	if _, err := RunBenchmark(ctx, db, BenchmarkOptions{Ranges: 1, Rounds: 1}); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }

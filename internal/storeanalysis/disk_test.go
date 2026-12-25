@@ -24,7 +24,7 @@ func TestDiskReaders(t *testing.T) {
 		t.Skip("insufficient scratch space")
 	}
 	hub := benchmarkHub(t)
-	report, err := BenchmarkDisk(t.Context(), hub, 1, parent)
+	report, err := RunBenchmark(t.Context(), hub, BenchmarkOptions{Ranges: 1, Rounds: 1, Disk: parent})
 	if err != nil {
 		t.Fatal(err)
 	}

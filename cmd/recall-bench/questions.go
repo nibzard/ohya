@@ -162,10 +162,6 @@ type armPromptConfig struct {
 	skillPath string
 }
 
-func armPrompt(q Question, arm string, roots []string) string {
-	return armPromptFor(q, arm, armPromptConfig{roots: roots})
-}
-
 func armPromptFor(q Question, arm string, cfg armPromptConfig) string {
 	var body string
 	switch arm {

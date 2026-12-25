@@ -39,13 +39,6 @@ type IOBytes struct{ Read, Written int64 }
 var evictScratch func(string) error
 var processIO func() *IOBytes
 
-func BenchmarkDisk(ctx context.Context, hub *sql.DB, ranges int, dir string) (BenchmarkReport, error) {
-	if dir == "" {
-		return BenchmarkReport{}, errors.New("disk benchmark needs a scratch directory")
-	}
-	return RunBenchmark(ctx, hub, BenchmarkOptions{Ranges: ranges, Rounds: 1, Disk: dir})
-}
-
 func scratchDirectory(dir string) (string, error) {
 	if dir == "" {
 		return "", nil

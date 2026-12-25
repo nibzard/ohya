@@ -188,8 +188,9 @@ func TestLoadQuestionsRejectsDuplicateKeys(t *testing.T) {
 func TestArmPromptShapes(t *testing.T) {
 	q := Question{Key: "k", Tier: "needle", Prompt: "Find the Zed-11 retry ceiling.", AnswerContains: []string{"40 milliseconds"}, EvidenceMarker: "Zed-11 retry ceiling"}
 	roots := []string{"/r/claude", "/r/codex", "/r/pi"}
-	raw := armPrompt(q, armRaw, roots)
-	ohya := armPrompt(q, armOhya, roots)
+	cfg := armPromptConfig{roots: roots}
+	raw := armPromptFor(q, armRaw, cfg)
+	ohya := armPromptFor(q, armOhya, cfg)
 	for _, want := range []string{"/r/claude", "/r/codex", "/r/pi", "absolute path", q.Prompt} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("raw prompt missing %q", want)
@@ -209,11 +210,11 @@ func TestArmPromptShapes(t *testing.T) {
 		}
 	}
 	neg := Question{Key: "n", Tier: "negative", Negative: true, Prompt: "Was there a Zed-12 plan?"}
-	if !strings.Contains(armPrompt(neg, armOhya, roots), "evidence: none") {
+	if !strings.Contains(armPromptFor(neg, armOhya, cfg), "evidence: none") {
 		t.Errorf("negative prompt lacks the none instruction")
 	}
 	agg := Question{Key: "a", Tier: "aggregate", Prompt: "How many sessions mention Zed-11?", CountValue: 2}
-	if !strings.Contains(armPrompt(agg, armRaw, roots), "count: N") {
+	if !strings.Contains(armPromptFor(agg, armRaw, cfg), "count: N") {
 		t.Errorf("aggregate prompt lacks count instruction")
 	}
 }

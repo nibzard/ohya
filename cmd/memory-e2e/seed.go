@@ -73,10 +73,9 @@ type caseDef struct {
 
 func claudeFixture() string {
 	var b strings.Builder
-	p := func(uuid, parent, format string, args ...any) {
+	p := func(uuid, parent, rest string) {
 		fmt.Fprintf(&b, `{"uuid":"%s","parentUuid":%s,"isSidechain":false,"userType":"external","cwd":"/home/dev/ohya-e2e","sessionId":"%s","version":"2.1.280","gitBranch":"main",`, uuid, parent, claudeSessionID)
-		fmt.Fprintf(&b, format, args...)
-		b.WriteString("\n")
+		b.WriteString(rest + "\n")
 	}
 	p("3e2e0001-0000-4000-8000-0000000000e1", "null",
 		`"type":"user","message":{"role":"user","content":"Let's record the device-sync decisions for ohya."},"timestamp":"2026-11-12T09:00:01.000Z"}`)

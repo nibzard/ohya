@@ -290,7 +290,7 @@ func (c *Client) ExportAndVerify(ctx context.Context, hubID, token, outDir strin
 	}
 	defer os.RemoveAll(stage)
 	archiveHash := sha256.New()
-	files, err := extractArchive(ctx, io.TeeReader(resp.Body, archiveHash), stage)
+	files, err := extractArchive(io.TeeReader(resp.Body, archiveHash), stage)
 	if err != nil {
 		return ExportSummary{}, err
 	}
@@ -380,7 +380,7 @@ func publishExportWithRename(stage, outDir string, names []string, rename func(s
 	return os.RemoveAll(previous)
 }
 
-func extractArchive(ctx context.Context, r io.Reader, stage string) (map[string]string, error) {
+func extractArchive(r io.Reader, stage string) (map[string]string, error) {
 	zr, err := zstd.NewReader(r, zstd.WithDecoderConcurrency(1), zstd.WithDecoderLowmem(true))
 	if err != nil {
 		return nil, err
