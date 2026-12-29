@@ -1381,18 +1381,21 @@ Mechanics:
 
 - `perf/livehub -mode capture` reads every instance's `history.jsonl`
   and `usage.jsonl` under the state directory's `observe/` tree and
-  appends new records to `<state>/perf/captures.jsonl`. A cron entry on
+  appends new records to per-UTC-day `<state>/perf/captures-YYYY-MM-DD.jsonl`
+  files. A cron entry on
   the hub VM runs capture and then report every 15 minutes; that cadence
   beats both retention windows (24 h of history samples, eight retained
   terminated instances per role).
-- `perf/livehub -mode report` aggregates the log per UTC day:
+- `perf/livehub -mode report` aggregates the daily logs per UTC day:
   histogram-delta p50/p95 for ingest pass duration, SQLite transaction
   duration, and instrumentation publish duration (all bucket estimates,
   as in `ohya metrics`), plus exact per-call percentiles for sql tool
   latency from usage records. It writes the standing report to
   `<state>/perf/report.md`; `-docs <path>` refreshes the rows below
-  inside a checkout. Captured records older than 35 days are pruned;
-  the committed rows are the permanent record.
+  inside a checkout. Daily capture files older than 35 UTC days are
+  removed without rewriting retained days (a legacy monolithic
+  `captures.jsonl` is split into daily files once and removed); the
+  committed rows are the permanent record.
 
 Comparison rules, each with its source:
 

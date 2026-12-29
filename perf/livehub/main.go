@@ -23,6 +23,9 @@ const (
 	keepDefaultDays      = 35
 	stateFileName        = "capture-state.json"
 	capturesFileName     = "captures.jsonl"
+	capturesFilePrefix   = "captures-"
+	capturesFileSuffix   = ".jsonl"
+	dayLayout            = "2006-01-02"
 	reportMDName         = "report.md"
 	reportJSONName       = "report.json"
 
@@ -193,8 +196,7 @@ func runCapture(stateDir, outDir string) error {
 		return fmt.Errorf("create tracking directory: %w", err)
 	}
 	statePath := filepath.Join(outDir, stateFileName)
-	logPath := filepath.Join(outDir, capturesFileName)
-	st, err := loadCaptureState(statePath, logPath)
+	st, err := loadCaptureState(statePath, outDir)
 	if err != nil {
 		return err
 	}
@@ -202,7 +204,8 @@ func runCapture(stateDir, outDir string) error {
 	if err != nil {
 		return fmt.Errorf("discover instances: %w", err)
 	}
-	var fresh []string
+	freshByDay := map[string][]string{}
+	freshCount := 0
 	for _, view := range views {
 		role, revision := instanceLabels(view)
 		samples, err := readHistorySamples(filepath.Join(view.Dir, "history.jsonl"))
@@ -229,7 +232,9 @@ func runCapture(stateDir, outDir string) error {
 			if err != nil {
 				return fmt.Errorf("encode sample record: %w", err)
 			}
-			fresh = append(fresh, string(line))
+			day := dayKey(snapshot.SampledWallMS)
+			freshByDay[day] = append(freshByDay[day], string(line))
+			freshCount++
 			st.HistoryLastMS[view.InstanceID] = snapshot.SampledWallMS
 		}
 		usage, err := readUsageRecords(view.Dir)
@@ -264,7 +269,9 @@ func runCapture(stateDir, outDir string) error {
 			if err != nil {
 				return fmt.Errorf("encode usage record: %w", err)
 			}
-			fresh = append(fresh, string(line))
+			day := dayKey(u.TimeMS)
+			freshByDay[day] = append(freshByDay[day], string(line))
+			freshCount++
 			atLast = append(atLast, record)
 		}
 		if len(atLast) > 0 {
@@ -272,13 +279,61 @@ func runCapture(stateDir, outDir string) error {
 			st.UsageAtLastMS[view.InstanceID] = atLast
 		}
 	}
-	if err := appendLines(logPath, fresh); err != nil {
+	if err := appendDayLines(outDir, freshByDay); err != nil {
 		return err
 	}
-	if err := saveCaptureState(statePath, st); err != nil {
-		return err
+	_, stateStatErr := os.Stat(statePath)
+	if freshCount > 0 || errors.Is(stateStatErr, os.ErrNotExist) {
+		if err := saveCaptureState(statePath, st); err != nil {
+			return err
+		}
 	}
-	fmt.Printf("livehub capture: %d new records from %d instances\n", len(fresh), len(views))
+	fmt.Printf("livehub capture: %d new records from %d instances\n", freshCount, len(views))
+	return nil
+}
+
+func dayKey(ms int64) string {
+	return time.UnixMilli(ms).UTC().Format(dayLayout)
+}
+
+func dailyCapturePath(outDir, day string) string {
+	return filepath.Join(outDir, capturesFilePrefix+day+capturesFileSuffix)
+}
+
+func parseDailyCaptureDay(name string) (time.Time, bool) {
+	if !strings.HasPrefix(name, capturesFilePrefix) || !strings.HasSuffix(name, capturesFileSuffix) {
+		return time.Time{}, false
+	}
+	day := name[len(capturesFilePrefix) : len(name)-len(capturesFileSuffix)]
+	if len(day) != len(dayLayout) {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(dayLayout, day)
+	if err != nil || parsed.Format(dayLayout) != day {
+		return time.Time{}, false
+	}
+	return parsed.UTC(), true
+}
+
+func utcDayStart(t time.Time) time.Time {
+	u := t.UTC()
+	return time.Date(u.Year(), u.Month(), u.Day(), 0, 0, 0, 0, time.UTC)
+}
+
+func appendDayLines(outDir string, byDay map[string][]string) error {
+	if len(byDay) == 0 {
+		return nil
+	}
+	days := make([]string, 0, len(byDay))
+	for day := range byDay {
+		days = append(days, day)
+	}
+	sort.Strings(days)
+	for _, day := range days {
+		if err := appendLines(dailyCapturePath(outDir, day), byDay[day]); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -289,7 +344,7 @@ func instanceLabels(view observe.InstanceView) (role, revision string) {
 	return strings.Join(view.Snapshot.Instance.Roles, ","), view.Snapshot.Instance.BuildRevision
 }
 
-func loadCaptureState(statePath, logPath string) (captureState, error) {
+func loadCaptureState(statePath, outDir string) (captureState, error) {
 	st := captureState{FormatVersion: captureFormatVersion, HistoryLastMS: map[string]int64{}, UsageLastMS: map[string]int64{}, UsageAtLastMS: map[string][]usageRecord{}}
 	raw, err := os.ReadFile(statePath)
 	if err == nil {
@@ -310,7 +365,7 @@ func loadCaptureState(statePath, logPath string) (captureState, error) {
 	if !errors.Is(err, os.ErrNotExist) {
 		return captureState{}, fmt.Errorf("read capture state: %w", err)
 	}
-	samples, usage, err := readCaptureLog(logPath)
+	samples, usage, err := readCaptureDir(outDir)
 	if err != nil {
 		return captureState{}, err
 	}
@@ -475,19 +530,75 @@ func writeFileAtomic(path string, data []byte) error {
 	return nil
 }
 
-func readCaptureLog(path string) ([]sampleRecord, []usageRecord, error) {
-	file, err := os.Open(path)
+func listCaptureFiles(outDir string) ([]string, error) {
+	entries, err := os.ReadDir(outDir)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil, nil
+		return nil, nil
 	}
 	if err != nil {
-		return nil, nil, fmt.Errorf("open capture log: %w", err)
+		return nil, fmt.Errorf("read tracking directory: %w", err)
+	}
+	var legacy string
+	var daily []string
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == capturesFileName {
+			legacy = filepath.Join(outDir, name)
+			continue
+		}
+		if _, ok := parseDailyCaptureDay(name); ok {
+			daily = append(daily, filepath.Join(outDir, name))
+		}
+	}
+	sort.Strings(daily)
+	if legacy != "" {
+		return append([]string{legacy}, daily...), nil
+	}
+	return daily, nil
+}
+
+func readCaptureDir(outDir string) ([]sampleRecord, []usageRecord, error) {
+	paths, err := listCaptureFiles(outDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	var samples []sampleRecord
+	var usage []usageRecord
+	for _, path := range paths {
+		if err := readCaptureLogInto(path, &samples, &usage); err != nil {
+			return nil, nil, err
+		}
+	}
+	dedupSamples(&samples)
+	dedupUsage(&usage)
+	return samples, usage, nil
+}
+
+func readCaptureLog(path string) ([]sampleRecord, []usageRecord, error) {
+	var samples []sampleRecord
+	var usage []usageRecord
+	if err := readCaptureLogInto(path, &samples, &usage); err != nil {
+		return nil, nil, err
+	}
+	dedupSamples(&samples)
+	dedupUsage(&usage)
+	return samples, usage, nil
+}
+
+func readCaptureLogInto(path string, samples *[]sampleRecord, usage *[]usageRecord) error {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open capture log: %w", err)
 	}
 	defer file.Close()
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-	var samples []sampleRecord
-	var usage []usageRecord
 	for scanner.Scan() {
 		line := scanner.Bytes()
 		var head struct {
@@ -500,21 +611,19 @@ func readCaptureLog(path string) ([]sampleRecord, []usageRecord, error) {
 		case kindSample:
 			var r sampleRecord
 			if json.Unmarshal(line, &r) == nil && r.WallMS > 0 {
-				samples = append(samples, r)
+				*samples = append(*samples, r)
 			}
 		case kindUsage:
 			var r usageRecord
 			if json.Unmarshal(line, &r) == nil && r.TimeMS > 0 {
-				usage = append(usage, r)
+				*usage = append(*usage, r)
 			}
 		}
 	}
 	if err := scanner.Err(); err != nil {
-		return nil, nil, fmt.Errorf("read capture log: %w", err)
+		return fmt.Errorf("read capture log: %w", err)
 	}
-	dedupSamples(&samples)
-	dedupUsage(&usage)
-	return samples, usage, nil
+	return nil
 }
 
 func dedupSamples(samples *[]sampleRecord) {
@@ -547,15 +656,16 @@ func dedupUsage(usage *[]usageRecord) {
 }
 
 func runReport(stateDir, outDir string, keepDays, lastN int) (reportData, error) {
-	samples, usage, err := readCaptureLog(filepath.Join(outDir, capturesFileName))
-	if err != nil {
-		return reportData{}, err
-	}
 	cutoffMS := int64(0)
 	if keepDays > 0 {
-		cutoffMS = time.Now().UTC().AddDate(0, 0, -keepDays).UnixMilli()
+		cutoffDay := utcDayStart(time.Now().UTC().AddDate(0, 0, -keepDays))
+		cutoffMS = cutoffDay.UnixMilli()
+		if err := pruneCaptureDir(outDir, cutoffDay); err != nil {
+			return reportData{}, err
+		}
 	}
-	if err := pruneCaptureLog(filepath.Join(outDir, capturesFileName), samples, usage, cutoffMS); err != nil {
+	samples, usage, err := readCaptureDir(outDir)
+	if err != nil {
 		return reportData{}, err
 	}
 	days := aggregateDays(samples, usage, cutoffMS)
@@ -571,43 +681,135 @@ func runReport(stateDir, outDir string, keepDays, lastN int) (reportData, error)
 	}, nil
 }
 
-func pruneCaptureLog(path string, samples []sampleRecord, usage []usageRecord, cutoffMS int64) error {
-	var kept []string
-	for _, s := range samples {
-		if s.WallMS < cutoffMS {
-			continue
-		}
-		line, err := json.Marshal(s)
-		if err != nil {
-			return err
-		}
-		kept = append(kept, string(line))
-	}
-	for _, u := range usage {
-		if u.TimeMS < cutoffMS {
-			continue
-		}
-		line, err := json.Marshal(u)
-		if err != nil {
-			return err
-		}
-		kept = append(kept, string(line))
-	}
-	if len(kept) == len(samples)+len(usage) {
+func pruneCaptureDir(outDir string, cutoffDay time.Time) error {
+	entries, err := os.ReadDir(outDir)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	var buf strings.Builder
-	for _, line := range kept {
-		buf.WriteString(line)
-		buf.WriteByte('\n')
+	if err != nil {
+		return fmt.Errorf("read tracking directory: %w", err)
 	}
-	return writeFileAtomic(path, []byte(buf.String()))
+	hasLegacy := false
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if name == capturesFileName {
+			hasLegacy = true
+			continue
+		}
+		day, ok := parseDailyCaptureDay(name)
+		if !ok || !day.Before(cutoffDay) {
+			continue
+		}
+		if err := os.Remove(filepath.Join(outDir, name)); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("remove expired capture log %s: %w", name, err)
+		}
+	}
+	if hasLegacy {
+		if err := migrateLegacyCaptureLog(outDir, cutoffDay.UnixMilli()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+type dayWriter struct {
+	file *os.File
+	buf  *bufio.Writer
+}
+
+func migrateLegacyCaptureLog(outDir string, cutoffMS int64) error {
+	legacyPath := filepath.Join(outDir, capturesFileName)
+	file, err := os.Open(legacyPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open legacy capture log: %w", err)
+	}
+	defer file.Close()
+
+	writers := map[string]*dayWriter{}
+	closeAll := func() error {
+		var firstErr error
+		for _, w := range writers {
+			if err := w.buf.Flush(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+			if err := w.file.Close(); err != nil && firstErr == nil {
+				firstErr = err
+			}
+		}
+		writers = nil
+		return firstErr
+	}
+	defer closeAll()
+
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		ms, ok := recordTimeMS(line)
+		if !ok || ms < cutoffMS {
+			continue
+		}
+		day := dayKey(ms)
+		w, ok := writers[day]
+		if !ok {
+			f, openErr := os.OpenFile(dailyCapturePath(outDir, day), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			if openErr != nil {
+				return fmt.Errorf("open daily capture log %s: %w", day, openErr)
+			}
+			w = &dayWriter{file: f, buf: bufio.NewWriterSize(f, 64*1024)}
+			writers[day] = w
+		}
+		if _, err := w.buf.Write(line); err != nil {
+			return fmt.Errorf("write daily capture log %s: %w", day, err)
+		}
+		if err := w.buf.WriteByte('\n'); err != nil {
+			return fmt.Errorf("write daily capture log %s: %w", day, err)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return fmt.Errorf("read legacy capture log: %w", err)
+	}
+	if err := closeAll(); err != nil {
+		return fmt.Errorf("close daily capture log: %w", err)
+	}
+	if err := file.Close(); err != nil {
+		return fmt.Errorf("close legacy capture log: %w", err)
+	}
+	if err := os.Remove(legacyPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove legacy capture log: %w", err)
+	}
+	return nil
+}
+
+func recordTimeMS(line []byte) (int64, bool) {
+	var head struct {
+		Kind   string `json:"kind"`
+		WallMS int64  `json:"wall_ms"`
+		TimeMS int64  `json:"time_ms"`
+	}
+	if json.Unmarshal(line, &head) != nil {
+		return 0, false
+	}
+	switch head.Kind {
+	case kindSample:
+		return head.WallMS, head.WallMS > 0
+	case kindUsage:
+		return head.TimeMS, head.TimeMS > 0
+	default:
+		return 0, false
+	}
 }
 
 func aggregateDays(samples []sampleRecord, usage []usageRecord, cutoffMS int64) []dayReport {
 	byDay := map[string]*dayReport{}
 	day := func(ms int64) *dayReport {
-		key := time.UnixMilli(ms).UTC().Format("2006-01-02")
+		key := dayKey(ms)
 		d := byDay[key]
 		if d == nil {
 			d = &dayReport{
@@ -849,7 +1051,7 @@ func writeReportFiles(outDir string, data reportData) error {
 	}
 	var md strings.Builder
 	md.WriteString("# ohya live-hub performance trend\n\n")
-	md.WriteString(fmt.Sprintf("Generated %s from %s. Duration percentiles are histogram bucket estimates; sql percentiles are exact per-call values from usage records.\n\n", data.GeneratedUTC, filepath.Join(outDir, capturesFileName)))
+	md.WriteString(fmt.Sprintf("Generated %s from %s. Duration percentiles are histogram bucket estimates; sql percentiles are exact per-call values from usage records.\n\n", data.GeneratedUTC, filepath.Join(outDir, capturesFilePrefix+"*"+capturesFileSuffix)))
 	md.WriteString(renderDocsBlock(data))
 	return writeFileAtomic(filepath.Join(outDir, reportMDName), []byte(md.String()))
 }

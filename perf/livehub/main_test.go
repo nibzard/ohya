@@ -163,7 +163,7 @@ func TestCaptureAppendsNewRecordsOnce(t *testing.T) {
 	if err := runCapture(state, out); err != nil {
 		t.Fatal(err)
 	}
-	samples, usage, err := readCaptureLog(filepath.Join(out, capturesFileName))
+	samples, usage, err := readCaptureDir(out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +190,7 @@ func TestCaptureAppendsNewRecordsOnce(t *testing.T) {
 	if err := runCapture(state, out); err != nil {
 		t.Fatal(err)
 	}
-	samples, usage, err = readCaptureLog(filepath.Join(out, capturesFileName))
+	samples, usage, err = readCaptureDir(out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestCaptureReadsRotatedUsageFiles(t *testing.T) {
 	if err := runCapture(state, out); err != nil {
 		t.Fatal(err)
 	}
-	_, usage, err := readCaptureLog(filepath.Join(out, capturesFileName))
+	_, usage, err := readCaptureDir(out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestCaptureKeepsEachRecordOfOneMillisecond(t *testing.T) {
 	writeTestUsage(t, state, id, "usage.jsonl", []observe.UsageRecord{
 		sqlUsage(id, at, 2.0, observe.UsageOutcomeOK),
 	})
-	logPath := filepath.Join(out, capturesFileName)
+	logPath := dailyCapturePath(out, dayKey(at))
 	expectCaptured := func(wantLines, wantRecords int, wantTotalMS float64, step string) {
 		t.Helper()
 		if err := runCapture(state, out); err != nil {
@@ -515,12 +515,131 @@ func TestReportPrunesOldRecords(t *testing.T) {
 	if len(data.Days) != 1 || data.Days[0].Samples != 1 {
 		t.Fatalf("pruned report holds %v, want one recent sample", data.Days)
 	}
-	samples, _, err := readCaptureLog(logPath)
+	if _, err := os.Stat(logPath); !os.IsNotExist(err) {
+		t.Fatalf("legacy capture log still present after migration: %v", err)
+	}
+	samples, _, err := readCaptureDir(out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(samples) != 1 || samples[0].WallMS != recent.UnixMilli() {
 		t.Fatalf("capture log not pruned: %d samples", len(samples))
+	}
+	dailyPath := dailyCapturePath(out, dayKey(recent.UnixMilli()))
+	past := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(dailyPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err := os.Stat(dailyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runReport(t.TempDir(), out, 35, 0); err != nil {
+		t.Fatal(err)
+	}
+	afterInfo, err := os.Stat(dailyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(beforeInfo, afterInfo) || !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Fatalf("migrated daily capture log was rewritten on subsequent report")
+	}
+}
+
+func TestCaptureSplitsRecordsByUTCDay(t *testing.T) {
+	state := t.TempDir()
+	out := t.TempDir()
+	day1 := time.Date(2026, 11, 16, 23, 55, 0, 0, time.UTC)
+	day2 := time.Date(2026, 11, 17, 0, 5, 0, 0, time.UTC)
+	id := strings.Repeat("a", 32)
+	writeTestSnapshot(t, state, id, []string{"ingest"}, day2.UnixMilli())
+	appendTestHistory(t, state, id,
+		testSnapshot(id, []string{"ingest"}, day1.UnixMilli(), nil, nil, 0))
+	if err := runCapture(state, out); err != nil {
+		t.Fatal(err)
+	}
+	day1Path := dailyCapturePath(out, "2026-11-16")
+	past := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(day1Path, past, past); err != nil {
+		t.Fatal(err)
+	}
+	beforeDay1, err := os.Stat(day1Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	appendTestHistory(t, state, id,
+		testSnapshot(id, []string{"ingest"}, day2.UnixMilli(), nil, nil, 0))
+	if err := runCapture(state, out); err != nil {
+		t.Fatal(err)
+	}
+	afterDay1, err := os.Stat(day1Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(beforeDay1, afterDay1) || !afterDay1.ModTime().Equal(beforeDay1.ModTime()) {
+		t.Fatalf("prior UTC day file was modified when capturing a later day")
+	}
+	day2Path := dailyCapturePath(out, "2026-11-17")
+	samples1, _, err := readCaptureLog(day1Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	samples2, _, err := readCaptureLog(day2Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples1) != 1 || samples1[0].WallMS != day1.UnixMilli() {
+		t.Fatalf("day1 file holds %+v, want one day1 sample", samples1)
+	}
+	if len(samples2) != 1 || samples2[0].WallMS != day2.UnixMilli() {
+		t.Fatalf("day2 file holds %+v, want one day2 sample", samples2)
+	}
+}
+
+func TestReportPrunesExpiredDayWithoutRewritingRetainedDay(t *testing.T) {
+	state := t.TempDir()
+	out := t.TempDir()
+	now := time.Now().UTC()
+	old := now.AddDate(0, 0, -40)
+	recent := now.Add(-time.Hour)
+	id := strings.Repeat("5", 32)
+	writeTestSnapshot(t, state, id, []string{"ingest"}, recent.UnixMilli())
+	appendTestHistory(t, state, id,
+		testSnapshot(id, []string{"ingest"}, old.UnixMilli(), nil, nil, 0),
+		testSnapshot(id, []string{"ingest"}, recent.UnixMilli(), nil, nil, 0))
+	if err := runCapture(state, out); err != nil {
+		t.Fatal(err)
+	}
+	oldPath := filepath.Join(out, "captures-"+old.Format("2006-01-02")+".jsonl")
+	recentPath := filepath.Join(out, "captures-"+recent.Format("2006-01-02")+".jsonl")
+	beforeInfo, err := os.Stat(recentPath)
+	if err != nil {
+		t.Fatalf("recent daily capture log missing: %v", err)
+	}
+	past := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(recentPath, past, past); err != nil {
+		t.Fatal(err)
+	}
+	beforeInfo, err = os.Stat(recentPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := runReport(state, out, 35, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data.Days) != 1 || data.Days[0].Samples != 1 {
+		t.Fatalf("pruned report holds %v, want one recent sample", data.Days)
+	}
+	if _, err := os.Stat(oldPath); !os.IsNotExist(err) {
+		t.Fatalf("expired daily capture log still present: %v", err)
+	}
+	afterInfo, err := os.Stat(recentPath)
+	if err != nil {
+		t.Fatalf("retained daily capture log missing after prune: %v", err)
+	}
+	if !os.SameFile(beforeInfo, afterInfo) || !afterInfo.ModTime().Equal(beforeInfo.ModTime()) {
+		t.Fatalf("retained daily capture log was rewritten during prune")
 	}
 }
 

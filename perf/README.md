@@ -25,12 +25,13 @@ Recurring tracking of the deployed hub (T140; the dated trend rows and
 comparison rules live in docs/performance.md, "Live-hub trend"). Unlike
 the programs above, `livehub` reads no database: it reads each observe
 instance's `history.jsonl` and `usage.jsonl` under the state directory
-and appends new records to `<state>/perf/captures.jsonl` (capture), then
-aggregates daily p50/p95 rows, compares them against the round-8
-workload-matrix budgets, and states regressions (report). On the hub VM
-a cron entry runs both modes every 15 minutes and keeps the standing
-report at `~/.ohya/perf/report.md`; rebuild the cron binary after
-checkout changes with:
+and appends new records to per-UTC-day `<state>/perf/captures-YYYY-MM-DD.jsonl`
+files (capture), then aggregates daily p50/p95 rows, unlinks daily files older
+than `-keep-days`, compares them against the round-8 workload-matrix budgets,
+and states regressions (report). A legacy monolithic `captures.jsonl` is split
+into daily files once on report and removed. On the hub VM a cron entry runs
+both modes every 15 minutes and keeps the standing report at
+`~/.ohya/perf/report.md`; rebuild the cron binary after checkout changes with:
 
 ```sh
 go build -o ~/.ohya/perf/bin/livehub ./perf/livehub
