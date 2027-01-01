@@ -282,7 +282,7 @@ type ingestor struct {
 type ingestSourcePhase uint8
 
 const (
-	ingestUnregistered ingestSourcePhase = iota
+	_ ingestSourcePhase = iota
 	ingestRegistered
 	ingestPurged
 )
