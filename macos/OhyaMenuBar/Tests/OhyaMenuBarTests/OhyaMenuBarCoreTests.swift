@@ -328,6 +328,10 @@ final class OhyaMenuBarCoreTests: XCTestCase {
         XCTAssertEqual(DisplayFormat.excerpt(#"Read {"file_path":"/Users/dev/ohya/README.md","limit":40"#), "Read: /Users/dev/ohya/README.md")
         XCTAssertEqual(DisplayFormat.excerpt(#"Edit {"old_string":"a","new_string":"b"}"#), #"Edit {"old_string":"a","new_string":"b"}"#)
         XCTAssertEqual(DisplayFormat.excerpt("The refresh token {expires} soon"), "The refresh token {expires} soon")
+        let call = #"Bash {"command":"go test ./...","description":"Run the flaky retry tests"}"#
+        XCTAssertEqual(DisplayFormat.excerpt(call, matching: "retry"), "Bash: Run the flaky retry tests")
+        XCTAssertEqual(DisplayFormat.excerpt(call, matching: "go AND test"), "Bash: go test ./...")
+        XCTAssertEqual(DisplayFormat.excerpt(#"Edit {"file_path":"a.go","old_string":"retry"}"#, matching: "retry"), #"Edit {"file_path":"a.go","old_string":"retry"}"#)
     }
 
     func testRunnerErrorCopyableTextIncludesContext() {

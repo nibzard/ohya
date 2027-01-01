@@ -236,7 +236,7 @@ struct RecallView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Text(DisplayFormat.excerpt(hit.excerpt))
+                    Text(DisplayFormat.excerpt(hit.excerpt, matching: model.searchQuery))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)

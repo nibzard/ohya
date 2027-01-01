@@ -319,7 +319,7 @@ public enum DisplayFormat {
 
     private static let toolInputKeys = ["command", "file_path", "path", "pattern", "query", "url", "description", "prompt"]
 
-    public static func excerpt(_ text: String) -> String {
+    public static func excerpt(_ text: String, matching query: String = "") -> String {
         guard let call = text.wholeMatch(of: /(?s)([A-Za-z][\w.:-]*) (\{.*)/) else { return text }
         var inputs: [String: String] = [:]
         for field in call.2.matches(of: /"([a-z_]+)"\s*:\s*"((?:[^"\\]|\\.)*)"/) {
@@ -328,7 +328,10 @@ public enum DisplayFormat {
                 inputs[key] = value
             }
         }
-        guard let value = toolInputKeys.lazy.compactMap({ inputs[$0] }).first(where: { !$0.isEmpty }) else { return text }
+        let terms = query.lowercased().split { !$0.isLetter && !$0.isNumber }.filter { !["and", "or", "not", "near"].contains($0) }
+        let candidates = toolInputKeys.compactMap { inputs[$0] }.filter { !$0.isEmpty }
+        let matching = terms.isEmpty ? candidates : candidates.filter { value in terms.contains { value.lowercased().contains($0) } }
+        guard let value = matching.first else { return text }
         return "\(call.1): \(value.split(whereSeparator: \.isNewline).joined(separator: " "))"
     }
 
