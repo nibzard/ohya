@@ -701,7 +701,7 @@ func TestPlanSmallParts(t *testing.T) {
 }
 
 const (
-	planNull planKind = iota
+	_ planKind = iota
 	planText
 	planAddress
 )
