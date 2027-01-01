@@ -142,6 +142,7 @@ type searchHitJSON struct {
 	SessionID string `json:"session_id"`
 	Agent     string `json:"agent"`
 	Repo      string `json:"repo,omitempty"`
+	CWD       string `json:"cwd,omitempty"`
 	Time      string `json:"time,omitempty"`
 	TimeMS    *int64 `json:"time_ms,omitempty"`
 	Excerpt   string `json:"excerpt"`
@@ -851,6 +852,8 @@ func sqlString(s string) string {
 	return strings.ReplaceAll(s, "'", "''")
 }
 
+const searchColumns = 7
+
 func searchQuery(ftsQuery, repo, agent, cjkTerm string) string {
 	index := "events_fts"
 	excerpt := centeredSearchExcerpt()
@@ -859,7 +862,7 @@ func searchQuery(ftsQuery, repo, agent, cjkTerm string) string {
 		excerpt = "substr(e.text, max(1, instr(e.text, '" + sqlString(cjkTerm) + "') - 40), " + strconv.Itoa(recallExcerptChars) + ")"
 		ftsQuery = `"` + store.CJKBigrams(cjkTerm) + `"`
 	}
-	query := "SELECT e.id, s.id, s.agent, s.repo, e.time_ms, " + excerpt + " AS excerpt " +
+	query := "SELECT e.id, s.id, s.agent, s.repo, s.cwd, e.time_ms, " + excerpt + " AS excerpt " +
 		"FROM " + index + " JOIN events e ON e.id = " + index + ".rowid " +
 		"JOIN sessions s ON s.id = e.session_id " +
 		"WHERE " + index + " MATCH '" + sqlString(ftsQuery) + "'"
@@ -928,7 +931,7 @@ func buildSearchJSON(ftsQuery string, res memory.Result) searchJSONData {
 		recallMeta: recallMetaOf(res),
 	}
 	for _, row := range res.Rows {
-		if len(row) != 6 {
+		if len(row) != searchColumns {
 			continue
 		}
 		eventID, _ := recallInt64(row[0])
@@ -937,9 +940,10 @@ func buildSearchJSON(ftsQuery string, res memory.Result) searchJSONData {
 			SessionID: recallValue(row[1]),
 			Agent:     recallValue(row[2]),
 			Repo:      recallValue(row[3]),
-			Excerpt:   searchExcerpt(recallValue(row[5])),
+			CWD:       recallValue(row[4]),
+			Excerpt:   searchExcerpt(recallValue(row[6])),
 		}
-		if ms, ok := recallInt64(row[4]); ok {
+		if ms, ok := recallInt64(row[5]); ok {
 			hit.TimeMS = &ms
 			hit.Time = msTime(ms)
 		}
@@ -1077,8 +1081,8 @@ func printSearchResult(w io.Writer, res memory.Result) {
 		return
 	}
 	for i, row := range res.Rows {
-		if len(row) != 6 {
-			fmt.Fprintf(w, "unexpected result width %d; want 6 columns\n", len(row))
+		if len(row) != searchColumns {
+			fmt.Fprintf(w, "unexpected result width %d; want %d columns\n", len(row), searchColumns)
 			continue
 		}
 		if i > 0 {
@@ -1087,9 +1091,11 @@ func printSearchResult(w io.Writer, res memory.Result) {
 		meta := []string{s.bold("#" + recallValue(row[0])), s.cyan(recallText(row[2]))}
 		if repo := recallText(row[3]); repo != "" {
 			meta = append(meta, repo)
+		} else if cwd := recallText(row[4]); cwd != "" {
+			meta = append(meta, cwd)
 		}
-		meta = append(meta, s.dim(recallTime(row[4])))
-		writeRecordLines(w, s, meta, searchExcerpt(recallValue(row[5])), recallText(row[1]))
+		meta = append(meta, s.dim(recallTime(row[5])))
+		writeRecordLines(w, s, meta, searchExcerpt(recallValue(row[6])), recallText(row[1]))
 	}
 	printTruncation(w, s, res)
 }

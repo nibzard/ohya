@@ -429,7 +429,7 @@ func TestSearchJSONSuccessEmptyAndErrors(t *testing.T) {
 	if got.Query != "refresh" || len(got.Matches) != 3 || got.Truncated {
 		t.Fatalf("search json = %+v", got)
 	}
-	if got.Matches[0].SessionID != "claude-code:dev1:sess-1" || got.Matches[0].Agent != "claude-code" || got.Matches[0].TimeMS == nil {
+	if got.Matches[0].SessionID != "claude-code:dev1:sess-1" || got.Matches[0].Agent != "claude-code" || got.Matches[0].CWD != "/home/dev/app" || got.Matches[0].TimeMS == nil {
 		t.Fatalf("first match = %+v", got.Matches[0])
 	}
 
@@ -1216,7 +1216,7 @@ func TestRecallFloat64WireNumbersDecodeCleanly(t *testing.T) {
 		t.Fatalf("recallTime(float64) = %q", got)
 	}
 	res := buildSearchJSON("q", memory.Result{
-		Rows:     [][]any{{float64(42), "s1", "codex", "github.com/o/r", ts, "hello"}},
+		Rows:     [][]any{{float64(42), "s1", "codex", "github.com/o/r", "/home/o/r", ts, "hello"}},
 		RowCount: 1,
 	})
 	if len(res.Matches) != 1 || res.Matches[0].EventID != 42 || res.Matches[0].TimeMS == nil || *res.Matches[0].TimeMS != 1763000002000 {
