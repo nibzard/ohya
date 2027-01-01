@@ -111,7 +111,7 @@ struct DevicesView: View {
 
     @ViewBuilder
     private var hubDevicesContent: some View {
-        if model.status?.topology.hostsHub == false {
+        if model.status != nil && (!model.summary.isHub || model.hubSetupReport != nil || model.hubSetupError != nil) {
             hubSetupCard
         } else {
             pairedDevicesContent

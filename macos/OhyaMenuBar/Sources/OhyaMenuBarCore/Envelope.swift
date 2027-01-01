@@ -74,10 +74,6 @@ public struct StatusTopology: Decodable, Sendable, Equatable {
     public let agentRoots: [StatusAgentRoot]
     public let services: [StatusService]?
 
-    public var hostsHub: Bool {
-        services?.contains { $0.name == "hub-service" } ?? false
-    }
-
     enum CodingKeys: String, CodingKey {
         case mode
         case stateDir = "state_dir"

@@ -127,11 +127,4 @@ final class FirstRunSetupTests: XCTestCase {
         """
         XCTAssertEqual(try decoder.decode(SetupReport.self, from: Data(none.utf8)).completionMessage, "ohya is set up and capturing")
     }
-
-    func testTopologyHostsHubOnlyWithTheHubService() throws {
-        let hub = try decoder.decode(StatusTopology.self, from: Data(#"{"mode":"local","state_dir":"/s","agent_roots":[],"services":[{"name":"service"},{"name":"hub-service"}]}"#.utf8))
-        XCTAssertTrue(hub.hostsHub)
-        let local = try decoder.decode(StatusTopology.self, from: Data(#"{"mode":"local","state_dir":"/s","agent_roots":[],"services":[{"name":"service"}]}"#.utf8))
-        XCTAssertFalse(local.hostsHub)
-    }
 }
