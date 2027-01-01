@@ -79,13 +79,12 @@ func freshnessObserveArgs(mode string) []string {
 }
 
 type freshnessSample struct {
-	marker        string
-	appendedAt    time.Time
-	lag           time.Duration
-	visible       bool
-	timedOut      bool
-	overdue       bool
-	lateDelivered bool
+	marker     string
+	appendedAt time.Time
+	lag        time.Duration
+	visible    bool
+	timedOut   bool
+	overdue    bool
 }
 
 type loadedQueryStats struct {
@@ -1137,7 +1136,6 @@ func measureFreshness(t *testing.T, st *freshnessStack, opts freshnessOptions) *
 						lastID = ids[i]
 					}
 					if idx, ok := byMarker[text]; ok && !rep.samples[idx].visible && rep.samples[idx].timedOut {
-						rep.samples[idx].lateDelivered = true
 						rep.deliveredLate++
 					}
 				}
