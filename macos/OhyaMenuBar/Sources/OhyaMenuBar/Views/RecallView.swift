@@ -220,7 +220,7 @@ struct RecallView: View {
             HStack(alignment: .top, spacing: 8) {
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 4) {
-                        Text(HandoffPromptBuilder.projectDisplayName(repo: hit.repo, cwd: nil))
+                        Text(HandoffPromptBuilder.projectDisplayName(repo: hit.repo, cwd: hit.cwd))
                             .font(.subheadline.weight(.medium))
                             .lineLimit(1)
                         Text("·")
@@ -236,7 +236,7 @@ struct RecallView: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Text(hit.excerpt)
+                    Text(DisplayFormat.excerpt(hit.excerpt))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(3)
@@ -283,7 +283,7 @@ struct RecallView: View {
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(.tertiary)
                             if !event.excerpt.isEmpty {
-                                Text(event.excerpt)
+                                Text(DisplayFormat.excerpt(event.excerpt))
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
                                     .lineLimit(2)

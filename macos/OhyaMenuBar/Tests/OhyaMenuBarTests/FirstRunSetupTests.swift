@@ -104,4 +104,34 @@ final class FirstRunSetupTests: XCTestCase {
         let code = try String(contentsOf: dir.appendingPathComponent("code"), encoding: .utf8)
         XCTAssertEqual(code, "ohya1.secret-code")
     }
+
+    func testHubSetupAddsTheHubFlag() {
+        let bundled = SetupCommand.arguments(
+            binaryPath: "/Applications/Ohya.app/Contents/MacOS/ohya",
+            bundleExecutableDir: "/Applications/Ohya.app/Contents/MacOS",
+            joinCodeVariable: nil,
+            hub: true
+        )
+        XCTAssertEqual(bundled, ["install", "--json", "--hub"])
+        let installed = SetupCommand.arguments(binaryPath: "/Users/dev/.local/bin/ohya", bundleExecutableDir: nil, joinCodeVariable: nil, hub: true)
+        XCTAssertEqual(installed, ["setup", "--json", "--hub"])
+    }
+
+    func testCompletionMessageNamesConnectedAgents() throws {
+        let connected = """
+        {"results":[{"component":"service","status":"running"},{"component":"claude","status":"configured"},{"component":"codex","status":"unchanged"},{"component":"pi","status":"absent"},{"component":"agy","status":"absent"}]}
+        """
+        XCTAssertEqual(try decoder.decode(SetupReport.self, from: Data(connected.utf8)).completionMessage, "ohya is set up for Claude Code, Codex")
+        let none = """
+        {"results":[{"component":"service","status":"running"},{"component":"claude","status":"absent"}]}
+        """
+        XCTAssertEqual(try decoder.decode(SetupReport.self, from: Data(none.utf8)).completionMessage, "ohya is set up and capturing")
+    }
+
+    func testTopologyHostsHubOnlyWithTheHubService() throws {
+        let hub = try decoder.decode(StatusTopology.self, from: Data(#"{"mode":"local","state_dir":"/s","agent_roots":[],"services":[{"name":"service"},{"name":"hub-service"}]}"#.utf8))
+        XCTAssertTrue(hub.hostsHub)
+        let local = try decoder.decode(StatusTopology.self, from: Data(#"{"mode":"local","state_dir":"/s","agent_roots":[],"services":[{"name":"service"}]}"#.utf8))
+        XCTAssertFalse(local.hostsHub)
+    }
 }

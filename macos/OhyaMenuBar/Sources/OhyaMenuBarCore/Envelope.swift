@@ -74,6 +74,10 @@ public struct StatusTopology: Decodable, Sendable, Equatable {
     public let agentRoots: [StatusAgentRoot]
     public let services: [StatusService]?
 
+    public var hostsHub: Bool {
+        services?.contains { $0.name == "hub-service" } ?? false
+    }
+
     enum CodingKeys: String, CodingKey {
         case mode
         case stateDir = "state_dir"
@@ -160,6 +164,18 @@ public struct SetupReport: Decodable, Sendable, Equatable {
     public var isComplete: Bool {
         !results.contains(where: \.isFailure)
     }
+
+    private static let agentComponents: [(component: String, agent: String)] = [
+        ("claude", "claude-code"), ("codex", "codex"), ("pi", "pi"), ("agy", "antigravity"),
+    ]
+
+    public var completionMessage: String {
+        let connected = Self.agentComponents.filter { entry in
+            results.contains { $0.component == entry.component && $0.outcome != .failure && $0.status != "absent" }
+        }
+        guard !connected.isEmpty else { return "ohya is set up and capturing" }
+        return "ohya is set up for " + connected.map { DisplayFormat.agentDisplayName($0.agent) }.joined(separator: ", ")
+    }
 }
 
 public struct SetupResult: Decodable, Sendable, Equatable, Identifiable {
@@ -203,6 +219,7 @@ public struct SearchHit: Decodable, Sendable, Equatable, Identifiable {
     public let sessionID: String
     public let agent: String
     public let repo: String?
+    public let cwd: String?
     public let timeMS: Int64?
     public let excerpt: String
 
@@ -211,6 +228,7 @@ public struct SearchHit: Decodable, Sendable, Equatable, Identifiable {
         case sessionID = "session_id"
         case agent
         case repo
+        case cwd
         case timeMS = "time_ms"
         case excerpt
     }

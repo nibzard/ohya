@@ -191,11 +191,14 @@ final class OhyaMenuBarCoreTests: XCTestCase {
         XCTAssertTrue(prompt.contains("events directly"))
 
         let searchJSON = """
-        {"schema_version":1,"command":"ohya search","data":{"query":"refresh","matches":[{"event_id":7,"session_id":"claude-code:dev1:s1","agent":"claude-code","repo":"github.com/nibzard/ohya","time":"2026-11-21T16:00:00Z","time_ms":1763740000000,"excerpt":"token refresh"}],"truncated":false,"redactions":1},"error":null}
+        {"schema_version":1,"command":"ohya search","data":{"query":"refresh","matches":[{"event_id":7,"session_id":"claude-code:dev1:s1","agent":"claude-code","repo":"github.com/nibzard/ohya","cwd":"/Users/dev/ohya","time":"2026-11-21T16:00:00Z","time_ms":1763740000000,"excerpt":"token refresh"},{"event_id":8,"session_id":"codex:dev1:s2","agent":"codex","cwd":"/Users/dev/scratch","excerpt":"retry"}],"truncated":false,"redactions":1},"error":null}
         """
         let searchEnv = try decoder.decode(JSONEnvelope<SearchData>.self, from: Data(searchJSON.utf8))
-        XCTAssertEqual(searchEnv.data?.matches.count, 1)
+        XCTAssertEqual(searchEnv.data?.matches.count, 2)
         XCTAssertEqual(searchEnv.data?.matches.first?.eventID, 7)
+        let cwdOnly = try XCTUnwrap(searchEnv.data?.matches.last)
+        XCTAssertEqual(HandoffPromptBuilder.projectDisplayName(repo: cwdOnly.repo, cwd: cwdOnly.cwd), "scratch")
+        XCTAssertTrue(HandoffPromptBuilder.build(for: cwdOnly).contains("(codex, scratch)"))
 
         let showJSON = """
         {"schema_version":1,"command":"ohya show","data":{"session":{"id":"claude-code:dev1:s1","agent":"claude-code","device_id":"dev1","native_id":"s1","event_count":2,"settled":true},"events":[{"id":1,"kind":"message","role":"user","excerpt":"hello"}],"truncated":false},"error":null}
@@ -308,6 +311,23 @@ final class OhyaMenuBarCoreTests: XCTestCase {
         XCTAssertEqual(DisplayFormat.bytes(1048576 * 12.4), "12.4 MB")
         XCTAssertEqual(DisplayFormat.shortID("0123456789abcdef"), "01234567")
         XCTAssertEqual(DisplayFormat.agentDisplayName("claude-code"), "Claude Code")
+        XCTAssertEqual(DisplayFormat.agentDisplayName("antigravity"), "Antigravity")
+        XCTAssertEqual(DisplayFormat.agentDisplayName("opencode"), "OpenCode")
+        XCTAssertEqual(DisplayFormat.count(0, "tool call"), "0 tool calls")
+        XCTAssertEqual(DisplayFormat.count(1, "tool call"), "1 tool call")
+        XCTAssertEqual(DisplayFormat.count(2, "tool call"), "2 tool calls")
+        XCTAssertNil(DisplayFormat.storageSize([:]))
+        XCTAssertEqual(DisplayFormat.storageSize(["db": 4096, "wal": 217_088]), "216 KB")
+    }
+
+    func testExcerptSummarizesToolCallInput() {
+        XCTAssertEqual(
+            DisplayFormat.excerpt(#"Bash {"command":"go test ./...\nmake check","description":"Run tests"}"#),
+            "Bash: go test ./... make check"
+        )
+        XCTAssertEqual(DisplayFormat.excerpt(#"Read {"file_path":"/Users/dev/ohya/README.md","limit":40"#), "Read: /Users/dev/ohya/README.md")
+        XCTAssertEqual(DisplayFormat.excerpt(#"Edit {"old_string":"a","new_string":"b"}"#), #"Edit {"old_string":"a","new_string":"b"}"#)
+        XCTAssertEqual(DisplayFormat.excerpt("The refresh token {expires} soon"), "The refresh token {expires} soon")
     }
 
     func testRunnerErrorCopyableTextIncludesContext() {

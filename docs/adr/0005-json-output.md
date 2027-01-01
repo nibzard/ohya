@@ -132,7 +132,7 @@ Timestamps are RFC 3339 UTC strings.
   `action`, `installed`, `edited`, `loaded`, `running`, `changed`, plus
   optional `path` and `detail`.
 - `search`: `query`, `matches` (`[]` when empty; each item carries `event_id`,
-  `session_id`, `agent`, optional `repo`/`time`/`time_ms`, and redacted,
+  `session_id`, `agent`, optional `repo`/`cwd`/`time`/`time_ms`, and redacted,
   sanitized `excerpt`), `truncated`, optional `truncation_reason`, and
   optional `redactions`.
 - `show`: `session` (`id`, `agent`, `device_id`, `native_id`, optional

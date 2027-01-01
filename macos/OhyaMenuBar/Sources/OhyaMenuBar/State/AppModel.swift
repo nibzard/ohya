@@ -93,6 +93,9 @@ final class AppModel {
     private(set) var isRunningSetup = false
     private(set) var setupReport: SetupReport?
     private(set) var setupError: String?
+    private(set) var isSettingUpHub = false
+    private(set) var hubSetupReport: SetupReport?
+    private(set) var hubSetupError: String?
 
     private(set) var isRefreshing = false
     private var statusRefreshPending = false
@@ -289,36 +292,58 @@ final class AppModel {
     }
 
     func runSetup(joinCode: String?) async {
-        guard let binary = resolvedBinaryPath, !isRunningSetup else { return }
+        guard resolvedBinaryPath != nil, !isRunningSetup else { return }
         isRunningSetup = true
         defer { isRunningSetup = false }
         setupError = nil
         setupReport = nil
 
         let code = joinCode?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        (setupReport, setupError) = await performSetup(joinCode: code.isEmpty ? nil : code, hub: false)
+        if let report = setupReport, report.isComplete {
+            showTransientMessage(report.completionMessage)
+        }
+        await refreshAll()
+    }
+
+    func setUpHub() async {
+        guard resolvedBinaryPath != nil, !isSettingUpHub else { return }
+        isSettingUpHub = true
+        defer { isSettingUpHub = false }
+        hubSetupError = nil
+        hubSetupReport = nil
+        devicesError = nil
+
+        (hubSetupReport, hubSetupError) = await performSetup(joinCode: nil, hub: true)
+        if let report = hubSetupReport, report.isComplete {
+            hubSetupReport = nil
+            showTransientMessage("This Mac is now a hub")
+        }
+        await refreshAll()
+    }
+
+    private func performSetup(joinCode: String?, hub: Bool) async -> (SetupReport?, String?) {
+        guard let binary = resolvedBinaryPath else { return (nil, nil) }
         let arguments = SetupCommand.arguments(
             binaryPath: binary,
             bundleExecutableDir: Bundle.main.executableURL?.deletingLastPathComponent().path,
-            joinCodeVariable: code.isEmpty ? nil : SetupCommand.joinCodeVariable
+            joinCodeVariable: joinCode == nil ? nil : SetupCommand.joinCodeVariable,
+            hub: hub
         )
         do {
             let response: CLIResponse<SetupReport> = try await runner.runJSON(
                 binaryPath: binary,
                 arguments: arguments,
                 timeout: nil,
-                environment: code.isEmpty ? [:] : [SetupCommand.joinCodeVariable: code],
+                environment: joinCode.map { [SetupCommand.joinCodeVariable: $0] } ?? [:],
                 acceptReportOnFailure: true
             )
-            setupReport = response.data
-            if response.data.isComplete {
-                showTransientMessage("ohya is set up")
-            }
+            return (response.data, nil)
         } catch let err as OhyaRunnerError {
-            setupError = err.copyableText
+            return (nil, err.copyableText)
         } catch {
-            setupError = error.localizedDescription
+            return (nil, error.localizedDescription)
         }
-        await refreshAll()
     }
 
     private func resolveBinary() {

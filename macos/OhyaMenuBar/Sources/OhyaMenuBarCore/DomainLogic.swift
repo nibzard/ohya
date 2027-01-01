@@ -45,7 +45,7 @@ public enum HandoffPromptBuilder {
     }
 
     public static func build(for hit: SearchHit) -> String {
-        let scope = projectDisplayName(repo: hit.repo, cwd: nil)
+        let scope = projectDisplayName(repo: hit.repo, cwd: hit.cwd)
         return "Use ohya to inspect event \(hit.eventID) in session \(hit.sessionID) (\(hit.agent), \(scope)) and its surrounding context. Summarize the diagnosis, decisions, and remaining work, citing event IDs."
     }
 
@@ -298,8 +298,38 @@ public enum DisplayFormat {
         case "claude-code": return "Claude Code"
         case "codex": return "Codex"
         case "pi": return "Pi"
+        case "antigravity": return "Antigravity"
+        case "opencode": return "OpenCode"
         default: return agent
         }
+    }
+
+    public static func count(_ value: some BinaryInteger, _ singular: String, plural: String? = nil) -> String {
+        "\(value) \(value == 1 ? singular : plural ?? singular + "s")"
+    }
+
+    public static func storageSize(_ files: [String: Int64]) -> String? {
+        let db = files["db"] ?? 0
+        let wal = files["wal"] ?? 0
+        if db == 0 && wal == 0 {
+            return nil
+        }
+        return bytes(Double(db + wal))
+    }
+
+    private static let toolInputKeys = ["command", "file_path", "path", "pattern", "query", "url", "description", "prompt"]
+
+    public static func excerpt(_ text: String) -> String {
+        guard let call = text.wholeMatch(of: /(?s)([A-Za-z][\w.:-]*) (\{.*)/) else { return text }
+        var inputs: [String: String] = [:]
+        for field in call.2.matches(of: /"([a-z_]+)"\s*:\s*"((?:[^"\\]|\\.)*)"/) {
+            let key = String(field.1)
+            if inputs[key] == nil, let value = try? JSONDecoder().decode(String.self, from: Data("\"\(field.2)\"".utf8)) {
+                inputs[key] = value
+            }
+        }
+        guard let value = toolInputKeys.lazy.compactMap({ inputs[$0] }).first(where: { !$0.isEmpty }) else { return text }
+        return "\(call.1): \(value.split(whereSeparator: \.isNewline).joined(separator: " "))"
     }
 
     public static func countdown(untilRFC3339 timestamp: String, now: Date = Date()) -> String? {
@@ -316,10 +346,13 @@ public enum DisplayFormat {
 public enum SetupCommand {
     public static let joinCodeVariable = "OHYA_JOIN_CODE"
 
-    public static func arguments(binaryPath: String, bundleExecutableDir: String?, joinCodeVariable: String?) -> [String] {
+    public static func arguments(binaryPath: String, bundleExecutableDir: String?, joinCodeVariable: String?, hub: Bool = false) -> [String] {
         let binaryDir = (binaryPath as NSString).deletingLastPathComponent
         let bundled = bundleExecutableDir.map { ($0 as NSString).standardizingPath == (binaryDir as NSString).standardizingPath } ?? false
         var arguments = [bundled ? "install" : "setup", "--json"]
+        if hub {
+            arguments.append("--hub")
+        }
         if let joinCodeVariable {
             arguments += ["--join-code-env", joinCodeVariable]
         }
@@ -485,23 +518,11 @@ public enum CopyFormatter {
     private static func storageDescription(status: StatusData) -> String {
         if status.storage.location == "remote-hub" {
             if let remote = status.remoteHub, remote.reachable, remote.supported,
-               let files = remote.storageFiles, let size = storageSize(files) {
+               let files = remote.storageFiles, let size = DisplayFormat.storageSize(files) {
                 return "\(size) (hub)"
             }
             return "owned by hub"
         }
-        return storageSize(status.storage.files ?? [:]) ?? "empty"
-    }
-
-    private static func storageSize(_ files: [String: Int64]) -> String? {
-        let db = Double(files["db"] ?? 0)
-        let wal = Double(files["wal"] ?? 0)
-        if db == 0 && wal == 0 {
-            return nil
-        }
-        if wal >= 1024 * 1024 {
-            return "\(DisplayFormat.bytes(db)) (+\(DisplayFormat.bytes(wal)) WAL)"
-        }
-        return DisplayFormat.bytes(db)
+        return DisplayFormat.storageSize(status.storage.files ?? [:]) ?? "empty"
     }
 }

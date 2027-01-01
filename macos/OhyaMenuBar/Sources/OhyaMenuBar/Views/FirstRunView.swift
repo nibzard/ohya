@@ -19,7 +19,9 @@ struct FirstRunView: View {
                 }
 
                 if let report = model.setupReport {
-                    results(report)
+                    SetupReportCard(model: model, report: report, isRetrying: model.isRunningSetup) {
+                        Task { await model.runSetup(joinCode: nil) }
+                    }
                 }
 
                 if let error = model.setupError {
@@ -129,21 +131,15 @@ struct FirstRunView: View {
         .ohyaGlassControl(cornerRadius: 10)
         .disabled(model.resolvedBinaryPath == nil)
     }
+}
 
-    private func outcomeMark(_ outcome: SetupResult.Outcome) -> some View {
-        let symbol: (name: String, color: Color) = switch outcome {
-        case .success: ("checkmark.circle.fill", .green)
-        case .neutral: ("circle", .secondary)
-        case .warning: ("exclamationmark.triangle.fill", .orange)
-        case .failure: ("xmark.circle.fill", .red)
-        }
-        return Image(systemName: symbol.name)
-            .foregroundStyle(symbol.color)
-            .font(.caption)
-            .padding(.top, 2)
-    }
+struct SetupReportCard: View {
+    let model: AppModel
+    let report: SetupReport
+    let isRetrying: Bool
+    let retry: () -> Void
 
-    private func results(_ report: SetupReport) -> some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(report.isComplete ? "Setup complete" : "Setup is incomplete")
                 .font(.subheadline.weight(.medium))
@@ -165,10 +161,8 @@ struct FirstRunView: View {
             .textSelection(.enabled)
             if !report.isComplete {
                 HStack {
-                    Button("Run Setup Again") {
-                        Task { await model.runSetup(joinCode: nil) }
-                    }
-                    .disabled(model.isRunningSetup)
+                    Button("Run Setup Again", action: retry)
+                        .disabled(isRetrying)
                     Spacer()
                     CopyFeedbackButton("Copy Report") {
                         model.copyText(CopyFormatter.setupReport(report))
@@ -179,5 +173,18 @@ struct FirstRunView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(10)
         .ohyaGlassControl(cornerRadius: 10)
+    }
+
+    private func outcomeMark(_ outcome: SetupResult.Outcome) -> some View {
+        let symbol: (name: String, color: Color) = switch outcome {
+        case .success: ("checkmark.circle.fill", .green)
+        case .neutral: ("circle", .secondary)
+        case .warning: ("exclamationmark.triangle.fill", .orange)
+        case .failure: ("xmark.circle.fill", .red)
+        }
+        return Image(systemName: symbol.name)
+            .foregroundStyle(symbol.color)
+            .font(.caption)
+            .padding(.top, 2)
     }
 }

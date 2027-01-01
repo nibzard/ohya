@@ -171,19 +171,21 @@ struct PopoverRootView: View {
     private var footer: some View {
         GlassBarContainer {
             HStack(spacing: 4) {
-                Button {
-                    Task { await model.toggleService() }
-                } label: {
-                    Label(
-                        model.summary.isPaused ? "Resume" : "Pause",
-                        systemImage: model.summary.isPaused ? "play.fill" : "pause.fill"
-                    )
-                    .font(.caption.weight(.medium))
+                if !model.setupNeeded {
+                    Button {
+                        Task { await model.toggleService() }
+                    } label: {
+                        Label(
+                            model.summary.isPaused ? "Resume" : "Pause",
+                            systemImage: model.summary.isPaused ? "play.fill" : "pause.fill"
+                        )
+                        .font(.caption.weight(.medium))
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(model.isTogglingService || model.resolvedBinaryPath == nil)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
                 }
-                .buttonStyle(.borderless)
-                .disabled(model.isTogglingService || model.resolvedBinaryPath == nil || model.setupNeeded)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 4)
 
                 Spacer()
 
@@ -195,6 +197,7 @@ struct PopoverRootView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Recent warnings and errors")
+                .accessibilityLabel("Recent warnings and errors")
                 .padding(5)
 
                 Button {
@@ -206,6 +209,7 @@ struct PopoverRootView: View {
                 .buttonStyle(.borderless)
                 .disabled(model.isExportingDiagnostics || model.resolvedBinaryPath == nil)
                 .help("Export sanitized diagnostics bundle")
+                .accessibilityLabel("Export diagnostics")
                 .padding(5)
 
                 Button {
@@ -216,6 +220,7 @@ struct PopoverRootView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Settings (⌘,)")
+                .accessibilityLabel("Settings")
                 .padding(5)
 
                 Button {
@@ -226,6 +231,7 @@ struct PopoverRootView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Quit menu bar app (background capture keeps running)")
+                .accessibilityLabel("Quit menu bar app")
                 .padding(5)
             }
             .foregroundStyle(.secondary)

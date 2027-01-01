@@ -194,6 +194,10 @@ reports the correct state: `ohya service status --json` returns
    `~/.local/bin` before setup runs, so the service that setup writes never
    points inside `ohya.app`, which can move or update.
 
+   A local Mac without the hub service shows **Make This Mac a Hub** under
+   Devices in place of **Invite Device**. It runs the same command with
+   `--hub` and shows the same per-component report.
+
    The app shows the per-component results from the JSON report and returns
    to the normal surfaces when setup completes. If setup is incomplete, the
    app shows each failed component with its detail and offers to run setup

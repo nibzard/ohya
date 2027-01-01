@@ -111,6 +111,48 @@ struct DevicesView: View {
 
     @ViewBuilder
     private var hubDevicesContent: some View {
+        if model.status?.topology.hostsHub == false {
+            hubSetupCard
+        } else {
+            pairedDevicesContent
+        }
+    }
+
+    private var hubSetupCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Share memory with other devices", systemImage: "point.3.connected.trianglepath.dotted")
+                .font(.subheadline.weight(.medium))
+            Text("Make this Mac a hub so your other machines can join over the encrypted Tailcat tailnet and share one memory.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Button {
+                Task { await model.setUpHub() }
+            } label: {
+                Label(model.isSettingUpHub ? "Setting Up Hub…" : "Make This Mac a Hub", systemImage: "antenna.radiowaves.left.and.right")
+                    .font(.caption.weight(.medium))
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(model.resolvedBinaryPath == nil || model.isSettingUpHub)
+
+            if let report = model.hubSetupReport {
+                SetupReportCard(model: model, report: report, isRetrying: model.isSettingUpHub) {
+                    Task { await model.setUpHub() }
+                }
+            }
+
+            if let err = model.hubSetupError {
+                errorRow(err)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .ohyaGlassControl(cornerRadius: 10)
+    }
+
+    @ViewBuilder
+    private var pairedDevicesContent: some View {
         HStack {
             Text("Paired Devices")
                 .font(.caption.weight(.semibold))
@@ -136,7 +178,7 @@ struct DevicesView: View {
                 }
             }
         } else {
-            Text("No remote devices paired yet. Run ohya setup --hub on this Mac, then click Invite Device.")
+            Text("No remote devices paired yet. Click Invite Device to add one.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .padding(.vertical, 12)
@@ -162,16 +204,20 @@ struct DevicesView: View {
         }
 
         if let err = model.devicesError {
-            HStack(alignment: .top, spacing: 6) {
-                Text(err)
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                Spacer(minLength: 4)
-                CopyFeedbackButton("Copy") {
-                    model.copyText(err)
-                }
+            errorRow(err)
+        }
+    }
+
+    private func errorRow(_ err: String) -> some View {
+        HStack(alignment: .top, spacing: 6) {
+            Text(err)
+                .font(.caption)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+            Spacer(minLength: 4)
+            CopyFeedbackButton("Copy") {
+                model.copyText(err)
             }
         }
     }

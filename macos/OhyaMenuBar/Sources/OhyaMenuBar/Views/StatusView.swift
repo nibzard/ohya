@@ -283,31 +283,18 @@ struct StatusView: View {
         guard let storage = model.status?.storage else { return "—" }
         if storage.location == "remote-hub" {
             if let remote = model.status?.remoteHub, remote.reachable, remote.supported,
-               let files = remote.storageFiles, let size = storageSizeText(files) {
+               let files = remote.storageFiles, let size = DisplayFormat.storageSize(files) {
                 return "\(size) · hub"
             }
             return "Owned by hub"
         }
-        return storageSizeText(storage.files ?? [:]) ?? "Empty"
-    }
-
-    private func storageSizeText(_ files: [String: Int64]) -> String? {
-        let db = Double(files["db"] ?? 0)
-        let wal = Double(files["wal"] ?? 0)
-        if db == 0 && wal == 0 {
-            return nil
-        }
-        if wal >= 1024 * 1024 {
-            return "\(DisplayFormat.bytes(db)) (+\(DisplayFormat.bytes(wal)) WAL)"
-        }
-        return DisplayFormat.bytes(db)
+        return DisplayFormat.storageSize(storage.files ?? [:]) ?? "Empty"
     }
 
     private var usageSummaryText: String? {
         guard let usage = model.usage else { return nil }
         let total = max(usage.transcript.calls, usage.server.records)
-        if total == 0 { return "0 tool calls" }
-        return "\(total) tool calls"
+        return DisplayFormat.count(total, "tool call")
     }
 
     private var sampleFreshnessText: String? {
